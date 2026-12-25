@@ -202,7 +202,17 @@ func newTestable(
 	for _, apply := range opts {
 		apply(&o)
 	}
-	return advance.New(r, axArrow, v, m, func(ctx context.Context, ns domain.Namespace) {
+	nothingPreinstalled := func(
+		context.Context,
+		domain.Namespace,
+		*domain.Arrow,
+	) error {
+		return nil
+	}
+	return advance.New(r, axArrow, v, m, nothingPreinstalled, func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) {
 		if o.outdated == nil {
 			return
 		}

@@ -2722,26 +2722,11 @@ const docTemplate = `{
                 }
             }
         },
-        "config.ArrowAutoRetry": {
-            "type": "object",
-            "properties": {
-                "enabled": {
-                    "type": "boolean"
-                },
-                "retries": {
-                    "type": "integer",
-                    "minimum": 0
-                }
-            }
-        },
         "config.Arrows": {
             "type": "object",
             "properties": {
                 "app_watch_interval": {
                     "type": "string"
-                },
-                "auto_retry": {
-                    "$ref": "#/definitions/config.ArrowAutoRetry"
                 },
                 "extract_max_bytes": {
                     "type": "integer",

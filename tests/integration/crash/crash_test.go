@@ -46,8 +46,9 @@ func (s *CrashSuite) heldIn(
 	files = kit.NewFileServer(s.T())
 	url, release := files.ServeHalf("held", []byte("held until the test lets it go"))
 	manifest = string(kit.ReadFixture(s.T(), filepath.Join(fixture, "arrow.yaml")))
-	held := strings.NewReplacer("sleep 1 ", `curl -sf -o held "`+url+`" `, "timeout: 10s", "timeout: 120s")
-	return held.Replace(manifest), files, release
+	const waits = `read line < "${LET_GO}";`
+	s.Require().Contains(manifest, waits)
+	return strings.ReplaceAll(manifest, waits, `curl -sf -o held "`+url+`" &&`), files, release
 }
 
 func (s *CrashSuite) requireInterrupted(

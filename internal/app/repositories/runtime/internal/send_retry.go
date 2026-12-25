@@ -8,7 +8,7 @@ import (
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/writerace"
+	"github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/later"
 	"github.com/rabbytesoftware/quiver.core/internal/core/tick"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -28,7 +28,7 @@ func SendRetryingConflicts(
 	ctx = later.WithoutTurn(ctx)
 	_, err := axRuntime.Send(ctx, cmd)
 	wait := conflictRetryBackoff
-	for attempt := 1; writerace.Lost(err) && attempt < conflictRetryAttempts && tick.Pause(ctx, wait); attempt++ {
+	for attempt := 1; sqlite.IsLostRace(err) && attempt < conflictRetryAttempts && tick.Pause(ctx, wait); attempt++ {
 		_, err = axRuntime.Send(ctx, cmd)
 		wait *= 2
 	}

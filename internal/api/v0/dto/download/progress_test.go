@@ -5,9 +5,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/rabbytesoftware/quiver.core/internal/api/internal/contractexample"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+	"github.com/rabbytesoftware/quiver.core/tests/contractexample"
 )
 
 func TestProgressDTO_KnownSize_MatchesContract(

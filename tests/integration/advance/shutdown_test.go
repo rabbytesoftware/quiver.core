@@ -64,21 +64,21 @@ func (g *commitGate) FreshSnapshot(ctx context.Context, ns domain.Namespace) (do
 	return g.Manifold.FreshSnapshot(ctx, ns)
 }
 
-// updateHeldInCommit installs ns at its current nightly, moves the tag and
-// runs an update whose steps succeed, returning once the update's commit is
-// in flight and held by gate. It returns the commit the update targets.
-func (s *AdvanceSuite) updateHeldInCommit(env *kit.Env, gate *commitGate, f fixture) string {
+func (s *AdvanceSuite) updateHeldInCommit(
+	env *kit.Env,
+	gate *commitGate,
+	f fixture,
+) string {
 	tc := env.TypedClient(s.T())
 	ns := f.ns("nightly")
 
 	s.install(env, tc, ns)
 	moved := s.moveTag(f, "nightly")
 
-	s.touchWorkFile(env, ns, holdFile)
-	s.update(tc, ns)
+	held := s.updateHeld(tc, ns)
 	env.WaitForState(s.T(), ns, domain.ArrowStateUpdating, wait)
 	gate.arm()
-	s.touchWorkFile(env, ns, releaseFile)
+	held.LetGo(s.T())
 
 	select {
 	case <-gate.entered:

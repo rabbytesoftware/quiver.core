@@ -2,15 +2,11 @@ package advance
 
 import (
 	"context"
-	"errors"
 	"fmt"
-
-	asynxModels "github.com/char2cs/asynx/models"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
-	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 )
@@ -130,60 +126,4 @@ func (a *advancer) StageTarget(
 		return nil, mapSendErr("stage target", ns, err)
 	}
 	return m, nil
-}
-
-func (a *advancer) AddDependency(
-	ctx context.Context,
-	ns domain.Namespace,
-) (domain.Namespace, error) {
-	identity, arrow, err := a.store.ResolveInstall(ctx, ns, arrowstore.CacheWhenAbsent(a.identityExists))
-	if err != nil {
-		return "", fmt.Errorf("add dependency %s: %w", ns, MapResolveErr(err))
-	}
-	exists, err := a.axArrow.Exists(ctx, identity.String())
-	if err != nil {
-		return "", fmt.Errorf("add dependency %s: %w", identity, err)
-	}
-	if exists {
-		return identity, a.useAsDependency(ctx, identity)
-	}
-	leave, err := a.door.EnterRow("add", identity, arrow)
-	if err != nil {
-		return "", fmt.Errorf("add dependency %s: %w", identity, err)
-	}
-	defer leave()
-	if err := ReleaseName(ctx, a.store.ListRepository, a.axArrow, identity); err != nil {
-		return "", fmt.Errorf("add dependency %s: %w", identity, err)
-	}
-
-	_, err = a.axArrow.SendWait(ctx, arrowcmds.AddArrow{
-		Namespace:    identity,
-		ArrowMeta:    arrow.ArrowMeta,
-		Variables:    arrow.Variables,
-		Netbridge:    arrow.Netbridge,
-		Targets:      arrow.Targets,
-		Readme:       arrow.Readme,
-		SelectorKind: arrow.SelectorKind,
-		Resolved:     arrow.Resolved,
-		AppPlaced:    arrow.AppPlaced,
-	})
-	if err != nil && !errors.Is(err, asynxModels.ErrValidation) {
-		return "", mapSendErr("add dependency", identity, err)
-	}
-	return identity, nil
-}
-
-func (a *advancer) useAsDependency(
-	ctx context.Context,
-	row domain.Namespace,
-) error {
-	leave, err := a.door.UseName("add", row)
-	if err != nil {
-		return fmt.Errorf("add dependency %s: %w", row, err)
-	}
-	defer leave()
-	if err := ReleaseName(ctx, a.store.ListRepository, a.axArrow, row); err != nil {
-		return fmt.Errorf("add dependency %s: %w", row, err)
-	}
-	return nil
 }

@@ -11,12 +11,12 @@ import (
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 
+	"github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	downloadqueueinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/internal/lookout"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/internal/meter"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/writerace"
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -364,7 +364,7 @@ func (d *downloadQueue) send(
 	cmd asynxModels.Command[downloadjob.Queue],
 ) error {
 	_, err := d.ax.Send(ctx, cmd)
-	for attempt := 1; attempt < sendAttempts && writerace.Lost(err) && ctx.Err() == nil; attempt++ {
+	for attempt := 1; attempt < sendAttempts && sqlite.IsLostRace(err) && ctx.Err() == nil; attempt++ {
 		_, err = d.ax.Send(ctx, cmd)
 	}
 	if err != nil {

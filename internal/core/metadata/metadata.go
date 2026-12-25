@@ -60,6 +60,7 @@ type Paths struct {
 	Run        string          `yaml:"run"`
 	Downloads  string          `yaml:"downloads"`
 	Output     string          `yaml:"output"`
+	Clones     string          `yaml:"clones"`
 }
 
 // Kind names the host a platform is, which is what decides how its answers are
@@ -281,6 +282,16 @@ func GetOutputPathAt(
 	return resolvePath(Get().Paths.Output, homeDir)
 }
 
+func GetClonesPath() string {
+	return resolvePath(Get().Paths.Clones, resolveHome())
+}
+
+func GetClonesPathAt(
+	homeDir string,
+) string {
+	return resolvePath(Get().Paths.Clones, homeDir)
+}
+
 // resolvePath replaces {{home}} in a path template with the resolved home,
 // then normalizes separators to the OS-native form.
 func resolvePath(tmpl, home string) string {
@@ -331,6 +342,7 @@ func defaultMetadata() *Metadata {
 			Run:        "{{home}}/run",
 			Downloads:  "{{home}}/downloads",
 			Output:     "{{home}}/output",
+			Clones:     "{{home}}/clones",
 		},
 		Namespaces: Namespaces{
 			Core:    "github.com/rabbytesoftware/quiver.core",

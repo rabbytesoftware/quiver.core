@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -24,6 +25,8 @@ type repoMetadataEntry struct {
 type repoMetadataCache struct {
 	mu      sync.Mutex
 	entries map[string]*repoMetadataEntry
+	limit   *RateLimitedError
+	limited time.Time
 	now     func() time.Time
 }
 
@@ -45,6 +48,9 @@ func (c *repoMetadataCache) get(
 	key string,
 	load repoMetadataLoad,
 ) (domain.RepoMetadata, error) {
+	if limit := c.stillLimited(); limit != nil {
+		return domain.RepoMetadata{}, limit
+	}
 	entry, owner := c.claim(key)
 	if owner {
 		go c.fill(context.WithoutCancel(ctx), entry, load)
@@ -67,6 +73,29 @@ func (c *repoMetadataCache) fill(
 
 	entry.meta, entry.err = load(ctx)
 	entry.answeredAt = c.now()
+	c.noteLimit(entry.err)
+}
+
+func (c *repoMetadataCache) noteLimit(
+	answer error,
+) {
+	var limit *RateLimitedError
+	if !errors.As(answer, &limit) || limit.RetryAfter <= 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.limit, c.limited = limit, c.now().Add(limit.RetryAfter)
+}
+
+func (c *repoMetadataCache) stillLimited() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	left := c.limited.Sub(c.now())
+	if left <= 0 {
+		return nil
+	}
+	return &RateLimitedError{Host: c.limit.Host, RetryAfter: left}
 }
 
 func (c *repoMetadataCache) claim(
@@ -98,6 +127,10 @@ func (c *repoMetadataCache) expired(
 }
 
 func (e *repoMetadataEntry) ttl() time.Duration {
+	var limit *RateLimitedError
+	if errors.As(e.err, &limit) && limit.RetryAfter > 0 {
+		return limit.RetryAfter
+	}
 	if e.err != nil {
 		return repoMetadataFailureTTL
 	}

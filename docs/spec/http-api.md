@@ -88,7 +88,7 @@ Clients read `code`. It never changes once released. `error` is for people and m
 | `ErrAlreadyExists` | 409 | `already_exists` | `"already exists"` |
 | `ErrStateViolation` | 422 | `state_violation` | what was refused and the state, as `"cannot stop: arrow is ready"`, or `"state violation"` |
 | `ErrMethodNotFound` | 404 | `method_not_found` | `"method not found"` |
-| `ErrFetchFailed` | 502 | `fetch_failed` | `"fetch failed"` |
+| `ErrFetchFailed` | 502 | `fetch_failed` | `"fetch failed"`, `"fetch failed: the repository is too large"` or `"fetch failed: the manifest is too large"` |
 | `ErrInvalidNamespace` | 400 | `invalid_namespace` | `"invalid namespace"` |
 | `ErrDependentsExist` | 422 | `dependents_exist` | `"other arrows depend on this arrow"` |
 | `ErrPlatformNotSupported` | 422 | `platform_not_supported` | `"no target for the current platform"` |

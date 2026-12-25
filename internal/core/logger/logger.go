@@ -48,45 +48,48 @@ func initAt(
 	cfg config.Logger,
 	wrap []func(slog.Handler) slog.Handler,
 ) func() error {
-	roller, handler := buildHandler(homeDir, cfg)
+	handler, end := buildHandler(homeDir, cfg)
 	for _, decorate := range wrap {
 		handler = decorate(handler)
 	}
 	slog.SetDefault(slog.New(handler))
-	return func() error {
-		if roller != nil {
-			return roller.Close()
-		}
-		return nil
-	}
+	return end
 }
 
-func buildHandler(homeDir string, cfg config.Logger) (*lumberjack.Logger, slog.Handler) {
+func nothingToEnd() error {
+	return nil
+}
+
+func buildHandler(
+	homeDir string,
+	cfg config.Logger,
+) (handler slog.Handler, end func() error) {
 	opts := &slog.HandlerOptions{Level: parseLevel(cfg.Level)}
-
 	if !cfg.Enabled {
-		return nil, slog.NewTextHandler(os.Stderr, opts)
+		return slog.NewTextHandler(os.Stderr, opts), nothingToEnd
 	}
-
-	var logsPath string
-	var err error
-	if homeDir != "" {
-		logsPath, err = paths.LogsAt(homeDir)
-	} else {
-		logsPath, err = paths.Logs()
-	}
+	logsPath, err := logsIn(homeDir)
 	if err != nil {
-		return nil, slog.NewTextHandler(os.Stderr, opts)
+		return slog.NewTextHandler(os.Stderr, opts), nothingToEnd
 	}
 
-	roller := &lumberjack.Logger{
+	file := &lumberjack.Logger{
 		Filename:  filepath.Join(logsPath, logFilename),
 		MaxSize:   logMaxSizeMB,
 		Compress:  true,
 		LocalTime: true,
 	}
+	both := &tee{outputs: []io.WriteCloser{file, newOutlet(os.Stdout)}}
+	return slog.NewJSONHandler(both, opts), both.Close
+}
 
-	return roller, slog.NewJSONHandler(io.MultiWriter(os.Stdout, roller), opts)
+func logsIn(
+	homeDir string,
+) (string, error) {
+	if homeDir == "" {
+		return paths.Logs()
+	}
+	return paths.LogsAt(homeDir)
 }
 
 func parseLevel(level string) slog.Level {

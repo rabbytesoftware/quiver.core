@@ -320,11 +320,13 @@ func TestFlatten_EmptyValueIsNotAnObject(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestFlatten_NestedNonObjectIsALeaf(t *testing.T) {
-	settings, err := flatten(json.RawMessage(`{"arrows":{"auto_retry":{"retries":5}}}`))
+func TestFlatten_NestedNonObjectIsALeaf(
+	t *testing.T,
+) {
+	settings, err := flatten(json.RawMessage(`{"manifold":{"fletcher":{"enabled":true}}}`))
 
 	require.NoError(t, err)
-	assert.Contains(t, settings, "arrows.auto_retry.retries")
+	assert.Contains(t, settings, "manifold.fletcher.enabled")
 }
 
 // Restoring a blamed setting can itself produce an invalid configuration: an

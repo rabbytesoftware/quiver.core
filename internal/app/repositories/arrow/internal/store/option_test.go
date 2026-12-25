@@ -15,7 +15,11 @@ func TestWithRefreshed_ReportsToTheGivenFunction(
 	var o storeOptions
 	fresh := domain.Arrow{Namespace: "github.com/user/pkg@v1.0.0"}
 
-	WithRefreshed(func(arrow domain.Arrow) { reported = append(reported, arrow) })(&o)
+	WithRefreshed(func(
+		arrow domain.Arrow,
+	) {
+		reported = append(reported, arrow)
+	})(&o)
 	o.onRefreshed(fresh)
 
 	assert.Equal(t, []domain.Arrow{fresh}, reported)

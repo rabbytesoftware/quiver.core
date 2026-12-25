@@ -6,9 +6,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/rabbytesoftware/quiver.core/internal/api/internal/contractexample"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/disk"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
+	"github.com/rabbytesoftware/quiver.core/tests/contractexample"
 )
 
 func TestUsageDTOFrom_Data_MatchesContract(

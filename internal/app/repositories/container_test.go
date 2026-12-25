@@ -26,7 +26,6 @@ import (
 	repoarrow "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/lookup"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -172,7 +171,7 @@ func newTestContainer(
 		nil,
 		axPairingCode,
 		axDevice,
-		db,
+		":memory:",
 		newTestAsynxDownload(t), t.TempDir(),
 	)
 	require.NoError(t, err)
@@ -231,7 +230,7 @@ func newTestContainerOn(
 		nil,
 		axPairingCode,
 		axDevice,
-		db,
+		":memory:",
 		newTestAsynxDownload(t), t.TempDir(),
 	)
 	require.NoError(t, err)
@@ -284,7 +283,7 @@ func TestNew_RuntimeWiringFails_ReleasesCollectionStore(
 		nil, nil, nil, nil,
 		&mocks.Netbridge{},
 		&mocks.Transcript{}, domain.OSDarwinARM64, nil, nil,
-		nil, nil, nil, nil,
+		nil, nil, nil, "",
 		newTestAsynxDownload(t), t.TempDir(),
 	)
 	require.Error(t, err)
@@ -342,7 +341,7 @@ func TestNew_OnArrowAdded_TriggersSyncDependencies(
 		nil,
 		axPairingCode,
 		axDevice,
-		db,
+		":memory:",
 		newTestAsynxDownload(t), t.TempDir(),
 	)
 	require.NoError(t, err)
@@ -641,7 +640,7 @@ func newDiscoverableContainer(
 		nil,
 		axPairingCode,
 		axDevice,
-		db,
+		":memory:",
 		newTestAsynxDownload(t), t.TempDir(),
 	)
 	require.NoError(t, err)
@@ -686,11 +685,11 @@ func TestDiscovery_CandidateInTheCatalogIsFlaggedKnown(
 	require.NoError(t, adoptPin(c, ns))
 	axArrow.WaitPublish()
 
-	known, err := lookup.Known(c.Arrow)(context.Background(), ns.BareNamespace())
+	known, err := repositories.KnownTo(c.Arrow)(context.Background(), ns.BareNamespace())
 	require.NoError(t, err)
 	assert.True(t, known)
 
-	missing, err := lookup.Known(c.Arrow)(
+	missing, err := repositories.KnownTo(c.Arrow)(
 		context.Background(),
 		domain.Namespace("github.com/user/absent"),
 	)
@@ -1079,7 +1078,7 @@ func TestNew_GraphFails_ReturnsError(
 		nil, nil, nil, nil,
 		&mocks.Netbridge{},
 		&mocks.Transcript{}, domain.OSDarwinARM64, nil, nil,
-		nil, nil, nil, nil,
+		nil, nil, nil, "",
 		newTestAsynxDownload(t), t.TempDir(),
 	)
 	require.Error(t, err)
@@ -1379,7 +1378,7 @@ func TestNew_ArrowFails_ReturnsError(
 		nil, nil, nil, nil,
 		&mocks.Netbridge{},
 		&mocks.Transcript{}, domain.OSDarwinARM64, nil, nil,
-		nil, nil, nil, nil,
+		nil, nil, nil, "",
 		newTestAsynxDownload(t), t.TempDir(),
 	)
 	require.Error(t, err)
@@ -1407,7 +1406,7 @@ func TestNew_CollectionFails_ReturnsError(
 		nil, nil, nil, nil,
 		&mocks.Netbridge{},
 		&mocks.Transcript{}, domain.OSDarwinARM64, nil, nil,
-		nil, nil, nil, nil,
+		nil, nil, nil, "",
 		newTestAsynxDownload(t), t.TempDir(),
 	)
 	require.Error(t, err)
@@ -1434,7 +1433,7 @@ func TestNew_PairingCodeFails_ReturnsError(
 		nil, nil, nil, nil,
 		&mocks.Netbridge{},
 		&mocks.Transcript{}, domain.OSDarwinARM64, nil, nil,
-		nil, nil, newTestAsynxDevice(t), db,
+		nil, nil, newTestAsynxDevice(t), ":memory:",
 		newTestAsynxDownload(t), t.TempDir(),
 	)
 	require.Error(t, err)
@@ -1461,7 +1460,7 @@ func TestNew_DeviceFails_ReturnsError(
 		nil, nil, nil, nil,
 		&mocks.Netbridge{},
 		&mocks.Transcript{}, domain.OSDarwinARM64, nil, nil,
-		nil, newTestAsynxPairingCode(t), nil, db,
+		nil, newTestAsynxPairingCode(t), nil, ":memory:",
 		newTestAsynxDownload(t), t.TempDir(),
 	)
 	require.Error(t, err)

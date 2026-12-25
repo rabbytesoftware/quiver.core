@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	arrowrepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
 	quiverrepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/collection"
-	"github.com/rabbytesoftware/quiver.core/internal/core/config"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset"
@@ -20,6 +20,10 @@ import (
 
 type arrowCache interface {
 	ResolveManifest(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error)
+	ResolveFoundManifest(
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Arrow, error)
@@ -79,22 +83,14 @@ func NewCollectionUsecase(
 	}
 }
 
-func withRetry(retries int, fn func() error) error {
-	var err error
-	for i := 0; i <= retries; i++ {
-		if err = fn(); err == nil {
-			return nil
-		}
+func (u *quiverUsecase) memberManifest(
+	ctx context.Context,
+	member domain.CollectionArrow,
+) (*domain.Arrow, error) {
+	if member.IsLocal {
+		return u.arrows.ResolveManifest(ctx, member.Namespace)
 	}
-	return err
-}
-
-func retryCount() int {
-	cfg := config.GetArrows()
-	if !cfg.AutoRetry.Enabled {
-		return 0
-	}
-	return cfg.AutoRetry.Retries
+	return u.arrows.ResolveFoundManifest(ctx, member.Namespace)
 }
 
 func (u *quiverUsecase) Follow(
@@ -109,26 +105,23 @@ func (u *quiverUsecase) Follow(
 		return apperrors.ErrNotFound
 	}
 
-	// Following warms the cache of every member (what search and the collection
-	// screen read) and nothing else: ResolveManifest previews through the vault
-	// and never writes the arrow catalog, because the catalog is the user's
-	// library and a subscription must not fill it with every arrow the
-	// collection lists. A member enters the catalog only when the user adds or
-	// installs it.
-	retries := retryCount()
-	var failures []domain.Namespace
-	for _, arrow := range coll.Arrows {
-		arrowNS := arrow.Namespace
-		err := withRetry(retries, func() error {
-			_, e := u.arrows.ResolveManifest(ctx, arrowNS)
-			return e
-		})
-		if err != nil {
-			failures = append(failures, arrowNS)
-		}
-	}
+	return u.repo.Follow(ctx, ns, coll, u.warmMembers(ctx, coll.Arrows))
+}
 
-	return u.repo.Follow(ctx, ns, coll, failures)
+func (u *quiverUsecase) warmMembers(
+	ctx context.Context,
+	members []domain.CollectionArrow,
+) []domain.Namespace {
+	var failures []domain.Namespace
+	for _, member := range members {
+		_, err := u.memberManifest(ctx, member)
+		if err == nil {
+			continue
+		}
+		slog.WarnContext(ctx, "follow: read a member of the collection", "ns", member.Namespace, "err", err)
+		failures = append(failures, member.Namespace)
+	}
+	return failures
 }
 
 func (u *quiverUsecase) Unfollow(
@@ -150,12 +143,7 @@ func (u *quiverUsecase) Get(
 		return nil, apperrors.ErrNotFound
 	}
 
-	failedSet := make(map[domain.Namespace]struct{}, len(coll.FailedArrows))
-	for _, failedNS := range coll.FailedArrows {
-		failedSet[failedNS] = struct{}{}
-	}
-
-	arrows := u.describeMembers(ctx, coll.Arrows, failedSet)
+	arrows := u.describeMembers(ctx, coll.Arrows)
 
 	followed, _ := u.repo.IsFollowed(ctx, ns)
 
@@ -177,46 +165,55 @@ const memberResolveConcurrency = 8
 func (u *quiverUsecase) describeMembers(
 	ctx context.Context,
 	members []domain.CollectionArrow,
-	failed map[domain.Namespace]struct{},
 ) []models.CollectionArrowDTO {
 	dtos := make([]models.CollectionArrowDTO, len(members))
-	slots := make(chan struct{}, memberResolveConcurrency)
-	var wg sync.WaitGroup
-
-	for i, member := range members {
-		dtos[i] = models.CollectionArrowDTO{Namespace: member.Namespace}
-		if _, isFailed := failed[member.Namespace]; isFailed {
-			continue
-		}
-		select {
-		case slots <- struct{}{}:
-		case <-ctx.Done():
-			continue
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer func() { <-slots }()
-			u.describeMember(ctx, &dtos[i])
-		}()
+	next := make(chan int)
+	var describing sync.WaitGroup
+	describe := func() { u.describeEach(ctx, members, dtos, next) }
+	for range min(memberResolveConcurrency, len(members)) {
+		describing.Go(describe)
 	}
-
-	wg.Wait()
+	for i := range members {
+		next <- i
+	}
+	close(next)
+	describing.Wait()
 	return dtos
+}
+
+func (u *quiverUsecase) describeEach(
+	ctx context.Context,
+	members []domain.CollectionArrow,
+	dtos []models.CollectionArrowDTO,
+	next <-chan int,
+) {
+	for i := range next {
+		dtos[i] = u.describeMember(ctx, members[i])
+	}
 }
 
 func (u *quiverUsecase) describeMember(
 	ctx context.Context,
-	dto *models.CollectionArrowDTO,
-) {
-	manifest, _ := u.arrows.ResolveManifest(ctx, dto.Namespace)
-	if manifest == nil {
-		return
+	member domain.CollectionArrow,
+) models.CollectionArrowDTO {
+	unread := models.CollectionArrowDTO{Namespace: member.Namespace}
+	if ctx.Err() != nil {
+		return unread
 	}
-	dto.Resolved = true
-	dto.Name = manifest.Name
-	dto.Description = manifest.Description
-	dto.Media = manifest.Media
+	manifest, err := u.memberManifest(ctx, member)
+	if err != nil {
+		slog.WarnContext(ctx, "collection: read a member", "ns", member.Namespace, "err", err)
+	}
+	if manifest == nil {
+		return unread
+	}
+	return models.CollectionArrowDTO{
+		Namespace:   member.Namespace,
+		Resolved:    true,
+		Name:        manifest.Name,
+		Description: manifest.Description,
+		Media:       manifest.Media,
+	}
 }
 
 func (u *quiverUsecase) List(

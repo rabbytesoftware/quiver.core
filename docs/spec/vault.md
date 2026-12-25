@@ -552,7 +552,7 @@ Every `Put*` writes to a temp file in the destination directory and `os.Rename`s
 | Manifest adopted from raw bytes (seed, collection-local arrow, core self-registration) | `DeleteArrow` → `PutArrow` | `arrow.Adopt` (`replaceCachedManifest`) |
 | Arrow proven by discovery (tagged or unmarked pass), at the search's default branch | `PutArrow` with `Meta` | `discovery.verifyOne` |
 | Discovery candidate that definitively has no manifest (including one Fletcher refuses to build) | `PutArrowNotFound` | `discovery.verifyOne` |
-| Arrow about to be removed | `OrderRemoval` | `cataloguing.Remove` |
+| Arrow about to be removed | `OrderRemoval` | `Arrow.Remove` (`arrow/removal.go`) |
 | Arrow removed (`Forget`) | `DeleteWorkDir` | `OnForget` projection in `arrow/internal/reactions.go` |
 | Update staged / row advanced | `DeleteArrow(ns)` → `PutArrow(ns, manifest at target commit)` under the same identity | `arrow.StageTarget`, `arrow.Advance` |
 | Collection followed / fetched | `PutCollection` | `collection.Get` (`fetchAndCache`, `resolveStale`) |
@@ -560,7 +560,7 @@ Every `Put*` writes to a temp file in the destination directory and `os.Rename`s
 | Step assembly | `WorkDir` | `runtime/internal/assembler/assembler.go` |
 | Variable resolution | `WorkDir` for self and dependency edges | `runtime/internal/assembler/internal/variables.go` |
 | Engine startup | `Start(ctx)` to begin sweeping | `engine.Container.Start` |
-| Start of Core | `KeepFolders` with every catalogued row that was ever used, then `FinishRemovals` with every catalogued row | `repositories.Container.KeepFolder` (`repositories/internal/keepfolder`) |
+| Start of Core | `KeepFolders` with every catalogued row that was ever used, then `FinishRemovals` with every catalogued row | `repositories.Container.KeepFolder` (`repositories/arrow/keepfolder`) |
 
 Forget-as-a-Service (asynx v0.4.0) supplies the `OnForget` event that the arrow repository wires to `DeleteWorkDir`. The collection repository wires its own `OnForget` to `DeleteCollection` symmetrically. Vault has no Asynx import — all reaction wiring happens in the app layer.
 

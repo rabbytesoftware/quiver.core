@@ -195,6 +195,12 @@ func TestCloseDB_OpenHandle_ReleasesIt(t *testing.T) {
 		"a closed handle must refuse further work")
 }
 
+func TestCloseDB_NoDB_HasNothingToRelease(
+	t *testing.T,
+) {
+	assert.NoError(t, CloseDB(nil))
+}
+
 func TestCloseDB_InvalidDB_ReturnsError(t *testing.T) {
 	err := CloseDB(&gorm.DB{Config: &gorm.Config{}})
 

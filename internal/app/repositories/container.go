@@ -11,6 +11,7 @@ import (
 
 	apphub "github.com/rabbytesoftware/quiver.core/internal/app/hub"
 	repoarrow "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/keepfolder"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/cascade"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/collection"
 	repoconfig "github.com/rabbytesoftware/quiver.core/internal/app/repositories/config"
@@ -18,17 +19,11 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/keepedge"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/keepfolder"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/keepusage"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/lookup"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/manifestrefresh"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/preinstalled"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/shelfconfig"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/pairingcode"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/recommendation"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/refresh"
 	"github.com/rabbytesoftware/quiver.core/internal/app/selfarrow"
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
 	"github.com/rabbytesoftware/quiver.core/internal/core/metadata"
@@ -59,7 +54,7 @@ type Container struct {
 	PairingCode    pairingcode.PairingCode
 	Device         device.Device
 	Downloads      downloadqueue.DownloadQueue
-	usage          keepusage.KeepUsage
+	usage          repoarrow.KeepUsage
 	folders        keepfolder.Folders
 }
 
@@ -81,7 +76,7 @@ func New(
 	listRuntimeAggregates runtime.ListRuntimeAggregatesFn,
 	axPairingCode asynx.Asynx[authdomain.PairingCode],
 	axDevice asynx.Asynx[authdomain.Device],
-	deviceDB *gormdb.DB,
+	deviceDBPath string,
 	axDownload asynx.Asynx[downloadjob.Queue],
 	downloadsRoot string,
 	opts ...Option,
@@ -98,7 +93,7 @@ func New(
 	}
 	c.Collection = coll
 
-	targets, switches := manifestrefresh.NewUpdateTargets(), manifestrefresh.NewSwitches()
+	targets, switches := refresh.NewUpdateTargets(), refresh.NewSwitches()
 	runs := func() (runtime.Runtime, error) {
 		return newRuntime(
 			c.Arrow, axArrow, axRuntime, w, surfaces, nb, transcript, v, c.Graph, os, listRuntimeAggregates, targets.Lookup,
@@ -108,7 +103,7 @@ func New(
 	err = inOrder(
 		func() error { return c.openRuntime(db, runs) },
 		func() error { return c.openSearch(db, providers, m, v) },
-		func() error { return c.openAuth(axPairingCode, axDevice, deviceDB) },
+		func() error { return c.openAuth(axPairingCode, axDevice, deviceDBPath) },
 		func() error { return c.openLifecycle(axDownload, downloadsRoot, v, nb, cfg.build) },
 	)
 	if err != nil {
@@ -211,13 +206,13 @@ func (c *Container) openLifecycle(
 func (c *Container) openAuth(
 	axPairingCode asynx.Asynx[authdomain.PairingCode],
 	axDevice asynx.Asynx[authdomain.Device],
-	deviceDB *gormdb.DB,
+	deviceDBPath string,
 ) error {
 	pc, err := pairingcode.New(axPairingCode)
 	if err != nil {
 		return fmt.Errorf("pairingcode: %w", err)
 	}
-	dev, err := device.New(deviceDB, axDevice)
+	dev, err := device.NewFromDBPath(axDevice, deviceDBPath)
 	if err != nil {
 		return fmt.Errorf("device: %w", err)
 	}
@@ -240,11 +235,11 @@ func newRuntime(
 	updateTarget func(
 		ns domain.Namespace,
 	) (domain.Available, bool),
-	switches manifestrefresh.Switches,
+	switches refresh.Switches,
 	appWatchInterval *time.Duration,
 ) (runtime.Runtime, error) {
 	return runtime.New(
-		lookup.Arrow(axArrow),
+		arrowIn(axArrow),
 		cat.Get,
 		axRuntime,
 		w,
@@ -254,30 +249,14 @@ func newRuntime(
 		cat.MarkInstalled,
 		cat.MarkUninstalled,
 		cat.MarkLastUsed,
-		lookup.Catalog(cat),
+		everyArrowIn(cat),
 		os,
 		listRuntimeAggregates,
-		manifestrefresh.ManifestRefresh(cat, updateTarget, switches),
+		refresh.ManifestRefresh(cat, updateTarget, switches),
 		transcript,
 		appWatchInterval,
 		cat.RecordApp,
 	)
-}
-
-func arrowOptions(
-	w wizardPkg.Wizard,
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	os domain.OS,
-	versionCheckInterval *time.Duration,
-) []repoarrow.Option {
-	opts := []repoarrow.Option{
-		repoarrow.WithVersionOutdatedSync(runtime.SetVersionOutdated(axRuntime)),
-	}
-	if versionCheckInterval != nil {
-		opts = append(opts, repoarrow.WithVersionCheckInterval(*versionCheckInterval))
-	}
-
-	return append(opts, preinstalled.Preinstalled(w, axRuntime, os)...)
 }
 
 func newDiscovery(
@@ -292,7 +271,7 @@ func newDiscovery(
 
 	search := config.GetSearch()
 
-	return discovery.New(providers, m, v, lookup.Known(cat), discovery.Config{
+	return discovery.New(providers, m, v, knownTo(cat), discovery.Config{
 		Topics:           metadata.GetDiscovery().Topics,
 		PerProviderLimit: search.PerProviderLimit,
 		FetchConcurrency: search.FetchConcurrency,
@@ -313,7 +292,7 @@ func newRecommendation(
 		return nil, nil
 	}
 
-	return recommendation.New(db, disc, v, lookup.Known(cat), shelfconfig.ShelfConfig(config.GetRecommendation()))
+	return recommendation.New(db, disc, v, knownTo(cat), recommendation.ConfigFrom(config.GetRecommendation()))
 }
 
 // discardCollection closes the collections database opened by NewFromDBPath when
@@ -378,7 +357,7 @@ func (c *Container) KeepFolder(
 func (c *Container) KeepEdge(
 	ctx context.Context,
 ) {
-	if err := keepedge.KeepEdge(ctx, c.Arrow, c.Graph); err != nil {
+	if err := graph.KeepEdge(ctx, c.Arrow, c.Graph); err != nil {
 		slog.ErrorContext(ctx, "repositories: dependency edges from the catalog", "err", err)
 	}
 }
@@ -449,7 +428,7 @@ func (c *Container) wire() error {
 }
 
 func (c *Container) wireUsage() error {
-	c.usage = keepusage.New(c.Arrow)
+	c.usage = repoarrow.NewKeepUsage(c.Arrow)
 	if err := c.Runtime.OnRuntimeEnded(c.usage.AfterRun); err != nil {
 		return fmt.Errorf("repositories: wire usage: %w", err)
 	}

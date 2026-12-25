@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
 	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -45,8 +44,8 @@ func TestReleaseName_OnlyWhatWasSwitchedFromItForgets(
 		require.NoError(t, err)
 	}
 
-	require.NoError(t, advance.ReleaseName(t.Context(), listing(nil, nightlyApp, beta, gone), rows, stable))
-	unreadable := advance.ReleaseName(t.Context(), listing(assert.AnError), rows, stable)
+	require.NoError(t, newTestable(&arrowStoreMocks.MockCQRS{ListRepositoryFn: listing(nil, nightlyApp, beta, gone)}, rows, nil, nil).ReleaseName(t.Context(), stable))
+	unreadable := newTestable(&arrowStoreMocks.MockCQRS{ListRepositoryFn: listing(assert.AnError)}, rows, nil, nil).ReleaseName(t.Context(), stable)
 
 	require.ErrorIs(t, unreadable, assert.AnError)
 	left := map[domain.Namespace]domain.Namespace{}
@@ -93,7 +92,7 @@ func (unreadableRows) Get(
 func TestReleaseName_ARowThatCannotBeRead_IsAFailure(
 	t *testing.T,
 ) {
-	err := advance.ReleaseName(t.Context(), listing(nil, nightlyApp), unreadableRows{}, "github.com/u/app@stable")
+	err := newTestable(&arrowStoreMocks.MockCQRS{ListRepositoryFn: listing(nil, nightlyApp)}, unreadableRows{}, nil, nil).ReleaseName(t.Context(), "github.com/u/app@stable")
 
 	assert.ErrorIs(t, err, assert.AnError)
 }

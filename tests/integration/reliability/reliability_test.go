@@ -23,8 +23,6 @@ func TestReliabilityIntegration(t *testing.T) {
 	suite.Run(t, new(ReliabilitySuite))
 }
 
-// TestReliability_StepTimeout: install an arrow whose step sleeps 5s with 200ms timeout.
-// Arrow must reach a terminal non-installing state (absent after failed install).
 func (s *ReliabilitySuite) TestReliability_StepTimeout() {
 	env := s.NewEnv()
 	tc := env.TypedClient(s.T())
@@ -38,21 +36,20 @@ func (s *ReliabilitySuite) TestReliability_StepTimeout() {
 	env.WaitForState(s.T(), ns, domain.ArrowStateAbsent, 60*time.Second)
 }
 
-// TestReliability_ServiceSelfTermination: execute step exits immediately (exit 0).
-// Quiver must detect process death and return the arrow to ready.
 func (s *ReliabilitySuite) TestReliability_ServiceSelfTermination() {
-	env := s.NewEnv()
+	held, env := kit.NewHeldStep(s.T()), s.NewEnv()
 	tc := env.TypedClient(s.T())
 	ns := kit.NSFor("quiver-test/tool-self-terminating", "v1")
-
 	s.Equal(http.StatusCreated, tc.Add(ns))
 	env.WaitForArrow(s.T(), ns, 120*time.Second)
 	s.Equal(http.StatusAccepted, tc.Install(ns, nil))
 	env.WaitForState(s.T(), ns, domain.ArrowStateReady, 60*time.Second)
 
-	s.Equal(http.StatusAccepted, tc.Execute(ns, "execute", nil))
+	s.Equal(http.StatusAccepted, tc.Execute(ns, "execute", held.Vars()))
+	held.WaitBegun(s.T())
 	env.WaitForState(s.T(), ns, domain.ArrowStateRunning, 120*time.Second)
-	// Process exits immediately — Quiver must detect it and return to ready.
+	held.LetGo(s.T())
+
 	env.WaitForState(s.T(), ns, domain.ArrowStateReady, 120*time.Second)
 }
 

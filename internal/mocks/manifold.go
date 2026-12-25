@@ -96,6 +96,13 @@ func (m *Manifold) ResolveArrow(
 	return m.ResolveArrowResult, m.ResolveArrowRaw, m.ResolveArrowFilename, m.ResolveArrowErr
 }
 
+func (m *Manifold) ResolveFoundArrow(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, []byte, string, error) {
+	return m.ResolveArrow(ctx, ns)
+}
+
 func (m *Manifold) ResolveArrowAt(
 	ctx context.Context,
 	ns domain.Namespace,

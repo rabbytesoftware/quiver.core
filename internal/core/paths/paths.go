@@ -169,6 +169,20 @@ func OutputAt(
 	)
 }
 
+func Clones() (string, error) {
+	return ensure(
+		metadata.GetClonesPath(),
+	)
+}
+
+func ClonesAt(
+	homeDir string,
+) (string, error) {
+	return ensure(
+		metadata.GetClonesPathAt(homeDir),
+	)
+}
+
 // SelfAsidePrefix names the files a self-update moves the previous binary to,
 // next to the self path.
 const SelfAsidePrefix = "quiver.old-"
