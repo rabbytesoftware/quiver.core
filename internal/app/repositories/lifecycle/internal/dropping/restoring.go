@@ -19,15 +19,27 @@ func (d *Dropping) Restore(
 		return err
 	}
 	rows = newestFirst(rows)
-	fresh := without(d.neededBy(replaced, rows), installed.Needs)
+	from := []domain.Namespace{replaced.Namespace}
+	fresh := without(d.neededBy(replaced, rows), d.neededThrough(installed.Needs, rows))
 	failures := []error{d.yieldAgain(ctx, among(rows, fresh))}
 	for _, row := range among(rows, installed.Needs) {
-		failures = append(failures, d.takeBack(ctx, row, []domain.Namespace{replaced.Namespace}))
+		failures = append(failures, d.takeBack(ctx, row, from))
 	}
 	for _, row := range among(rows, without(slices.Concat(fresh, installed.Aside), installed.Needs)) {
-		failures = append(failures, d.leaveAsBefore(ctx, row))
+		failures = append(failures, d.leaveAsBefore(ctx, row, from))
 	}
 	return errors.Join(failures...)
+}
+
+func (d *Dropping) neededThrough(
+	needs []domain.Namespace,
+	rows []domain.Arrow,
+) (all []domain.Namespace) {
+	all = slices.Clone(needs)
+	for _, row := range among(rows, needs) {
+		all = append(all, d.neededBy(row, rows)...)
+	}
+	return all
 }
 
 func without(
@@ -50,9 +62,6 @@ func (d *Dropping) yieldAgain(
 ) error {
 	failures := []error{}
 	for _, row := range fresh {
-		if row.InstalledAt.IsZero() {
-			continue
-		}
 		failures = append(failures, d.Names.YieldNames(ctx, row.Namespace))
 	}
 	return errors.Join(failures...)
@@ -61,9 +70,10 @@ func (d *Dropping) yieldAgain(
 func (d *Dropping) leaveAsBefore(
 	ctx context.Context,
 	row domain.Arrow,
+	from []domain.Namespace,
 ) error {
 	if row.Dropped && row.InstalledAt.IsZero() {
 		return d.Library.MarkNeeded(ctx, row.Namespace)
 	}
-	return d.offer(ctx, row.Namespace)
+	return d.offer(ctx, row.Namespace, from)
 }

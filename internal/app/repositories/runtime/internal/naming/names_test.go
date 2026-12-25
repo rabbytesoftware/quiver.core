@@ -96,3 +96,51 @@ func TestNames_WhatFails(
 	require.NoError(t, w.Shutdown(t.Context()))
 	require.ErrorIs(t, elsewhere.YieldNames(t.Context(), library), apperrors.ErrInterrupted)
 }
+
+func TestNames_AreGivenUpWhateverIsLeftOfTheFolder(
+	t *testing.T,
+) {
+	testCases := map[string]func(
+		folder string,
+	) error{
+		"nothing": os.RemoveAll,
+		"half": func(
+			folder string,
+		) error {
+			return os.Remove(filepath.Join(folder, "tool"))
+		},
+	}
+	for name, remove := range testCases {
+		t.Run(name, func(t *testing.T) {
+			home := folders{home: t.TempDir()}
+			w, err := wizard.New(nil, 1, wizard.WithSandboxHome(home.home))
+			require.NoError(t, err)
+			naming := New(w, home)
+			home.install(t, w, library)
+			require.NoError(t, naming.YieldNames(t.Context(), library))
+			home.install(t, w, app)
+			folder, err := home.WorkDirPath(t.Context(), app)
+			require.NoError(t, err)
+			require.NoError(t, remove(folder))
+
+			require.NoError(t, naming.YieldNames(t.Context(), app))
+			require.NoError(t, naming.RegainNames(t.Context(), library, nil))
+
+			assert.Equal(t, library.String(), home.owner(t))
+		})
+	}
+}
+
+func TestNames_OfWhatWasNeverThereLeaveNoFolder(
+	t *testing.T,
+) {
+	home := folders{home: t.TempDir()}
+	w, err := wizard.New(nil, 1, wizard.WithSandboxHome(home.home))
+	require.NoError(t, err)
+
+	require.NoError(t, New(w, home).YieldNames(t.Context(), library))
+
+	folder, err := home.WorkDirPath(t.Context(), library)
+	require.NoError(t, err)
+	assert.NoDirExists(t, folder)
+}

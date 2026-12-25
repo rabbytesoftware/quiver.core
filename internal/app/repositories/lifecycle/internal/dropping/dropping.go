@@ -261,7 +261,7 @@ func (d *Dropping) Return(
 		return err
 	}
 	for _, ns := range d.neededBy(target, newestFirst(rows)) {
-		if err := d.offer(ctx, ns); err != nil {
+		if err := d.offer(ctx, ns, nil); err != nil {
 			return fmt.Errorf("let %s take the place of what is dropped: %w", ns, err)
 		}
 	}
@@ -271,8 +271,9 @@ func (d *Dropping) Return(
 func (d *Dropping) offer(
 	ctx context.Context,
 	ns domain.Namespace,
+	from []domain.Namespace,
 ) error {
-	err := d.keep(ctx, ns, nil)
+	err := d.keep(ctx, ns, from)
 	if errors.Is(err, wizard.ErrNameTaken) {
 		slog.InfoContext(ctx, "update: another arrow has a name this one had", "ns", ns, "err", err)
 		return nil

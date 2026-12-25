@@ -12,6 +12,7 @@ const (
 
 type toolManifest struct {
 	says        string
+	alsoExposes string
 	needs       []string
 	installGate string
 	updateGate  string
@@ -41,7 +42,14 @@ func (t toolManifest) exposed() string {
 	if t.says == nothing {
 		return ""
 	}
-	return "    expose:\n      cli: [{name: tool, path: \"${INSTALL_PATH}/tool\"}]\n"
+	return "    expose:\n      cli: [{name: tool, path: \"${INSTALL_PATH}/tool\"}" + t.exposedBesides() + "]\n"
+}
+
+func (t toolManifest) exposedBesides() string {
+	if t.alsoExposes == nothing {
+		return ""
+	}
+	return ", {name: " + t.alsoExposes + ", path: \"${INSTALL_PATH}/missing\"}"
 }
 
 func (t toolManifest) written() string {
