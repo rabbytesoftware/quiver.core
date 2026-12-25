@@ -1,9 +1,9 @@
-WORKING on the notes of 23:27Z
-2026-12-24T23:28:17Z
+FINISHED dec957ab38768b8ea1b94db1209b09a8f8764feb
+2026-12-25T00:06:15Z
 
 Open questions: none that stop anything. What I'd like looked at is under "Choices" and "Not certain".
 
-Report, last commit 1bd183576427e7b8696b8693064970b30bd4f779. It holds 432e2fdb of claude/atlantis-downloads.
+Report, last commit dec957ab38768b8ea1b94db1209b09a8f8764feb. It holds 432e2fdb of claude/atlantis-downloads.
 
 Points (the ones before G26 stand as reported for 229e6b35, apart from what these change):
 - G26 done. The cause is the test's. Closing "as in a crash" only closed the HTTP side; that Core went on living in the test process, and its stop step (`sleep 1`) ended by itself. It recorded `ready` before the second Core opened the store. The second Core then had nothing to recover and sent no event, and the test waited for that event until its limit. Nobody in Core waits for anybody. The four tests that crash in the middle of a step had the same gap. Their step now stays until the test is over, and the crashed Core is ended after the test. 48 runs of the four, 12 at a time, passed; before, 12 of 14 parallel starts hung. 1aadf292 is something else: there Core was ended too early, here too late.
@@ -32,6 +32,20 @@ Points (the ones before G26 stand as reported for 229e6b35, apart from what thes
 - G59 done. The three places have edges whose declared version isn't the default one; each test fails without `Identity()`.
 - G60 done.
 - G61 done. `JobMover` and `MovableQueue` stand alone, and `Lifecycle` and `Queue` are without them. `lifecycle.New` also gives the function that says whether a job's family is free, which `NewJobMover` takes. `noParentOf` has its file and test; the signatures are one parameter a line.
+- G62 done, without a new list. After a start Core looks once (`lifecycle/internal/cleanup`), at the first moment when no job is `installing` and no manifest is still to be put back. An installed row that nobody asked for, that no arrow in the library names and that no extension needs is uninstalled when its family is free, and is asked again then. Both the table of dependencies and the manifests on the rows are asked. An arrow in the library names what it needs also when it isn't installed, so what a failed install left stays. Tested over a restart: one dependency goes, one that is named again meanwhile stays.
+- G63 done: bracket/advancer_test.go, graph.go (`childrenOf`), variable_refs.go, and the comments on the interface methods of the two discovery files. The four functions with a level too many are all the downloads part's, and I left them: `Erase` in bind/internal/eraser, `openPrintout` in runtime/internal/reactions.go, `textWriter` in cli/commands/runtime/output.go, and `neverOutOfPatience` in a test of the wizard's processes.
+- G64: see "For who joins 030ee638" below.
+- G65 done. A settling that wrote a row counts as a call in the same `goOn`, whoever did the settling: `ResumeRecovery` says whether one did. A write counts also when more is left to do for the row. Tested for a first write after a start that fails, and for a call that comes before the late end is written.
+- G66, G67 done together. An uninstall has no list of extensions any more. The parent of a job is read under the lock that hands out turns, and it alone says whom the job belongs to. Before each job is cancelled, the link is read again. The extensions are asked before the parent now. Tests: a move before the uninstall has its place, and one after the family was read; and that the parent is read under the lock.
+- G68 done. The order of a search is `usecases/internal/ranking`, and its reasons are in usecases.md. usage_test.go too.
+
+For who joins 030ee638 (one turn for each job):
+- jobrunner/ledger.go. There, an entry without a pause is ready at every wake, and `endPause` deletes the pause when it is over. Mine tells an awaited entry from a held one by whether it has a time (`isNext`). With `paused` a held entry whose pause is over looks like an awaited one, so it needs a mark of its own (a set of awaited ids, written by `await`, deleted by `forget`). Otherwise either a held entry waits for a call that never comes, or an awaited one is asked at every wake and two ledgers spin. `call`, set by `Wake` and by a settling, stays.
+- `jobrunner.New` has `families` and `settleRows` with two answers here, and `after` there. My tests in ledger_test.go build a ledger and a runner without `after`.
+- lifecycle.go: `turned.inTurn` in place of `whileNothingBegins`. The uninstall of a parent cancels jobs while it has its place in the family's queue (`removal/turn_taking.go`), so it waits for the turn of a job there. A job takes its own turn while it has its family's. That is one order only as long as nobody asks for a family's turn inside a job's turn; nobody does today.
+- A refusal of `inTurn` is the client's context there. Mine runs without the client, so it waits until the begin is over.
+- settle: an outcome that is `ErrInterrupted` isn't published there, so the job keeps its family's turn until the runner stops. That is right at a shutdown. The look of G62 also waits then, because Core's own job stays `installing` for the next start.
+- recovery.go keeps the family's turn while a step lives (`turns`). It isn't touched by a turn for each job, but both must be given back.
 
 The merge, conflict by conflict:
 - jobrunner/ledger.go: the downloads' `due` and `pauses` for each entry. From mine only a flag that somebody called from outside (`call`), which `Wake` sets and a turn given back doesn't; it is for entries that are awaited. `hurry` is gone, so a change of the queue doesn't try a failed write earlier any more. `isRefusal` keeps the exception for a conclusion that is put off. My test for G45 calls five times and sees one try.
@@ -53,14 +67,18 @@ Faults found on the way, fixed:
 - A download that ended while the runner was deciding could be fetched a second time: seen once in 144 runs under load when its family had become busy, and found by a reader for one that failed. The runner notes which download runs before it reads the queue, and passes over that one. Two tests hold the runner at exactly these moments; without the fix each fails 30 times of 30.
 - "Download now" on a waiting job was forgotten when its family became free during a pause.
 - Who has the turn was named outside the lock while the link moves; a copy is made inside now, with a test for the race detector.
+- Two tests of a dependency that waits for its family let the wait begin only by chance. They wait behind a job now.
+- A dependency could have been let go by the table of dependencies alone, also when a write to that table had failed. The manifests on the rows are asked too.
 
 Checks on that commit:
 - gofmt, build, vet for linux, windows and darwin: clean. golangci-lint from 3313fd10: 0 findings. Swagger generated again without a difference; asyncapi valid.
-- go test ./...: 326 packages pass, one fails: engine/netbridge with TestIsListenedOn and TestIsAnswered, because this machine has no IPv6.
-- go test -race on the changed packages: 158 pass. tests/integration with -race: all 24 pass.
-- The CI job's tests in `golang:1.26-alpine`, as root, with -race, four packages at a time in place of one: 326 pass, and only the same two IPv6 tests fail. tests/integration wasn't run in that image.
-- The tests of the job runner, 12 processes at a time with 4 rounds each, twice: all pass.
-- One reader that wrote nothing went through the merge and found six things (a program left by an extension, the turn named outside the lock, two long files, two gaps in the docs, a turn given back too early). They are fixed in 3ef303bc, which that reader has read too. The last commit after it, three sentences in the docs and the layout of a mock, only I have read.
+- go test ./...: 328 packages pass, one fails: engine/netbridge with TestIsListenedOn and TestIsAnswered, because this machine has no IPv6.
+- go test -race on the changed packages: 160. tests/integration with -race: all 24 pass.
+- The CI job's tests in `golang:1.26-alpine`, as root, with -race, four packages at a time in place of one: 328 pass, and only the same two IPv6 tests fail. tests/integration wasn't run in that image.
+- The tests of the job runner, 12 processes at a time with 4 rounds each: all pass.
+- The tests with their numbers ran on 3afe0cec. The last commit after it changes two sentences in docs/spec/usecases.md and nothing else; on it I ran gofmt, build, vet, the linter, Swagger and the domain tests again.
+- The tests of the job runner under load ran on fd682283, the commit before.
+- One reader who wrote nothing read the notes' changes twice. The first time it found four faults in the look and in the settling, which are fixed with tests in 3afe0cec, and small ones; the second time two sentences in the docs, which are right now.
 
 Choices:
 - A waiting job says `queued`; the API has no stage `waiting`, and I added none.
@@ -74,9 +92,9 @@ Choices:
 - A new row adopted without a commit (seeded, or from a collection) doesn't get `InstalledAt`. Neither does an adoption of the very version the row already names, also when nothing was ever installed from that row.
 
 Not certain:
-- A dependency an update dropped stays installed when Core stops while its uninstall waits for its family; nothing on a row remembers it. After an uninstall that is remembered.
+- Between the last look at a link and the cancelling of the job, an extension can still move to another parent, and its job is cancelled then. That is a moment without a lock; closing it would mean to cancel under the lock of the turns.
+- A dependency that a person started by hand, but never asked to install, goes at the next start like at an update that drops it.
 - A write that fails for good keeps the family of its job waiting only when it isn't known whether a step lives; otherwise the turn is given back.
-- Four functions of the downloads part have one level of nesting more than the rules allow (bind/internal/eraser, runtime/internal/reactions.go, cli/commands/runtime/output.go, a test of the wizard's processes). I left them as they are.
 - In single quotes and behind a backslash a dependency's name shows as `${QUIVER_TEXT_n}`; in a second shell inside double quotes it is an error.
 - Folders that had more than 15 files before still have: api/v0/dto, app/models, domain, ruleset/arrow, tests/kit.
 - Nothing was run on Windows or macOS, only vet.
