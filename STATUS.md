@@ -1,5 +1,23 @@
-WORKING joined misc on the whole chain, full checks passed: claude/atlantis-corejoin-switch 6b7392ab, claude/atlantis-up-internet 2083536b, claude/atlantis-corejoin 2acfde22; waiting for the next hashes
-2026-12-25T03:19:18Z
+QUESTION three rules of the extensions contradict the lower levels, below; the three branches are merged on every level, their checks run; the rest of the extensions merge goes on
+2026-12-25T03:43:58Z
+
+Questions on the merge of 0bde1c23 into 9e9537ba. "Lower" is claude/atlantis-corejoin-switch, "ext" is 0bde1c23; paths are under internal/app/repositories. Until an answer comes, everything these three don't touch is merged.
+
+Q1. Who takes away a dependency that an update dropped? Both sides have a whole mechanism, and they can't both do it.
+- Lower: the owner's runtime row keeps it (`PendingDepSync.RemovedDeps`, `LeftDeps`, `KeptDeps`). lifecycle/internal/settle/retire.go takes it away as soon as the update is recorded, by `Retire` in lifecycle/internal/deps/target_deps.go; what couldn't go stays in `LeftDeps` and `RetireLeft` (settle/retire_left.go) tries at the next start. A switch uses the same (retarget/internal/moving/moving.go).
+- Ext: the dependency's own catalogue row keeps it (`Dropped`, `Brought`). lifecycle/internal/dropping/dropping.go marks it before the target is staged and gives its commands to what replaces it (`Yield`, `Return`, `Restore`); dropping/look.go takes it away only when no job is `installing` and no manifest is still to be put back.
+- They differ in the result, too: lower keeps a dependency as soon as any row of the library names it, installed or not (`isNeeded` in target_deps.go); ext only when an installed one does (`IsNeeded` in lifecycle/internal/keeping/keeping.go).
+- I'd choose: the mark is the one owner, for updates and for switches, because only it knows the commands and several owners that drop the same. `Retire` and `RetireLeft` go. `LeftDeps` of rows written before is read once at a start and becomes marks. `KeptDeps` stays and is one more thing `IsNeeded` asks. A row that is only in the library needs nothing.
+
+Q2. What does a dependency named without a version mean when two versions are installed?
+- Lower: lifecycle/internal/deps/needing.go, `Dependents`: with another version installed, only who names this very version keeps it, so a person can take either away; `isFree` in deps/unneeded.go lets such a name keep every version from an automatic removal.
+- Ext: internal/domain/dep_edge.go, `Means`, used by `HasDependents` in graph/graph.go: such a name keeps every version, from a person as well.
+- I'd choose: lower for what a person asks for; for what goes by itself both say the same, with the exception ext makes for a row that an update brought and that isn't recorded yet (`Meant`).
+
+Q3. How many unfinished jobs may an arrow have?
+- Lower: one. downloadqueue/internal/commands/enqueue.go:28 refuses a second, and `answerWith` in lifecycle/enqueuer.go answers with the one there is, or refuses beside a switch.
+- Ext: one that installs and one that waits behind it. enqueue.go:29 there and lifecycle/open_jobs.go: an update asked for while an install job carries out its last part, or adds what an installed arrow misses, gets a job of its own (`Queue.IsBehindAnother`).
+- I'd choose: ext, because the lower level would answer an update with the job of an install; a switch still stands alone, so nothing waits behind it and it waits behind nothing.
 
 Report, code only.
 
@@ -276,3 +294,7 @@ Full checks on claude/atlantis-corejoin-switch 6b7392ab
 - tests/integration with -race: 25 packages passed, none from the cache.
 - test-coverage in golang:1.26-alpine as root: 333 packages passed, netbridge failed for want of IPv6; 97.1 % in all.
 - Not run on Windows or macOS: whether the five Windows tests pass now is for CI to say.
+
+Three branches up the chain; the checks run
+- claude/atlantis-up-usage 9a1dc227 (bf128839), claude/atlantis-up-internet 9fa3c361, claude/atlantis-corejoin c10de097 (50e8a28e), claude/atlantis-corejoin-switch 9e9537ba (4a5e20d3). Not pushed before their checks have passed.
+- One conflict, internal/app/container.go on the switching level: the lower level gave a function another signature and lost its comment, right beside `GoOnWithJobs`. Both stay.
