@@ -32,7 +32,6 @@ func (s *EdgeSuite) TestEdge_WhileInstalling() {
 			ns string,
 		) *http.Response
 	}{
-		{name: "a second install is refused", ask: installAgain},
 		{name: "a start is refused", ask: start},
 		{name: "a removal is refused", ask: remove},
 	}
@@ -56,11 +55,19 @@ func (s *EdgeSuite) TestEdge_WhileInstalling() {
 	}
 }
 
-func installAgain(
-	c *kit.Client,
-	ns string,
-) *http.Response {
-	return c.Install(ns, nil)
+func (s *EdgeSuite) TestEdge_InstallingAgainWhileInstalling_AnswersTheSameJob() {
+	held, env := kit.NewHeldStep(s.T()), s.NewEnv()
+	ns := kit.NSFor("quiver-test/tool-a-slow", "v1")
+	client, asking := env.TypedClient(s.T()), env.CLIClient(s.T())
+	s.Equal(http.StatusCreated, client.Add(ns))
+	s.Equal(http.StatusAccepted, client.Install(ns, held.Vars()))
+	held.WaitBegun(s.T())
+
+	jobs := []string{kit.Begin(s.T(), asking, ns, "install"), kit.Begin(s.T(), asking, ns, "install")}
+
+	s.Equal(jobs[0], jobs[1])
+	held.LetGo(s.T())
+	s.Equal("done", kit.WaitForJob(s.T(), asking, jobs[0], kit.Finished).Stage)
 }
 
 func start(
