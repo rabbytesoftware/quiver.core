@@ -8,7 +8,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -466,7 +465,7 @@ func TestLifecycle_CoreLeavesAfterItsOwnUpdateRan_TheNextStartSaysHowItWentOnceI
 	synctest.Test(t, func(
 		t *testing.T,
 	) {
-		s := updatedCore(t)
+		s, _ := updatedCore(t)
 		assert.Equal(t, downloadjob.StageInstalling, s.lastStage(t))
 
 		require.NoError(t, s.lc.StopJobs(t.Context()))
@@ -490,12 +489,9 @@ func TestLifecycle_NothingTakesOverFromCore_ItsUpdateFails(
 	synctest.Test(t, func(
 		t *testing.T,
 	) {
-		s := updatedCore(t)
+		s, jobID := updatedCore(t)
 
-		time.Sleep(2 * time.Minute)
-		synctest.Wait()
-
-		assert.Equal(t, downloadjob.StageFailed, s.lastStage(t))
+		assert.Equal(t, downloadjob.StageFailed, s.ending(jobID).Outcome)
 		require.NoError(t, s.lc.StopJobs(t.Context()))
 	})
 }
@@ -561,7 +557,7 @@ func TestLifecycle_ABuildThatDoesNotKnowItself_LeavesTheJobUntilItsRowIsReset(
 	synctest.Test(t, func(
 		t *testing.T,
 	) {
-		s := updatedCore(t)
+		s, _ := updatedCore(t)
 		require.NoError(t, s.lc.StopJobs(t.Context()))
 		next := lifecycle.New(s.catalog, s.runtime, &mocks.MockGraph{}, s.queue, s.root)
 		next.StartJobs(context.Background(), row.BareNamespace(), "")
@@ -579,19 +575,19 @@ func TestLifecycle_ABuildThatDoesNotKnowItself_LeavesTheJobUntilItsRowIsReset(
 
 func updatedCore(
 	t *testing.T,
-) *server {
+) (s *server, jobID string) {
 	t.Helper()
 	router := newSlowRouter()
 	close(router.answers)
-	s := servingBehind(t, router)
+	s = servingBehind(t, router)
 	require.NoError(t, s.lc.Start())
 	s.follow(t)
 	s.lc.StartJobs(context.Background(), row.BareNamespace(), "c1")
-	_, _, err := s.lc.Update(t.Context(), row, nil)
+	job, _, err := s.lc.Update(t.Context(), row, nil)
 	require.NoError(t, err)
 	synctest.Wait()
 	assert.Equal(t, domain.MethodUpdate, s.lastMethod(t))
-	return s
+	return s, job.ID
 }
 
 func (h *harness) lastStage(
