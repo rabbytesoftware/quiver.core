@@ -283,3 +283,14 @@ G92. Which extensions go with a parent that is removed from the library (usecase
 - Another version of the parent stays in the library: no row that isn't installed goes; its link to the removed version goes.
 - Installed ones refuse the removal, as now.
 `parent` in the answers stays as it is. Say it in docs/spec where the removal stands. Tests: only added; installed once; two versions of the parent; an extension with two versions of its own; one that is needed by another arrow refuses, as now.
+
+## 03:44Z
+0bde1c23, the rules (the behaviour is being read, its answer follows). G77 to G80 and G87 to G89 are done. Paths: L = lifecycle/internal.
+G93. Three levels that are no guard: engine/wizard/internal/shelf/internal/yielding/yielding.go:146 (`takers`) and :181 (`entriesIn`), shelf/internal/ownership/removal.go:19. Take the inner loops out.
+G94. What an update drops is said twice: L/dropping/dropping.go:34-66 (`DroppedBy`, `neededBefore`) and :107-129 (`Mark`). `DroppedBy` also counts rows the person installed, which `Mark` never marks, so an update queues for nothing. One function, both use it.
+G95. A bare name still has two meanings: every version in `Target.Needs` and advance/dropping's `keepVersions`, one row in `Target.Meant` (chosen by `Brought`, L/keeping/keeping.go:73-81). G90 asks for one resolution, made once and handed on. Where "every version" is meant on purpose, it has a name of its own and a sentence in usecases.md (:617).
+G96. domain/dep_edge.go:44 `Meant` needs its rows in the store's order and nothing says so: let it order them, or take one row.
+G97. L/dropping/dropping.go:196 `Return` drops `ErrNameTaken` silently: log it, the mark stays.
+G98. L/deps/sync.go:94 gives `domain.Arrow{}` to say "nobody keeps anything": a method of its own.
+G99. Names: L/bracket/look.go `Look` holds `MeantBy` and `VersionsOf`, which are no look; `Dropping.VersionsOf` answers only installed rows and shares its name with `models.VersionsOf`; usecases/internal/rowremoval/relatives.go:36 `linked` also holds rows that aren't linked.
+A merge of 0bde1c23 with the newest state of the other parts has begun elsewhere; keep the commits from here on small, they are merged after it.
