@@ -79,25 +79,27 @@ func TestParseLevel_Default_ReturnsInfo(t *testing.T) {
 	assert.Equal(t, slog.LevelInfo, logger.ParseLevel(""))
 }
 
-func TestBuildHandler_LogsPathError_FallsBackToStderr(t *testing.T) {
+func TestBuildHandler_LogsPathError_FallsBackToStderr(
+	t *testing.T,
+) {
 	cfg := config.Logger{Enabled: false, Level: "info"}
-	roller, handler := logger.BuildHandler("", cfg)
-	assert.Nil(t, roller)
+	handler, end := logger.BuildHandler("", cfg)
 	assert.NotNil(t, handler)
+	assert.NoError(t, end())
 }
 
-func TestBuildHandler_PathsLogsError_FallsBackToStderr(t *testing.T) {
+func TestBuildHandler_PathsLogsError_FallsBackToStderr(
+	t *testing.T,
+) {
 	if runtime.GOOS == "windows" {
 		t.Skip("resolveHome on Windows uses user.Current(), not HOME env var")
 	}
-	// Force os.UserHomeDir() to fail so paths.Logs() returns an error,
-	// causing buildHandler to fall back to a stderr TextHandler.
 	t.Setenv("HOME", "/dev/null/nonexistent")
 
 	cfg := config.Logger{Enabled: true, Level: "info"}
-	roller, handler := logger.BuildHandler("", cfg)
-	assert.Nil(t, roller)
+	handler, end := logger.BuildHandler("", cfg)
 	assert.NotNil(t, handler)
+	assert.NoError(t, end())
 }
 
 func TestBuildHandler_At_UsesProvidedHome(
@@ -105,14 +107,11 @@ func TestBuildHandler_At_UsesProvidedHome(
 ) {
 	home := t.TempDir()
 	cfg := config.Logger{Enabled: true, Level: "info"}
-	outputs, handler := logger.BuildHandler(home, cfg)
-	require.Len(t, outputs, 2)
+	handler, end := logger.BuildHandler(home, cfg)
 
 	slog.New(handler).Info("where am I")
 
-	for _, output := range outputs {
-		require.NoError(t, output.Close())
-	}
+	require.NoError(t, end())
 	assert.FileExists(t, filepath.Join(metadata.GetLogsPathAt(home), "Quiver.log"))
 }
 
@@ -202,4 +201,21 @@ func stdoutPipe(
 		_ = reader.Close()
 	})
 	return reader
+}
+
+func TestInitAt_ALineAfterTheEnd_OpensNoFile(
+	t *testing.T,
+) {
+	before := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(before) })
+	home := t.TempDir()
+	end := logger.InitAt(home, config.Logger{Enabled: true, Level: "info"})
+	slog.Info("in time")
+	require.NoError(t, end())
+	path := filepath.Join(home, "logs", "Quiver.log")
+	require.NoError(t, os.Remove(path))
+
+	slog.Info("late")
+
+	assert.NoFileExists(t, path)
 }

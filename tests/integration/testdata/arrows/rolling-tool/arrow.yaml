@@ -25,7 +25,7 @@ targets:
           exit_on_failure: false
       stop:
         - type: run
-          command: sleep 1
+          command: echo drained
           title: Drain
           timeout: 10s
           exit_on_failure: false

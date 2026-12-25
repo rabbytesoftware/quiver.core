@@ -24,55 +24,57 @@ func TestEdgeIntegration(t *testing.T) {
 	suite.Run(t, new(EdgeSuite))
 }
 
-func (s *EdgeSuite) TestEdge_InstallWhileAlreadyInstalling() {
-	env := s.NewEnv()
-	tc := env.TypedClient(s.T())
-	c := env.Client(s.T())
-	ns := kit.NSFor("quiver-test/tool-a-slow", "v1")
+func (s *EdgeSuite) TestEdge_WhileInstalling() {
+	testCases := []struct {
+		name string
+		ask  func(
+			c *kit.Client,
+			ns string,
+		) *http.Response
+	}{
+		{name: "a second install is refused", ask: installAgain},
+		{name: "a start is refused", ask: start},
+		{name: "a removal is refused", ask: remove},
+	}
+	for _, tc := range testCases {
+		s.Run(tc.name, func() {
+			held, env := kit.NewHeldStep(s.T()), s.NewEnv()
+			ns := kit.NSFor("quiver-test/tool-a-slow", "v1")
+			client := env.TypedClient(s.T())
+			s.Equal(http.StatusCreated, client.Add(ns))
+			s.Equal(http.StatusAccepted, client.Install(ns, held.Vars()))
+			held.WaitBegun(s.T())
 
-	s.Equal(http.StatusCreated, tc.Add(ns))
-	s.Equal(http.StatusAccepted, tc.Install(ns, nil))
+			answer := tc.ask(env.Client(s.T()), ns)
 
-	// Second install while already installing is idempotent — returns 202 (accepted).
-	// The in-flight install completes normally; the second call is a no-op.
-	resp2 := c.Install(ns, nil)
-	defer resp2.Body.Close()
-	s.NotEqual(http.StatusInternalServerError, resp2.StatusCode,
-		"second install while installing must not cause a server error")
-
-	env.WaitForState(s.T(), ns, domain.ArrowStateReady, 120*time.Second)
+			s.NoError(answer.Body.Close())
+			s.GreaterOrEqual(answer.StatusCode, http.StatusBadRequest)
+			s.Less(answer.StatusCode, http.StatusInternalServerError)
+			held.LetGo(s.T())
+			env.WaitForState(s.T(), ns, domain.ArrowStateReady, 120*time.Second)
+		})
+	}
 }
 
-func (s *EdgeSuite) TestEdge_ExecuteWhileInstalling() {
-	env := s.NewEnv()
-	tc := env.TypedClient(s.T())
-	c := env.Client(s.T())
-	ns := kit.NSFor("quiver-test/tool-a-slow", "v1")
-
-	s.Equal(http.StatusCreated, tc.Add(ns))
-	s.Equal(http.StatusAccepted, tc.Install(ns, nil))
-
-	resp2 := c.Execute(ns, "execute", nil)
-	defer resp2.Body.Close()
-	s.GreaterOrEqual(resp2.StatusCode, 400)
-
-	env.WaitForState(s.T(), ns, domain.ArrowStateReady, 120*time.Second)
+func installAgain(
+	c *kit.Client,
+	ns string,
+) *http.Response {
+	return c.Install(ns, nil)
 }
 
-func (s *EdgeSuite) TestEdge_RemoveWhileInstalling() {
-	env := s.NewEnv()
-	tc := env.TypedClient(s.T())
-	c := env.Client(s.T())
-	ns := kit.NSFor("quiver-test/tool-a-slow", "v1")
+func start(
+	c *kit.Client,
+	ns string,
+) *http.Response {
+	return c.Execute(ns, "execute", nil)
+}
 
-	s.Equal(http.StatusCreated, tc.Add(ns))
-	s.Equal(http.StatusAccepted, tc.Install(ns, nil))
-
-	resp2 := c.Remove(ns)
-	defer resp2.Body.Close()
-	s.GreaterOrEqual(resp2.StatusCode, 400)
-
-	env.WaitForState(s.T(), ns, domain.ArrowStateReady, 120*time.Second)
+func remove(
+	c *kit.Client,
+	ns string,
+) *http.Response {
+	return c.Remove(ns)
 }
 
 func (s *EdgeSuite) TestEdge_MalformedYAML() {
