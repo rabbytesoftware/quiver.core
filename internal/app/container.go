@@ -78,12 +78,9 @@ func (c *Container) Start(ctx context.Context) {
 	c.repos.Arrow.WatchVersions(ctx)
 }
 
-// StartRecommendation launches the home refresh loop: it refreshes once at once
-// if any shelf is missing or stale, then on its interval, until ctx is
-// cancelled. It is separate from Start because only the daemon wants a
-// background refresh; a container built for a test or a command must not reach a
-// git host on its own.
-func (c *Container) StartRecommendation(ctx context.Context) {
+func (c *Container) StartRecommendation(
+	ctx context.Context,
+) {
 	c.repos.StartRecommendation(ctx)
 }
 
