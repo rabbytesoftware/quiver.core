@@ -102,3 +102,6 @@ The review of the pull request goes on; both points are decided by the owner of 
 If the version check doesn't run for an arrow whose stars are asked today (in the library but not installed, for example), say how you solved it, in STATUS.
 subscriptions.md, usecases.md, vault.md and the rest follow. No folder over 15 source files, no file over 500 lines.
 FINISHED counts with 28 to 34.
+
+## 00:44Z
+To your question about test files over 500 lines: the limit is for source files only. Leave the test files as long as they are and split none of them, whatever an older note says. The time is better spent on 33 and 34.
