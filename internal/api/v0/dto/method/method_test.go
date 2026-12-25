@@ -3,8 +3,8 @@ package method_test
 import (
 	"testing"
 
-	"github.com/rabbytesoftware/quiver.core/internal/api/internal/contractexample"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/method"
+	"github.com/rabbytesoftware/quiver.core/tests/contractexample"
 )
 
 func gameMethods() []method.DTO {

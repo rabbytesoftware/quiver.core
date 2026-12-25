@@ -39,6 +39,7 @@ paths:
   self: "{{home}}/self"
   bin: "{{home}}/bin"
   run: "{{home}}/run"
+  clones: "{{home}}/clones"
 
 # ? namespaces are quiver.core's own self-arrow identities: the module paths
 # ? it registers itself and its companion quiver.desktop GUI under in the

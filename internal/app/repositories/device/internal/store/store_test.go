@@ -7,30 +7,26 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	gormdb "gorm.io/gorm"
 
-	adapterSQLite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	devicestore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/device/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/auth"
 )
 
-func newTestDB(t *testing.T) *gormdb.DB {
+func newStore(
+	t *testing.T,
+) devicestore.Store {
 	t.Helper()
-	db, err := adapterSQLite.OpenDB(":memory:")
+	st, err := devicestore.New(":memory:")
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = adapterSQLite.CloseDB(db) })
-	return db
+	t.Cleanup(func() { _ = st.Close() })
+	return st
 }
 
-func TestNew_NilDB_ReturnsError(t *testing.T) {
-	_, err := devicestore.New(nil)
-	assert.Error(t, err)
-}
-
-func TestUpsertAndGet_RoundTrips(t *testing.T) {
-	st, err := devicestore.New(newTestDB(t))
-	require.NoError(t, err)
+func TestUpsertAndGet_RoundTrips(
+	t *testing.T,
+) {
+	st := newStore(t)
 
 	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 	d := auth.Device{
@@ -50,9 +46,10 @@ func TestUpsertAndGet_RoundTrips(t *testing.T) {
 	assert.True(t, d.PairedAt.Equal(got.PairedAt))
 }
 
-func TestUpsert_OverwritesExistingRow(t *testing.T) {
-	st, err := devicestore.New(newTestDB(t))
-	require.NoError(t, err)
+func TestUpsert_OverwritesExistingRow(
+	t *testing.T,
+) {
+	st := newStore(t)
 
 	ctx := context.Background()
 	now := time.Now()
@@ -68,17 +65,19 @@ func TestUpsert_OverwritesExistingRow(t *testing.T) {
 	assert.Len(t, devices, 1)
 }
 
-func TestGet_Unknown_ReturnsNotFound(t *testing.T) {
-	st, err := devicestore.New(newTestDB(t))
-	require.NoError(t, err)
+func TestGet_Unknown_ReturnsNotFound(
+	t *testing.T,
+) {
+	st := newStore(t)
 
-	_, err = st.Get(context.Background(), "missing")
+	_, err := st.Get(context.Background(), "missing")
 	assert.ErrorIs(t, err, apperrors.ErrNotFound)
 }
 
-func TestGetByTokenHash_Found(t *testing.T) {
-	st, err := devicestore.New(newTestDB(t))
-	require.NoError(t, err)
+func TestGetByTokenHash_Found(
+	t *testing.T,
+) {
+	st := newStore(t)
 
 	ctx := context.Background()
 	now := time.Now()
@@ -89,17 +88,19 @@ func TestGetByTokenHash_Found(t *testing.T) {
 	assert.Equal(t, "dev-1", got.ID)
 }
 
-func TestGetByTokenHash_Unknown_ReturnsNotFound(t *testing.T) {
-	st, err := devicestore.New(newTestDB(t))
-	require.NoError(t, err)
+func TestGetByTokenHash_Unknown_ReturnsNotFound(
+	t *testing.T,
+) {
+	st := newStore(t)
 
-	_, err = st.GetByTokenHash(context.Background(), "missing-hash")
+	_, err := st.GetByTokenHash(context.Background(), "missing-hash")
 	assert.ErrorIs(t, err, apperrors.ErrNotFound)
 }
 
-func TestList_ReturnsAllDevicesNewestFirst(t *testing.T) {
-	st, err := devicestore.New(newTestDB(t))
-	require.NoError(t, err)
+func TestList_ReturnsAllDevicesNewestFirst(
+	t *testing.T,
+) {
+	st := newStore(t)
 
 	ctx := context.Background()
 	older := time.Now().Add(-time.Hour)
@@ -113,27 +114,20 @@ func TestList_ReturnsAllDevicesNewestFirst(t *testing.T) {
 	assert.Equal(t, "dev-2", devices[0].ID)
 }
 
-func TestNew_MigrateFails_ReturnsError(t *testing.T) {
-	db := newTestDB(t)
-	sqlDB, err := db.DB()
-	require.NoError(t, err)
-	require.NoError(t, sqlDB.Close())
+func TestNew_NotAFile_ReturnsError(
+	t *testing.T,
+) {
+	_, err := devicestore.New(t.TempDir())
 
-	_, err = devicestore.New(db)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "device store: migrate")
+	assert.Error(t, err)
 }
 
-func closedStore(t *testing.T) devicestore.Store {
+func closedStore(
+	t *testing.T,
+) devicestore.Store {
 	t.Helper()
-	db := newTestDB(t)
-	st, err := devicestore.New(db)
-	require.NoError(t, err)
-
-	sqlDB, err := db.DB()
-	require.NoError(t, err)
-	require.NoError(t, sqlDB.Close())
-
+	st := newStore(t)
+	require.NoError(t, st.Close())
 	return st
 }
 

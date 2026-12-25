@@ -1,15 +1,24 @@
 schema: "arrow@v0"
 metadata:
   name: quiver-test.tool-a-slow
-  description: Tool with slow install for concurrency tests
+  description: Tool whose install and uninstall a test can hold
+variables:
+  - name: BEGUN
+    description: Where the step that a test holds says that it has begun
+    type: string
+    default: /dev/null
+  - name: LET_GO
+    description: Where that step waits for a line before it goes on
+    type: string
+    default: /dev/null
 targets:
   "*":
     lifecycle:
       install:
         - type: run
-          command: sleep 1 && echo installed-tool-a-slow
+          command: echo begun > "${BEGUN}"; read line < "${LET_GO}"; echo installed-tool-a-slow
           title: Install
-          timeout: 10s
+          timeout: 120s
           exit_on_failure: true
       execute:
         - type: run
@@ -19,7 +28,7 @@ targets:
           exit_on_failure: true
       uninstall:
         - type: run
-          command: sleep 1 && echo uninstalled-tool-a-slow
+          command: echo begun > "${BEGUN}"; read line < "${LET_GO}"; echo uninstalled-tool-a-slow
           title: Uninstall
-          timeout: 10s
+          timeout: 120s
           exit_on_failure: false

@@ -5,6 +5,7 @@ package discovery
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
+	manifoldresolver "github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/provider"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
@@ -275,45 +277,6 @@ func dedupe(
 	return unique
 }
 
-type tally struct {
-	verified int
-	skipped  int
-}
-
-type counters struct {
-	mu    sync.Mutex
-	tally tally
-}
-
-func (c *counters) add(
-	verified bool,
-) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if verified {
-		c.tally.verified++
-		return
-	}
-	c.tally.skipped++
-}
-
-func (c *counters) reached(
-	goal int,
-) bool {
-	if goal <= 0 {
-		return false
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.tally.verified >= goal
-}
-
-func (c *counters) read() tally {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.tally
-}
-
 // verify proves candidates with at most concurrency fetches in flight, emitting
 // each one the moment it is proven so the caller never waits for the slowest.
 func (d *discovery) verify(
@@ -324,40 +287,17 @@ func (d *discovery) verify(
 	return d.verifyUntil(ctx, candidates, emit, 0)
 }
 
-// verifyUntil is verify that stops dispatching once goal candidates have proven
-// to be arrows; goal zero or less means no target. Candidates already in
-// flight finish, so the count can overshoot the goal by up to concurrency-1.
 func (d *discovery) verifyUntil(
 	ctx context.Context,
 	candidates []provider.Candidate,
 	emit func(Result),
 	goal int,
 ) tally {
-	slots := make(chan struct{}, d.concurrency)
-	stream := newStream(emit)
-
-	var counted counters
-	var wg sync.WaitGroup
-
+	v := newVerification(d.verifyOne, emit, d.concurrency, goal)
 	for _, candidate := range candidates {
-		if counted.reached(goal) || !acquire(ctx, slots) {
-			break
-		}
-		if counted.reached(goal) {
-			<-slots
-			break
-		}
-
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer func() { <-slots }()
-			counted.add(d.verifyOne(ctx, candidate, stream))
-		}()
+		v.offer(ctx, candidate)
 	}
-
-	wg.Wait()
-	return counted.read()
+	return v.wait()
 }
 
 // acquire takes a fetch slot, reporting false once the context is done. The
@@ -379,41 +319,27 @@ func acquire(
 	}
 }
 
-// verifyOne fetches the candidate's manifest from the branch the search response
-// named, indexes it, and streams it. It reports whether the candidate proved to
-// be an arrow.
 func (d *discovery) verifyOne(
 	ctx context.Context,
 	candidate provider.Candidate,
 	stream *stream,
-) bool {
+) error {
 	bare := candidate.Namespace.BareNamespace()
 	resolvedNs := bare.WithRef(candidate.DefaultBranch)
-
-	// Read before the manifest, so the commit it names is never newer than
-	// what was built: a tag's commit is what lets an add reuse this build.
 	snap, snapErr := d.manifold.Snapshot(ctx, bare)
-	arrow, raw, filename, err := d.manifold.ResolveArrow(ctx, resolvedNs)
+	var busy *manifoldresolver.HostBusyError
+	if errors.As(snapErr, &busy) {
+		return fmt.Errorf("discovery: verify %s: %w", bare, snapErr)
+	}
+	arrow, raw, filename, err := d.manifold.ResolveFoundArrow(ctx, resolvedNs)
 	if err != nil {
 		d.recordAbsent(ctx, resolvedNs, err)
-		return false
+		return fmt.Errorf("discovery: verify %s: %w", bare, err)
 	}
-
-	// The branch the manifest was fetched from is the revision a discovered
-	// arrow has: discovery runs on the metered path and never spends a request
-	// asking a host for its latest release. The namespace carries it, and nothing
-	// stores a second copy. The one exception is a manifest manifold drafted
-	// from a release tag while the branch was only where the search pointed: it
-	// names that tag itself, and the arrow lives there, where details, add and
-	// install will look for it.
 	if arrow.Namespace.BareNamespace() == bare {
 		resolvedNs = arrow.Namespace
 	}
 	arrow.Namespace = resolvedNs
-
-	// Both stores are asked before index runs. Indexing writes this very arrow
-	// to the vault, so reading the vault afterwards would have every candidate
-	// report itself as one the machine already had.
 	inCatalog := d.inCatalog(ctx, arrow.Namespace)
 	inVault := d.inVault(ctx, arrow.Namespace)
 
@@ -422,7 +348,7 @@ func (d *discovery) verifyOne(
 		commit = snap.Tags[resolvedNs.Ref()]
 	}
 	if err := d.index(ctx, arrow, raw, filename, commit, candidate); err != nil {
-		return false
+		return fmt.Errorf("discovery: verify %s: %w", bare, err)
 	}
 
 	stream.send(Result{
@@ -433,7 +359,7 @@ func (d *discovery) verifyOne(
 		InCatalog: inCatalog,
 		InVault:   inVault,
 	})
-	return true
+	return nil
 }
 
 func (d *discovery) index(

@@ -50,7 +50,7 @@ func (f *footprint) visit(
 	if unreadable != nil || entry.IsDir() {
 		return nil
 	}
-	info, err := entry.Info()
+	info, err := os.Lstat(path)
 	if err != nil {
 		return nil
 	}

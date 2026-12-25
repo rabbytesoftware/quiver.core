@@ -129,7 +129,7 @@ The lifecycle repository (`app/repositories/lifecycle`) registers one further ca
 | Source callback | Reaction |
 |---|---|
 | `Runtime.OnRuntimeEnded` | lifecycle `deps.OnRuntimeEnded` — cascades stops/uninstalls of orphaned dependencies (see [usecases.md § Stop Cascade](usecases.md)) and hands an update's end to the settling |
-| `Runtime.OnRuntimeEnded` | `keepusage` (`container.go::wireUsage`) — after an `_install` or `_update` that succeeded, has the arrow's folder measured and recorded (`Arrow.RecordUsage`). It runs in the background: a walk of a big folder inside the subscriber would hold every later event of that runtime, and waiting there for the arrow aggregate could close a circle between the two aggregates' workers. The container's shutdown ends and waits for it after the runtime drained and before the arrow store closes |
+| `Runtime.OnRuntimeEnded` | `arrow.KeepUsage` (`container.go::wireUsage`) — after an `_install` or `_update` that succeeded, has the arrow's folder measured and recorded (`Arrow.RecordUsage`). It runs in the background: a walk of a big folder inside the subscriber would hold every later event of that runtime, and waiting there for the arrow aggregate could close a circle between the two aggregates' workers. The container's shutdown ends and waits for it after the runtime drained and before the arrow store closes |
 
 `OnRuntimeEnded` is the linchpin of the stop and uninstall cascades. It dispatches on `rt.LastReturn.Method`:
 
@@ -300,6 +300,14 @@ Every phase runs even when an earlier one fails, and each gets its own share of 
 Because nothing wires this to a process signal, in practice the daemon currently terminates abruptly. Subscriptions stop firing the moment the process dies; partial executions are surfaced on the next start by `RecoverTransients`.
 
 See [wizard.md § Shutdown](wizard.md#shutdown) and [runtime.md § Shutdown](runtime.md#shutdown) for the engine-side details.
+
+### One Core for a socket
+
+A Core binds its socket file a moment before it listens on it. A second Core that dials in between is refused exactly as it is by the file a crash left behind, so an unanswered file says nothing about its owner. Whoever listens on a socket therefore holds an exclusive lock on the file beside it, `quiver.sock.lock` for `quiver.sock` (`core/gateway/transports`, over `core/filelock`), from before it looks at the socket file until it has closed the listener. Who doesn't get the lock says that a daemon is already running and leaves at once. Only the holder may take a socket file for a leftover and remove it, and only when the connection is refused: on Linux a full backlog means that somebody listens, and any other failure to dial says nothing, so the file stays. macOS calls a full backlog refused too, which only matters beside a Core of an earlier version.
+
+Who closes lets go of the lock right after its file is gone. A successor can't lose in between: a self-update starts the new Core only when the old process has ended, and with it every lock it held, and whoever else sees that the socket is gone still has to start a process before that one asks for the lock.
+
+The file of the lock stays. A Core of an earlier version holds no such lock, so the holder still dials before it removes anything, and an earlier version started at the same instant can still take the socket file of a newer one. When it closes, it removes the socket file only if that is still the one it bound.
 
 ---
 

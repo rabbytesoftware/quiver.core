@@ -2,10 +2,13 @@ package recommendationinternal
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
 )
+
+const shortestWait = time.Minute
 
 // Scheduler runs refreshes one at a time.
 type Scheduler interface {
@@ -32,13 +35,14 @@ type Scheduler interface {
 	) error
 }
 
-// SchedulerConfig is what a Scheduler is built from. Ticker is for tests; nil
-// uses a real ticker.
 type SchedulerConfig struct {
 	Run      func(ctx context.Context) error
 	Due      func(ctx context.Context) bool
 	Interval time.Duration
 	Ticker   func(interval time.Duration) (<-chan time.Time, func())
+	After    func(
+		wait time.Duration,
+	) <-chan time.Time
 }
 
 type scheduler struct {
@@ -50,13 +54,16 @@ type scheduler struct {
 	running bool
 	closed  bool
 	cancel  context.CancelFunc
+	busy    chan time.Duration
 }
 
-// NewScheduler builds a Scheduler.
 func NewScheduler(
 	cfg SchedulerConfig,
 ) Scheduler {
-	return &scheduler{cfg: cfg, quit: make(chan struct{})}
+	if cfg.After == nil {
+		cfg.After = time.After
+	}
+	return &scheduler{cfg: cfg, quit: make(chan struct{}), busy: make(chan time.Duration, 1)}
 }
 
 func (s *scheduler) Start(
@@ -89,8 +96,30 @@ func (s *scheduler) loop(
 	if s.cfg.Due(ctx) {
 		s.launch(ctx)
 	}
-	for s.wait(ctx, ticks) {
+	var again <-chan time.Time
+	for goesOn := true; goesOn; {
+		again, goesOn = s.next(ctx, ticks, again)
+	}
+}
+
+func (s *scheduler) next(
+	ctx context.Context,
+	ticks <-chan time.Time,
+	again <-chan time.Time,
+) (later <-chan time.Time, goesOn bool) {
+	select {
+	case <-ctx.Done():
+		return nil, false
+	case <-s.quit:
+		return nil, false
+	case wait := <-s.busy:
+		return s.cfg.After(wait), true
+	case <-again:
 		s.launch(ctx)
+		return nil, true
+	case <-ticks:
+		s.launch(ctx)
+		return again, true
 	}
 }
 
@@ -100,20 +129,6 @@ func (s *scheduler) ticker() (<-chan time.Time, func()) {
 	}
 	ticker := time.NewTicker(s.cfg.Interval)
 	return ticker.C, ticker.Stop
-}
-
-func (s *scheduler) wait(
-	ctx context.Context,
-	ticks <-chan time.Time,
-) bool {
-	select {
-	case <-ctx.Done():
-		return false
-	case <-s.quit:
-		return false
-	case <-ticks:
-		return true
-	}
 }
 
 func (s *scheduler) Trigger(
@@ -154,6 +169,20 @@ func (s *scheduler) run(
 
 	if err != nil {
 		slog.ErrorContext(ctx, "recommendation: refresh failed", "err", err)
+	}
+	s.comeBack(err)
+}
+
+func (s *scheduler) comeBack(
+	err error,
+) {
+	var busy *HostsBusyError
+	if !errors.As(err, &busy) || busy.RetryAfter <= 0 {
+		return
+	}
+	select {
+	case s.busy <- max(busy.RetryAfter, shortestWait):
+	default:
 	}
 }
 

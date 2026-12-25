@@ -1,6 +1,10 @@
 package recommendationinternal
 
-import "time"
+import (
+	"slices"
+	"strings"
+	"time"
+)
 
 // Source is one query-less search a shelf is built from.
 type Source struct {
@@ -17,4 +21,25 @@ type Shelf struct {
 	Title   string
 	Limit   int
 	Sources []Source
+}
+
+func (s Shelf) asksOneOf(
+	busy map[string]time.Duration,
+) bool {
+	return slices.ContainsFunc(s.Sources, func(
+		source Source,
+	) bool {
+		return source.isOneOf(busy)
+	})
+}
+
+func (s Source) isOneOf(
+	busy map[string]time.Duration,
+) bool {
+	for host := range busy {
+		if host == s.Host || strings.HasPrefix(host, s.Host+".") {
+			return true
+		}
+	}
+	return false
 }

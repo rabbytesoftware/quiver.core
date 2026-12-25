@@ -149,7 +149,6 @@ func TestSaveAt_EveryFieldRoundTrips(
 		},
 		Vault: Vault{SweepInterval: "10m", TTL: "48h", IndexTTL: "360h"},
 		Arrows: Arrows{
-			AutoRetry:            ArrowAutoRetry{Enabled: false, Retries: 7},
 			VersionCheckTTL:      "2h",
 			VersionCheckInterval: "3h",
 			StarTTL:              "12h",
@@ -258,4 +257,20 @@ func TestSaveAt_EveryTableFieldPersists(t *testing.T) {
 			assert.NotContains(t, Differing(got, data), key, "%s did not survive the round trip", key)
 		})
 	}
+}
+
+func TestConfiguredAt_ASettingThatIsGone_IsPassedOver(
+	t *testing.T,
+) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	written := "config:\n  arrows:\n    auto_retry:\n      enabled: true\n      retries: 5\n    version_check_ttl: 2h\n"
+	require.NoError(t, os.WriteFile(path, []byte(written), 0o600))
+	want := Defaults()
+	want.Arrows.VersionCheckTTL = "2h"
+
+	got, corrected, err := configuredAt(path)
+
+	require.NoError(t, err)
+	assert.Empty(t, corrected)
+	assert.Equal(t, want, got)
 }
