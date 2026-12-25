@@ -214,6 +214,10 @@ func (d *drain) dropped(
 		slog.DebugContext(ctx, "runtime: event dropped, execution superseded", "ns", d.ns, "event", what)
 		return
 	}
+	if isRefusedByAGoneRow(ctx, d.axRuntime, d.ns, err) {
+		slog.DebugContext(ctx, "runtime: event dropped, its row is gone", "ns", d.ns, "event", what)
+		return
+	}
 	slog.ErrorContext(ctx, "runtime: recording an event failed", "ns", d.ns, "event", what, "err", err)
 }
 
@@ -250,7 +254,7 @@ func (d *drain) putOff(
 		ctx context.Context,
 	),
 ) {
-	if err == nil {
+	if err == nil || isRefusedByAGoneRow(ctx, d.axRuntime, d.ns, err) {
 		return
 	}
 	slog.ErrorContext(ctx, "runtime: recording an event failed", "ns", d.ns, "event", what, "err", err)
@@ -279,6 +283,10 @@ func (d *drain) closeRun(
 ) {
 	isOfTheStop, err := d.writeEnd(ctx, outcome, left)
 	if errors.Is(err, apperrors.ErrExecutionSuperseded) {
+		return
+	}
+	if isRefusedByAGoneRow(ctx, d.axRuntime, d.ns, err) {
+		d.releaseSurface()
 		return
 	}
 	d.putOff(ctx, "end", err, func(ctx context.Context) {
@@ -317,12 +325,17 @@ func (d *drain) writeEnd(
 func (d *drain) tidyUp(
 	ctx context.Context,
 ) {
-	if d.hooks.CloseSurface != nil && !d.report.surfaceReleased {
-		d.hooks.CloseSurface(d.ns)
-	}
+	d.releaseSurface()
 	if d.method != domain.MethodUpdate {
 		d.reconcileVersionBadge(ctx)
 	}
+}
+
+func (d *drain) releaseSurface() {
+	if d.hooks.CloseSurface == nil || d.report.surfaceReleased {
+		return
+	}
+	d.hooks.CloseSurface(d.ns)
 }
 
 func (d *drain) concludeAgain(

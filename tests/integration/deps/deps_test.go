@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
+	"github.com/rabbytesoftware/quiver.core/internal/cli/client"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/tests/kit"
 )
@@ -109,6 +110,31 @@ func (s *DepsSuite) TestDeps_RemoveAfterDependentsGone() {
 	detail, status := tc.GetDetail(kit.NSFor("quiver-test/tool-a", "v1"))
 	s.Equal(http.StatusOK, status)
 	s.Equal(string(domain.ArrowStateAbsent), detail.State)
+}
+
+func (s *DepsSuite) TestDeps_AnUninstallAskedForAsAMethod_AsksWhoNeedsTheArrow() {
+	env := s.NewEnv()
+	quiver, typed := env.CLIClient(s.T()), env.TypedClient(s.T())
+	needing, needed := kit.NSFor("quiver-test/composed-c", "v1"), kit.NSFor("quiver-test/tool-a", "v1")
+	s.Require().Equal(http.StatusCreated, typed.Add(needing))
+	jobID, _, err := quiver.ExecuteMethod(s.T().Context(), needing, "_install", nil)
+	s.Require().NoError(err)
+	s.Equal("done", kit.WaitForJob(s.T(), quiver, jobID, kit.Finished).Stage)
+
+	for _, method := range []string{"uninstall", "_uninstall"} {
+		_, _, err := quiver.ExecuteMethod(s.T().Context(), needed, method, nil)
+		refused := &client.APIError{}
+		s.Require().ErrorAs(err, &refused, method)
+		s.Equal(http.StatusUnprocessableEntity, refused.Status, method)
+		s.Equal("dependents_exist", refused.Code, method)
+	}
+	_, isStarted, err := quiver.ExecuteMethod(s.T().Context(), needing, "_install", nil)
+	s.Require().NoError(err)
+	s.False(isStarted, "it is installed already")
+
+	s.Equal(http.StatusAccepted, typed.Execute(needing, "_uninstall", nil))
+	env.WaitForState(s.T(), needing, domain.ArrowStateAbsent, 120*time.Second)
+	env.WaitForState(s.T(), needed, domain.ArrowStateAbsent, 120*time.Second)
 }
 
 func (s *DepsSuite) TestDeps_OrphanCleanup() {

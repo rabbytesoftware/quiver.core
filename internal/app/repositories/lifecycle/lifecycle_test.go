@@ -294,9 +294,10 @@ func TestLifecycle_VerbsReachTheRuntime(
 	require.NoError(t, lc.Uninstall(ctx, row, nil))
 	require.NoError(t, lc.Execute(ctx, row, domain.MethodExecute, nil))
 	require.NoError(t, lc.Stop(ctx, row))
+	require.NoError(t, lc.Execute(ctx, row, domain.MethodStop, nil))
 	require.NoError(t, lc.Reset(ctx, row))
 
-	assert.Equal(t, []string{"uninstall", domain.MethodExecute, "stop", "forget"}, calls)
+	assert.Equal(t, []string{"uninstall", domain.MethodExecute, "stop", "stop", "forget"}, calls)
 }
 
 func TestLifecycle_Execute_AnUpdateIsAJob(

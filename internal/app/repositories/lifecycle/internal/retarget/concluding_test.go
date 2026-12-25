@@ -207,3 +207,25 @@ func TestRecord_WhetherAStateIsLeftCannotBeTold_IsTriedAgain(
 	delete(w.failing, "runtime")
 	require.NoError(t, r.Record(t.Context(), switchJob()))
 }
+
+func TestRecord_ItWaitedBeforeCoreEndedAndAMoveFailed_TheRetryLendsNothing(
+	t *testing.T,
+) {
+	w := droppingRedis()
+	r := w.retarget()
+	require.NoError(t, r.CarryOut(t.Context(), switchJob()))
+	w.names = &takenNames{}
+	r = w.retarget()
+	job := switchJob()
+	job.WaitingFor = stable
+	require.NoError(t, r.Hold(t.Context(), job))
+	w.failing["ports"] = assert.AnError
+	require.ErrorIs(t, r.Record(t.Context(), job), assert.AnError)
+	w.failing, w.calls = map[string]error{}, nil
+	w.onCall = func(string) { assert.Empty(t, w.names.lent) }
+
+	require.NoError(t, r.Record(t.Context(), switchJob()))
+
+	assert.NotContains(t, w.calls, "await rest")
+	assert.True(t, w.names.areFree())
+}

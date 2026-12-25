@@ -114,6 +114,10 @@ func sendSurface(
 		slog.DebugContext(ctx, "runtime: surface dropped, execution superseded", "ns", ns)
 		return true
 	}
+	if isRefusedByAGoneRow(ctx, axRuntime, ns, err) {
+		slog.DebugContext(ctx, "runtime: surface dropped, its row is gone", "ns", ns)
+		return false
+	}
 	slog.ErrorContext(ctx, "runtime: sendSurface failed", "ns", ns, "err", err)
 	return false
 }
@@ -133,7 +137,7 @@ func closeSurface(
 		slog.DebugContext(ctx, "runtime: surface clear dropped, execution superseded", "ns", ns)
 		return true
 	}
-	if err != nil {
+	if err != nil && !isRefusedByAGoneRow(ctx, axRuntime, ns, err) {
 		slog.ErrorContext(ctx, "runtime: clearing surface failed", "ns", ns, "err", err)
 	}
 	if hooks.CloseSurface != nil {

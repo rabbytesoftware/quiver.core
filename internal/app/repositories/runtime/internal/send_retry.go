@@ -2,6 +2,7 @@ package runtimeinternal
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/char2cs/asynx"
@@ -10,6 +11,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/writerace"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/later"
 	"github.com/rabbytesoftware/quiver.core/internal/core/tick"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -31,4 +33,17 @@ func SendRetryingConflicts(
 		wait *= 2
 	}
 	return err
+}
+
+func isRefusedByAGoneRow(
+	ctx context.Context,
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
+	ns domain.Namespace,
+	refusal error,
+) bool {
+	if !errors.Is(refusal, asynxModels.ErrValidation) {
+		return false
+	}
+	isThere, err := axRuntime.Exists(ctx, ns.String())
+	return err == nil && !isThere
 }

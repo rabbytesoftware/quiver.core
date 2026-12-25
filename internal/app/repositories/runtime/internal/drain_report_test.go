@@ -18,6 +18,7 @@ func TestDrainReport_Observe(
 		evt  wizardPkg.Event
 		want drainReport
 	}{
+		{name: "a step that is done, whatever it says", evt: wizardPkg.Event{Kind: wizardPkg.EventKindStepCompleted, Err: wizardPkg.ErrChecksumMismatch}},
 		{name: "a step that is done", evt: wizardPkg.Event{Kind: wizardPkg.EventKindStepCompleted}},
 		{name: "a step that failed", evt: wizardPkg.Event{Kind: wizardPkg.EventKindStepFailed, Err: errors.New("exit 1")}},
 		{

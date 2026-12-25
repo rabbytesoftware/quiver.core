@@ -276,3 +276,87 @@ func TestEnqueue_AQueueThatCannotBeWritten(
 	assert.Equal(t, downloadjob.Job{}, job)
 	require.ErrorIs(t, lc.Start(), assert.AnError)
 }
+
+func verbsOf(
+	jobs []downloadjob.Job,
+) []downloadjob.Verb {
+	verbs := make([]downloadjob.Verb, 0, len(jobs))
+	for _, job := range jobs {
+		verbs = append(verbs, job.Verb)
+	}
+	return verbs
+}
+
+func TestExecute_AnInstallIsTheOrdinaryOne(
+	t *testing.T,
+) {
+	tests := map[domain.ArrowState][]downloadjob.Verb{
+		domain.ArrowStateReady:  {},
+		domain.ArrowStateAbsent: {downloadjob.VerbInstall},
+	}
+	for state, want := range tests {
+		t.Run(string(state), func(t *testing.T) {
+			h := newLifecycle(t, cataloguedArrow(), runtimeIn(&arrowState{state: state}), &mocks.MockGraph{})
+
+			require.NoError(t, h.lc.Execute(t.Context(), row, domain.MethodInstall, nil))
+
+			queue, err := h.queue.Queue(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, want, verbsOf(queue.Jobs))
+		})
+	}
+}
+
+func dependingOn(
+	dependents ...domain.Namespace,
+) *mocks.MockGraph {
+	return &mocks.MockGraph{GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
+		return dependents, nil
+	}}
+}
+
+func notingUninstalls(
+	began *[]domain.Namespace,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+) error {
+	return func(
+		_ context.Context,
+		ns domain.Namespace,
+		_ map[string]string,
+	) error {
+		*began = append(*began, ns)
+		return nil
+	}
+}
+
+func TestLifecycle_Execute_AnUninstallAsksWhoNeedsTheArrow(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		graph *mocks.MockGraph
+		want  error
+		began []domain.Namespace
+	}{
+		"needed":     {dependingOn("github.com/user/site@v1"), apperrors.ErrDependentsExist, nil},
+		"not needed": {dependingOn(), nil, []domain.Namespace{row}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			var began []domain.Namespace
+			rt := runtimeIn(&arrowState{state: domain.ArrowStateReady})
+			rt.BeginUninstallFn = notingUninstalls(&began)
+			lc := newLifecycle(t, cataloguedArrow(), rt, tt.graph).lc
+
+			err := lc.Execute(t.Context(), bareRow, domain.MethodUninstall, nil)
+
+			require.ErrorIs(t, err, tt.want)
+			assert.Equal(t, tt.began, began)
+			assert.Equal(t, lc.Uninstall(t.Context(), bareRow, nil), err)
+		})
+	}
+}
