@@ -16,18 +16,8 @@ definitions:
       host:
         type: string
     type: object
-  config.ArrowAutoRetry:
-    properties:
-      enabled:
-        type: boolean
-      retries:
-        minimum: 0
-        type: integer
-    type: object
   config.Arrows:
     properties:
-      auto_retry:
-        $ref: '#/definitions/config.ArrowAutoRetry'
       extract_max_bytes:
         minimum: 1
         type: integer
