@@ -173,7 +173,7 @@ Windows has no groups. The program is the process, its descendants, and whoever 
 
 Three kinds aren't seen. A program that leaves the job (`CREATE_BREAKAWAY_FROM_JOB`) and whose parent has ended; one that a service, the task scheduler or Explorer starts on request, because it was never below the arrow; and, after any restart of Core, a crash or an ordinary one, the siblings of the process on the row, because the job's name goes with the last handle on it, and Core held that. The process on the row itself, and what is below it, is followed as before.
 
-Each one is verified: a process counts as a child only if it is younger than its parent, because Windows leaves the parent's number on a process after the parent has ended. Core opens a handle on each one, verifies it again through the list, ends it and waits for it. While a handle is held its number can't be used again. It then looks for what was started in the meantime, until there is nothing new.
+Each one is verified: a process counts as a child only if it is younger than its parent, because Windows leaves the parent's number on a process after the parent has ended. Core opens a handle on each one, verifies it again through the list, ends it and waits for it. Windows refuses to end a program that is ending by itself, so one that refuses is waited for as well, and only one that is still there after that is a failure, with the refusal as its reason. While a handle is held its number can't be used again. It then looks for what was started in the meantime, until there is nothing new.
 
 Windows has no way to ask a program to quit from outside, so all three kinds end it.
 
