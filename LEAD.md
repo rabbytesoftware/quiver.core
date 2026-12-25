@@ -135,3 +135,6 @@ Where the packages in internal folders of a whole layer go in the parts after mi
 - repositories/internal: keepusage into repositories/arrow; shelfconfig into repositories/recommendation; writerace into adapter/eventstore/sqlite (downloadqueue and runtime use it); lookup, manifestrefresh, preinstalled as misc has them now, take its places.
 - usecases/internal (extensions): extension, parentage, rowremoval, ranking become packages of their own beside the root, which already has 15 files.
 - After the last merge `git ls-tree -r -d` shows no internal/app/internal, internal/app/repositories/internal, internal/app/usecases/internal and internal/api/internal.
+
+## 01:48Z
+- The formatting check of CI is `make fmt` (gofumpt, then goimports with -local), not gofmt, and it must leave no diff. On ea90e808 it changes internal/app/repositories/graph/graph_test.go: a blank line is missing before `DeleteFrom` and before `EdgesToBare` of `errStore`. Mend it with the test slips, one parameter a line there too, and run `make fmt` before every hash you name from now on.
