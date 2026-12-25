@@ -145,3 +145,10 @@ Where the packages in internal folders of a whole layer go in the parts after mi
 
 ## 01:52Z
 - For the misc merges take ed8370c1 (points 28 to 34, cataloguing and starcheck are gone in it) in place of 8da8872a: one merge up a part instead of two. A few lines (comments, tests) follow later on top.
+
+## 02:05Z
+internal/app/repositories/arrow/arrow.go `Shutdown`, at 8dcc8f06 (claude/atlantis-up-usage) and a002e695 (claude/atlantis-up-internet).
+
+Wrong: star checks are no longer ended or waited for at shutdown. At 9dec152c and 62dbe360, `Shutdown` called `StopCheckingStars` with half of the time left: no new check started, running ones were ended and recorded nothing. The merge of the stars into `versioncheck` keeps none of it: `CheckStale` and `CheckVersionNow` start `go c.check(context.WithoutCancel(ctx), arrow)` that nothing tracks, and `checkStars` can ask the host and write rows after `Shutdown` returned. The tests of that behaviour are gone too (`TestShutdown_AStarCheckThatDoesNotEndLeavesHalfTheTimeToDrain`, `TestStopCheckingStars_EndsACheckTheHostHolds`).
+
+Right: `Shutdown` starts no other check, ends the running ones and waits for them within its share, as before, with a test for it; docs say so again.
