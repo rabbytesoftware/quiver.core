@@ -265,6 +265,7 @@ func TestSignal_OneAppearsAfterIt_GetsOnlyTheKillAgain(
 			list := &joinedBy{Proclist: f.list}
 			going := program.New(list, nobodys{}, impatiently, f.started())
 			require.NoError(t, going.Signal(t.Context(), tc.kind))
+			f.requireAllGone(t)
 			late, leave := startAlone(t)
 			list.late = late
 
