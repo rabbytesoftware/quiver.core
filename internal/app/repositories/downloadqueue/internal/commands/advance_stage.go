@@ -37,7 +37,7 @@ func (c AdvanceStage) Validate(
 	if !job.Stage.CanAdvanceTo(c.Stage) {
 		return rule.Refused(apperrors.ErrStateViolation)
 	}
-	if c.Stage == downloadjob.StageDownloading && !freeToDownload(queue) {
+	if c.Stage == downloadjob.StageDownloading && !c.isFreeToDownload(queue) {
 		return rule.Refused(apperrors.ErrStateViolation)
 	}
 	pausedDownload := queue.Paused && job.Stage == downloadjob.StageDownloading
@@ -53,13 +53,17 @@ func (c AdvanceStage) EmitEvent(
 	queue := queueOf(current)
 	job, _ := queue.Find(c.ID)
 	job.Stage = c.Stage
-	return withJob(queue, job.Measured(c.Progress))
+	job = job.Measured(c.Progress)
+	if c.Stage == downloadjob.StageDownloading {
+		return placed(queue, job, 0)
+	}
+	return withJob(queue, job)
 }
 
-func freeToDownload(
+func (c AdvanceStage) isFreeToDownload(
 	queue downloadjob.Queue,
 ) bool {
 	return !queue.Paused && !slices.ContainsFunc(queue.Jobs, func(job downloadjob.Job) bool {
-		return job.Stage == downloadjob.StageDownloading
+		return job.ID != c.ID && job.Stage == downloadjob.StageDownloading
 	})
 }

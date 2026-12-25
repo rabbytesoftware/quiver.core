@@ -20,6 +20,8 @@ type reactions struct {
 	vault vault.Vault
 	hub   apphub.WebSocketHub
 	hooks *hooks
+
+	keepNamed KeepNamedFn
 }
 
 func RegisterReactions(
@@ -27,16 +29,17 @@ func RegisterReactions(
 	store arrowstore.Store,
 	v vault.Vault,
 	hub apphub.WebSocketHub,
+	keepNamed KeepNamedFn,
 ) (Hooks, error) {
-	r := &reactions{store: store, vault: v, hub: hub, hooks: &hooks{}}
+	r := &reactions{store: store, vault: v, hub: hub, hooks: &hooks{}, keepNamed: keepNamed}
 	topics := []struct {
 		topic   string
 		project asynxModels.DurableHandler[domain.Arrow]
 	}{
 		{"arrow.added.*", r.projectAdded},
 		{"arrow.retargeted.*", r.projectRetargeted},
-		{"arrow.advanced.*", r.projectUpdated},
-		{"arrow.manifest_refreshed.*", r.projectUpdated},
+		{"arrow.advanced.*", r.projectAdvanced},
+		{"arrow.manifest_refreshed.*", r.projectRefreshed},
 		{"arrow.installed.*", r.projectInstallStamp},
 		{"arrow.uninstalled.*", r.projectInstallStamp},
 		{"arrow.available_checked.*", r.projectVersionCheck},
@@ -46,6 +49,8 @@ func RegisterReactions(
 		{"arrow.user_installed.*", r.projectUsage},
 		{"arrow.last_used.*", r.projectUsage},
 		{"arrow.switch_forgotten.*", r.projectUsage},
+		{"arrow.dropped.*", r.projectUsage},
+		{"arrow.needed.*", r.projectUsage},
 	}
 
 	for _, t := range topics {
@@ -109,21 +114,28 @@ func (r *reactions) projectAdded(
 	ctx context.Context,
 	evt asynxModels.Event[domain.Arrow],
 ) error {
-	return r.project(ctx, evt.Aggregate, r.hooks.runAdded)
+	return r.projectNaming(ctx, evt.Aggregate, r.hooks.runAdded)
 }
 
 func (r *reactions) projectRetargeted(
 	ctx context.Context,
 	evt asynxModels.Event[domain.Arrow],
 ) error {
-	return r.publish(ctx, apphub.ArrowEvent{
-		Kind:     apphub.CatalogUpserted,
-		Arrow:    evt.Aggregate,
-		Replaces: evt.Aggregate.SwitchedFrom,
-	}, r.hooks.runAdded)
+	switched := apphub.ArrowEvent{Kind: apphub.CatalogUpserted, Arrow: evt.Aggregate, Replaces: evt.Aggregate.SwitchedFrom}
+	if err := r.publish(ctx, switched, r.hooks.runAdded); err != nil {
+		return err
+	}
+	return r.keepNaming(ctx, evt.Aggregate)
 }
 
-func (r *reactions) projectUpdated(
+func (r *reactions) projectAdvanced(
+	ctx context.Context,
+	evt asynxModels.Event[domain.Arrow],
+) error {
+	return r.projectNaming(ctx, evt.Aggregate, r.hooks.runUpdated)
+}
+
+func (r *reactions) projectRefreshed(
 	ctx context.Context,
 	evt asynxModels.Event[domain.Arrow],
 ) error {
@@ -134,7 +146,7 @@ func (r *reactions) projectInstallStamp(
 	ctx context.Context,
 	evt asynxModels.Event[domain.Arrow],
 ) error {
-	return r.project(ctx, evt.Aggregate, nil)
+	return r.projectNaming(ctx, evt.Aggregate, noReaction)
 }
 
 func (r *reactions) projectVersionCheck(

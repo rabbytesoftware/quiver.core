@@ -7,4 +7,6 @@ type Fetched struct {
 	Raw      []byte
 	Filename string
 	Release  domain.Available
+	Needs    []domain.Namespace
+	Aside    []domain.Namespace
 }

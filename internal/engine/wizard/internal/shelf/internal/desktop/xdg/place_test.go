@@ -27,7 +27,7 @@ func newFixture(
 ) *fixture {
 	t.Helper()
 	sb := mocks.NewSandbox(t, "linux")
-	return &fixture{Sandbox: sb, exposer: New(sb.Host(), discover.Scan{Rule: discover.ExecBits()}).(*exposer)}
+	return &fixture{Sandbox: sb, exposer: New(sb.Host(), discover.Scan{Rule: discover.ExecBits()})}
 }
 
 func removeEntries(

@@ -16,6 +16,17 @@ func withJob(
 	return arranged(queue)
 }
 
+func placed(
+	queue downloadjob.Queue,
+	job downloadjob.Job,
+	position int,
+) downloadjob.Queue {
+	queue.Jobs = slices.DeleteFunc(queue.Jobs, func(other downloadjob.Job) bool { return other.ID == job.ID })
+	installing := len(queue.Jobs) - len(queue.Waiting()) - len(queue.Finished())
+	queue.Jobs = slices.Insert(queue.Jobs, installing+position, job)
+	return queue
+}
+
 func ended(
 	current *downloadjob.Queue,
 	job downloadjob.Job,

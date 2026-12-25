@@ -47,6 +47,7 @@ type Container struct {
 	Collection     collection.Collection
 	Graph          graph.Graph
 	Lifecycle      lifecycle.Lifecycle
+	JobMover       lifecycle.JobMover
 	Cascade        cascade.Cascade
 	Discovery      discovery.Discovery
 	Recommendation recommendation.Recommendation
@@ -54,8 +55,12 @@ type Container struct {
 	PairingCode    pairingcode.PairingCode
 	Device         device.Device
 	Downloads      downloadqueue.DownloadQueue
+<<<<<<< HEAD
 	usage          repoarrow.KeepUsage
 	folders        keepfolder.Folders
+=======
+	usage          *keepusage.KeepUsage
+>>>>>>> 0bde1c23
 }
 
 func New(
@@ -82,9 +87,24 @@ func New(
 	opts ...Option,
 ) (*Container, error) {
 	cfg := resolveOpts(opts)
+<<<<<<< HEAD
 	c := &Container{Config: repoconfig.New(), folders: v}
 	if err := c.openCatalog(db, axArrow, v, m, hub, os, arrowOptions(w, axRuntime, os, cfg.versionCheckInterval)); err != nil {
 		return nil, fmt.Errorf("repositories: %w", err)
+=======
+	links, err := graph.NewLinks(db)
+	if err != nil {
+		return nil, fmt.Errorf("repositories: %w", err)
+	}
+	cat, err := repoarrow.New(db, axArrow, v, m, hub, arrowOptions(w, axRuntime, os, cfg.versionCheckInterval, links.ParentOf)...)
+	if err != nil {
+		return nil, fmt.Errorf("repositories: arrow: %w", err)
+	}
+
+	g, err := graph.New(db, os, cat.ResolveManifest, links)
+	if err != nil {
+		return nil, fmt.Errorf("repositories: graph: %w", err)
+>>>>>>> 0bde1c23
 	}
 
 	coll, err := collection.NewFromDBPath(axCollection, collectionDBPath, v, m)
@@ -111,8 +131,36 @@ func New(
 		return nil, fmt.Errorf("repositories: %w", err)
 	}
 
+<<<<<<< HEAD
 	targets.Set(c.Lifecycle.UpdateTarget)
 	switches.Set(c.Lifecycle.RefreshSwitch)
+=======
+	downloads, err := downloadqueue.New(axDownload)
+	if err != nil {
+		discardCollection(coll)
+		return nil, fmt.Errorf("repositories: %w", err)
+	}
+
+	lc, isFree := lifecycle.New(cat, rt, g, downloads, cat, runtime.NewNames(w, v), downloadsRoot)
+	targets.Set(lc.UpdateTarget)
+
+	c := &Container{
+		Arrow:          cat,
+		Runtime:        rt,
+		Collection:     coll,
+		Graph:          g,
+		Lifecycle:      lc,
+		JobMover:       lifecycle.NewJobMover(downloads, isFree),
+		Cascade:        fc,
+		Discovery:      disc,
+		Recommendation: rec,
+		Config:         repoconfig.New(),
+		PairingCode:    pc,
+		Device:         dev,
+		Downloads:      downloads,
+	}
+
+>>>>>>> 0bde1c23
 	if err := c.wire(); err != nil {
 		discardCollection(coll)
 		return nil, err
@@ -249,7 +297,13 @@ func newRuntime(
 		cat.MarkInstalled,
 		cat.MarkUninstalled,
 		cat.MarkLastUsed,
+<<<<<<< HEAD
 		everyArrowIn(cat),
+=======
+		lookup.Dependents(g),
+		g.ParentOf,
+		lookup.Catalog(cat),
+>>>>>>> 0bde1c23
 		os,
 		listRuntimeAggregates,
 		refresh.ManifestRefresh(cat, updateTarget, switches),
@@ -259,6 +313,27 @@ func newRuntime(
 	)
 }
 
+<<<<<<< HEAD
+=======
+func arrowOptions(
+	w wizardPkg.Wizard,
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
+	os domain.OS,
+	versionCheckInterval *time.Duration,
+	parentOf repoarrow.ParentOfFn,
+) []repoarrow.Option {
+	opts := []repoarrow.Option{
+		repoarrow.WithVersionOutdatedSync(runtime.SetVersionOutdated(axRuntime)),
+		repoarrow.WithParentOf(parentOf),
+	}
+	if versionCheckInterval != nil {
+		opts = append(opts, repoarrow.WithVersionCheckInterval(*versionCheckInterval))
+	}
+
+	return append(opts, preinstalled.Preinstalled(w, axRuntime, os)...)
+}
+
+>>>>>>> 0bde1c23
 func newDiscovery(
 	providers []provider.Provider,
 	m manifold.Manifold,
@@ -271,7 +346,11 @@ func newDiscovery(
 
 	search := config.GetSearch()
 
+<<<<<<< HEAD
 	return discovery.New(providers, m, v, knownTo(cat), discovery.Config{
+=======
+	return discovery.New(providers, m, v, lookup.Known(cat), lookup.Parents(cat), discovery.Config{
+>>>>>>> 0bde1c23
 		Topics:           metadata.GetDiscovery().Topics,
 		PerProviderLimit: search.PerProviderLimit,
 		FetchConcurrency: search.FetchConcurrency,
@@ -370,10 +449,6 @@ func (c *Container) RecoverForgetCascade(
 	}
 }
 
-// wireCallbacks runs before any other registration, so the dependency graph is
-// the first reaction to every arrow event. The arrow repository invokes
-// callbacks in registration order and only makes the arrow readable afterwards,
-// which is what makes "readable in the catalog" imply "its edges exist".
 func (c *Container) wireCallbacks() error {
 	if err := c.Arrow.OnArrowAdded(func(ctx context.Context, ns domain.Namespace, a domain.Arrow) error {
 		return c.Graph.SyncDependencies(ctx, ns, &a)
@@ -387,16 +462,24 @@ func (c *Container) wireCallbacks() error {
 		return fmt.Errorf("repositories: wire OnArrowUpdated: %w", err)
 	}
 
-	if err := c.Arrow.OnArrowRemoved(func(ctx context.Context, ns domain.Namespace) error {
-		if err := c.Graph.RemoveDependencies(ctx, ns); err != nil {
-			return err
-		}
-		return c.Cascade.Enqueue(ctx, ns)
-	}); err != nil {
+	if err := c.Arrow.OnArrowRemoved(c.forgetRow); err != nil {
 		return fmt.Errorf("repositories: wire OnArrowRemoved: %w", err)
 	}
 
 	return nil
+}
+
+func (c *Container) forgetRow(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if err := c.Graph.RemoveDependencies(ctx, ns); err != nil {
+		return fmt.Errorf("forget %s: %w", ns, err)
+	}
+	if err := c.Graph.UnlinkExtension(ctx, ns); err != nil {
+		return fmt.Errorf("forget %s: %w", ns, err)
+	}
+	return c.Cascade.Enqueue(ctx, ns)
 }
 
 func (c *Container) wireLifecycle() error {
@@ -427,6 +510,7 @@ func (c *Container) wire() error {
 	return c.wireUsage()
 }
 
+<<<<<<< HEAD
 func (c *Container) wireUsage() error {
 	c.usage = repoarrow.NewKeepUsage(c.Arrow)
 	if err := c.Runtime.OnRuntimeEnded(c.usage.AfterRun); err != nil {
@@ -443,3 +527,96 @@ func (c *Container) shutdownUsage(
 	}
 	return c.usage.Shutdown(ctx)
 }
+=======
+func (c *Container) RegisterHubProjections(
+	hub apphub.WebSocketHub,
+) error {
+	broadcastRuntime := func(
+		_ context.Context,
+		rt domainRuntime.ArrowRuntime,
+	) {
+		hub.BroadcastArrowRuntime(rt)
+	}
+
+	if err := c.Runtime.OnRuntimeBegun(broadcastRuntime); err != nil {
+		return fmt.Errorf("repositories: hub OnRuntimeBegun: %w", err)
+	}
+
+	if err := c.Runtime.OnRuntimeEndedDurable(broadcastRuntime); err != nil {
+		return fmt.Errorf("repositories: hub OnRuntimeEnded: %w", err)
+	}
+
+	if err := c.Runtime.OnRuntimeRecovered(broadcastRuntime); err != nil {
+		return fmt.Errorf("repositories: hub OnRuntimeRecovered: %w", err)
+	}
+
+	if err := c.Runtime.OnRuntimeDetached(broadcastRuntime); err != nil {
+		return fmt.Errorf("repositories: hub OnRuntimeDetached: %w", err)
+	}
+
+	if err := c.Runtime.OnRuntimeSurfaceSet(broadcastRuntime); err != nil {
+		return fmt.Errorf("repositories: hub OnRuntimeSurfaceSet: %w", err)
+	}
+
+	if err := c.Runtime.OnRuntimePIDRecorded(broadcastRuntime); err != nil {
+		return fmt.Errorf("repositories: hub OnRuntimePIDRecorded: %w", err)
+	}
+
+	if err := c.Runtime.OnRuntimeOutdated(broadcastRuntime); err != nil {
+		return fmt.Errorf("repositories: hub OnRuntimeOutdated: %w", err)
+	}
+
+	if err := c.Runtime.OnRuntimeOutdatedCleared(broadcastRuntime); err != nil {
+		return fmt.Errorf("repositories: hub OnRuntimeOutdatedCleared: %w", err)
+	}
+
+	if err := c.Runtime.OnRuntimeStepAdvanced(broadcastRuntime); err != nil {
+		return fmt.Errorf("repositories: hub OnRuntimeStepAdvanced: %w", err)
+	}
+
+	if err := c.Runtime.OnSideChanged(broadcastRuntime); err != nil {
+		return fmt.Errorf("repositories: hub OnSideChanged: %w", err)
+	}
+
+	if err := c.Runtime.OnRuntimePreinstalled(broadcastRuntime); err != nil {
+		return fmt.Errorf("repositories: hub OnRuntimePreinstalled: %w", err)
+	}
+
+	if err := c.Collection.OnCollectionFollowed(func(
+		_ context.Context,
+		q domain.Collection,
+	) {
+		hub.BroadcastCollection(apphub.CollectionEvent{Kind: apphub.CatalogUpserted, Collection: q})
+	}); err != nil {
+		return fmt.Errorf("repositories: hub OnCollectionFollowed: %w", err)
+	}
+
+	if err := c.Collection.OnCollectionUnfollowed(func(
+		_ context.Context,
+		ns domain.Namespace,
+	) {
+		hub.BroadcastCollection(apphub.CollectionEvent{Kind: apphub.CatalogRemoved, Collection: domain.Collection{Namespace: ns}})
+	}); err != nil {
+		return fmt.Errorf("repositories: hub OnCollectionUnfollowed: %w", err)
+	}
+
+	return c.registerDownloads(hub)
+}
+
+func (c *Container) registerDownloads(
+	hub apphub.WebSocketHub,
+) error {
+	if err := c.Downloads.OnChanged(func(_ context.Context, queue downloadjob.Queue) {
+		hub.BroadcastDownloads(apphub.DownloadEvent{Queue: queue})
+	}); err != nil {
+		return fmt.Errorf("repositories: hub OnChanged: %w", err)
+	}
+
+	if err := c.Downloads.OnProgress(func(_ context.Context, id string, progress downloadjob.Progress) {
+		hub.BroadcastDownloads(apphub.DownloadEvent{JobID: id, Progress: &progress})
+	}); err != nil {
+		return fmt.Errorf("repositories: hub OnProgress: %w", err)
+	}
+	return nil
+}
+>>>>>>> 0bde1c23

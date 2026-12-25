@@ -3,6 +3,7 @@ package conclusion
 import (
 	"context"
 	"errors"
+<<<<<<< HEAD
 	"fmt"
 	"log/slog"
 	"sync"
@@ -28,22 +29,38 @@ type Conclusion interface {
 		job downloadjob.Job,
 	) (bool, error)
 	RecordSteps(
+=======
+	"log/slog"
+
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+)
+
+type Conclusion interface {
+	Done(
+>>>>>>> 0bde1c23
 		ctx context.Context,
 		job downloadjob.Job,
 	) error
 }
 
 type conclusion struct {
+<<<<<<< HEAD
 	queue      Queue
 	runtime    Runtime
 	concluders map[downloadjob.Verb]Concluder
 
 	mu    sync.Mutex
 	ended map[string]bool
+=======
+	queue     Queue
+	finishers map[downloadjob.Verb]Finisher
+>>>>>>> 0bde1c23
 }
 
 func New(
 	queue Queue,
+<<<<<<< HEAD
 	runtime Runtime,
 	concluders map[downloadjob.Verb]Concluder,
 ) Conclusion {
@@ -214,11 +231,32 @@ func (c *conclusion) record(
 	}
 	job.WaitingFor = stored.WaitingFor
 	return concluder.Record(ctx, job)
+=======
+	finishers map[downloadjob.Verb]Finisher,
+) Conclusion {
+	return &conclusion{queue: queue, finishers: finishers}
+}
+
+func (c *conclusion) Done(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
+	ctx = context.WithoutCancel(ctx)
+	err := c.finish(ctx, job)
+	if err != nil && !errors.Is(err, apperrors.ErrNotFound) {
+		return &PostponedError{cause: err}
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "job runner: what a finished run leaves behind is gone", "job", job.ID, "ns", job.Namespace, "err", err)
+	}
+	return c.queue.Finish(ctx, job.ID, downloadjob.Ending{Outcome: downloadjob.StageDone})
+>>>>>>> 0bde1c23
 }
 
 func (c *conclusion) finish(
 	ctx context.Context,
 	job downloadjob.Job,
+<<<<<<< HEAD
 	ending downloadjob.Ending,
 ) error {
 	if err := c.queue.Finish(context.WithoutCancel(ctx), job.ID, ending); err != nil {
@@ -321,4 +359,12 @@ func EndingOf(
 	}
 	code, sentence, detail := apperrors.Describe(reason)
 	return downloadjob.Ending{Outcome: downloadjob.StageFailed, Code: code, Message: sentence, Detail: detail}
+=======
+) error {
+	finisher, finishes := c.finishers[job.Verb]
+	if !finishes {
+		return nil
+	}
+	return finisher.Finish(ctx, job)
+>>>>>>> 0bde1c23
 }

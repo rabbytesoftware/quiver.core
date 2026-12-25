@@ -4,12 +4,10 @@ import (
 	"context"
 	"sync"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 )
 
-// DiscoveryService is a hand-written stand-in for usecases.DiscoveryUsecase.
-// Its counters are guarded because the routes cancel a pass from the goroutine
-// serving the WebSocket, not from the request that started it.
 type DiscoveryService struct {
 	StartResult usecases.Job
 	StartErr    error
@@ -19,6 +17,7 @@ type DiscoveryService struct {
 	mu         sync.Mutex
 	startCalls int
 	startQuery string
+	extensions discovery.ExtensionQuery
 	getID      string
 	cancelled  []string
 	attached   []string
@@ -37,6 +36,22 @@ func (m *DiscoveryService) Start(
 	m.startCalls++
 	m.startQuery = text
 	return m.StartResult, m.StartErr
+}
+
+func (m *DiscoveryService) StartExtensions(
+	_ context.Context,
+	q discovery.ExtensionQuery,
+) (usecases.Job, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.extensions = q
+	return m.StartResult, m.StartErr
+}
+
+func (m *DiscoveryService) ExtensionQuery() discovery.ExtensionQuery {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.extensions
 }
 
 func (m *DiscoveryService) Get(

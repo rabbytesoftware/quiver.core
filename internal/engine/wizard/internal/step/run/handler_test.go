@@ -400,6 +400,20 @@ func TestHandler_Execute_VarsNeverReachTheProcessEnvironment(t *testing.T) {
 	assert.Empty(t, cfg.Env)
 }
 
+func TestHandler_Execute_ANameLeftAsWrittenReachesTheProcess(
+	t *testing.T,
+) {
+	rt := &capturingRuntime{}
+	req := wizstep.Request{NSKey: testNSKey, WorkDir: t.TempDir(), OSArch: domain.OSLinuxAMD64, Vars: map[string]string{"REF": "v1;reboot"}}
+	left := domainstep.NewRunStep("remove", "echo ${REF}", false, "5s", true).LeavingAsWritten([]string{"REF"})
+
+	_ = steprun.NewHandler(rt).Execute(t.Context(), req, left)
+
+	require.NotNil(t, rt.got)
+	assert.Equal(t, []string{"echo ${REF}"}, rt.got.Command)
+	assert.Equal(t, map[string]string{"REF": "${REF}"}, rt.got.Env)
+}
+
 type errRuntime struct {
 	runtime.Runtime
 	err error

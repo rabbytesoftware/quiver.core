@@ -214,6 +214,14 @@ func (u *quiverUsecase) describeMember(
 		Description: manifest.Description,
 		Media:       manifest.Media,
 	}
+<<<<<<< HEAD
+=======
+	dto.Resolved = true
+	dto.Extension = models.ExtensionOf(*manifest)
+	dto.Name = manifest.Name
+	dto.Description = manifest.Description
+	dto.Media = manifest.Media
+>>>>>>> 0bde1c23
 }
 
 func (u *quiverUsecase) List(

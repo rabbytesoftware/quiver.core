@@ -2,6 +2,7 @@ package xdg
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,7 +23,7 @@ type exposer struct {
 func New(
 	h host.Host,
 	scan discover.Scan,
-) models.Exposer {
+) *exposer {
 	return &exposer{host: h, scan: scan}
 }
 
@@ -72,7 +73,21 @@ func (e *exposer) Remove(
 	claim models.Claim,
 	keep map[string]bool,
 ) error {
-	return ownership.RemoveMarked(entriesDir(l.UserHome), filePrefix, fileExt, marker(), claim, keep)
+	claimed, err := e.Claimed(l, claim)
+	return errors.Join(err, ownership.RemoveClaimed(claimed, keep))
+}
+
+func (e *exposer) Places(
+	l models.Layout,
+) []string {
+	return []string{entriesDir(l.UserHome)}
+}
+
+func (e *exposer) Claimed(
+	l models.Layout,
+	claim models.Claim,
+) ([]string, error) {
+	return ownership.ClaimedFiles(entriesDir(l.UserHome), filePrefix, fileExt, marker(), claim)
 }
 
 func (e *exposer) markAppImage(

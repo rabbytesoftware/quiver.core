@@ -126,12 +126,12 @@ func (h *Handlers) Update(
 }
 
 // @Summary      Remove arrow
-// @Description  Deregisters an arrow, addressed by the namespace it was registered under (bare or versioned).
+// @Description  Deregisters an arrow, addressed by the namespace it was registered under (bare or versioned), and with its last version in the library every row that extends it. An installed arrow has to be uninstalled first; one whose last run is a failed uninstall may be removed.
 // @Tags         arrows
 // @Param        ns   path  string  true  "Arrow namespace (bare or versioned, e.g. github.com/user/repo@v1.0.0)"
 // @Success      200  {object}  libs.MutationResponse  "Arrow removed"
 // @Failure      404  {object}  libs.ErrResponse       "Arrow not found"
-// @Failure      422  {object}  libs.ErrResponse       "State violation, other arrows depend on it, or download_already_installing: a download job still installs or records it"
+// @Failure      422  {object}  libs.ErrResponse       "State violation, arrow_installed: it or an extension of it is still installed, other arrows depend on it, or download_already_installing: a download job still installs or records it"
 // @Failure      500  {object}  libs.ErrResponse       "Internal error"
 // @Router       /arrow/{ns} [delete]
 func (h *Handlers) Remove(

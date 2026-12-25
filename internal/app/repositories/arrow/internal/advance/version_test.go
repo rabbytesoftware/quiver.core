@@ -10,7 +10,6 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
-	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
@@ -29,8 +28,8 @@ func storeWithNightly(
 		ResolveInstallFn: func(context.Context, domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
 			return nightlyApp, &domain.Arrow{Resolved: resolved}, installErr
 		},
-		ResolveAdoptionFn: func(_ context.Context, ns domain.Namespace, _ string) (arrowstore.Adoption, error) {
-			return arrowstore.Adoption{
+		ResolveAdoptionFn: func(_ context.Context, ns domain.Namespace, _ string) (manifest.Adoption, error) {
+			return manifest.Adoption{
 				Identity: ns, Kind: domain.SelectorPointerChannel, Resolved: resolved, Manifest: []byte("nightly"), Filename: "ARROW.md",
 			}, adoptErr
 		},

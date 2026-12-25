@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -287,6 +288,17 @@ func (l *launch) execution(
 	}, nil
 }
 
+func warnOfUnfilled(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	unfilled []domainRuntime.UnfilledStep,
+) {
+	for _, step := range unfilled {
+		slog.WarnContext(ctx, "runtime: a name in the command of a step stays as it is written", "ns", ns, "method", methodOp(method), "step", step.Title, "names", step.Names)
+	}
+}
+
 func (l *launch) sendAgain(
 	ctx context.Context,
 	cmd asynxModels.Command[domainRuntime.ArrowRuntime],
@@ -331,7 +343,11 @@ func (l *launch) uninstall(
 		Variables:   resolved.Variables,
 		WorkDir:     resolved.WorkDir,
 	})
-	return l.answerSendError(ctx, ns, "begin uninstall", "uninstall", err)
+	if err != nil {
+		return l.answerSendError(ctx, ns, "begin uninstall", "uninstall", err)
+	}
+	warnOfUnfilled(ctx, ns, domain.MethodUninstall, resolved.Unfilled)
+	return nil
 }
 
 func (l *launch) BeginUpdate(

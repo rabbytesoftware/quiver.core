@@ -101,47 +101,45 @@ func TestFileHolder_Errors(t *testing.T) {
 	}
 }
 
-func TestRemoveMarked(t *testing.T) {
+func TestClaimedFiles(
+	t *testing.T,
+) {
 	dir := t.TempDir()
 	own := filepath.Join(dir, "pre-own.ext")
-	foreign := filepath.Join(dir, "pre-foreign.ext")
-	plain := filepath.Join(dir, "pre-plain.ext")
-	wrongName := filepath.Join(dir, "other.ext")
-	kept := filepath.Join(dir, "pre-kept.ext")
-	tooShort := filepath.Join(dir, "pre-.ext")
 	mocks.WriteFile(t, own, "K=github.com/acme/tool\n", 0o600)
-	mocks.WriteFile(t, foreign, "K=github.com/other/thing\n", 0o600)
-	mocks.WriteFile(t, plain, "hello", 0o600)
-	mocks.WriteFile(t, wrongName, "K=github.com/acme/tool\n", 0o600)
-	mocks.WriteFile(t, kept, "K=github.com/acme/tool\n", 0o600)
-	mocks.WriteFile(t, tooShort, "K=github.com/acme/tool\n", 0o600)
+	mocks.WriteFile(t, filepath.Join(dir, "pre-foreign.ext"), "K=github.com/other/thing\n", 0o600)
+	mocks.WriteFile(t, filepath.Join(dir, "pre-plain.ext"), "hello", 0o600)
+	mocks.WriteFile(t, filepath.Join(dir, "other.ext"), "K=github.com/acme/tool\n", 0o600)
+	mocks.WriteFile(t, filepath.Join(dir, "pre-.ext"), "K=github.com/acme/tool\n", 0o600)
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "pre-dir.ext"), 0o750))
 
-	require.NoError(t, RemoveMarked(dir, "pre-", ".ext", testMarker(), models.NamespaceClaim(mocks.BareA), map[string]bool{kept: true}))
+	claimed, err := ClaimedFiles(dir, "pre-", ".ext", testMarker(), models.NamespaceClaim(mocks.BareA))
 
-	assert.NoFileExists(t, own)
-	for _, survivor := range []string{foreign, plain, wrongName, kept, tooShort} {
-		assert.FileExists(t, survivor)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, []string{own}, claimed)
 }
 
-func TestRemoveMarked_Errors(t *testing.T) {
-	assert.NoError(t, RemoveMarked(filepath.Join(t.TempDir(), "missing"), "", ".x", testMarker(), models.NamespaceClaim(mocks.BareA), nil))
-	assert.Error(t, RemoveMarked(mocks.Unlistable(t), "", ".x", testMarker(), models.NamespaceClaim(mocks.BareA), nil))
+func TestClaimedFiles_Errors(
+	t *testing.T,
+) {
+	claim := models.NamespaceClaim(mocks.BareA)
+	claimed, err := ClaimedFiles(filepath.Join(t.TempDir(), "missing"), "", ".x", testMarker(), claim)
+	require.NoError(t, err)
+	assert.Empty(t, claimed)
+	_, err = ClaimedFiles(mocks.Unlistable(t), "", ".x", testMarker(), claim)
+	require.Error(t, err)
 
 	mocks.RequireUnixHost(t)
 	if os.Geteuid() == 0 {
 		return
 	}
 	dir := t.TempDir()
-	unreadable := filepath.Join(dir, "x.x")
-	mocks.WriteFile(t, unreadable, "K=github.com/acme/tool\n", 0o000)
+	readable := filepath.Join(dir, "a.x")
+	mocks.WriteFile(t, readable, "K=github.com/acme/tool\n", 0o600)
+	mocks.WriteFile(t, filepath.Join(dir, "x.x"), "K=github.com/acme/tool\n", 0o000)
 
-	assert.Error(t, RemoveMarked(dir, "", ".x", testMarker(), models.NamespaceClaim(mocks.BareA), nil))
+	claimed, err = ClaimedFiles(dir, "", ".x", testMarker(), claim)
 
-	require.NoError(t, os.Chmod(unreadable, 0o600))
-	require.NoError(t, os.Chmod(dir, 0o500))
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o750) })
-
-	assert.Error(t, RemoveMarked(dir, "", ".x", testMarker(), models.NamespaceClaim(mocks.BareA), nil))
+	require.Error(t, err)
+	assert.Equal(t, []string{readable}, claimed)
 }

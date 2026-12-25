@@ -326,7 +326,9 @@ func TestVariable_Validate(t *testing.T) {
 	}
 }
 
-func TestReservedVariableNames_ListsEveryBuiltIn(t *testing.T) {
+func TestReservedVariableNames_ListsEveryBuiltIn(
+	t *testing.T,
+) {
 	assert.Equal(t, []string{
 		VarWorkdir,
 		VarInstallPath,
@@ -335,6 +337,7 @@ func TestReservedVariableNames_ListsEveryBuiltIn(t *testing.T) {
 		VarRef,
 		VarArrowUIListen,
 		VarArrowApp,
+		VarParentPath,
 	}, ReservedVariableNames())
 }
 
@@ -346,7 +349,9 @@ func TestReservedVariableNames_ReturnsAFreshSlice(t *testing.T) {
 	assert.Equal(t, VarWorkdir, ReservedVariableNames()[0])
 }
 
-func TestIsReservedVariable(t *testing.T) {
+func TestIsReservedVariable(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name string
 		in   string
@@ -358,6 +363,7 @@ func TestIsReservedVariable(t *testing.T) {
 		{name: "platform", in: "PLATFORM", want: true},
 		{name: "ref", in: "REF", want: true},
 		{name: "arrow ui listen", in: "ARROW_UI_LISTEN", want: true},
+		{name: "parent path", in: "PARENT_PATH", want: true},
 		{name: "user variable", in: "PORT", want: false},
 		{name: "lowercase is not the built-in", in: "workdir", want: false},
 		{name: "prefix is not the built-in", in: "REFERENCE", want: false},

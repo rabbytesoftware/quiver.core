@@ -23,7 +23,7 @@ func (i *Index) Search(
 		limit = defaultSearchLimit
 	}
 
-	sql, args := searchSQL(tokens, q.OS, now)
+	sql, args := searchSQL(tokens, q, now)
 	var scanned []arrowIndexRow
 	if err := i.db.Raw(sql, args...).Scan(&scanned).Error; err != nil {
 		return nil, fmt.Errorf("vault index: search: %w", err)
@@ -38,50 +38,85 @@ func (i *Index) hydrate(
 	if len(scanned) == 0 {
 		return []Row{}, nil
 	}
+	tags, err := i.tagsOf(scanned)
+	if err != nil {
+		return nil, err
+	}
+	oses, err := i.platformsOf(scanned)
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]Row, 0, len(scanned))
+	for _, s := range scanned {
+		key := rowKey(s.Namespace, s.Ref)
+		row, err := indexRowOf(s, tags[key], oses[key])
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
+}
 
+func (i *Index) tagsOf(
+	scanned []arrowIndexRow,
+) (map[string][]string, error) {
 	where, args := keyPredicate(scanned)
-
-	var tagRows []arrowTagRow
-	if err := i.db.Where(where, args...).Order("tag").Find(&tagRows).Error; err != nil {
+	var rows []arrowTagRow
+	if err := i.db.Where(where, args...).Order("tag").Find(&rows).Error; err != nil {
 		return nil, fmt.Errorf("vault index: load tags: %w", err)
 	}
 	tags := make(map[string][]string, len(scanned))
-	for _, r := range tagRows {
-		k := rowKey(r.Namespace, r.Ref)
-		tags[k] = append(tags[k], r.Tag)
+	for _, r := range rows {
+		key := rowKey(r.Namespace, r.Ref)
+		tags[key] = append(tags[key], r.Tag)
 	}
+	return tags, nil
+}
 
-	var osRows []arrowOSRow
-	if err := i.db.Where(where, args...).Order("os").Find(&osRows).Error; err != nil {
+func (i *Index) platformsOf(
+	scanned []arrowIndexRow,
+) (map[string][]domain.OS, error) {
+	where, args := keyPredicate(scanned)
+	var rows []arrowOSRow
+	if err := i.db.Where(where, args...).Order("os").Find(&rows).Error; err != nil {
 		return nil, fmt.Errorf("vault index: load os: %w", err)
 	}
 	oses := make(map[string][]domain.OS, len(scanned))
-	for _, r := range osRows {
-		k := rowKey(r.Namespace, r.Ref)
-		oses[k] = append(oses[k], domain.OS(r.OS))
+	for _, r := range rows {
+		key := rowKey(r.Namespace, r.Ref)
+		oses[key] = append(oses[key], domain.OS(r.OS))
 	}
+	return oses, nil
+}
 
-	rows := make([]Row, 0, len(scanned))
-	for _, s := range scanned {
-		k := rowKey(s.Namespace, s.Ref)
-		arrow := s.ArrowMeta
-		arrow.Tags = tags[k]
-		arrow.Generator = s.generator()
-
-		rows = append(rows, Row{
-			Namespace: domain.Namespace(s.Namespace),
-			Ref:       s.Ref,
-			SeenAt:    time.Unix(s.SeenAt, 0).UTC(),
-			Meta: Meta{
-				Arrow:  arrow,
-				OS:     oses[k],
-				Stars:  s.Stars,
-				Source: s.Source,
-				Branch: s.Branch,
-			},
-		})
+func indexRowOf(
+	s arrowIndexRow,
+	tags []string,
+	oses []domain.OS,
+) (Row, error) {
+	accepts, err := s.accepts()
+	if err != nil {
+		return Row{}, err
 	}
-	return rows, nil
+	arrow := s.ArrowMeta
+	arrow.Tags = tags
+	arrow.Generator = s.generator()
+	return Row{
+		Namespace: domain.Namespace(s.Namespace),
+		Ref:       s.Ref,
+		SeenAt:    time.Unix(s.SeenAt, 0).UTC(),
+		Meta: Meta{
+			Arrow:         arrow,
+			OS:            oses,
+			Stars:         s.Stars,
+			Source:        s.Source,
+			Branch:        s.Branch,
+			Extends:       domain.Namespace(s.Extends),
+			ExtensionType: s.ExtensionType,
+			Accepts:       accepts,
+		},
+	}, nil
 }
 
 func rowKey(

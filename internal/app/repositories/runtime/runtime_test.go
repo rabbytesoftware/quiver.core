@@ -236,7 +236,7 @@ func TestLifecycleNew_Success(
 	) (*domain.Arrow, error) {
 		return cat.Get(ctx, ns)
 	}
-	lc, err := runtime.New(getArrow, getArrow, axRuntime, nil, nil, &mocks.Netbridge{Closed: true}, nil, f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, domain.OSDarwinARM64, func(
+	lc, err := runtime.New(getArrow, getArrow, axRuntime, nil, nil, &mocks.Netbridge{Closed: true}, nil, f.markInstalled, f.markUninstalled, f.markLastUsed, withoutParent, f.listArrows, domain.OSDarwinARM64, func(
 		context.Context,
 	) ([]domain.Namespace, error) {
 		return nil, nil
@@ -280,7 +280,7 @@ func TestLifecycleNew_ShutdownAsynx_Error(
 	) (*domain.Arrow, error) {
 		return cat.Get(ctx, ns)
 	}
-	_, err := runtime.New(getArrow, getArrow, axRuntime, nil, nil, &mocks.Netbridge{Closed: true}, nil, f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, domain.OSDarwinARM64, func(
+	_, err := runtime.New(getArrow, getArrow, axRuntime, nil, nil, &mocks.Netbridge{Closed: true}, nil, f.markInstalled, f.markUninstalled, f.markLastUsed, withoutParent, f.listArrows, domain.OSDarwinARM64, func(
 		context.Context,
 	) ([]domain.Namespace, error) {
 		return nil, nil
@@ -552,7 +552,7 @@ func newPlanningRuntime(
 	) (*domain.Arrow, error) {
 		return nil, errors.New("no dependencies")
 	}
-	lc, err := runtime.New(getArrow, getDepArrow, newTestAsynxRuntime(t), w, nil, &mocks.Netbridge{Closed: true}, &mocks.Vault{}, f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, domain.OSDarwinARM64, func(
+	lc, err := runtime.New(getArrow, getDepArrow, newTestAsynxRuntime(t), w, nil, &mocks.Netbridge{Closed: true}, &mocks.Vault{}, f.markInstalled, f.markUninstalled, f.markLastUsed, withoutParent, f.listArrows, domain.OSDarwinARM64, func(
 		context.Context,
 	) ([]domain.Namespace, error) {
 		return nil, nil
@@ -812,7 +812,7 @@ func TestBeginInstall_ChecksumMismatch_RefreshesManifestAndRetriesWithItsSteps(
 	) (*domain.Arrow, error) {
 		return nil, errors.New("no dependencies")
 	}
-	lc, err := runtime.New(getArrow, getDepArrow, newTestAsynxRuntime(t), w, nil, &mocks.Netbridge{Closed: true}, &mocks.Vault{}, f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, domain.OSDarwinARM64, func(
+	lc, err := runtime.New(getArrow, getDepArrow, newTestAsynxRuntime(t), w, nil, &mocks.Netbridge{Closed: true}, &mocks.Vault{}, f.markInstalled, f.markUninstalled, f.markLastUsed, withoutParent, f.listArrows, domain.OSDarwinARM64, func(
 		context.Context,
 	) ([]domain.Namespace, error) {
 		return nil, nil
@@ -879,7 +879,7 @@ func TestBeginInstall_ChecksumMismatch_ArrowUnreadableAfterRefresh_FailsWithoutR
 		refreshed.Store(true)
 		return nil, nil
 	}
-	lc, err := runtime.New(getArrow, getArrow, newTestAsynxRuntime(t), w, nil, &mocks.Netbridge{Closed: true}, &mocks.Vault{}, f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, domain.OSDarwinARM64, func(
+	lc, err := runtime.New(getArrow, getArrow, newTestAsynxRuntime(t), w, nil, &mocks.Netbridge{Closed: true}, &mocks.Vault{}, f.markInstalled, f.markUninstalled, f.markLastUsed, withoutParent, f.listArrows, domain.OSDarwinARM64, func(
 		context.Context,
 	) ([]domain.Namespace, error) {
 		return nil, nil
@@ -957,6 +957,7 @@ func hostServer(
 		func(context.Context, domain.Namespace, time.Time) error { return nil },
 		func(context.Context, domain.Namespace) error { return nil },
 		func(context.Context, domain.Namespace, time.Time) error { return nil },
+		withoutParent,
 		func(context.Context) ([]models.ArrowView, error) { return nil, nil },
 		domain.OSDarwinARM64,
 		func(context.Context) ([]domain.Namespace, error) { return []domain.Namespace{gameServer}, nil },
@@ -1350,6 +1351,13 @@ func noApp(
 	*bool,
 ) error {
 	return nil
+}
+
+func withoutParent(
+	context.Context,
+	domain.Namespace,
+) (parent domain.Namespace, linked bool, err error) {
+	return "", false, nil
 }
 
 func TestInstall_TheInstallerOfTheLastCoreCannotBeEnded_NothingBeginsUntilItIsGone(

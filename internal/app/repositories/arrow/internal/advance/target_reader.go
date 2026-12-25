@@ -71,7 +71,7 @@ func (a *advancer) askTarget(
 ) (manifest.Fetched, error) {
 	m, raw, filename, err := a.manifestAt(ctx, ns, target)
 	if err != nil {
-		return manifest.Fetched{}, fmt.Errorf("fetch target %s: %w", ns, MapResolveErr(err))
+		return manifest.Fetched{}, fmt.Errorf("fetch target %s: %w", ns, apperrors.FromResolve(err))
 	}
 	m.Namespace = ns
 	return manifest.Fetched{Arrow: m, Raw: raw, Filename: filename, Release: target}, nil

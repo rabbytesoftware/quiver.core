@@ -18,31 +18,27 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
-const defaultFetchConcurrency = 8
+const (
+	defaultFetchConcurrency = 8
+	noGoal                  = 0
+)
 
-// Discovery searches git hosts for arrows and verifies what it finds.
 type Discovery interface {
-	// Discover streams every verified arrow to emit as it verifies, rather
-	// than collecting and returning them. The Outcome summarises the pass,
-	// including which providers failed and why; a provider failing is
-	// reported there, not returned as an error.
 	Discover(
 		ctx context.Context,
 		text string,
 		emit func(Result),
 	) (Outcome, error)
 
-	// Browse streams the best repositories of req's sources without any query
-	// text, reusing the verification, indexing and concurrency of Discover.
-	// Candidates the vault already holds are emitted without a host request and
-	// candidates it knows to hold nothing installable are dropped; at most
-	// req.Budget others are resolved, and none is dispatched once req.Want
-	// results are in hand. Outcome.Order lists the surviving
-	// candidates in search order, which is the ranking and which the emitted
-	// results, arriving as they verify, do not preserve.
 	Browse(
 		ctx context.Context,
 		req BrowseRequest,
+		emit func(Result),
+	) (Outcome, error)
+
+	DiscoverExtensions(
+		ctx context.Context,
+		q ExtensionQuery,
 		emit func(Result),
 	) (Outcome, error)
 }
@@ -75,19 +71,19 @@ type discovery struct {
 	manifold    manifold.Manifold
 	vault       vault.Vault
 	known       KnownFn
+	parents     ParentsFn
 	topics      []string
 	limit       int
 	concurrency int
 	unmarked    UnmarkedConfig
 }
 
-// New builds the pipeline. known may be nil, in which case nothing is ever
-// flagged as already in the catalog.
 func New(
 	providers []provider.Provider,
 	m manifold.Manifold,
 	v vault.Vault,
 	known KnownFn,
+	parents ParentsFn,
 	cfg Config,
 ) (Discovery, error) {
 	if m == nil {
@@ -107,6 +103,7 @@ func New(
 		manifold:    m,
 		vault:       v,
 		known:       known,
+		parents:     parents,
 		topics:      cfg.Topics,
 		limit:       cfg.PerProviderLimit,
 		concurrency: concurrency,
@@ -277,14 +274,12 @@ func dedupe(
 	return unique
 }
 
-// verify proves candidates with at most concurrency fetches in flight, emitting
-// each one the moment it is proven so the caller never waits for the slowest.
 func (d *discovery) verify(
 	ctx context.Context,
 	candidates []provider.Candidate,
 	emit func(Result),
 ) tally {
-	return d.verifyUntil(ctx, candidates, emit, 0)
+	return d.verifyUntil(ctx, candidates, emit, noGoal)
 }
 
 func (d *discovery) verifyUntil(
@@ -293,7 +288,16 @@ func (d *discovery) verifyUntil(
 	emit func(Result),
 	goal int,
 ) tally {
-	v := newVerification(d.verifyOne, emit, d.concurrency, goal)
+	return d.verifyInto(ctx, candidates, newStream(emit, everyArrow), goal)
+}
+
+func (d *discovery) verifyInto(
+	ctx context.Context,
+	candidates []provider.Candidate,
+	stream *stream,
+	goal int,
+) tally {
+	v := newVerification(d.verifyOne, stream, d.concurrency, goal)
 	for _, candidate := range candidates {
 		v.offer(ctx, candidate)
 	}
@@ -340,6 +344,9 @@ func (d *discovery) verifyOne(
 		resolvedNs = arrow.Namespace
 	}
 	arrow.Namespace = resolvedNs
+	if !stream.wanted(*arrow) {
+		return errNotWanted
+	}
 	inCatalog := d.inCatalog(ctx, arrow.Namespace)
 	inVault := d.inVault(ctx, arrow.Namespace)
 
@@ -370,18 +377,16 @@ func (d *discovery) index(
 	commit string,
 	candidate provider.Candidate,
 ) error {
+	meta := vault.IndexMetaOf(*arrow)
+	meta.Stars = candidate.Stars
+	meta.Source = candidate.Source
+	meta.Branch = candidate.DefaultBranch
 	return d.vault.PutArrow(ctx, arrow.Namespace, vault.ManifestFile{
 		Content:  raw,
 		Filename: filename,
 		Ref:      arrow.Namespace.Ref(),
 		Commit:   commit,
-		Meta: &vault.IndexMeta{
-			Arrow:  arrow.ArrowMeta,
-			OS:     supportedOS(arrow.Targets),
-			Stars:  candidate.Stars,
-			Source: candidate.Source,
-			Branch: candidate.DefaultBranch,
-		},
+		Meta:     &meta,
 	})
 }
 
@@ -400,24 +405,10 @@ func (d *discovery) inCatalog(
 	return err == nil && known
 }
 
-// inVault asks for the exact ref, not the bare namespace: the index is per-ref,
-// and having seen one ref of a repository says nothing about the one this pass
-// resolved.
 func (d *discovery) inVault(
 	ctx context.Context,
 	ns domain.Namespace,
 ) bool {
 	_, err := d.vault.GetArrow(ctx, ns)
 	return err == nil
-}
-
-func supportedOS(
-	targets map[domain.OS]domain.Target,
-) []domain.OS {
-	oses := make([]domain.OS, 0, len(targets))
-	for os := range targets {
-		oses = append(oses, os)
-	}
-	slices.Sort(oses)
-	return oses
 }

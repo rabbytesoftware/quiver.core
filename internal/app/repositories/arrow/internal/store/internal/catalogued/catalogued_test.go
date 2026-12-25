@@ -168,3 +168,29 @@ func seed(
 		require.NoError(t, db.SaveVersion(context.Background(), arrow.Namespace, arrow))
 	}
 }
+
+func TestVersions(
+	t *testing.T,
+) {
+	db := openStorage(t)
+	beside := domain.Arrow{Namespace: bare + "/tool@stable"}
+	seed(t, db, append(rows(), beside)...)
+	testCases := []struct {
+		name string
+		ns   domain.Namespace
+		want []domain.Arrow
+	}{
+		{name: "every row of the arrow", ns: bare, want: rows()},
+		{name: "whatever the version named", ns: bare.WithRef("v9"), want: rows()},
+		{name: "an arrow beside it", ns: bare + "/tool", want: []domain.Arrow{beside}},
+		{name: "an arrow that is not there", ns: "github.com/user/other"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := catalogued.Versions(t.Context(), db, tc.ns)
+
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tc.want, got)
+		})
+	}
+}

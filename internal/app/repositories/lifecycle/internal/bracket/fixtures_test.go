@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -181,4 +182,18 @@ func installedAtC1(
 	ns domain.Namespace,
 ) (*domain.Arrow, error) {
 	return &domain.Arrow{Namespace: ns, Resolved: domain.Resolved{Ref: "nightly-latest", Commit: "c1"}}, nil
+}
+
+func adding(
+	edge domain.DependencyEdge,
+) func(
+	current *domain.Arrow,
+	target *domain.Arrow,
+) models.DepDiff {
+	return func(
+		*domain.Arrow,
+		*domain.Arrow,
+	) models.DepDiff {
+		return models.DepDiff{Added: []domain.DependencyEdge{edge}}
+	}
 }

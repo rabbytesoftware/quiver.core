@@ -86,6 +86,24 @@ func Drift(
 	return versioning.Drift(kind, selector, resolved, snap)
 }
 
+func Releases(
+	kind domain.SelectorKind,
+	selector string,
+	snap domain.RefSnapshot,
+) []domain.Available {
+	return versioning.Releases(kind, selector, snap)
+}
+
+func NewerReleases(
+	kind domain.SelectorKind,
+	selector string,
+	installed domain.Resolved,
+	ahead domain.Available,
+	snap domain.RefSnapshot,
+) []domain.Available {
+	return versioning.NewerReleases(kind, selector, installed, ahead, snap)
+}
+
 // Admit resolves ref as state declared for a row following selector.
 func Admit(
 	kind domain.SelectorKind,

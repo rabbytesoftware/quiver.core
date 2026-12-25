@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,6 +16,7 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	arrowMocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
+	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/door"
 	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
@@ -509,7 +511,7 @@ func TestAdd_DetectionFails_AddsNothing(
 		*domain.Arrow,
 	) error {
 		return broken
-	}, nil, door.New())
+	}, nil, door.New(), acceptsAll)
 
 	require.ErrorIs(t, cat.Add(context.Background(), ns), broken)
 
@@ -527,7 +529,7 @@ func TestAdd_ANameThatIsHeld_IsNotAdded(
 		return ns, testArrow(), nil
 	}}
 	held := &heldName{}
-	cat := advance.New(r, axArrow, nil, nil, nil, nil, held)
+	cat := advance.New(r, axArrow, nil, nil, nil, nil, held, acceptsAll)
 
 	require.ErrorIs(t, cat.Add(t.Context(), ns.BareNamespace()), apperrors.ErrStateViolation)
 	assert.Equal(t, []string{"add " + ns.String()}, held.asked)
@@ -550,4 +552,151 @@ func (h *heldName) EnterRow(
 ) (leave func(), err error) {
 	h.asked = append(h.asked, op+" "+ns.String())
 	return nil, apperrors.ErrStateViolation
+}
+
+func TestAdd_Extension(
+	t *testing.T,
+) {
+	refused := errors.New("not accepted")
+	brought := &domain.Arrow{
+		Extends:    &domain.Extends{Arrow: "github.com/char2cs/crowbar", Type: "theme"},
+		Extensions: []domain.ExtensionType{{Key: "skin"}},
+	}
+	inLibrary := domain.Arrow{Namespace: testNs(), UserInstalled: true, Extends: brought.Extends, Extensions: brought.Extensions}
+	r := &arrowStoreMocks.MockCQRS{ResolveInstallFn: func(context.Context, domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
+		return testNs(), brought, nil
+	}}
+	testCases := []struct {
+		name       string
+		fit        error
+		before     []arrowcmds.AddArrow
+		wantErr    error
+		wantProbed bool
+		want       domain.Arrow
+	}{
+		{name: "the parent accepts it", wantProbed: true, want: inLibrary},
+		{name: "the parent does not accept it", fit: refused, wantErr: refused},
+		{
+			name:       "a row that is there brings no manifest",
+			fit:        refused,
+			before:     []arrowcmds.AddArrow{{Namespace: testNs(), Extends: brought.Extends, Extensions: brought.Extensions}},
+			wantProbed: true,
+			want:       inLibrary,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			axArrow, probed := newTestAsynxArrow(t), false
+			sendAll(t, axArrow, tc.before)
+			cat := advance.New(r, axArrow, nil, nil, markingProbe(&probed), nil, door.New(), answering(tc.fit))
+
+			require.ErrorIs(t, cat.Add(t.Context(), testNs()), tc.wantErr)
+
+			assert.Equal(t, tc.wantProbed, probed)
+			row, err := axArrow.Get(t.Context(), testNs().String())
+			assert.Equal(t, tc.wantErr != nil, err != nil)
+			assert.Equal(t, tc.want, row)
+		})
+	}
+}
+
+func markingProbe(
+	probed *bool,
+) func(context.Context, domain.Namespace, *domain.Arrow) error {
+	return func(context.Context, domain.Namespace, *domain.Arrow) error {
+		*probed = true
+		return nil
+	}
+}
+
+func answering(
+	err error,
+) advance.FitCheck {
+	return func(
+		context.Context,
+		domain.Namespace,
+		*domain.Arrow,
+		*domain.Arrow,
+	) error {
+		return err
+	}
+}
+
+func sendAll(
+	t *testing.T,
+	axArrow asynx.Asynx[domain.Arrow],
+	added []arrowcmds.AddArrow,
+) {
+	t.Helper()
+	for _, command := range added {
+		_, err := axArrow.SendWait(t.Context(), command)
+		require.NoError(t, err)
+	}
+}
+
+func TestAdd_ExtensionWhoseNewestReleaseDoesNotFit_TakesAnOlderOne(
+	t *testing.T,
+) {
+	older := domain.Arrow{Resolved: domain.Resolved{Ref: "v1", Commit: "c1"}, SelectorKind: domain.SelectorOrderedChannel}
+	testCases := []struct {
+		name string
+		add  func(
+			cat advance.Advancer,
+		) error
+		cacheErr error
+	}{
+		{name: "added by a person", add: added},
+		{name: "a dependency", add: addedAsDependency},
+		{name: "its manifest can't be kept", add: added, cacheErr: assert.AnError},
+		{name: "the manifest of a dependency can't be kept", add: addedAsDependency, cacheErr: assert.AnError},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			cached := []domain.Available{}
+			axArrow := newTestAsynxArrow(t)
+			cat := newTestable(offeringOlder(older, &cached, tc.cacheErr), axArrow, &mocks.Vault{}, nil, withFitCheck(answering(apperrors.ErrExtensionNotAccepted)))
+
+			require.ErrorIs(t, tc.add(cat), tc.cacheErr)
+
+			assert.Equal(t, []domain.Available{{Ref: "v1", Commit: "c1"}}, cached)
+			row, err := axArrow.Get(t.Context(), testNs().String())
+			assert.Equal(t, tc.cacheErr != nil, err != nil)
+			assert.Equal(t, older.Resolved == row.Resolved, tc.cacheErr == nil)
+		})
+	}
+}
+
+func offeringOlder(
+	older domain.Arrow,
+	cached *[]domain.Available,
+	cacheErr error,
+) *arrowStoreMocks.MockCQRS {
+	r := &arrowStoreMocks.MockCQRS{ResolveInstallFn: func(
+		context.Context,
+		domain.Namespace,
+	) (domain.Namespace, *domain.Arrow, error) {
+		return testNs(), testArrow(), nil
+	}}
+	r.NewestAcceptedFn = func(
+		context.Context,
+		domain.Namespace,
+		domain.SelectorKind,
+		func(
+			ctx context.Context,
+			arrow *domain.Arrow,
+		) (bool, error),
+	) (*domain.Arrow, error) {
+		return &older, nil
+	}
+	r.CacheReleaseFn = func(
+		_ context.Context,
+		_ domain.Namespace,
+		release domain.Available,
+	) error {
+		*cached = append(*cached, release)
+		return cacheErr
+	}
+	return r
 }

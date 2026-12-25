@@ -75,10 +75,14 @@ func writeVersion(
 		UserInstalled: arrow.UserInstalled,
 		Manifest:      manifest,
 	}
+	if arrow.Extends != nil {
+		row.Extends = arrow.Extends.Arrow.String()
+		row.ExtensionType = arrow.Extends.Type
+	}
 	if err := tx.Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "namespace"}, {Name: "ref"}},
 		DoUpdates: clause.AssignmentColumns([]string{
-			"installed_at", "last_used_at", "user_installed", "manifest",
+			"installed_at", "last_used_at", "user_installed", "manifest", "extends", "extension_type",
 		}),
 	}).Create(&row).Error; err != nil {
 		return fmt.Errorf("storage: upsert version: %w", err)

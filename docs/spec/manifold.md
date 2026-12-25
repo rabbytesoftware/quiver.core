@@ -57,7 +57,7 @@ A snapshot is the only remote view any of them sees, so a decision can never com
 
 Fletcher's ref selection (§4.1) reads the same snapshot: its latest stable release is the `stable` channel's latest tag, its unstable fallback the first other listed channel that is not the default-branch fallback, and its default branch the snapshot's `HEAD`. `internal/published` answers the first and the last of these; `WithFletcher` hands them over.
 
-**Layout.** Snapshots, selectors, drift and admission are the versioning subengine (`internal/engine/manifold/versioning`), shaped like Fletcher: its root is only the public API — `versioning.go` (`New`, which builds the TTL-bounded `Snapshots` cache over a `RefLister`, and the pure functions above plus `Admit`, `LatestStable` and `DefaultBranch`) and `errors.go` (`ErrUnknownSelector`, `ErrNotAdmitted`). The implementation is in `versioning/internal/`: `snapshot` (the cache), `selector` (channels, classification, ref lookup), `drift` (`Target`, `Drift`) and `admit` (`Admit`). Manifold builds it itself from its constraint resolver, clock and cache TTL; its `Snapshot`/`FreshSnapshot`/`ListChannels` methods and the root functions (`manifold.Drift`, `manifold.ClassifySelector`, …) only delegate to it. Versioning imports neither the manifold root nor Fletcher.
+**Layout.** Snapshots, selectors, drift and admission are the versioning subengine (`internal/engine/manifold/versioning`), shaped like Fletcher: its root is only the public API — `versioning.go` (`New`, which builds the TTL-bounded `Snapshots` cache over a `RefLister`, and the pure functions above plus `Admit`, `LatestStable` and `DefaultBranch`) and `errors.go` (`ErrUnknownSelector`, `ErrNotAdmitted`). The implementation is in `versioning/internal/`: `snapshot` (the cache), `selector` (channels, classification, ref lookup), `drift` (`Target`, `Drift`, and `Releases`: the releases a channel or a constraint admits, newest first, none for any other selector) and `admit` (`Admit`). Manifold builds it itself from its constraint resolver, clock and cache TTL; its `Snapshot`/`FreshSnapshot`/`ListChannels` methods and the root functions (`manifold.Drift`, `manifold.ClassifySelector`, …) only delegate to it. Versioning imports neither the manifold root nor Fletcher.
 
 The constructor `New(fetchTimeout time.Duration)` builds a default Manifold with HTTP+git fetchers and the v0 translator registries. `NewWithResolvers` exists for tests that need to inject stub resolvers.
 
@@ -549,7 +549,7 @@ There is no version upcasting — an unknown version returns an error and the ma
 
 `arrow/v0/mapper.go` walks the YAML struct (`arrowV0`) and produces:
 
-- A `*domain.Arrow` carrying only the version-independent shell: metadata, variables, netbridge ports. `Targets` is left empty — the compiler fills it.
+- A `*domain.Arrow` carrying only the version-independent shell: metadata, variables, netbridge ports, what it extends and the types of extension it accepts (in the order the file has them, read from the YAML mapping like the methods). `Targets` is left empty — the compiler fills it.
 - A `map[string]PrecompiledTarget` keyed by the YAML target key (`*`, `linux/*`, `linux/amd64`, `_base`, etc.). Each `PrecompiledTarget` keeps `base`, requirements, tools, services, exports as `Overrideable[string]`, lifecycle (with overrideables), and methods with the order the file has them in (`methods_v0.go` reads the YAML mapping itself, because a Go map would lose it).
 - Pre-refactor manifests (no top-level `targets:`) are rejected with an explanatory error; there is no migration shim.
 - Step kinds: `run`, `fetch`, `signal`. The synthetic `dependencies` step is rejected if seen in a manifest — the runtime injects it.
@@ -619,6 +619,10 @@ The ruleset is a set of independent business rules composed concurrently. Each r
 | `BaseIntegrityRule` | Each target's `base` chain resolves, has no cycle, and all referenced keys exist. |
 | `OverrideableKeysRule` | Every key in `Overrideable.OSArch` is either `*` or contains `/` (`linux/amd64`, `linux/*`, etc.). Applies to exports, every step's overrideable fields, and method steps. |
 | `OverrideableCoverageRule` | For non-abstract targets, every overrideable string field with no `Default` must cover all `domain.AllOS()` values via `OSArch` keys (using the same `path.Match` rules as the selector). |
+| `ShapeRule` | `extends` names one namespace without a version and a type; every type in `extensions` has a label, a plural and `install`, and allows only what can be allowed. |
+| `WildcardRule` | No text in `extensions` is empty or has two `*` in a row. |
+
+Whether an extension fits the arrow it extends isn't a rule here: a manifest is checked alone, and the answer needs both ([domain.md §2](domain.md)). What no extension may have, whatever that arrow says, is one: `ForbiddenRule` below.
 
 ### 7.2 Arrow compiled rules
 
@@ -626,12 +630,13 @@ The ruleset is a set of independent business rules composed concurrently. Each r
 |---|---|
 | `ToolsServicesRule` | A namespace cannot appear in both `tools` and `services` of the same compiled target. |
 | `ExportStaticRule` | Export values cannot contain `${…}` — exports are static strings. |
-| `VariableRefsRule` | Every `${TOKEN}` in `run.command`, `fetch.url`, `fetch.to` must reference a known variable, netbridge port, or one of the built-ins (`WORKDIR`, `INSTALL_PATH`, `ARROW_NAMESPACE`, `PLATFORM`, `REF`). Tokens with `.` or `:` are treated as module-scoped and skipped. |
+| `VariableRefsRule` | Every `${TOKEN}` in `run.command`, `fetch.url`, `fetch.to` must reference a known variable, netbridge port, or one of the built-ins (`WORKDIR`, `INSTALL_PATH`, `ARROW_NAMESPACE`, `PLATFORM`, `REF`, `ARROW_UI_LISTEN`, `ARROW_APP`). `PARENT_PATH` is one of them only in the `run.command` of an arrow that extends another, `preinstalled` left out; anywhere else, `fetch.checksum` and `ui.static` included, it is refused, also when a variable or a port has that name. Tokens with `.` or `:` are treated as module-scoped and skipped. |
 | `ServicePackageRule` | A manifest cannot mix service targets (with `execute`) and pure package targets (without `execute`). |
 | `LifecyclePairsRule` | `install`/`uninstall` must both be present or both absent. `stop` requires `execute`. |
 | `ServiceConsumerLifecycleRule` | A target that declares `services:` must define both `execute` and `stop`. |
 | `TimeoutFormatRule` | Step timeouts (default value only) match `^\d+[sm]$`. |
 | `MethodStatesRule` | Method `available_in` values are `ready` or `running`. |
+| `ForbiddenRule` | A manifest with `extends` has nothing that no extension may have, on any system it serves. It asks `extensionfit.NeverAllowed`, as `ExtensionFit` does, and names the method and the step. |
 | `NoDependenciesStepRule` | `type: dependencies` must not appear in any manifest step — the runtime injects the synthetic dependency-resolve step. |
 
 After all compiled rules run, the manifold ruleset adds one more check: `len(manifest.Targets) == 0` becomes a `no_supported_platform` rule failure, so a manifest that compiles cleanly but yields zero usable targets fails fast.

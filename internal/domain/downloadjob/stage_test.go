@@ -21,7 +21,7 @@ func TestStage_CanAdvanceTo(
 ) {
 	allowed := map[downloadjob.Stage][]downloadjob.Stage{
 		downloadjob.StageQueued:      {downloadjob.StageDownloading, downloadjob.StageInstalling},
-		downloadjob.StageDownloading: {downloadjob.StageQueued, downloadjob.StageInstalling},
+		downloadjob.StageDownloading: {downloadjob.StageQueued, downloadjob.StageDownloading, downloadjob.StageInstalling},
 		downloadjob.StageInstalling:  {},
 		downloadjob.StageDone:        {},
 		downloadjob.StageFailed:      {},

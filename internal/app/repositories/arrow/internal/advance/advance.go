@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
+
+	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
@@ -13,7 +16,6 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
-	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	manifoldresolver "github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
@@ -34,6 +36,16 @@ type Advancer interface {
 		target domain.Available,
 		known *manifest.Fetched,
 	) error
+	NewestAccepted(
+		ctx context.Context,
+		ns domain.Namespace,
+		accepts func(extension domain.Arrow) bool,
+	) (*domain.Arrow, error)
+	NewestFitting(
+		ctx context.Context,
+		identity domain.Namespace,
+		newest *domain.Arrow,
+	) (*domain.Arrow, error)
 	Adopt(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -101,7 +113,8 @@ type advancer struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	)
-	door Door
+	door     Door
+	checkFit FitCheck
 }
 
 func New(
@@ -119,6 +132,7 @@ func New(
 		ns domain.Namespace,
 	),
 	door Door,
+	checkFit FitCheck,
 ) Advancer {
 	return &advancer{
 		store:              store,
@@ -128,6 +142,7 @@ func New(
 		markIfPreinstalled: markIfPreinstalled,
 		syncBadge:          syncBadge,
 		door:               door,
+		checkFit:           checkFit,
 	}
 }
 
@@ -153,6 +168,9 @@ func (a *advancer) Advance(
 	if err != nil {
 		return fmt.Errorf("advance %s: %w", ns, err)
 	}
+	if err := a.checkBrought(ctx, ns, read.Arrow); err != nil {
+		return fmt.Errorf("advance: %w", err)
+	}
 	leave, err := a.door.EnterNeeds("advance", read.Arrow)
 	if err != nil {
 		return fmt.Errorf("advance %s: %w", ns, err)
@@ -163,11 +181,9 @@ func (a *advancer) Advance(
 		return fmt.Errorf("advance %s: %w", ns, err)
 	}
 
-	return a.sendAdvance(ctx, ns, read.Arrow, domain.Resolved{
-		Ref:         target.Ref,
-		Commit:      target.Commit,
-		Fingerprint: target.Commit,
-	}, true)
+	command := advanceTo(ns, read.Arrow, domain.Resolved{Ref: target.Ref, Commit: target.Commit, Fingerprint: target.Commit})
+	command.KeepNewerAvailable = true
+	return mapSendErr("advance", ns, a.sendRetryingConflicts(ctx, command))
 }
 
 func (a *advancer) Adopt(
@@ -204,13 +220,13 @@ func (a *advancer) Adopt(
 		return fmt.Errorf("adopt %s: %w", ns, err)
 	}
 	if !exists {
-		m.UserInstalled, m.SelectorKind, m.Resolved = true, kind, resolved
+		m.UserInstalled, m.SelectorKind, m.Resolved, m.InstalledAt = true, kind, resolved, adoptedAt(resolved)
 		return a.adoptNew(ctx, ns, m, cache)
 	}
 
 	current, err := a.axArrow.Get(ctx, ns.String())
 	if err != nil {
-		return fmt.Errorf("adopt %s: %w", ns, MapGetErr(err))
+		return fmt.Errorf("adopt %s: %w", ns, apperrors.FromRead(err))
 	}
 	if err := a.adoptOnto(ctx, ns, current, m, resolved, cache); err != nil {
 		return err
@@ -222,8 +238,6 @@ func (a *advancer) Adopt(
 	return mapSendErr("adopt", ns, err)
 }
 
-// AdoptInstalled leaves the runtime alone, as the core's own adoption does:
-// whether anything is installed stays the runtime's to report.
 func (a *advancer) AdoptInstalled(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -231,7 +245,7 @@ func (a *advancer) AdoptInstalled(
 ) error {
 	adoption, err := a.store.ResolveAdoption(ctx, ns, resolvedRef)
 	if err != nil {
-		return fmt.Errorf("adopt installed: %w", MapResolveErr(err))
+		return fmt.Errorf("adopt installed: %w", apperrors.FromResolve(err))
 	}
 	return a.Adopt(ctx, adoption.Identity, adoption.Kind, adoption.Resolved, adoption.Manifest, adoption.Filename)
 }
@@ -248,10 +262,6 @@ func (a *advancer) adoptNew(
 	return mapCreateErr("adopt", ns, a.create(ctx, ns, arrow))
 }
 
-// adoptOnto writes m and resolved onto the existing row current, replacing
-// the cache first, or writes nothing when the row already holds both. A
-// resolved with no commit naming the row's own ref is no advance: the row
-// keeps the commit it learned.
 func (a *advancer) adoptOnto(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -271,15 +281,19 @@ func (a *advancer) adoptOnto(
 		return fmt.Errorf("adopt %s: %w", ns, err)
 	}
 	if advance {
-		return a.sendAdvance(ctx, ns, m, resolved, false)
+		command := advanceTo(ns, m, resolved)
+		command.InstalledAt = time.Now().UTC()
+		return mapSendErr("advance", ns, a.sendRetryingConflicts(ctx, command))
 	}
 	err := a.sendRetryingConflicts(ctx, arrowcmds.RefreshManifest{
-		Namespace: ns,
-		ArrowMeta: m.ArrowMeta,
-		Variables: m.Variables,
-		Netbridge: m.Netbridge,
-		Targets:   m.Targets,
-		Readme:    m.Readme,
+		Namespace:  ns,
+		ArrowMeta:  m.ArrowMeta,
+		Variables:  m.Variables,
+		Netbridge:  m.Netbridge,
+		Targets:    m.Targets,
+		Extends:    m.Extends,
+		Extensions: m.Extensions,
+		Readme:     m.Readme,
 	})
 	return mapSendErr("adopt", ns, err)
 }
@@ -300,11 +314,13 @@ func manifestOf(
 	a *domain.Arrow,
 ) domain.Arrow {
 	return domain.Arrow{
-		ArrowMeta: a.ArrowMeta,
-		Variables: a.Variables,
-		Netbridge: a.Netbridge,
-		Targets:   a.Targets,
-		Readme:    a.Readme,
+		ArrowMeta:  a.ArrowMeta,
+		Variables:  a.Variables,
+		Netbridge:  a.Netbridge,
+		Targets:    a.Targets,
+		Extends:    a.Extends,
+		Extensions: a.Extensions,
+		Readme:     a.Readme,
 	}
 }
 
@@ -325,29 +341,31 @@ func (a *advancer) replaceCachedManifest(
 	return nil
 }
 
-// sendAdvance waits for the projections: an advance can change the
-// dependency edges, and the caller reads them back. keepNewer keeps an
-// Available that names something other than resolved, for an advance onto a
-// target a check judged; an adoption declares state nobody judged, and clears
-// it for the next check to judge.
-func (a *advancer) sendAdvance(
-	ctx context.Context,
+func advanceTo(
 	ns domain.Namespace,
 	m *domain.Arrow,
 	resolved domain.Resolved,
-	keepNewer bool,
-) error {
-	err := a.sendRetryingConflicts(ctx, arrowcmds.AdvanceArrow{
-		Namespace:          ns,
-		ArrowMeta:          m.ArrowMeta,
-		Variables:          m.Variables,
-		Netbridge:          m.Netbridge,
-		Targets:            m.Targets,
-		Readme:             m.Readme,
-		Resolved:           resolved,
-		KeepNewerAvailable: keepNewer,
-	})
-	return mapSendErr("advance", ns, err)
+) arrowcmds.AdvanceArrow {
+	return arrowcmds.AdvanceArrow{
+		Namespace:  ns,
+		ArrowMeta:  m.ArrowMeta,
+		Variables:  m.Variables,
+		Netbridge:  m.Netbridge,
+		Targets:    m.Targets,
+		Extends:    m.Extends,
+		Extensions: m.Extensions,
+		Readme:     m.Readme,
+		Resolved:   resolved,
+	}
+}
+
+func adoptedAt(
+	resolved domain.Resolved,
+) time.Time {
+	if resolved.Commit == "" {
+		return time.Time{}
+	}
+	return time.Now().UTC()
 }
 
 // sendRetryingConflicts resends a write whose event depends only on the row
@@ -380,14 +398,13 @@ func mapSendErr(
 	return fmt.Errorf("%s %s: %w", op, ns, err)
 }
 
-// cacheableAt is the vault entry for m, read at release.
 func cacheableAt(
 	m *domain.Arrow,
 	raw []byte,
 	filename string,
 	release domain.Available,
 ) vault.ManifestFile {
-	file := arrowstore.Cacheable(m, raw, filename)
+	file := manifest.Cacheable(m, raw, filename)
 	file.Ref = release.Ref
 	file.Commit = release.Commit
 	return file
@@ -405,5 +422,5 @@ func (a *advancer) manifestAt(
 	if errors.Is(err, manifoldresolver.ErrNotFound) {
 		a.store.RecordAbsent(ctx, ns, target)
 	}
-	return nil, nil, "", MapResolveErr(err)
+	return nil, nil, "", apperrors.FromResolve(err)
 }

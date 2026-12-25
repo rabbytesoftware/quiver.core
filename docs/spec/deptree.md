@@ -260,8 +260,15 @@ a higher-level API to the use cases. Forward queries flow through DepTree:
 | `GetVersionDependents(ctx, ns) ([]Namespace, error)` | Who names this very version, in any case | No — DB query |
 | `SyncDependencies(ctx, ns, arrow)` | Persists the per-arrow direct-dep edges to the `dep_edges` SQLite table when manifests are added/updated | No — DB write |
 | `RemoveDependencies(ctx, ns)` | Deletes what the namespace needs. Who needs it stays, so an arrow that is taken out although others need it is still needed when it is back | No — DB write |
+<<<<<<< HEAD
 | `DiffDeps(old, new)` | Pure in-memory diff of what two manifests declare, by full name | No |
 | `Declared(arrow)` | The rows a manifest's tools and services name on this platform, with their selectors | No |
+=======
+| `LinkExtension(ctx, extension, parent)` | Records in the `graph_extension_links` table which row an extension is installed in; linking again moves it | No — DB write |
+| `UnlinkExtension(ctx, extension)` | Deletes that record | No — DB write |
+| `ExtensionsOf(ctx, parent)`, `ParentOf(ctx, extension)` | Read that table from either side. An extension is never a dependent | No — pure DB query |
+| `DiffDeps(old, new)` | Pure in-memory diff of two manifests' dependency edges by bare namespace | No |
+>>>>>>> 0bde1c23
 
 **Reverse-dep queries are app-layer concerns, not DepTree's.** The engine's DepTree exposes
 only the forward DFS — no reverse adjacency, no edge index, no namespace registry. Reverse
@@ -298,12 +305,22 @@ topological order (dependencies before dependents); each dep gets its own
 
 ### 6.3 Uninstall Flow
 
+<<<<<<< HEAD
 Before `_uninstall` begins, the use case rejects with 422 if `lifecycle.Dependents` ([usecases.md §2.4](usecases.md)) lists anyone
 (another arrow still needs this version of the target). When it ended, `reactions.go` in
 `repositories/lifecycle/internal/deps` goes over what `Resolve` lists for the target and over
 what an update of it left (§6.4). A dependency that nobody asked for, and that no installed
 arrow needs in that version, is uninstalled; a running one is stopped first, and uninstalled
 when its stop ends.
+=======
+Before `_uninstall` begins, the use case rejects with 422 if `HasDependents` returns true
+(another installed arrow still depends on the target). On success, orphan cleanup uses the
+graph repository's `Orphans` method (which composes `Resolve` + `HasDependents`), then walks
+the orphans in **reverse topological order** (`Unplan` reverses `Resolve`) so leaves are
+uninstalled last. The arrow's extensions go before it, one after another: they aren't in the plan,
+because an extension is no dependency (see [usecases.md §9.1](usecases.md#91-an-arrow-with-extensions)). DepTree's role is the same DFS — orientation is flipped at the call site,
+not inside DepTree.
+>>>>>>> 0bde1c23
 
 ```mermaid
 flowchart TD

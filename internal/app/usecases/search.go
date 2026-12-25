@@ -2,6 +2,7 @@ package usecases
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -10,6 +11,8 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	arrowrepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
 	collectionrepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/collection"
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/extension"
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/ranking"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
@@ -47,40 +50,70 @@ func (s *searchUsecase) Search(
 	ctx context.Context,
 	q models.SearchQuery,
 ) ([]models.SearchResult, error) {
-	text := strings.TrimSpace(q.Text)
-	if text == "" {
-		// The handler rejects this with a 400 before ever getting here; this is
-		// the guard for any other caller.
-		return nil, fmt.Errorf("search: query text is empty")
+	q.Text = strings.TrimSpace(q.Text)
+	if err := requireWords(q); err != nil {
+		return nil, fmt.Errorf("search: %w", err)
+	}
+	if q.Limit <= 0 {
+		q.Limit = defaultSearchLimit
 	}
 
-	limit := q.Limit
-	if limit <= 0 {
-		limit = defaultSearchLimit
-	}
-
-	hits, err := s.arrows.Search(ctx, models.SearchQuery{Text: text, OS: q.OS, Limit: limit})
+	found, err := s.find(ctx, q)
 	if err != nil {
-		return nil, fmt.Errorf("search: catalog: %w", err)
-	}
-
-	// The vault lane may return arrows the catalog already answered for, and
-	// those are dropped in seenResults; widening the request by the catalog's
-	// size keeps them from eating the budget of arrows that are not.
-	rows, err := s.vault.SearchArrows(ctx, vault.IndexQuery{Text: text, OS: q.OS, Limit: limit + len(hits)})
-	if err != nil {
-		return nil, fmt.Errorf("search: vault: %w", err)
+		return nil, fmt.Errorf("search: %w", err)
 	}
 
 	followed := s.followedArrows(ctx)
-	catalog := catalogResults(hits, followed)
-	seen := seenResults(rows, namespaceSet(catalog), followed)
+	catalog := catalogResults(found.Hits, followed)
+	seen := withInstalled(seenResults(found.Rows, namespaceSet(catalog), followed), found)
 
-	merged := merge(text, catalog, seen, followed)
-	if len(merged) > limit {
-		merged = merged[:limit]
+	merged := merge(q.Text, catalog, seen, followed)
+	return merged[:min(len(merged), q.Limit)], nil
+}
+
+func withInstalled(
+	seen []models.SearchResult,
+	found extension.Found,
+) []models.SearchResult {
+	results := slices.Clone(seen)
+	for i, result := range results {
+		if !found.IsInstalled(result.Namespace) {
+			continue
+		}
+		results[i].Installed = true
+		results[i].Provenance = ""
 	}
-	return merged, nil
+	return results
+}
+
+func requireWords(
+	q models.SearchQuery,
+) error {
+	if q.Extends != "" {
+		return extension.RequireWords(q.Extends, q.Text)
+	}
+	if q.Text == "" {
+		return errors.New("query text is empty")
+	}
+	return nil
+}
+
+func (s *searchUsecase) find(
+	ctx context.Context,
+	q models.SearchQuery,
+) (extension.Found, error) {
+	if q.Extends != "" {
+		return extension.Find(ctx, s.arrows, s.arrows, s.vault, q)
+	}
+	hits, err := s.arrows.Search(ctx, q)
+	if err != nil {
+		return extension.Found{}, fmt.Errorf("catalog: %w", err)
+	}
+	rows, err := s.vault.SearchArrows(ctx, vault.IndexQuery{Text: q.Text, OS: q.OS, Limit: q.Limit + len(hits)})
+	if err != nil {
+		return extension.Found{}, fmt.Errorf("vault: %w", err)
+	}
+	return extension.Found{Hits: hits, Rows: rows}, nil
 }
 
 // followedArrows collects the bare namespace of every arrow in a followed
@@ -128,6 +161,7 @@ func catalogResult(
 	}
 
 	return models.SearchResult{
+		Extension:      models.ExtensionOf(hit.Metadata),
 		Namespace:      bare,
 		Name:           hit.Metadata.Name,
 		Description:    hit.Metadata.Description,
@@ -192,6 +226,7 @@ func seenResult(
 	arrow := domain.Arrow{ArrowMeta: row.Meta.Arrow}
 
 	return models.SearchResult{
+		Extension:      models.Extension{Extends: row.Meta.Extends, ExtensionType: row.Meta.ExtensionType, Accepts: row.Meta.Accepts},
 		Namespace:      bare,
 		Name:           row.Meta.Arrow.Name,
 		Description:    row.Meta.Arrow.Description,
@@ -209,26 +244,20 @@ func seenResult(
 	}
 }
 
-// merge scores each source against its own result set — bm25 is corpus-relative,
-// so the two are not comparable until each has been normalised — and then
-// orders the union.
 func merge(
 	query string,
 	catalog []models.SearchResult,
 	seen []models.SearchResult,
 	followed map[domain.Namespace]struct{},
 ) []models.SearchResult {
-	items := make([]scored, 0, len(catalog)+len(seen))
+	items := make([]ranking.Scored, 0, len(catalog)+len(seen))
 	items = append(items, scoreSet(query, catalog, followed)...)
-	// Curation applies to vault rows too: Follow caches a collection's arrows
-	// into the vault without creating catalog rows, so restricting the boost to
-	// catalog hits would make it dead code in exactly the case it exists for.
 	items = append(items, scoreSet(query, seen, followed)...)
-	sortScored(items)
+	ranking.Sort(items)
 
 	results := make([]models.SearchResult, 0, len(items))
 	for _, item := range items {
-		results = append(results, item.result)
+		results = append(results, item.Result)
 	}
 	return results
 }
@@ -237,15 +266,15 @@ func scoreSet(
 	query string,
 	results []models.SearchResult,
 	followed map[domain.Namespace]struct{},
-) []scored {
-	bases := normalise(positionScores(len(results)))
+) []ranking.Scored {
+	bases := ranking.Normalise(ranking.PositionScores(len(results)))
 
-	items := make([]scored, 0, len(results))
+	items := make([]ranking.Scored, 0, len(results))
 	for i, result := range results {
 		_, isFollowed := followed[result.Namespace]
-		items = append(items, scored{
-			result: result,
-			score:  applyBoosts(bases[i], result, query, isFollowed),
+		items = append(items, ranking.Scored{
+			Result: result,
+			Score:  ranking.ApplyBoosts(bases[i], result, query, isFollowed),
 		})
 	}
 	return items

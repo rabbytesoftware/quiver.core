@@ -319,7 +319,9 @@ func TestRefreshToTarget_NoRow_IsAFailure(
 	require.ErrorIs(t, err, apperrors.ErrNotFound)
 }
 
-func TestRefreshToTarget_AsynxFailures(t *testing.T) {
+func TestRefreshToTarget_AsynxFailures(
+	t *testing.T,
+) {
 	boom := errors.New("event store down")
 	target := domain.Available{Ref: "nightly-latest", Commit: "c2"}
 
@@ -337,6 +339,7 @@ func TestRefreshToTarget_AsynxFailures(t *testing.T) {
 			name: "refresh is rejected",
 			ax: &arrowMocks.AsynxArrow{
 				ExistsFn: func(context.Context, string) (bool, error) { return true, nil },
+				GetFn:    rowSequence(domain.Arrow{Namespace: rollingNs()}),
 				SendWaitFn: func(context.Context, asynxModels.Command[domain.Arrow]) (asynxModels.Event[domain.Arrow], error) {
 					return asynxModels.Event[domain.Arrow]{}, asynxModels.ErrPipelineFailed
 				},

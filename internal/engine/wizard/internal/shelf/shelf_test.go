@@ -41,7 +41,7 @@ func newFixture(
 
 func homeAt(
 	dir string,
-) Shelf {
+) *shelf {
 	h := host.New()
 	h.HomeDir = dir
 	return newShelf("linux", h, platform.Seams{Tagger: &mocks.Tagger{}, UserPath: &mocks.UserPath{}})
@@ -70,14 +70,16 @@ func (f *fixture) userPath() []string {
 	return strings.Split(f.UserPath.Value, userpath.Separator)
 }
 
-func TestNew_Defaults(t *testing.T) {
-	s := New().(*shelf)
+func TestNew_Defaults(
+	t *testing.T,
+) {
+	s := New()
 
 	assert.Equal(t, runtime.GOARCH, s.host.GOARCH)
 	assert.Empty(t, s.host.HomeDir)
 	assert.Nil(t, s.host.AppsDirs)
 	assert.NotNil(t, s.platform.CLI)
-	assert.Equal(t, "/h", New(WithSandboxHome("/h")).(*shelf).host.SandboxHome)
+	assert.Equal(t, "/h", New(WithSandboxHome("/h")).host.SandboxHome)
 }
 
 func TestShelf_Apply_EmptyExposeStillValidates(t *testing.T) {

@@ -28,7 +28,7 @@ func newSymlinkFixture(
 	sb := mocks.NewSandbox(t, "linux")
 	return &symlinkFixture{
 		Sandbox: sb,
-		symlink: NewSymlink(sb.Host(), discover.Scan{Rule: discover.ExecBits()}, Unsigned(), ownership.Unowned).(*symlink),
+		symlink: NewSymlink(sb.Host(), discover.Scan{Rule: discover.ExecBits()}, Unsigned(), ownership.Unowned),
 	}
 }
 

@@ -178,6 +178,17 @@ func TestEdgesToBare(
 	assert.Len(t, found, 2)
 }
 
+<<<<<<< HEAD:internal/app/repositories/graph/internal/store/edges_test.go
+=======
+func TestByDependency_NoRows(t *testing.T) {
+	s := newTestStore(t)
+
+	found, err := s.ByDependency(context.Background(), "github.com/user/dep", "v1.0.0")
+	require.NoError(t, err)
+	assert.Empty(t, found)
+}
+
+>>>>>>> 0bde1c23:internal/app/repositories/graph/internal/store/store_test.go
 func TestNewDepEdgeStore_ClosedDB_Error(
 	t *testing.T,
 ) {

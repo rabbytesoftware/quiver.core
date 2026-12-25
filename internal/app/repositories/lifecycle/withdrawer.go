@@ -62,6 +62,31 @@ func (w *withdrawer) Withdraw(
 	return nil
 }
 
+func (w *withdrawer) requireNotInstalling(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	job, found, err := w.queue.Find(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("find the job of %s: %w", ns, err)
+	}
+	if found && job.Stage == downloadjob.StageInstalling {
+		return fmt.Errorf("job of %s: %w", ns, apperrors.ErrDownloadAlreadyInstalling)
+	}
+	return nil
+}
+
+func (w *withdrawer) hasJob(
+	ctx context.Context,
+	ns domain.Namespace,
+) (bool, error) {
+	_, found, err := w.queue.Find(ctx, ns)
+	if err != nil {
+		return false, fmt.Errorf("find the job of %s: %w", ns, err)
+	}
+	return found, nil
+}
+
 func (w *withdrawer) CancelJob(
 	ctx context.Context,
 	id string,

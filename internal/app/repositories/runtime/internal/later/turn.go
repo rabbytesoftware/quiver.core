@@ -1,23 +1,44 @@
 package later
 
-import "context"
+import (
+	"context"
+	"sync/atomic"
+)
 
-type turn struct{}
+type turn struct {
+	hasWritten atomic.Bool
+}
 
 func withTurn(
 	ctx context.Context,
+	own *turn,
 ) context.Context {
-	return context.WithValue(ctx, turn{}, true)
+	return context.WithValue(ctx, turnKey{}, own)
 }
 
 func WithoutTurn(
 	ctx context.Context,
 ) context.Context {
-	return context.WithValue(ctx, turn{}, false)
+	return withTurn(ctx, nil)
 }
 
 func HoldsTurn(
 	ctx context.Context,
 ) bool {
-	return ctx.Value(turn{}) == true
+	return turnOf(ctx) != nil
+}
+
+func NoteWrite(
+	ctx context.Context,
+) {
+	if own := turnOf(ctx); own != nil {
+		own.hasWritten.Store(true)
+	}
+}
+
+func turnOf(
+	ctx context.Context,
+) *turn {
+	own, _ := ctx.Value(turnKey{}).(*turn)
+	return own
 }

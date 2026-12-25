@@ -22,7 +22,7 @@ func TestDownloadUsecase_EveryCallReachesTheQueue(
 	t *testing.T,
 ) {
 	queue := &ucmocks.MockDownloadQueue{Current: downloadjob.Queue{Paused: true}}
-	uc := NewDownloadUsecase(queue, cancelling(queue))
+	uc := NewDownloadUsecase(queue, cancelling(queue), &ucmocks.MockJobMover{MoveJobFn: queue.Move})
 
 	current, err := uc.Queue(t.Context())
 	require.NoError(t, err)
@@ -40,7 +40,7 @@ func TestDownloadUsecase_ARefusalSaysWhatWasTried(
 	t *testing.T,
 ) {
 	queue := &ucmocks.MockDownloadQueue{Err: assert.AnError}
-	uc := NewDownloadUsecase(queue, cancelling(queue))
+	uc := NewDownloadUsecase(queue, cancelling(queue), &ucmocks.MockJobMover{MoveJobFn: queue.Move})
 	read := func() error {
 		_, err := uc.Queue(t.Context())
 		return err

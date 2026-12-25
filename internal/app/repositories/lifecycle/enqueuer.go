@@ -21,6 +21,7 @@ import (
 type enqueuer struct {
 	arrow   Arrow
 	queue   Queue
+	open    *openJobs
 	holding holding.Holding
 	deps    deps.Deps
 	updater bracket.Updater
@@ -35,12 +36,32 @@ func (e *enqueuer) Install(
 	if err != nil {
 		return downloadjob.Job{}, false, fmt.Errorf("install: %w", err)
 	}
-	if err := e.deps.MarkWanted(ctx, ns); err != nil {
-		return downloadjob.Job{}, false, err
+	job, queued, err = e.open.answering(ctx, ns, downloadjob.VerbInstall)
+	if err != nil {
+		return downloadjob.Job{}, false, fmt.Errorf("install: %w", err)
+	}
+	if queued {
+		return job, true, e.deps.MarkWanted(context.WithoutCancel(ctx), ns)
 	}
 	return e.enqueue(ctx, downloadjob.Job{
 		Namespace: ns, Verb: downloadjob.VerbInstall, Variables: vars,
+<<<<<<< HEAD
 	}, plan.ToTarget(e.deps.PlanInstall))
+=======
+	}, e.planWanted)
+}
+
+func (e *enqueuer) planWanted(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+) (target domain.Available, needed bool, err error) {
+	target, needed, err = e.deps.PlanInstall(ctx, ns, vars)
+	if err != nil {
+		return domain.Available{}, false, err
+	}
+	return target, needed, e.deps.MarkWanted(context.WithoutCancel(ctx), ns)
+>>>>>>> 0bde1c23
 }
 
 func (e *enqueuer) Update(
@@ -52,6 +73,17 @@ func (e *enqueuer) Update(
 	if err != nil {
 		return downloadjob.Job{}, false, fmt.Errorf("update: %w", err)
 	}
+<<<<<<< HEAD
+=======
+	job, queued, err = e.open.answering(ctx, ns, downloadjob.VerbUpdate)
+	if err != nil {
+		return downloadjob.Job{}, false, fmt.Errorf("update: %w", err)
+	}
+	if queued {
+		return job, true, nil
+	}
+	e.runtime.LookForApps(ctx)
+>>>>>>> 0bde1c23
 	return e.enqueue(ctx, downloadjob.Job{
 		Namespace: ns, Verb: downloadjob.VerbUpdate, Variables: vars,
 	}, plan.ToTarget(e.updater.PlanUpdate))
@@ -62,6 +94,7 @@ func (e *enqueuer) enqueue(
 	job downloadjob.Job,
 	planned plan.Plan,
 ) (enqueued downloadjob.Job, queued bool, err error) {
+<<<<<<< HEAD
 	current, found, err := e.queue.Find(ctx, job.Namespace)
 	if err != nil {
 		return downloadjob.Job{}, false, err
@@ -74,15 +107,29 @@ func (e *enqueuer) enqueue(
 	job.ID = uuid.NewString()
 	job.Holding = e.holding.Folder(job.Namespace)
 	job, needed, err := planned(ctx, job)
+=======
+	target, needed, err := plan(ctx, job.Namespace, job.Variables)
+>>>>>>> 0bde1c23
 	if err != nil || !needed {
 		return downloadjob.Job{}, false, err
 	}
 
+<<<<<<< HEAD
+=======
+	ctx = context.WithoutCancel(ctx)
+	job.ID = uuid.NewString()
+	job.Target = target
+	job.Holding = e.holding.Folder(job.Namespace)
+>>>>>>> 0bde1c23
 	job.Stage = downloadjob.StageQueued
 	job.QueuedAt = time.Now().UTC()
 	err = e.queue.Enqueue(ctx, job)
 	if errors.Is(err, apperrors.ErrAlreadyExists) {
+<<<<<<< HEAD
 		return e.answerWithTheOther(ctx, job)
+=======
+		return e.open.answering(ctx, job.Namespace, job.Verb)
+>>>>>>> 0bde1c23
 	}
 	if err != nil {
 		return downloadjob.Job{}, false, fmt.Errorf("%s: %w", job.Verb, err)

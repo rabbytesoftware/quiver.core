@@ -91,7 +91,11 @@ func TestWithdraw_FilesThatCannotBeDeleted_StopNothing(
 ) {
 	root := filepath.Join(t.TempDir(), "file")
 	require.NoError(t, os.WriteFile(root, nil, 0o600))
+<<<<<<< HEAD
 	lc := lifecycle.New(&mocks.MockArrow{}, &mocks.MockRuntime{}, &mocks.MockGraph{}, nil, nil, openQueue(t), root, &mocks.MockOwnRow{})
+=======
+	lc, _ := lifecycle.New(&mocks.MockArrow{}, &mocks.MockRuntime{}, &mocks.MockGraph{}, openQueue(t), &mocks.MockLibrary{}, &mocks.MockRuntimeNames{}, root)
+>>>>>>> 0bde1c23
 
 	assert.NoError(t, lc.Withdraw(t.Context(), row))
 }
@@ -111,9 +115,66 @@ func TestWithdraw_AQueueThatCannotBeRead(
 	t *testing.T,
 ) {
 	queue := unreadableQueue{jobQueue: openQueue(t)}
+<<<<<<< HEAD
 	lc := lifecycle.New(&mocks.MockArrow{}, &mocks.MockRuntime{}, &mocks.MockGraph{}, nil, nil, queue, t.TempDir(), &mocks.MockOwnRow{})
+=======
+	lc, _ := lifecycle.New(&mocks.MockArrow{}, &mocks.MockRuntime{}, &mocks.MockGraph{}, queue, &mocks.MockLibrary{}, &mocks.MockRuntimeNames{}, t.TempDir())
+>>>>>>> 0bde1c23
 
 	assert.ErrorIs(t, lc.Withdraw(t.Context(), row), assert.AnError)
+	assert.ErrorIs(t, lc.Uninstall(t.Context(), row, nil), assert.AnError)
+}
+
+func stoppingUnneeded(
+	t *testing.T,
+	queue lifecycle.Queue,
+) []domain.Namespace {
+	t.Helper()
+	var react func(context.Context, domainRuntime.ArrowRuntime)
+	var uninstalled []domain.Namespace
+	rt := &mocks.MockRuntime{
+		OnRuntimeEndedFn: func(fn func(context.Context, domainRuntime.ArrowRuntime)) error {
+			react = fn
+			return nil
+		},
+		BeginUninstallFn: func(_ context.Context, ns domain.Namespace, _ map[string]string) error {
+			uninstalled = append(uninstalled, ns)
+			return nil
+		},
+	}
+	graph := &mocks.MockGraph{}
+	graph.ExtensionsOfFn = func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
+		return []domain.Namespace{row}, nil
+	}
+	arrow := &mocks.MockArrow{GetFn: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
+		return &domain.Arrow{Namespace: ns}, nil
+	}}
+	lc, _ := lifecycle.New(arrow, rt, graph, queue, &mocks.MockLibrary{}, &mocks.MockRuntimeNames{}, t.TempDir())
+	require.NoError(t, lc.Start())
+	react(t.Context(), domainRuntime.ArrowRuntime{Ref: service, LastReturn: &domainRuntime.Return{Method: domain.MethodStop}})
+	require.NoError(t, lc.Drain(t.Context()))
+	return uninstalled
+}
+
+func TestHasJob_AnExtensionThatWaitsKeepsItsParent(
+	t *testing.T,
+) {
+	waiting := openQueue(t)
+	require.NoError(t, waiting.Enqueue(t.Context(), downloadjob.Job{ID: "a", Namespace: row}))
+	testCases := []struct {
+		name  string
+		queue lifecycle.Queue
+		want  []domain.Namespace
+	}{
+		{"no job", openQueue(t), []domain.Namespace{service}},
+		{"a job that waits", waiting, nil},
+		{"a queue that cannot be read", unreadableQueue{jobQueue: openQueue(t)}, nil},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, stoppingUnneeded(t, tc.queue))
+		})
+	}
 }
 
 func unreadableFor(

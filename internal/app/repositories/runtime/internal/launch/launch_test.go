@@ -1,10 +1,13 @@
 package launch_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/char2cs/asynx"
@@ -267,7 +270,15 @@ func assemblerWithoutFolder(
 		nil,
 		nil,
 		domain.OSLinuxAMD64,
+		ofNobody,
 	)
+}
+
+func ofNobody(
+	context.Context,
+	domain.Namespace,
+) (parent domain.Namespace, linked bool, err error) {
+	return "", false, nil
 }
 
 func TestBeginExecution_Success(
@@ -949,5 +960,74 @@ func TestBegin_GivesUpWithItsCallerBeforeItsTurn(
 	}
 	for name, begin := range testCases {
 		t.Run(name, func(t *testing.T) { require.ErrorIs(t, begin(), context.Canceled) })
+	}
+}
+
+func leavingUnfilled(
+	unfilled []domainRuntime.UnfilledStep,
+) *runtimeMocks.MockAssembler {
+	return &runtimeMocks.MockAssembler{
+		AssembleFn: func(
+			context.Context,
+			domain.Namespace,
+			string,
+			map[string]string,
+		) (domainRuntime.ResolvedExecution, error) {
+			return domainRuntime.ResolvedExecution{Unfilled: unfilled}, nil
+		},
+	}
+}
+
+func logged(
+	t *testing.T,
+) *bytes.Buffer {
+	t.Helper()
+	text, earlier := &bytes.Buffer{}, slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(text, nil)))
+	t.Cleanup(func() { slog.SetDefault(earlier) })
+	return text
+}
+
+func endsOfLines(
+	text string,
+) []string {
+	ends := []string{}
+	for line := range strings.Lines(text) {
+		_, end, _ := strings.Cut(strings.TrimSpace(line), " method=")
+		ends = append(ends, end)
+	}
+	return ends
+}
+
+func TestBegin_TheLogNamesWhatIsNotFilledIn(
+	t *testing.T,
+) {
+	stop := func(l launch.Launch) error { return l.BeginStop(t.Context(), testNs()) }
+	uninstall := func(l launch.Launch) error { return l.BeginUninstall(t.Context(), testNs(), nil) }
+	two := []domainRuntime.UnfilledStep{{Title: "remove", Names: []string{"REF"}}, {Title: "tidy", Names: []string{"REF", "TOOL"}}}
+	testCases := []struct {
+		name     string
+		seed     func(t *testing.T, ax asynx.Asynx[domainRuntime.ArrowRuntime], ns domain.Namespace)
+		begin    func(l launch.Launch) error
+		unfilled []domainRuntime.UnfilledStep
+		isBegun  bool
+		want     []string
+	}{
+		{"an uninstall", seedReadyRuntime, uninstall, two, true, []string{"uninstall step=remove names=[REF]", `uninstall step=tidy names="[REF TOOL]"`}},
+		{"a stop", seedRunningRuntime, stop, two[:1], true, []string{"stop step=remove names=[REF]"}},
+		{"every value is filled in", seedReadyRuntime, uninstall, nil, true, []string{}},
+		{"an uninstall that is refused", seedRunningRuntime, uninstall, two, false, []string{}},
+		{"a stop that is refused", seedReadyRuntime, stop, two, false, []string{}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			axRuntime, text := newTestAsynxRuntime(t), logged(t)
+			tc.seed(t, axRuntime, testNs())
+
+			err := tc.begin(launch.New(axRuntime, leavingUnfilled(tc.unfilled), absent))
+
+			assert.Equal(t, tc.isBegun, err == nil)
+			assert.Equal(t, tc.want, endsOfLines(text.String()))
+		})
 	}
 }

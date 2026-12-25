@@ -38,13 +38,21 @@ type DownloadUsecase interface {
 type downloadUsecase struct {
 	queue     downloadqueue.DownloadQueue
 	lifecycle lifecycle.Lifecycle
+	mover     lifecycle.JobMover
 }
 
 func NewDownloadUsecase(
 	queue downloadqueue.DownloadQueue,
+<<<<<<< HEAD
 	lc lifecycle.Lifecycle,
 ) DownloadUsecase {
 	return &downloadUsecase{queue: queue, lifecycle: lc}
+=======
+	lifecycle lifecycle.Lifecycle,
+	mover lifecycle.JobMover,
+) DownloadUsecase {
+	return &downloadUsecase{queue: queue, lifecycle: lifecycle, mover: mover}
+>>>>>>> 0bde1c23
 }
 
 func (u *downloadUsecase) Queue(
@@ -82,7 +90,7 @@ func (u *downloadUsecase) Move(
 	id string,
 	position int,
 ) error {
-	if err := u.queue.Move(ctx, id, position); err != nil {
+	if err := u.mover.MoveJob(ctx, id, position); err != nil {
 		return fmt.Errorf("move download: %w", err)
 	}
 	return nil

@@ -70,6 +70,7 @@ var (
 	// ErrChecksumMismatch is what a failed fetch step's event carries when the
 	// downloaded content did not match the checksum its manifest declares.
 	ErrChecksumMismatch = stepdownload.ErrChecksumMismatch
+	ErrNameTaken        = shelf.ErrNameTaken
 
 	ErrNoApp = shelf.ErrNoApp
 )
@@ -199,7 +200,7 @@ func New(
 	}
 	sh := shelf.New(cfg.shelf...)
 
-	steps := runner.New(rt, sh, depExec, extractMaxBytes, cfg.patience)
+	steps := runner.New(rt, sh, sh, depExec, extractMaxBytes, cfg.patience)
 	w := &wizard{
 		runner:  steps,
 		runtime: rt,

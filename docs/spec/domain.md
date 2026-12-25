@@ -103,10 +103,14 @@ manifold contexts) — in those uses the installation fields stay zero.
 | `Variables`            | `[]Variable`                        | User-configurable parameters declared by the manifest.                |
 | `Netbridge`            | `[]netbridge.PortDef`               | Required network ports.                                               |
 | `Targets`              | `map[OS]Target`                     | Per-OS execution recipes — already compiled from manifest globs.      |
+| `Extends`              | `*Extends{Arrow, Type}`             | The arrow this one is an extension of, and as which type; `nil` for every other arrow. |
+| `Extensions`           | `[]ExtensionType`                   | The types of extension this arrow accepts, in the manifest's order. Each has `Key`, `Label`, `Plural`, `Rules` (a `StepRule{Fetch, Run}` for each method it lists, under the manifest's name of it) and `Allow`. |
 | `Readme`               | `string`                            | The prose around the manifest block of an `ARROW.md`; empty for `arrow.yaml`. It is here and not in `ArrowMeta`, because every catalog and search row embeds `ArrowMeta`. |
-| `InstalledAt`          | `time.Time`                         | Timestamp written when the install transitions to `ready`; zero until then and again after an uninstall. |
+| `InstalledAt`          | `time.Time`                         | When what is on disk was put there: written when an install transitions to `ready`, and by an adoption that records another commit or version than the row had, also on a new row. The same version announced again keeps it, and an update does too, because its job says so. Zero until then and again after an uninstall. A manifest that creates a row without a commit (a seeded one, or one of a collection) says nothing about the disk and leaves it zero. |
 | `LastUsedAt`           | `time.Time`                         | Timestamp written when an `_execute` run completes successfully; zero if the arrow has never been run. |
 | `UserInstalled`        | `bool`                              | True when a user explicitly installed this arrow; false for deps.     |
+| `Dropped`              | `bool`                              | True from the update that drops this dependency, or that installs it anew, until it is uninstalled or something needs it. |
+| `Brought`              | `bool`                              | True for a marked row that was installed after it was marked: an update brought it and isn't recorded yet. Set with `InstalledAt`, ends with `Dropped`. |
 | `SelectorKind`         | `SelectorKind`                      | How the selector is followed: `pin` (the zero value), `channel`, `constraint`, `commit`, refined by the ref it named at creation (`pin:tag`, `pin:branch`, `channel:ordered`, `channel:pointer`, `channel:branch`; `Family()` maps back). Decided at creation and stored. |
 | `Resolved`             | `Resolved{Ref, Commit, Fingerprint}`| What is installed: the ref, its full commit, and a fingerprint (the commit today). Moved only by an advance or an adoption. |
 | `Available`            | `*Available{Ref, Commit}`           | What the last version check found ahead of `Resolved`; `nil` when current. "Outdated" is derived from it. |
@@ -132,6 +136,17 @@ followed (`stable` is not a release). Whether anything is on disk is
 
 A `Credit` is `{Name, Email, URL}`; only `Name` is required.
 
+### Extensions
+
+`extensionfit.ExtensionFit(parent, extension, platform)` is the one answer to whether an arrow
+accepts an extension. It reads two arrows and nothing else, and lists every `Problem{Rule, Method,
+Step, Text}`; none means it fits. `NeverAllowed(extension, platform)` is the part of it that needs no parent, which the ruleset asks as well. `ClosestFit` asks several versions of the parent and answers with
+the one that has the fewest problems, so one version that accepts the extension is enough, and no
+version at all accepts nothing. `ExtensionType.RuleFor` holds the exception that an `update` that
+isn't listed follows `install`. `allowance.Allowance` names the two things a type can allow, and
+`extensiontopic.ExtensionTopic(parent)` is the topic its extensions carry. The rules themselves:
+[manifests/v0/arrow.md §3.5](manifests/v0/arrow.md).
+
 ### Identity & versioning
 
 Each `(namespace, selector)` pair is a **distinct aggregate**. There is no
@@ -146,12 +161,17 @@ the old one ([versioning.md §1.1](manifests/v0/versioning.md)).
 When a user runs `quiver remove`, only arrows with `UserInstalled = true` are
 candidates; dependency-only arrows are removed by orphan detection on uninstall.
 
+An extension is an Arrow of its own too: it has its own row, steps, state, version
+and folder. Which row it is installed in is no field of the Arrow. The graph
+repository keeps it beside the dependency edges, and an extension never counts as
+a dependency of its parent or the other way round.
+
 ### Manifest mode vs installed mode
 
 | Use site                      | `InstalledAt` | `UserInstalled`/`SelectorKind`/`Resolved`/`Available` | Notes                          |
 |-------------------------------|---------------|-------------------------------------------------------|--------------------------------|
 | Vault entry / manifold output | zero          | zero/empty                                            | Pure manifest data             |
-| Arrow aggregate (catalogued)  | zero until `_install` succeeds | populated                            | Result of an add, adoption or dependency install |
+| Arrow aggregate (catalogued)  | zero until `_install` succeeds or an adoption stamps it | populated                            | Result of an add, adoption or dependency install |
 
 The same struct serves both modes; the app layer decides which fields are valid
 in each context.

@@ -28,8 +28,13 @@ type updatePlanner struct {
 	settler Settler
 	deps    Deps
 
+<<<<<<< HEAD
 	manifests Manifests
 	entrance  Entrance
+=======
+	extensions Extensions
+	manifests  Manifests
+>>>>>>> 0bde1c23
 }
 
 func (p *updatePlanner) PlanUpdate(
@@ -81,6 +86,9 @@ func (p *updatePlanner) prepared(
 	if err != nil {
 		return manifest.Fetched{}, err
 	}
+	if err := p.extensions.RequireNoneStranded(ctx, job.Namespace, target.Arrow); err != nil {
+		return manifest.Fetched{}, fmt.Errorf("update: %w", err)
+	}
 	if err := p.runtime.Prepare(ctx, orderAt(job, target)); err != nil {
 		return manifest.Fetched{}, fmt.Errorf("update: %w", err)
 	}
@@ -126,8 +134,12 @@ func (p *updatePlanner) PrepareOrders(
 	if err != nil {
 		return nil, err
 	}
+<<<<<<< HEAD
 	gained := p.graph.DiffDeps(current, target.Arrow).Added
 	orders, err := p.deps.OrdersOf(ctx, job, gained)
+=======
+	orders, err := p.deps.OrdersOf(ctx, job, p.graph.DiffDeps(current, target.Arrow))
+>>>>>>> 0bde1c23
 	if err != nil {
 		return nil, fmt.Errorf("update: %w", err)
 	}

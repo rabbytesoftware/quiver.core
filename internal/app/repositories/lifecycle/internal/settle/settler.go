@@ -2,7 +2,6 @@ package settle
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -38,6 +37,7 @@ type Settler interface {
 }
 
 type settler struct {
+<<<<<<< HEAD
 	arrow         Arrow
 	runtime       Runtime
 	targets       Targets
@@ -47,6 +47,18 @@ type settler struct {
 	holds         *badgeHolds
 	results       *outcomes
 	commitTimeout time.Duration
+=======
+	arrow   Arrow
+	runtime Runtime
+	targets Targets
+	commits Commits
+	holds   *badgeHolds
+	results *outcomes
+
+	manifests Manifests
+	drops     Drops
+	adopted   domain.Namespace
+>>>>>>> 0bde1c23
 }
 
 func New(
@@ -56,6 +68,7 @@ func New(
 	commits Commits,
 	deps TargetDeps,
 	manifests Manifests,
+<<<<<<< HEAD
 	opts ...Option,
 ) Settler {
 	s := &settler{
@@ -68,6 +81,20 @@ func New(
 		holds:         &badgeHolds{dirty: map[domain.Namespace]bool{}},
 		results:       &outcomes{listeners: map[domain.Namespace]chan error{}},
 		commitTimeout: commitTimeout,
+=======
+	drops Drops,
+) Settler {
+	return &settler{
+		arrow:   arrow,
+		runtime: runtime,
+		targets: targets,
+		commits: commits,
+		holds:   &badgeHolds{dirty: map[domain.Namespace]bool{}},
+		results: &outcomes{listeners: map[domain.Namespace]chan error{}},
+
+		manifests: manifests,
+		drops:     drops,
+>>>>>>> 0bde1c23
 	}
 	for _, o := range opts {
 		o(s)
@@ -196,6 +223,11 @@ func (s *settler) settleUpdate(
 	}
 	if failure == nil {
 		s.forgetInstalled(ctx, rt.Ref)
+<<<<<<< HEAD
+=======
+		s.drops.Arm()
+		return nil
+>>>>>>> 0bde1c23
 	}
 	closingCtx, cancel, ok := s.afterSettle(ctx)
 	if !ok {
@@ -305,7 +337,30 @@ func (s *settler) Record(
 	}
 	s.retireAfterCommit(ctx, ns)
 	s.forgetInstalled(ctx, ns)
+<<<<<<< HEAD
 	return s.reconciled(ctx, ns)
+=======
+	s.drops.Arm()
+	if err := s.reconciled(ctx, ns); err != nil {
+		return err
+	}
+	if !isThere && s.isAdopted(ns) {
+		return fmt.Errorf("update of %s: it runs %s and not %s: %w", ns, row.Resolved.Ref, target.Ref, apperrors.ErrInterrupted)
+	}
+	return nil
+}
+
+func (s *settler) Adopted(
+	arrow domain.Namespace,
+) {
+	s.adopted = arrow.BareNamespace()
+}
+
+func (s *settler) isAdopted(
+	ns domain.Namespace,
+) bool {
+	return ns.BareNamespace() == s.adopted
+>>>>>>> 0bde1c23
 }
 
 func (s *settler) reconciled(
@@ -335,6 +390,7 @@ func (s *settler) reconcileBadge(
 		slog.ErrorContext(ctx, "update: reconcile version badge", "ns", ns, "err", err)
 	}
 }
+<<<<<<< HEAD
 
 func (s *settler) stageInstalled(
 	ctx context.Context,
@@ -365,3 +421,5 @@ func (s *settler) forgetInstalled(
 		slog.WarnContext(ctx, "update: delete the manifest kept for a restore", "ns", ns, "err", err)
 	}
 }
+=======
+>>>>>>> 0bde1c23

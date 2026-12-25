@@ -7,9 +7,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset/aerrors"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset/arrow/internal/extensionrule"
 )
 
-// AllPrecompile returns all rules that run before OS compilation.
 func AllPrecompile() []PrecompileRule {
 	return []PrecompileRule{
 		MetadataRule{},
@@ -18,10 +18,11 @@ func AllPrecompile() []PrecompileRule {
 		BaseIntegrityRule{},
 		OverrideableKeysRule{},
 		OverrideableCoverageRule{},
+		extensionrule.ShapeRule{},
+		extensionrule.WildcardRule{},
 	}
 }
 
-// AllCompiled returns all rules that run after OS-specific compilation.
 func AllCompiled() []CompiledRule {
 	return []CompiledRule{
 		ToolsServicesRule{},
@@ -36,6 +37,7 @@ func AllCompiled() []CompiledRule {
 		RunUIRule{},
 		ExposeEntriesRule{},
 		PortableNameRule{},
+		extensionrule.ForbiddenRule{},
 	}
 }
 

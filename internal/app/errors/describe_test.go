@@ -51,6 +51,7 @@ func TestDescribe_NamedErrors(
 		"ErrExtensionNotAccepted":      {apperrors.ErrExtensionNotAccepted, "extension_not_accepted", "the arrow this extends does not accept it"},
 		"ErrVersionNeeded":             {apperrors.ErrVersionNeeded, "version_needed", "other arrows need this version"},
 		"ErrArrowRunning":              {apperrors.ErrArrowRunning, "arrow_running", "arrow is running"},
+		"ErrArrowInstalled":            {apperrors.ErrArrowInstalled, "arrow_installed", "still installed, uninstall first"},
 		"ErrMethodRunning":             {apperrors.ErrMethodRunning, "method_running", "another method is already running beside the arrow"},
 		"ErrDownloadNotFound":          {apperrors.ErrDownloadNotFound, "download_not_found", "download not found"},
 		"ErrDownloadAlreadyInstalling": {apperrors.ErrDownloadAlreadyInstalling, "download_already_installing", "download is already installing"},
@@ -230,6 +231,14 @@ func TestDescribe_WrappedErrors(
 			description{
 				code:     "dependents_exist",
 				sentence: "other arrows depend on this arrow", detail: namespaces,
+			},
+		},
+		{
+			"what is still installed is named",
+			fmt.Errorf("remove: %w", apperrors.NewAffectedArrows(apperrors.ErrArrowInstalled, needed)),
+			description{
+				code:     "arrow_installed",
+				sentence: "still installed, uninstall first: github.com/acme/site@stable", detail: namespaces,
 			},
 		},
 		{

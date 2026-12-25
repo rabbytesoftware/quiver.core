@@ -51,7 +51,8 @@ func (s *sizer) start(
 	queue downloadjob.Queue,
 ) {
 	for _, job := range queue.Waiting() {
-		if !s.needsSizes(job) {
+		isBehind := queue.IsBehindAnother(job) || s.carrier.isAtWorkOn(job.Namespace)
+		if isBehind || !s.needsSizes(job) {
 			continue
 		}
 		s.ask(ctx, job)

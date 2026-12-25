@@ -3,7 +3,6 @@ package mocks
 import (
 	"context"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -11,6 +10,7 @@ import (
 )
 
 type MockArrow struct {
+<<<<<<< HEAD
 	MockSwitchedArrow
 
 	ListRowsFn func(
@@ -24,6 +24,12 @@ type MockArrow struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domain.Arrow, error)
+=======
+	MockLibrary
+	MockParentVersions
+	MockNewestAccepted
+
+>>>>>>> 0bde1c23
 	ResolveCataloguedFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -254,6 +260,7 @@ func (m *MockArrow) Advance(
 }
 
 type MockRuntime struct {
+	MockRuntimeUninstalls
 	MockRemnant
 	MockResumed
 	MockResting
@@ -482,7 +489,10 @@ func (m *MockRuntime) ReconcileVersionBadge(ctx context.Context, ns domain.Names
 	return nil
 }
 
-func (m *MockRuntime) Forget(ctx context.Context, ns domain.Namespace) error {
+func (m *MockRuntime) Forget(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
 	m.ForgottenNamespaces = append(m.ForgottenNamespaces, ns)
 	if m.ForgetFn != nil {
 		return m.ForgetFn(ctx, ns)

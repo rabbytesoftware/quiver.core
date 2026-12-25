@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"time"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	manifoldresolver "github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
@@ -106,7 +106,7 @@ func refreshArrow(
 		slog.WarnContext(ctx, "resolver: refresh cached manifest", "ns", ns, "err", err)
 		return
 	}
-	if err := v.PutArrow(ctx, ns, Cacheable(fresh, rawBytes, filename)); err != nil {
+	if err := v.PutArrow(ctx, ns, manifest.Cacheable(fresh, rawBytes, filename)); err != nil {
 		slog.WarnContext(ctx, "resolver: store refreshed manifest", "ns", ns, "err", err)
 		return
 	}
@@ -132,7 +132,7 @@ func fetchAndCache(
 		return nil, wrapManifoldErr("fetch from manifold", err)
 	}
 
-	if putErr := v.PutArrow(ctx, ns, Cacheable(fresh, rawBytes, filename)); putErr != nil {
+	if putErr := v.PutArrow(ctx, ns, manifest.Cacheable(fresh, rawBytes, filename)); putErr != nil {
 		return nil, fmt.Errorf("resolver: store manifest: %w", putErr)
 	}
 	return fresh, nil
@@ -161,33 +161,6 @@ func cacheConfirmedAbsent(
 	}
 	if err := v.PutArrowNotFound(ctx, ns, ""); err != nil {
 		slog.WarnContext(ctx, "resolver: cache confirmed-absent result", "ns", ns, "err", err)
-	}
-}
-
-// Cacheable pairs the raw manifest with the searchable metadata the vault
-// cannot derive itself. Stars, Source and Branch stay zero — those belong to
-// discovery, not to manifest resolution.
-//
-// Every path that caches a manifest goes through it, because a manifest cached
-// without this metadata is invisible to the vault lane of search.
-func Cacheable(
-	arrow *domain.Arrow,
-	rawBytes []byte,
-	filename string,
-) vault.ManifestFile {
-	oses := make([]domain.OS, 0, len(arrow.Targets))
-	for os := range arrow.Targets {
-		oses = append(oses, os)
-	}
-	slices.Sort(oses)
-
-	return vault.ManifestFile{
-		Content:  rawBytes,
-		Filename: filename,
-		Meta: &vault.IndexMeta{
-			Arrow: arrow.ArrowMeta,
-			OS:    oses,
-		},
 	}
 }
 

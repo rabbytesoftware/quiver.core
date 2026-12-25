@@ -59,6 +59,10 @@ func ArrowDetailDTOFrom(
 		Inference:       InferenceDTOFrom(a.Generator),
 		Methods:         method.DTOsFrom(a.Methods),
 		Stars:           a.Stars,
+		Extends:         a.Extends.String(),
+		ExtensionType:   a.ExtensionType,
+		Accepts:         extension.AcceptedTypeDTOsFrom(a.Accepts),
 		Usage:           disk.UsageDTOFrom(a.Usage),
+		Parent:          string(a.Parent),
 	}
 }

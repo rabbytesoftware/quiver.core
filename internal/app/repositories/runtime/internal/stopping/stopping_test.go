@@ -83,6 +83,35 @@ func TestAwait_NothingToWaitFor(
 	}
 }
 
+func TestAwaitUninstall_EndsWhenTheUninstallDoes(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		var state atomic.Value
+		state.Store(domain.ArrowStateUninstalling)
+		s := stopping.New(reading(&state))
+		over := make(chan error, 1)
+		go func() { over <- s.AwaitUninstall(t.Context(), database) }()
+		synctest.Wait()
+		assert.Empty(t, over)
+
+		state.Store(domain.ArrowStateAbsent)
+		s.Changed(database)
+
+		require.NoError(t, <-over)
+		assert.Zero(t, stopping.Waiting(s))
+	})
+}
+
+func TestAwaitUninstall_LeavesAStopAlone(
+	t *testing.T,
+) {
+	var state atomic.Value
+	state.Store(domain.ArrowStateStopping)
+
+	require.NoError(t, stopping.New(reading(&state)).AwaitUninstall(t.Context(), database))
+}
+
 func TestAwait_GivesUpWithItsCaller(
 	t *testing.T,
 ) {
@@ -107,4 +136,5 @@ func TestAwait_AStateThatCannotBeRead(
 	s := stopping.New(func(context.Context, domain.Namespace) (domain.ArrowState, error) { return "", unreadable })
 
 	require.ErrorIs(t, s.Await(t.Context(), database), unreadable)
+	require.ErrorIs(t, s.AwaitUninstall(t.Context(), database), unreadable)
 }

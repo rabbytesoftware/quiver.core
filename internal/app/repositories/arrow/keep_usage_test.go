@@ -3,14 +3,17 @@ package arrow_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -112,4 +115,43 @@ func TestShutdown_EndsWhatIsBeingRecordedAndStartsNoOther(
 		require.ErrorIs(t, <-cat.ended, context.Canceled)
 		assert.Empty(t, cat.asked)
 	})
+}
+
+func TestAfterAdoption_RecordsWhatWasPutThere(
+	t *testing.T,
+) {
+	adopted := time.Date(2026, 12, 24, 21, 0, 0, 0, time.UTC)
+	testCases := []struct {
+		name  string
+		arrow domain.Arrow
+		want  []domain.Namespace
+	}{
+		{"it isn't installed", domain.Arrow{Namespace: ran}, nil},
+		{"it was never measured", domain.Arrow{Namespace: ran, InstalledAt: adopted}, []domain.Namespace{ran}},
+		{"it was measured before", domain.Arrow{Namespace: ran, InstalledAt: adopted, Usage: &diskusage.Usage{MeasuredAt: adopted.Add(-time.Hour)}}, []domain.Namespace{ran}},
+		{"it was measured since", domain.Arrow{Namespace: ran, InstalledAt: adopted, Usage: &diskusage.Usage{MeasuredAt: adopted.Add(time.Hour)}}, nil},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, adopting(tc.arrow, tc.want))
+		})
+	}
+}
+
+func adopting(
+	adopted domain.Arrow,
+	want []domain.Namespace,
+) func(t *testing.T) {
+	return func(t *testing.T) {
+		kept := &catalog{}
+		usage := arrow.NewKeepUsage(kept)
+
+		require.NoError(t, usage.AfterAdding(t.Context(), adopted.Namespace, adopted))
+		synctest.Wait()
+		require.NoError(t, usage.AfterAdvancing(t.Context(), adopted.Namespace, &adopted))
+		synctest.Wait()
+
+		require.NoError(t, usage.Shutdown(t.Context()))
+		assert.Equal(t, slices.Concat(want, want), kept.recorded)
+	}
 }

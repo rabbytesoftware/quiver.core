@@ -42,7 +42,7 @@ func (a *advancer) retarget(
 	}
 	previous, err := a.axArrow.Get(ctx, from.String())
 	if err != nil {
-		return MapGetErr(err)
+		return apperrors.FromRead(err)
 	}
 	next, err := a.store.ResolveRelease(ctx, to, release)
 	if err != nil {

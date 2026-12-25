@@ -31,7 +31,7 @@ func newFixture(
 	sb := mocks.NewSandbox(t, "windows")
 	return &fixture{
 		Sandbox: sb,
-		exposer: New(discover.Scan{Rule: discover.ExeSuffix()}).(*exposer),
+		exposer: New(discover.Scan{Rule: discover.ExeSuffix()}),
 		dir:     startMenuDir(filepath.Join(sb.UserHome, "AppData", "Roaming")),
 	}
 }

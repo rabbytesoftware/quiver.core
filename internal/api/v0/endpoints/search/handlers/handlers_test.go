@@ -17,6 +17,7 @@ import (
 	search "github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/search/handlers"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -184,4 +185,97 @@ func TestSearchHandler_NoResultsReturns200WithEmptyList(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), `"data":[]`)
 	assert.Empty(t, decodeResults(t, w.Body.Bytes()))
+}
+
+func TestSearchHandler_Extensions(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name       string
+		target     string
+		err        error
+		wantStatus int
+		wantCode   string
+		wantQuery  models.SearchQuery
+	}{
+		{
+			name:       "of one arrow and type",
+			target:     "/v0/search?q=jira&extends=github.com/char2cs/crowbar&type=theme",
+			wantStatus: http.StatusOK,
+			wantQuery:  models.SearchQuery{Text: "jira", Limit: 25, Extends: "github.com/char2cs/crowbar", ExtensionType: "theme"},
+		},
+		{
+			name:       "without words",
+			target:     "/v0/search?q=%20&extends=github.com/char2cs/crowbar",
+			err:        apperrors.ErrSearchWordsRequired,
+			wantStatus: http.StatusBadRequest,
+			wantCode:   "search_words_required",
+			wantQuery:  models.SearchQuery{Limit: 25, Extends: "github.com/char2cs/crowbar"},
+		},
+		{name: "a type of no arrow", target: "/v0/search?q=jira&type=theme", wantStatus: http.StatusBadRequest},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &mocks.SearchService{SearchErr: tc.err}
+
+			w := do(t, svc, tc.target)
+
+			assert.Equal(t, tc.wantStatus, w.Code)
+			assert.Equal(t, tc.wantQuery, svc.SearchQuery)
+			assert.Equal(t, tc.wantCode, codeOf(t, w.Body.Bytes()))
+		})
+	}
+}
+
+func codeOf(
+	t *testing.T,
+	body []byte,
+) string {
+	t.Helper()
+	var answer struct {
+		Code string `json:"code"`
+	}
+	require.NoError(t, json.Unmarshal(body, &answer))
+	return answer.Code
+}
+
+func TestDiscoverHandler_Extensions(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name       string
+		body       string
+		err        error
+		wantStatus int
+		wantCode   string
+		wantQuery  discovery.ExtensionQuery
+	}{
+		{
+			name:       "of one arrow and type",
+			body:       `{"q":" jira ","extends":"github.com/char2cs/crowbar","type":"theme"}`,
+			wantStatus: http.StatusAccepted,
+			wantQuery:  discovery.ExtensionQuery{Text: "jira", Parent: "github.com/char2cs/crowbar", Type: "theme"},
+		},
+		{
+			name:       "without words",
+			body:       `{"q":"","extends":"github.com/char2cs/crowbar"}`,
+			err:        apperrors.ErrSearchWordsRequired,
+			wantStatus: http.StatusBadRequest,
+			wantCode:   "search_words_required",
+			wantQuery:  discovery.ExtensionQuery{Parent: "github.com/char2cs/crowbar"},
+		},
+		{name: "a type of no arrow", body: `{"q":"jira","type":"theme"}`, wantStatus: http.StatusBadRequest},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			disc := &mocks.DiscoveryService{StartErr: tc.err}
+
+			w := post(disc, tc.body)
+
+			assert.Equal(t, tc.wantStatus, w.Code)
+			assert.Equal(t, tc.wantQuery, disc.ExtensionQuery())
+			assert.Equal(t, tc.wantCode, codeOf(t, w.Body.Bytes()))
+			assert.Zero(t, disc.StartCalls())
+		})
+	}
 }

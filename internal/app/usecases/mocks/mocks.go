@@ -13,9 +13,14 @@ import (
 )
 
 type MockArrow struct {
+<<<<<<< HEAD
 	ListRowsFn func(
 		ctx context.Context,
 	) ([]domain.Namespace, error)
+=======
+	MockArrowExtensions
+
+>>>>>>> 0bde1c23
 	ListFn func(
 		ctx context.Context,
 		userInstalled *bool,
@@ -557,7 +562,12 @@ type MockRuntime struct {
 	MockRemnant
 	MockResumed
 
+<<<<<<< HEAD
 	MockResting
+=======
+	MockRuntimeOrders
+	MockRuntimeUninstalls
+>>>>>>> 0bde1c23
 	MockRunning
 	MockRuntimeOrders
 	MockSwitchedRuntime
@@ -953,6 +963,8 @@ func (m *MockRuntime) Forget(ctx context.Context, ns domain.Namespace) error {
 }
 
 type MockGraph struct {
+	MockGraphExtensions
+
 	ResolveFn func(
 		ctx context.Context,
 		ns domain.Namespace,

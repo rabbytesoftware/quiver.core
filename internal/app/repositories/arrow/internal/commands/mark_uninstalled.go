@@ -41,5 +41,6 @@ func (c MarkUninstalled) EmitEvent(
 	updated.InstalledAt = time.Time{}
 	updated.Usage = nil
 	updated.AppPlaced = nil
+	updated.Dropped, updated.Brought = false, false
 	return updated
 }

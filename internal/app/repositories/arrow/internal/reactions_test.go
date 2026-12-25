@@ -552,7 +552,7 @@ func seedSelectorRow(
 func TestProjectUsage_WritesReadModelAndAnnounces(
 	t *testing.T,
 ) {
-	for _, topic := range []string{"arrow.user_installed.", "arrow.last_used."} {
+	for _, topic := range []string{"arrow.user_installed.", "arrow.last_used.", "arrow.dropped.", "arrow.needed."} {
 		t.Run(topic, func(t *testing.T) {
 			assert.Equal(t, []apphub.CatalogEventKind{apphub.CatalogUpserted}, announcedOn(t, topic))
 		})
@@ -600,7 +600,7 @@ func TestRegisterReactions_SubscriptionRefused_ReturnsError(
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := arrowinternal.RegisterReactions(tc.axArrow, &arrowStoreMocks.MockCQRS{}, nil, nil)
+			_, err := arrowinternal.RegisterReactions(tc.axArrow, &arrowStoreMocks.MockCQRS{}, nil, nil, namesNothing)
 
 			require.ErrorIs(t, err, refused)
 		})

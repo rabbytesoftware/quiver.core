@@ -38,6 +38,7 @@ func namedErrors() []namedError {
 		{ErrExtensionNotAccepted, CodeExtensionNotAccepted, nil},
 		{ErrVersionNeeded, CodeVersionNeeded, nil},
 		{ErrArrowRunning, CodeArrowRunning, nil},
+		{ErrArrowInstalled, CodeArrowInstalled, arrowInstalledSentence},
 		{ErrMethodRunning, CodeMethodRunning, nil},
 		{ErrDownloadNotFound, CodeDownloadNotFound, nil},
 		{ErrDownloadAlreadyInstalling, CodeDownloadAlreadyInstalling, nil},
@@ -113,6 +114,9 @@ func stateViolationSentence(
 	if violation, ok := errors.AsType[*StateViolationError](err); ok {
 		return violation.Error()
 	}
+	if busy, ok := errors.AsType[*FamilyBusyError](err); ok {
+		return busy.Error()
+	}
 	return ErrStateViolation.Error()
 }
 
@@ -132,6 +136,15 @@ func portTakenSentence(
 		return taken.Error()
 	}
 	return ErrPortTaken.Error()
+}
+
+func arrowInstalledSentence(
+	err error,
+) string {
+	if affected, ok := errors.AsType[*AffectedArrowsError](err); ok {
+		return affected.Error()
+	}
+	return ErrArrowInstalled.Error()
 }
 
 func programLeftSentence(

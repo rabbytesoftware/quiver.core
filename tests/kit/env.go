@@ -374,14 +374,21 @@ func BuildEnv(
 		catalog.close()
 		collections.close()
 	}
-	stopCore := func() {
-		closeHTTP()
-		cancel()
+	shutDown := func() {
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer shutdownCancel()
 		_ = appContainer.Shutdown(shutdownCtx)
 		_ = engines.Shutdown(shutdownCtx)
 		_ = adapters.Close()
+	}
+	stopCore := func() {
+		closeHTTP()
+		cancel()
+		shutDown()
+	}
+	endCrashed := func() {
+		killRecorded(pids, engines.Wizard)
+		shutDown()
 	}
 	e := &Env{
 		URL:         baseURL,
@@ -400,6 +407,7 @@ func BuildEnv(
 		},
 		closeWithoutKillingFn: stopCore,
 		closeCrashingFn: func() {
+			t.Cleanup(endCrashed)
 			closeHTTP()
 			cancel()
 		},

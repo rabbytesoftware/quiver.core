@@ -68,10 +68,6 @@ func Drift(
 	return target, true, nil
 }
 
-// isDowngrade reports a target the selector's own order ranks below the
-// installed tag: a channel compares tags of one channel, a constraint uses
-// the order it picks its target in. An installed tag the snapshot no longer
-// holds (a yanked release) is no rank at all, so the current head is offered.
 func isDowngrade(
 	kind domain.SelectorKind,
 	resolved domain.Resolved,
@@ -84,11 +80,19 @@ func isDowngrade(
 	if _, installed := snap.Tags[resolved.Ref]; !installed {
 		return false
 	}
+	return outranks(kind, resolved.Ref, target.Ref)
+}
+
+func outranks(
+	kind domain.SelectorKind,
+	one string,
+	other string,
+) bool {
 	switch kind {
 	case domain.SelectorChannel, domain.SelectorOrderedChannel:
-		return resolvers.Outranks(resolved.Ref, target.Ref)
+		return resolvers.Outranks(one, other)
 	case domain.SelectorConstraint:
-		return resolvers.ConstraintOutranks(resolved.Ref, target.Ref)
+		return resolvers.ConstraintOutranks(one, other)
 	case domain.SelectorPin, domain.SelectorTagPin, domain.SelectorBranchPin,
 		domain.SelectorPointerChannel, domain.SelectorBranchChannel, domain.SelectorCommit:
 	}

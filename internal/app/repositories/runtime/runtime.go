@@ -207,6 +207,10 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	AwaitUninstalled(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	SettlePorts(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -289,6 +293,7 @@ func New(
 	markInstalled MarkInstalledFn,
 	markUninstalled MarkUninstalledFn,
 	markLastUsed MarkLastUsedFn,
+	parentOf ParentOfFn,
 	listArrows ListArrowsFn,
 	os domain.OS,
 	listRuntimeAggregates ListRuntimeAggregatesFn,
@@ -302,7 +307,10 @@ func New(
 		opens = openport.OpenPorts
 	}
 	planned := assembler.NewPlanned(
-		assembler.New(assembler.GetArrowFn(getArrow), assembler.GetArrowFn(getDepArrow), axRuntime, v, nb, surfaces, os),
+		assembler.New(
+			assembler.GetArrowFn(getArrow), assembler.GetArrowFn(getDepArrow), axRuntime, v, nb, surfaces, os,
+			assembler.ParentOfFn(parentOf),
+		),
 		assembler.GetArrowFn(getArrow),
 		opens,
 		os,

@@ -20,13 +20,19 @@ func (m *methodsV0) UnmarshalYAML(
 	if err != nil {
 		return err
 	}
-	seen := make(map[string]bool, len(m.ByName))
-	m.Order = slices.DeleteFunc(writtenNames(value), func(name string) bool {
+	m.Order = orderOf(value)
+	return nil
+}
+
+func orderOf(
+	value *yaml.Node,
+) []string {
+	seen := make(map[string]bool)
+	return slices.DeleteFunc(writtenNames(value), func(name string) bool {
 		again := seen[name]
 		seen[name] = true
 		return again
 	})
-	return nil
 }
 
 func writtenNames(

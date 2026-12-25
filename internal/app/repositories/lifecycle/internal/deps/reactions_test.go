@@ -195,7 +195,7 @@ func unneededDependency(
 		},
 	}
 	a := &mocks.MockArrow{
-		GetFn: func(context.Context, domain.Namespace) (*domain.Arrow, error) { return &domain.Arrow{}, nil },
+		GetFn: markedAs(false),
 	}
 	uc := newUC(a, rt, g)
 	uc.withdrawErr = tc.withdrawErr
@@ -380,12 +380,7 @@ func TestOnRuntimeEnded_AParentWhoseStateCannotBeRead_StillNeedsItsDependency(
 ) {
 	var begun []domain.Namespace
 	uc := unneededDependency(&begun, unneededCase{})
-	uc.deps.graph.(*mocks.MockGraph).GetDependentsFn = func(
-		context.Context,
-		domain.Namespace,
-	) ([]domain.Namespace, error) {
-		return []domain.Namespace{"test/app@v1", "test/unreadable@v1"}, nil
-	}
+	uc.arrow.(*mocks.MockArrow).MockLibrary = neededBy("test/unreadable@v1", neededNoMore)
 	uc.deps.runtime.(*mocks.MockRuntime).GetStateFn = func(
 		_ context.Context,
 		ns domain.Namespace,
@@ -478,7 +473,7 @@ func TestRetireNeedsOf_WhatCannotBeRead_IsAnError(
 			uc.arrow.(*mocks.MockArrow).ResolveCataloguedFn = failing[domain.Namespace]
 		},
 		"its state":        func(uc *harness) { uc.deps.runtime.(*mocks.MockRuntime).GetStateFn = failing[domain.ArrowState] },
-		"who needs it":     func(uc *harness) { uc.deps.graph.(*mocks.MockGraph).GetDependentsFn = failing[[]domain.Namespace] },
+		"who needs it":     func(uc *harness) { uc.arrow.(*mocks.MockArrow).ListFn = unreadableLibrary },
 		"who asked for it": func(uc *harness) { uc.arrow.(*mocks.MockArrow).GetFn = failing[*domain.Arrow] },
 	}
 	for name, hurt := range tests {
@@ -518,6 +513,7 @@ func listing(
 	}
 }
 
+<<<<<<< HEAD
 func planning(
 	plan models.Plan,
 	err error,
@@ -530,5 +526,75 @@ func planning(
 		domain.Namespace,
 	) (models.Plan, error) {
 		return plan, err
+=======
+type armedDropping struct {
+	armed int
+	held  []string
+}
+
+func (a *armedDropping) HoldLook() (release func()) {
+	a.held = append(a.held, "held")
+	return func() { a.held = append(a.held, "released") }
+}
+
+func (a *armedDropping) Arm() {
+	a.armed++
+}
+
+func (a *armedDropping) Mark(
+	context.Context,
+	[]domain.Namespace,
+	domain.Arrow,
+) ([]domain.Namespace, error) {
+	return nil, nil
+}
+
+func TestOnRuntimeEnded_AMarkedDependencyIsLeftToTheLook(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name   string
+		method string
+		marked bool
+		armed  int
+		begun  []domain.Namespace
+	}{
+		{"an uninstall of another, which leaves its family free", domain.MethodUninstall, false, 1, nil},
+		{"a stop of a marked one", domain.MethodStop, true, 1, nil},
+		{"a stop of another", domain.MethodStop, false, 0, []domain.Namespace{neededNoMore}},
+		{"an update of a marked one", domain.MethodUpdate, true, 1, nil},
+		{"an uninstall of a marked one", domain.MethodUninstall, true, 0, nil},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var begun []domain.Namespace
+			looking := &armedDropping{}
+			uc := unneededDependency(&begun, unneededCase{})
+			uc.deps.family.Dropping = looking
+			uc.arrow.(*mocks.MockArrow).GetFn = markedAs(tc.marked)
+
+			uc.onRuntimeEnded(t.Context(), domainRuntime.ArrowRuntime{
+				Ref: neededNoMore, State: domain.ArrowStateReady,
+				LastReturn: &domainRuntime.Return{Method: tc.method, Outcome: domainRuntime.ExecutionOutcomeFailed},
+			})
+
+			assert.Equal(t, tc.armed, looking.armed)
+			assert.Equal(t, tc.begun, begun)
+		})
+	}
+}
+
+func markedAs(
+	dropped bool,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	return func(
+		_ context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error) {
+		return &domain.Arrow{Namespace: ns, Dropped: dropped}, nil
+>>>>>>> 0bde1c23
 	}
 }

@@ -10,7 +10,11 @@ import (
 	"sync"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+<<<<<<< HEAD
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/conclusion"
+=======
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/gate"
+>>>>>>> 0bde1c23
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -22,7 +26,15 @@ type carrier struct {
 	queue      Queue
 	runtime    Runtime
 	performers map[downloadjob.Verb]Performer
+<<<<<<< HEAD
 	conclusion conclusion.Conclusion
+=======
+	conclude   func(
+		ctx context.Context,
+		job downloadjob.Job,
+	) error
+	gate *gate.Gate
+>>>>>>> 0bde1c23
 
 	mu        sync.Mutex
 	carried   map[string]*task
@@ -35,7 +47,15 @@ func newCarrier(
 	queue Queue,
 	runtime Runtime,
 	performers map[downloadjob.Verb]Performer,
+<<<<<<< HEAD
 	ending conclusion.Conclusion,
+=======
+	conclude func(
+		ctx context.Context,
+		job downloadjob.Job,
+	) error,
+	entrance *gate.Gate,
+>>>>>>> 0bde1c23
 ) *carrier {
 	return &carrier{
 		crew:       crew,
@@ -43,7 +63,12 @@ func newCarrier(
 		queue:      queue,
 		runtime:    runtime,
 		performers: performers,
+<<<<<<< HEAD
 		conclusion: ending,
+=======
+		conclude:   conclude,
+		gate:       entrance,
+>>>>>>> 0bde1c23
 		carried:    map[string]*task{},
 		replanned:  map[string]bool{},
 	}
@@ -55,16 +80,37 @@ func (c *carrier) proceed(
 	job downloadjob.Job,
 	orders []domainRuntime.RunOrder,
 ) (moved bool) {
-	moved, err := c.replanMoved(ctx, doing, job)
-	if doing.Err() != nil || moved {
-		return moved
+	leave, entered, err := c.gate.Enter(doing, job)
+	if err == nil && entered {
+		moved, err = c.replanMoved(ctx, doing, job)
 	}
-	if err != nil {
-		c.ledger.fail(ctx, job, err)
+	mayInstall := err == nil && entered && !moved && doing.Err() == nil
+	install := func(ctx context.Context) error { return c.install(ctx, job, orders, leave) }
+	if mayInstall {
+		c.ledger.write(ctx, job.ID, install)
 		return false
 	}
-	c.ledger.write(ctx, job.ID, func(ctx context.Context) error { return c.install(ctx, job, orders) })
-	return false
+	if entered {
+		leave()
+	}
+	if err != nil && doing.Err() == nil {
+		c.ledger.fail(ctx, job, err)
+	}
+	return moved
+}
+
+func (c *carrier) replanInTurn(
+	ctx context.Context,
+	doing context.Context,
+	job downloadjob.Job,
+) (moved, entered bool, err error) {
+	leave, entered, err := c.gate.Enter(doing, job)
+	if err != nil || !entered {
+		return false, false, err
+	}
+	defer leave()
+	moved, err = c.replanMoved(ctx, doing, job)
+	return moved, true, err
 }
 
 func (c *carrier) replanMoved(
@@ -125,12 +171,21 @@ func (c *carrier) install(
 	ctx context.Context,
 	job downloadjob.Job,
 	orders []domainRuntime.RunOrder,
+	leave func(),
 ) error {
 	carrying, steps := newTask(ctx, job)
 	awaited := c.take(steps, orders)
 	err := c.queue.Advance(context.WithoutCancel(ctx), job.ID, downloadjob.StageInstalling)
-	if err != nil || !c.crew.spawn(ctx, func() { c.carryOut(ctx, carrying, job, awaited) }) {
-		c.ended(job.ID)
+	isCarried := err == nil && c.crew.spawn(ctx, func() {
+		defer leave()
+		c.carryOut(ctx, carrying, job, awaited)
+	})
+	if isCarried {
+		return nil
+	}
+	c.ended(job.ID)
+	if err == nil || isRefusal(err) {
+		leave()
 	}
 	return err
 }
@@ -182,6 +237,7 @@ func (c *carrier) carryOut(
 	awaited map[domain.Namespace]<-chan struct{},
 ) {
 	defer c.ended(job.ID)
+	conclude := func(ctx context.Context) error { return c.conclude(ctx, job) }
 	err := c.awaitOthers(carrying, awaited)
 	if err == nil {
 		err = c.begin(carrying, job.ID)
@@ -190,7 +246,11 @@ func (c *carrier) carryOut(
 		err = c.performers[job.Verb].CarryOut(carrying, job)
 	}
 	if err == nil {
+<<<<<<< HEAD
 		c.over(ctx, job)
+=======
+		c.ledger.write(ctx, job.ID, conclude)
+>>>>>>> 0bde1c23
 		return
 	}
 	if ctx.Err() != nil {
@@ -364,6 +424,14 @@ func (c *carrier) carries(
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.carried[jobID] != nil
+}
+
+func (c *carrier) isAtWorkOn(
+	ns domain.Namespace,
+) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.ContainsFunc(slices.Collect(maps.Values(c.carried)), func(steps *task) bool { return steps.namespace == ns })
 }
 
 func (c *carrier) abandon(

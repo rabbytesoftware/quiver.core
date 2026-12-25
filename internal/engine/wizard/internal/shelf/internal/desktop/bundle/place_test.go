@@ -29,7 +29,7 @@ func newFixture(
 ) *fixture {
 	t.Helper()
 	sb := mocks.NewSandbox(t, "darwin")
-	return &fixture{Sandbox: sb, exposer: New(sb.Host(), ownership.NewBundles(sb.Tagger)).(*exposer)}
+	return &fixture{Sandbox: sb, exposer: New(sb.Host(), ownership.NewBundles(sb.Tagger))}
 }
 
 func TestBundleName(t *testing.T) {

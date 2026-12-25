@@ -59,6 +59,8 @@ Removal is performed via `axArrow.Forget(namespace)`, not a dedicated command. T
 | `AddArrow` | `arrow.added.<ns>` | yes | `current == nil` (aggregate must not exist) | namespace |
 | `Retarget` | `arrow.retargeted.<new ns>` | yes | `current == nil` (the new version has no row yet) | the new version's namespace |
 | `SetUserInstalled` | `arrow.user_installed.<ns>` | yes | `current != nil` | namespace |
+| `MarkDropped` | `arrow.dropped.<ns>` | yes | `current != nil` | namespace |
+| `MarkNeeded` | `arrow.needed.<ns>` | yes | `current != nil` | namespace |
 | `MarkInstalled` | `arrow.installed.<ns>` | yes | `current != nil` | namespace |
 | `MarkUninstalled` | `arrow.uninstalled.<ns>` | yes | `current != nil` | namespace |
 | `MarkLastUsed` | `arrow.last_used.<ns>` | yes | `current != nil` | namespace |
@@ -71,7 +73,11 @@ Removal is performed via `axArrow.Forget(namespace)`, not a dedicated command. T
 
 ### `AddArrow` (`arrow.added`)
 
-Triggered when the app layer has resolved the selector against the remote, fetched the manifest at the target commit, and parsed it into the domain model — or, for an adoption, parsed manifest bytes it already holds. The command writes a fresh `Arrow` aggregate carrying meta, variables, netbridge port definitions, the per-OS targets map, the readme, the user-install flag, the `SelectorKind`, the initial `Resolved`, and the stars already known with the time they were checked (another row of the repository has them, or a search found them). It rejects re-adding an existing aggregate; if the aggregate already exists the repository instead emits `SetUserInstalled` so a transitive dependency that the user later requests directly is promoted in place.
+Triggered when the app layer has resolved the selector against the remote, fetched the manifest at the target commit, and parsed it into the domain model — or, for an adoption, parsed manifest bytes it already holds. The command writes a fresh `Arrow` aggregate carrying meta, variables, netbridge port definitions, the per-OS targets map, what it extends, the types of extension it accepts, the readme, the user-install flag, the `SelectorKind`, the initial `Resolved`, and the stars already known with the time they were checked (another row of the repository has them, or a search found them). It rejects re-adding an existing aggregate; if the aggregate already exists the repository instead emits `SetUserInstalled` so a transitive dependency that the user later requests directly is promoted in place.
+
+### `MarkDropped` / `MarkNeeded` (`arrow.dropped`, `arrow.needed`)
+
+Set and end `Dropped`, which says that an update dropped this dependency, or brought it and isn't recorded yet, and that it may go when nothing needs it ([usecases.md](usecases.md), "The turn of a parent"). The first is sent by the update, the second when something turns out to need the row, or when an installed arrow that names it is added, advanced or stamped as installed (`arrow/internal/cataloguing/dropping.go`). `MarkInstalled` sets `Brought` on a row that is marked already, which tells what an update brought from what it dropped. A row with `UserInstalled` is never marked, and `SetUserInstalled` and `MarkUninstalled` end the mark too.
 
 ### `Retarget` (`arrow.retargeted`)
 
@@ -102,7 +108,11 @@ Promotes an existing arrow to user-installed status without mutating any other f
 
 ### `MarkInstalled` / `MarkUninstalled` (`arrow.installed` / `arrow.uninstalled`)
 
+<<<<<<< HEAD
 Stamp and clear `InstalledAt`. Neither names a version: which version is on disk is `Resolved`. Fired from the post-execution hook after a successful `_install` or `_uninstall` run. Validation only requires the aggregate to exist; the lifecycle layer is responsible for ordering. An uninstall also forgets `Usage`, since there is nothing left to measure, and `AppPlaced`, since nothing is placed any more. It leaves everything else: `UserInstalled` records the wish to keep the arrow in the catalog, which an uninstall doesn't take back.
+=======
+Stamp and clear `InstalledAt`. (An adoption stamps it itself, with the `InstalledAt` of its `AddArrow` or `AdvanceArrow`.) Neither names a version: which version is on disk is `Resolved`. Fired from the post-execution hook after a successful `_install` or `_uninstall` run. Validation only requires the aggregate to exist; the lifecycle layer is responsible for ordering. An uninstall also forgets `Usage`, since there is nothing left to measure. It leaves everything else: `UserInstalled` records the wish to keep the arrow in the catalog, which an uninstall doesn't take back.
+>>>>>>> 0bde1c23
 
 ### `MarkLastUsed` (`arrow.last_used`)
 
@@ -141,11 +151,11 @@ What was cut off is recorded when Core starts again, before the row leaves its s
 
 ### `RefreshManifest` (`arrow.manifest_refreshed`)
 
-Replaces meta, variables, netbridge port definitions, per-OS targets and readme in place, leaving `Resolved`, `Available` and every installation flag untouched. Sent by the update bracket to stage the target manifest before `BeginUpdate` (so the target's own `update:` steps run), and by an adoption whose manifest changed while its `Resolved` did not.
+Replaces meta, variables, netbridge port definitions, per-OS targets, what it extends, the types of extension it accepts and the readme in place, leaving `Resolved`, `Available` and every installation flag untouched. Sent by the update bracket to stage the target manifest before `BeginUpdate` (so the target's own `update:` steps run), and by an adoption whose manifest changed while its `Resolved` did not.
 
 ### `AdvanceArrow` (`arrow.advanced`)
 
-Moves the row to a new version in place: replaces the manifest fields with the manifest at the target commit, sets `Resolved` to the target, and clears `Available`. Identity, runtime aggregate and workdir are untouched. Sent when an update's steps succeeded and the target is confirmed unmoved, when `PATCH /v0/arrow/{ns}` advances a row nothing is installed from, and when an adoption records a different `Resolved`. The vault manifest cache for the identity is replaced before the command is sent.
+Moves the row to a new version in place: replaces the manifest fields with the manifest at the target commit, sets `Resolved` to the target, and clears `Available`. With `KeepNewerAvailable`, which an update and a catalog advance send, `Available` is cleared only when it names what was just installed, so a release found while the update ran is kept; an adoption declares state nobody judged and always clears it. Identity, runtime aggregate and workdir are untouched. Sent when an update's steps succeeded and the target is confirmed unmoved, when `PATCH /v0/arrow/{ns}` advances a row nothing is installed from, and when an adoption records a different `Resolved`. The vault manifest cache for the identity is replaced before the command is sent.
 
 ---
 

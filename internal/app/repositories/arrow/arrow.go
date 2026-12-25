@@ -13,6 +13,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	arrowinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/acceptance"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/door"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/measuring"
@@ -28,6 +29,8 @@ import (
 )
 
 type Arrow interface {
+	Extensions
+	Releases
 	advance.Versions
 	advance.Renaming
 	door.Guarded
@@ -224,6 +227,7 @@ type arrowService struct {
 	measuring.Measuring
 	door.Door
 	arrowinternal.Hooks
+	*advance.Dropping
 
 	store        arrowstore.Store
 	axArrow      asynx.Asynx[domain.Arrow]
@@ -240,7 +244,7 @@ func New(
 	m manifold.Manifold,
 	hub apphub.WebSocketHub,
 	opts ...Option,
-) (Arrow, error) {
+) (*arrowService, error) {
 	var s *arrowService
 	r, err := arrowstore.New(db, v, m, arrowstore.WithRefreshed(func(arrow domain.Arrow) {
 		s.announceRefreshed(hub, arrow)
@@ -250,7 +254,7 @@ func New(
 	}
 
 	s = newService(r, axArrow, v, m, resolveOptions(opts))
-	s.Hooks, err = arrowinternal.RegisterReactions(axArrow, r, v, hub)
+	s.Hooks, err = arrowinternal.RegisterReactions(axArrow, r, v, hub, s.KeepNamed)
 	if err != nil {
 		return nil, err
 	}
@@ -274,9 +278,11 @@ func newService(
 		Door:         door.New(),
 	}
 	s.Badge = versioncheck.NewBadge(axArrow, o.versionOutdatedSync)
-	s.Advancer = advance.New(r, axArrow, v, m, s.markIfPreinstalled, s.Sync, s.Door)
+	accepting := acceptance.New(r, acceptance.ParentOfFn(o.parentOf), domain.CurrentOS())
+	s.Advancer = advance.New(r, axArrow, v, m, s.markIfPreinstalled, s.Sync, s.Door, accepting.Check)
 	s.VersionCheck = versioncheck.New(r, axArrow, s.Advancer, s.Badge, m, time.Now)
 	s.Measuring = measuring.New(r, axArrow, v)
+	s.Dropping = advance.NewDropping(r, axArrow, domain.CurrentOS())
 	s.watch = watch.New(watch.Interval(o.versionCheckInterval), s.CheckInstalledVersions)
 	return s
 }

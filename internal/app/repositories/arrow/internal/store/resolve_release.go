@@ -6,6 +6,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -39,7 +40,7 @@ func (r *storeService) cacheRelease(
 	if err := r.vault.DeleteArrow(ctx, identity); err != nil {
 		return fmt.Errorf("purge cached manifest: %w", err)
 	}
-	file := Cacheable(arrow, release.Manifest, release.Filename)
+	file := manifest.Cacheable(arrow, release.Manifest, release.Filename)
 	file.Ref = release.Target.Ref
 	file.Commit = release.Target.Commit
 	if err := r.vault.PutArrow(ctx, identity, file); err != nil {

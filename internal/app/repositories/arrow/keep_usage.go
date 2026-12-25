@@ -9,28 +9,18 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-type KeepUsage interface {
-	AfterRun(
-		ctx context.Context,
-		ended domainRuntime.ArrowRuntime,
-	)
-	Shutdown(
-		ctx context.Context,
-	) error
-}
-
-type keepUsage struct {
+type KeepUsage struct {
 	cat     UsageRecorder
 	running shutdown.Group
 }
 
 func NewKeepUsage(
 	cat UsageRecorder,
-) KeepUsage {
-	return &keepUsage{cat: cat, running: shutdown.NewGroup()}
+) *KeepUsage {
+	return &KeepUsage{cat: cat, running: shutdown.NewGroup()}
 }
 
-func (k *keepUsage) AfterRun(
+func (k *KeepUsage) AfterRun(
 	ctx context.Context,
 	ended domainRuntime.ArrowRuntime,
 ) {
@@ -42,18 +32,48 @@ func (k *keepUsage) AfterRun(
 	})
 }
 
-func (k *keepUsage) Shutdown(
+func (k *KeepUsage) AfterAdding(
+	_ context.Context,
+	_ domain.Namespace,
+	arrow domain.Arrow,
+) error {
+	k.afterAdoption(arrow)
+	return nil
+}
+
+func (k *KeepUsage) AfterAdvancing(
+	_ context.Context,
+	_ domain.Namespace,
+	arrow *domain.Arrow,
+) error {
+	k.afterAdoption(*arrow)
+	return nil
+}
+
+func (k *KeepUsage) afterAdoption(
+	arrow domain.Arrow,
+) {
+	isMeasured := arrow.Usage != nil && !arrow.Usage.MeasuredAt.Before(arrow.InstalledAt)
+	if arrow.InstalledAt.IsZero() || isMeasured {
+		return
+	}
+	k.running.Go(context.Background(), func(ctx context.Context) {
+		k.record(ctx, arrow.Namespace)
+	})
+}
+
+func (k *KeepUsage) Shutdown(
 	ctx context.Context,
 ) error {
 	return k.running.Stop(ctx)
 }
 
-func (k *keepUsage) record(
+func (k *KeepUsage) record(
 	ctx context.Context,
 	ns domain.Namespace,
 ) {
 	if err := k.cat.RecordUsage(ctx, ns); err != nil {
-		slog.WarnContext(ctx, "usage: not kept after a run", "ns", ns, "err", err)
+		slog.WarnContext(ctx, "usage: not kept", "ns", ns, "err", err)
 	}
 }
 

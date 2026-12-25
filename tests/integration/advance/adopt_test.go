@@ -31,7 +31,7 @@ func (s *AdvanceSuite) TestAdopt_OlderStableMember_OffersTheUpdateAndAdvancesInP
 
 	adopted := kit.WaitForDetail(s.T(), tc, ns, "v1.3.0 offered to the adopted v1.2.0", wait,
 		func(d dto.ArrowDetailDTO, status int) bool {
-			return status == http.StatusOK && d.Available != nil && d.Available.Commit == v130
+			return status == http.StatusOK && d.Available != nil && d.Available.Commit == v130 && d.Usage != nil
 		},
 	)
 	s.Equal(ns, adopted.Namespace)
@@ -40,6 +40,7 @@ func (s *AdvanceSuite) TestAdopt_OlderStableMember_OffersTheUpdateAndAdvancesInP
 	s.Equal(v120, adopted.InstalledCommit)
 	s.Equal(dto.AvailableDTO{Ref: "v1.3.0", Commit: v130}, *adopted.Available)
 	s.True(adopted.UserInstalled)
+	s.NotEmpty(adopted.InstalledAt)
 
 	library, status := tc.ListUserInstalled()
 	s.Require().Equal(http.StatusOK, status)

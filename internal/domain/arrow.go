@@ -25,9 +25,13 @@ type Arrow struct {
 	Variables      []Variable          `yaml:"variables"  json:"variables"`
 	Netbridge      []netbridge.PortDef `yaml:"netbridge"  json:"netbridge"`
 	Targets        map[OS]Target       `json:"targets"`
+	Extends        *Extends            `yaml:"extends,omitempty" json:"extends,omitempty"`
+	Extensions     []ExtensionType     `yaml:"extensions,omitempty" json:"extensions,omitempty"`
 	Readme         string              `yaml:"readme,omitempty" json:"readme,omitempty"`
 	InstalledAt    time.Time           `json:"installed_at"`
 	UserInstalled  bool                `json:"user_installed"`
+	Dropped        bool                `json:"dropped,omitempty" yaml:"-"`
+	Brought        bool                `json:"brought,omitempty" yaml:"-"`
 	LastUsedAt     time.Time           `json:"last_used_at"`
 	SelectorKind   SelectorKind        `json:"selector_kind,omitempty" yaml:"selector_kind,omitempty"`
 	Resolved       Resolved            `json:"resolved" yaml:"resolved"`
@@ -66,6 +70,20 @@ func (a Arrow) CompatibleOS() []OS {
 	}
 	slices.Sort(oses)
 	return oses
+}
+
+func (a Arrow) ExtensionType(
+	key string,
+) (accepted ExtensionType, found bool) {
+	position := slices.IndexFunc(a.Extensions, func(
+		accepted ExtensionType,
+	) bool {
+		return accepted.Key == key
+	})
+	if position < 0 {
+		return ExtensionType{}, false
+	}
+	return a.Extensions[position], true
 }
 
 func (a Arrow) Origin() string {
@@ -145,6 +163,10 @@ func (s ArrowState) CanTransitionTo(
 
 func (s ArrowState) IsInstalled() bool {
 	return s != "" && s != ArrowStateAbsent && s != ArrowStateRemoved && s != ArrowStateInstalling
+}
+
+func (s ArrowState) StaysInstalled() bool {
+	return s == ArrowStateInstalling || s.IsInstalled() && s != ArrowStateUninstalling
 }
 
 func (s ArrowState) IsActive() bool {

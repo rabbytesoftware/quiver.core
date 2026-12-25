@@ -32,7 +32,7 @@ func NewTestableProjecting(
 ) (Arrow, error) {
 	s := newService(r, axArrow, orEmpty(v), m, resolveOptions(opts))
 
-	hooks, err := arrowinternal.RegisterReactions(axArrow, r, v, hub)
+	hooks, err := arrowinternal.RegisterReactions(axArrow, r, v, hub, s.KeepNamed)
 	if err != nil {
 		return nil, err
 	}

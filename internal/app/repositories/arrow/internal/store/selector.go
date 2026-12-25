@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver/resolvers"
@@ -58,6 +59,17 @@ func FromFreshRefs() InstallOption {
 	}
 }
 
+func (r *storeService) ResolveNew(
+	ctx context.Context,
+	ns domain.Namespace,
+	exists func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (bool, error),
+) (identity domain.Namespace, arrow *domain.Arrow, err error) {
+	return r.ResolveInstall(ctx, ns, CacheWhenAbsent(exists))
+}
+
 func (r *storeService) ResolveInstall(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -73,7 +85,7 @@ func (r *storeService) ResolveInstall(
 	if o.refless || o.fresh {
 		take = r.manifold.FreshSnapshot
 	}
-	identity, kind, snap, err := identify(ctx, ns, take)
+	identity, kind, snap, err := r.identified(ctx, ns, take)
 	if err != nil {
 		return identity, nil, fmt.Errorf("reader resolve install %w", err)
 	}
@@ -86,6 +98,22 @@ func (r *storeService) ResolveInstall(
 		return fallback, arrow, nil
 	}
 	return identity, nil, err
+}
+
+func (r *storeService) identified(
+	ctx context.Context,
+	ns domain.Namespace,
+	take snapshotFunc,
+) (identity domain.Namespace, kind domain.SelectorKind, snap domain.RefSnapshot, err error) {
+	identity, kind, snap, err = identify(ctx, ns, take)
+	missing := err
+	if err == nil {
+		_, missing = manifold.Target(kind, identity.Ref(), snap)
+	}
+	if errors.Is(missing, manifold.ErrUnknownSelector) {
+		return identify(ctx, ns, r.manifold.FreshSnapshot)
+	}
+	return identity, kind, snap, err
 }
 
 func (r *storeService) installAt(
@@ -259,13 +287,13 @@ func (r *storeService) cachePreview(
 	ctx context.Context,
 	identity domain.Namespace,
 	target domain.Available,
-	manifest previewedManifest,
+	previewed previewedManifest,
 	refless bool,
 ) {
 	if r.vault == nil {
 		return
 	}
-	file := Cacheable(manifest.arrow, manifest.raw, manifest.filename)
+	file := manifest.Cacheable(previewed.arrow, previewed.raw, previewed.filename)
 	file.Ref = target.Ref
 	file.Commit = target.Commit
 	file.Default = refless
@@ -403,7 +431,7 @@ func (r *storeService) fetchAtCommit(
 	if err := r.vault.DeleteArrow(ctx, identity); err != nil {
 		return nil, fmt.Errorf("purge cached manifest: %w", err)
 	}
-	file := Cacheable(arrow, raw, filename)
+	file := manifest.Cacheable(arrow, raw, filename)
 	file.Ref = target.Ref
 	file.Commit = target.Commit
 	if err := r.vault.PutArrow(ctx, identity, file); err != nil {
@@ -412,44 +440,31 @@ func (r *storeService) fetchAtCommit(
 	return arrow, nil
 }
 
-// Adoption is declared installed state, settled against the remote: the
-// identity and selector kind it is catalogued under, what it has installed,
-// and the manifest at that commit as the remote serves it.
-type Adoption struct {
-	Identity domain.Namespace
-	Kind     domain.SelectorKind
-	Resolved domain.Resolved
-	Manifest []byte
-	Filename string
-}
-
-// ResolveAdoption reads the live remote rather than the snapshot cache: the
-// declared ref may have been published after the cache was filled.
 func (r *storeService) ResolveAdoption(
 	ctx context.Context,
 	ns domain.Namespace,
 	resolvedRef string,
-) (Adoption, error) {
+) (manifest.Adoption, error) {
 	if strings.TrimSpace(resolvedRef) == "" {
-		return Adoption{}, fmt.Errorf("reader resolve adoption %s: no resolved ref: %w", ns, apperrors.ErrInvalidNamespace)
+		return manifest.Adoption{}, fmt.Errorf("reader resolve adoption %s: no resolved ref: %w", ns, apperrors.ErrInvalidNamespace)
 	}
 
 	identity, kind, snap, err := identify(ctx, ns, r.manifold.FreshSnapshot)
 	if err != nil {
-		return Adoption{}, fmt.Errorf("reader resolve adoption %w", err)
+		return manifest.Adoption{}, fmt.Errorf("reader resolve adoption %w", err)
 	}
 
 	declared, err := manifold.Admit(kind, identity.Ref(), resolvedRef, snap)
 	if err != nil {
-		return Adoption{}, fmt.Errorf("reader resolve adoption %s: %w: %w", identity, admitSentinel(err), err)
+		return manifest.Adoption{}, fmt.Errorf("reader resolve adoption %s: %w: %w", identity, admitSentinel(err), err)
 	}
 
 	_, raw, filename, err := r.manifestAt(ctx, identity, declared)
 	if err != nil {
-		return Adoption{}, fmt.Errorf("reader resolve adoption %s: %w", identity, err)
+		return manifest.Adoption{}, fmt.Errorf("reader resolve adoption %s: %w", identity, err)
 	}
 
-	return Adoption{
+	return manifest.Adoption{
 		Identity: identity,
 		Kind:     kind,
 		Resolved: resolvedAt(declared),
@@ -482,7 +497,7 @@ func (r *storeService) CheckDrift(
 	if err != nil {
 		return nil, false
 	}
-	if !outdated || r.KnownAbsent(ctx, arrow.Namespace, target) {
+	if !outdated || arrow.Extends == nil && r.KnownAbsent(ctx, arrow.Namespace, target) {
 		return nil, true
 	}
 	return &target, true

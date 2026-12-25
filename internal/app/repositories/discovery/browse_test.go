@@ -479,7 +479,7 @@ func TestBrowse_ManyRepositoriesWithoutAManifest_ClonesNone(
 			lookup := answerAll(t, tc.status)
 			m := manifold.NewWithResolvers(manifoldresolver.New(time.Minute, lookup, t.TempDir()), &mocks.CloneOnlyHost{}, lookup)
 			p := &stubProvider{host: git, unmarkedCandidates: popularOn(git, tc.branch, repositories)}
-			d, err := discovery.New([]provider.Provider{p}, m, newVault(t), neverKnown, discovery.Config{})
+			d, err := discovery.New([]provider.Provider{p}, m, newVault(t), neverKnown, nil, discovery.Config{})
 			require.NoError(t, err)
 			outcome, err := d.Browse(context.Background(), discovery.BrowseRequest{
 				Sources: []discovery.BrowseSource{browseSource(git)},

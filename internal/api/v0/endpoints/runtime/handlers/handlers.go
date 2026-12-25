@@ -32,7 +32,11 @@ func New(
 }
 
 // @Summary      Execute method
+<<<<<<< HEAD
 // @Description  Triggers a lifecycle method on an arrow (install, uninstall, execute, stop, update, or any custom method defined in the manifest). _install, _update, _stop and _uninstall mean the same as without the underscore. Returns 202 Accepted immediately when work started; progress is streamed via WebSocket. An install or an update becomes a job of the download queue: the 202 carries data.job_id, and asking again before that job ends answers with the same one. Returns 200 when there was nothing to do (install of an installed arrow, update of an arrow with nothing newer): no runtime event follows.
+=======
+// @Description  Triggers a lifecycle method on an arrow (install, uninstall, execute, stop, update, or any custom method defined in the manifest). Returns 202 Accepted immediately when work started; progress is streamed via WebSocket. An install or an update becomes a job of the download queue: the 202 carries data.job_id, and asking again before that job ends answers with the same one. Returns 200 when there was nothing to do (install of an installed arrow, update of an arrow with nothing newer): no runtime event follows. An uninstall removes the arrow's extensions first and answers when the arrow itself begins to uninstall.
+>>>>>>> 0bde1c23
 // @Tags         runtime
 // @Accept       json
 // @Param        ns      path  string                          true   "Arrow namespace"
@@ -43,7 +47,11 @@ func New(
 // @Failure      400     {object}  libs.ErrResponse                  "Invalid request, or a reserved variable was set"
 // @Failure      404     {object}  libs.ErrResponse                  "Arrow not found"
 // @Failure      409     {object}  libs.ErrResponse                  "Arrow already running, a cyclic dependency, or another identity's workdir occupies this identity's path (no step runs)"
+<<<<<<< HEAD
 // @Failure      422     {object}  libs.ErrResponse                  "State violation, a service of the arrow could not be started, the arrow installed no app to start (no_app), a port number that was asked for is already in use, or download_already_installing: an uninstall while a download job still installs or records the arrow"
+=======
+// @Failure      422     {object}  libs.ErrResponse                  "State violation, a service of the arrow could not be started, a port number that was asked for is already in use, or download_already_installing: an uninstall while a download job still installs or records the arrow. For extensions extension_parent_missing, extension_not_accepted or extension_removal_failed"
+>>>>>>> 0bde1c23
 // @Failure      500     {object}  libs.ErrResponse                  "Internal error"
 // @Router       /runtime/{ns}/{method} [post]
 func (h *Handlers) Execute(

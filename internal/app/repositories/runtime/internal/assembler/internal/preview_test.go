@@ -67,6 +67,10 @@ func TestVariables_Preview_RefusesWhatTheRunWouldMiss(
 		{name: "one with a default", declared: domain.Variable{Name: "TOKEN", Default: "none"}, command: "./login ${TOKEN}"},
 		{name: "one the steps don't use", declared: domain.Variable{Name: "TOKEN"}, command: "./login"},
 		{name: "one that Quiver computes", declared: domain.Variable{Name: domain.VarRef}, command: "./login ${REF}"},
+		{name: "one in a default, the outer name is set", declared: domain.Variable{Name: "TOKEN"}, command: "./login ${CACHE:-${TOKEN}}", user: map[string]string{"CACHE": "x"}},
+		{name: "one in a default, the outer name isn't set", declared: domain.Variable{Name: "TOKEN"}, command: "./login ${CACHE:-${TOKEN}}", user: given},
+		{name: "one in a default, neither is set", declared: domain.Variable{Name: "TOKEN"}, command: "./login ${CACHE:-${TOKEN}}"},
+		{name: "one in the default of a default", declared: domain.Variable{Name: "TOKEN"}, command: "./login ${CACHE:-${HOME_DIR:-${TOKEN}}}"},
 		{name: "one that is a port too", declared: domain.Variable{Name: "GAME_PORT"}, command: "./login ${GAME_PORT}"},
 	}
 	for _, tc := range testCases {

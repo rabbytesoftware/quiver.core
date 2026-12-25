@@ -40,6 +40,7 @@ func (c Retarget) EmitEvent(
 	next := c.Next
 	next.InstalledAt = c.Previous.InstalledAt
 	next.UserInstalled = c.Previous.UserInstalled
+	next.Dropped, next.Brought = c.Previous.Dropped, c.Previous.Brought
 	next.LastUsedAt = c.Previous.LastUsedAt
 	next.Stars = c.Previous.Stars
 	next.StarsCheckedAt = c.Previous.StarsCheckedAt

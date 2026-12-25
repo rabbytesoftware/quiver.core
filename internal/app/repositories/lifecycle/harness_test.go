@@ -99,6 +99,11 @@ func servingBehind(
 		func(context.Context, domain.Namespace, time.Time) error { return nil },
 		func(context.Context, domain.Namespace) error { return nil },
 		func(context.Context, domain.Namespace, time.Time) error { return nil },
+<<<<<<< HEAD
+=======
+		func(context.Context, domain.Namespace) (bool, error) { return false, nil },
+		func(context.Context, domain.Namespace) (domain.Namespace, bool, error) { return "", false, nil },
+>>>>>>> 0bde1c23
 		func(context.Context) ([]models.ArrowView, error) { return nil, nil },
 		domain.OSDarwinARM64,
 		func(context.Context) ([]domain.Namespace, error) { return nil, nil },

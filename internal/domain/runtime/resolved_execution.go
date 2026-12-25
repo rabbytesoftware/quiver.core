@@ -11,4 +11,5 @@ type ResolvedExecution struct {
 	AvailableIn []domain.ArrowState
 	WorkDir     string
 	Opens       []string
+	Unfilled    []UnfilledStep
 }

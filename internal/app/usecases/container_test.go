@@ -15,6 +15,7 @@ func TestContainerNew_ExposesConfigUsecase(
 		Runtime:    &ucmocks.MockRuntime{},
 		Collection: &ucmocks.MockCollection{},
 		Graph:      &ucmocks.MockGraph{},
+		Lifecycle:  &ucmocks.MockLifecycle{},
 	}
 
 	container, err := New(repos, nil, nil, nil, NewSystemUsecase(nil, ""))

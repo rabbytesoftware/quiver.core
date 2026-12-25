@@ -267,7 +267,11 @@ func TestEnqueue_AQueueThatCannotBeWritten(
 	t *testing.T,
 ) {
 	rt := runtimeIn(&arrowState{state: domain.ArrowStateAbsent})
+<<<<<<< HEAD
 	lc := lifecycle.New(cataloguedArrow(), rt, &mocks.MockGraph{}, nil, nil, brokenQueue{jobQueue: openQueue(t)}, t.TempDir(), &mocks.MockOwnRow{})
+=======
+	lc, _ := lifecycle.New(cataloguedArrow(), rt, &mocks.MockGraph{}, brokenQueue{jobQueue: openQueue(t)}, &mocks.MockLibrary{}, &mocks.MockRuntimeNames{}, t.TempDir())
+>>>>>>> 0bde1c23
 
 	job, queued, err := lc.Install(t.Context(), row, nil)
 
@@ -277,6 +281,7 @@ func TestEnqueue_AQueueThatCannotBeWritten(
 	require.ErrorIs(t, lc.Start(), assert.AnError)
 }
 
+<<<<<<< HEAD
 func verbsOf(
 	jobs []downloadjob.Job,
 ) []downloadjob.Verb {
@@ -359,4 +364,70 @@ func TestLifecycle_Execute_AnUninstallAsksWhoNeedsTheArrow(
 			assert.Equal(t, lc.Uninstall(t.Context(), bareRow, nil), err)
 		})
 	}
+=======
+func TestInstall_IsMarkedAsWantedBeforeItIsQueued(
+	t *testing.T,
+) {
+	arrow := cataloguedArrow()
+	h := newLifecycle(t, arrow, runtimeIn(&arrowState{state: domain.ArrowStateAbsent}), &mocks.MockGraph{})
+	arrow.MarkUserInstalledFn = func(context.Context, domain.Namespace) error { return assert.AnError }
+
+	_, queued, err := h.lc.Install(t.Context(), row, nil)
+
+	require.ErrorIs(t, err, assert.AnError)
+	assert.False(t, queued)
+	_, found, err := h.queue.Find(t.Context(), row)
+	require.NoError(t, err)
+	assert.False(t, found)
+}
+
+func TestInstall_AClientThatLeavesAfterThePlanLeavesTheJob(
+	t *testing.T,
+) {
+	arrow := cataloguedArrow()
+	h := newLifecycle(t, arrow, runtimeIn(&arrowState{state: domain.ArrowStateAbsent}), &mocks.MockGraph{})
+	client, leave := context.WithCancel(t.Context())
+	arrow.MarkUserInstalledFn = func(ctx context.Context, _ domain.Namespace) error {
+		leave()
+		return ctx.Err()
+	}
+
+	job, queued, err := h.lc.Install(client, row, nil)
+
+	require.NoError(t, err)
+	assert.True(t, queued)
+	found, _, err := h.queue.Find(t.Context(), row)
+	require.NoError(t, err)
+	assert.Equal(t, job, found)
+}
+
+func TestInstall_AClientThatLeavesWhileAJobIsOpenIsMarkedAllTheSame(
+	t *testing.T,
+) {
+	arrow, marked := cataloguedArrow(), make(chan error, 2)
+	h := newLifecycle(t, arrow, runtimeIn(&arrowState{state: domain.ArrowStateAbsent}), &mocks.MockGraph{})
+	arrow.MarkUserInstalledFn = func(
+		ctx context.Context,
+		_ domain.Namespace,
+	) error {
+		marked <- ctx.Err()
+		return nil
+	}
+	_, _, err := h.lc.Install(t.Context(), row, nil)
+	require.NoError(t, err)
+	client, leave := context.WithCancel(t.Context())
+	arrow.ExistsFn = func(
+		context.Context,
+		domain.Namespace,
+	) (bool, error) {
+		leave()
+		return true, nil
+	}
+
+	_, queued, err := h.lc.Install(client, row, nil)
+
+	require.NoError(t, err)
+	assert.True(t, queued)
+	assert.Equal(t, []error{nil, nil}, []error{<-marked, <-marked})
+>>>>>>> 0bde1c23
 }

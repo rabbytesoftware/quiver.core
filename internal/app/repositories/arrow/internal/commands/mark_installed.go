@@ -45,5 +45,6 @@ func (c MarkInstalled) EmitEvent(
 ) domain.Arrow {
 	updated := *current
 	updated.InstalledAt = c.InstalledAt
+	updated.Brought = current.Dropped
 	return updated
 }

@@ -388,3 +388,41 @@ func TestArrowState_IsInstalled(
 		assert.Equal(t, want, state.IsInstalled(), string(state))
 	}
 }
+
+func TestArrow_ExtensionType(
+	t *testing.T,
+) {
+	theme := ExtensionType{Key: "theme", Label: "Theme", Plural: "Themes"}
+	parent := Arrow{Extensions: []ExtensionType{{Key: "extension"}, theme}}
+
+	got, found := parent.ExtensionType("theme")
+
+	assert.True(t, found)
+	assert.Equal(t, theme, got)
+
+	got, found = parent.ExtensionType("skin")
+
+	assert.False(t, found)
+	assert.Equal(t, ExtensionType{}, got)
+}
+
+func TestArrowState_StaysInstalled(
+	t *testing.T,
+) {
+	testCases := map[ArrowState]bool{
+		"":                     false,
+		ArrowStateAbsent:       false,
+		ArrowStateRemoved:      false,
+		ArrowStateUninstalling: false,
+		ArrowStateInstalling:   true,
+		ArrowStateReady:        true,
+		ArrowStateRunning:      true,
+		ArrowStateUpdating:     true,
+		ArrowStateOutdated:     true,
+	}
+	for state, want := range testCases {
+		t.Run(string(state), func(t *testing.T) {
+			assert.Equal(t, want, state.StaysInstalled())
+		})
+	}
+}

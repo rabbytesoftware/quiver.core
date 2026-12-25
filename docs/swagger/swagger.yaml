@@ -1446,7 +1446,9 @@ paths:
   /arrow/{ns}:
     delete:
       description: Deregisters an arrow, addressed by the namespace it was registered
-        under (bare or versioned).
+        under (bare or versioned), and with its last version in the library every
+        row that extends it. An installed arrow has to be uninstalled first; one whose
+        last run is a failed uninstall may be removed.
       parameters:
       - description: Arrow namespace (bare or versioned, e.g. github.com/user/repo@v1.0.0)
         in: path
@@ -1463,7 +1465,8 @@ paths:
           schema:
             $ref: '#/definitions/libs.ErrResponse'
         "422":
-          description: 'State violation, other arrows depend on it, or download_already_installing:
+          description: 'State violation, arrow_installed: it or an extension of it
+            is still installed, other arrows depend on it, or download_already_installing:
             a download job still installs or records it'
           schema:
             $ref: '#/definitions/libs.ErrResponse'
@@ -2615,7 +2618,9 @@ paths:
       consumes:
       - application/json
       description: Puts a waiting job at another place of the queue. Position 0 downloads
-        it now, and also ends a pause. A position past the end means last.
+        it now, and also ends a pause. One that has to wait for another arrow goes
+        behind the job that downloads or is paused instead, and ends no pause. A position
+        past the end means last.
       parameters:
       - description: Job id
         in: path
@@ -2847,6 +2852,7 @@ paths:
       consumes:
       - application/json
       description: 'Triggers a lifecycle method on an arrow (install, uninstall, execute,
+<<<<<<< HEAD
         stop, update, or any custom method defined in the manifest). _install, _update,
         _stop and _uninstall mean the same as without the underscore. Returns 202
         Accepted immediately when work started; progress is streamed via WebSocket.
@@ -2854,6 +2860,16 @@ paths:
         data.job_id, and asking again before that job ends answers with the same one.
         Returns 200 when there was nothing to do (install of an installed arrow, update
         of an arrow with nothing newer): no runtime event follows.'
+=======
+        stop, update, or any custom method defined in the manifest). Returns 202 Accepted
+        immediately when work started; progress is streamed via WebSocket. An install
+        or an update becomes a job of the download queue: the 202 carries data.job_id,
+        and asking again before that job ends answers with the same one. Returns 200
+        when there was nothing to do (install of an installed arrow, update of an
+        arrow with nothing newer): no runtime event follows. An uninstall removes
+        the arrow''s extensions first and answers when the arrow itself begins to
+        uninstall.'
+>>>>>>> 0bde1c23
       parameters:
       - description: Arrow namespace
         in: path
@@ -2903,9 +2919,15 @@ paths:
             $ref: '#/definitions/libs.ErrResponse'
         "422":
           description: 'State violation, a service of the arrow could not be started,
+<<<<<<< HEAD
             the arrow installed no app to start (no_app), a port number that was asked
             for is already in use, or download_already_installing: an uninstall while
             a download job still installs or records the arrow'
+=======
+            a port number that was asked for is already in use, or download_already_installing:
+            an uninstall while a download job still installs or records the arrow.
+            For extensions extension_parent_missing, extension_not_accepted or extension_removal_failed'
+>>>>>>> 0bde1c23
           schema:
             $ref: '#/definitions/libs.ErrResponse'
         "500":
@@ -2969,12 +2991,23 @@ paths:
 
         Every result a discovery pass streams is indexed before it is emitted, so this endpoint returns it for the same query, keyed by the same bare namespace.
 
+        With extends, only the extensions of that arrow are searched, and type keeps one of its types. An extension that was only seen, in a followed collection or a search, is left out when the arrow it extends does not accept it.
+
         The os filter is advisory: the compatible-OS list is a denormalised projection of the last compile, and install-time re-resolution is authoritative. Treat it as a hint, not a gate.
       parameters:
       - description: Search text. Empty or whitespace-only is rejected.
         in: query
         name: q
         required: true
+        type: string
+      - description: Namespace, without a version, of the arrow whose extensions are
+          searched
+        in: query
+        name: extends
+        type: string
+      - description: One of the extension types of that arrow. Needs extends.
+        in: query
+        name: type
         type: string
       - description: Maximum results to return. Defaults to 25, capped at 100.
         in: query
@@ -3006,7 +3039,9 @@ paths:
                   type: array
               type: object
         "400":
-          description: Missing q, or an unknown os value
+          description: Missing q, an unknown os value, a type without extends, an
+            extends that is not one namespace without a version, or no words beside
+            extends (search_words_required)
           schema:
             $ref: '#/definitions/libs.ErrResponse'
         "500":
@@ -3024,6 +3059,8 @@ paths:
         Searches the configured git hosts for arrows nobody on this machine has seen yet, and returns immediately with a job id. It does not wait for providers.
 
         Every candidate is proven before it is reported: its manifest is fetched, parsed and compiled, then written to the vault. That is what makes the results renderable without a second round trip, and what makes a later POST /v0/arrow/{ns} on a discovered namespace serve from cache.
+
+        With extends, the pass looks for extensions of that arrow by their topic and streams only those that extend exactly that arrow and that it accepts; type keeps one of its types.
 
         Verified results stream from GET /v0/search/discover/{job} with an Upgrade header; a late or reconnecting subscriber is replayed what it missed, and the socket closes with code 1000 when the pass finishes. Counts and per-provider failures never appear on that stream; read them once from the same path without the header, after the socket closes.
       parameters:
@@ -3046,7 +3083,9 @@ paths:
                   $ref: '#/definitions/dto.DiscoveryJobStartedDTO'
               type: object
         "400":
-          description: Missing or blank q, or a body that is not JSON
+          description: Missing or blank q (search_words_required with extends), a
+            type without extends, an extends that is not one namespace without a version,
+            or a body that is not JSON
           schema:
             $ref: '#/definitions/libs.ErrResponse'
         "503":

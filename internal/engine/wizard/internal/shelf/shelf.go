@@ -18,6 +18,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf/internal/ownership"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf/internal/platform"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf/internal/userpath"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf/internal/yielding"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/workfs"
 )
 
@@ -80,7 +81,7 @@ type Option func(*config)
 
 func New(
 	opts ...Option,
-) Shelf {
+) *shelf {
 	cfg := config{
 		host:  host.New(),
 		seams: platform.Seams{Tagger: ownership.NewTagger(), UserPath: userpath.New()},
@@ -133,6 +134,9 @@ func (s *shelf) Apply(
 	if err := s.prune(ctx, req.Layout, models.NamespaceClaim(req.Bare), out.Locations()); err != nil {
 		return out, fmt.Errorf("shelf: apply %s: prune: %w", ns, err)
 	}
+	if err := yielding.Forget(req.Workdir); err != nil {
+		return out, fmt.Errorf("shelf: apply %s: forget the names it gave up: %w", ns, err)
+	}
 	if err := s.recordApp(req.Workdir, out); err != nil {
 		return out, fmt.Errorf("shelf: apply %s: record app: %w", ns, err)
 	}
@@ -143,18 +147,11 @@ func (s *shelf) Remove(
 	ctx context.Context,
 	workdir string,
 ) error {
-	l, err := s.host.Layout()
+	l, owner, err := s.ownerOf(workdir)
 	if err != nil {
 		return fmt.Errorf("shelf: remove %s: %w", workdir, err)
 	}
-
-	clean := filepath.Clean(workdir)
-	bare := ownership.WorkdirOwner(l.Namespaces, clean)
-	if bare == "" {
-		return fmt.Errorf("shelf: remove %s: %w", workdir, ErrNotAWorkdir)
-	}
-
-	if err := s.prune(ctx, l, models.WorkdirClaim(bare, clean), nil); err != nil {
+	if err := errors.Join(s.prune(ctx, l, owner, nil), yielding.Forget(owner.Workdir)); err != nil {
 		return fmt.Errorf("shelf: remove %s: %w", workdir, err)
 	}
 	return nil

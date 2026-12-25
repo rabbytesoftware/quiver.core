@@ -254,7 +254,12 @@ func TestInstall_MethodNotFound_Returns404(t *testing.T) {
 
 func setupWithRealUsecase() *gin.Engine {
 	a, rt := &ucmocks.MockArrow{}, &ucmocks.MockRuntime{}
+<<<<<<< HEAD
 	uc := usecases.NewRuntimeUsecase(a, rt, lifecycle.New(a, rt, &ucmocks.MockGraph{}, nil, nil, &ucmocks.MockDownloadQueue{}, "", nil))
+=======
+	lc, _ := lifecycle.New(a, rt, &ucmocks.MockGraph{}, &ucmocks.MockDownloadQueue{}, a, &ucmocks.MockRuntimeNames{}, "")
+	uc := usecases.NewRuntimeUsecase(a, rt, lc)
+>>>>>>> 0bde1c23
 	r := gin.New()
 	r.UseRawPath = true
 	r.UnescapePathValues = true

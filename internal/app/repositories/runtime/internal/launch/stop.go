@@ -51,7 +51,11 @@ func (l *launch) stop(
 	if errors.Is(err, asynxModels.ErrPipelineFailed) {
 		return apperrors.ErrStateViolation
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	warnOfUnfilled(ctx, ns, domain.MethodStop, resolved.Unfilled)
+	return nil
 }
 
 func (l *launch) assembleStop(

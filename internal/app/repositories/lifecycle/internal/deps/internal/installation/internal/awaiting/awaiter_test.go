@@ -129,11 +129,36 @@ func TestAwaitOther(
 			l.reading(tc.reading...)
 			ended := l.ending(tc.ending...)
 
+<<<<<<< HEAD:internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/awaiting/awaiter_test.go
 			require.ErrorIs(t, l.awaiter().AwaitOther(t.Context(), knownDep, ended, apperrors.ErrStateViolation), tc.want)
+=======
+			require.ErrorIs(t, l.awaitDependency(t.Context()), tc.want)
+>>>>>>> 0bde1c23:internal/app/repositories/lifecycle/internal/deps/install_awaiter_test.go
 		})
 	}
 }
 
+<<<<<<< HEAD:internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/awaiting/awaiter_test.go
+=======
+func refusingInstall(
+	context.Context,
+	domainRuntime.RunOrder,
+) error {
+	return apperrors.ErrStateViolation
+}
+
+func TestInstallAwaited_StopsWithItsContext(
+	t *testing.T,
+) {
+	l := newLibrary()
+	l.ending()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	require.ErrorIs(t, l.awaitDependency(ctx), context.Canceled)
+}
+
+>>>>>>> 0bde1c23:internal/app/repositories/lifecycle/internal/deps/install_awaiter_test.go
 func TestAwaitNextEnd_Unreadable(
 	t *testing.T,
 ) {
@@ -151,6 +176,7 @@ func TestAwaitNextEnd_Unreadable(
 	require.ErrorIs(t, l.awaiter().awaitNextEnd(t.Context(), installOf(knownDep, "job-1")), assert.AnError)
 }
 
+<<<<<<< HEAD:internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/awaiting/awaiter_test.go
 func noting(
 	begun *[]domainRuntime.RunOrder,
 	err error,
@@ -159,12 +185,39 @@ func noting(
 	order domainRuntime.RunOrder,
 ) error {
 	return func(
+=======
+func (l *library) awaitDependency(
+	ctx context.Context,
+) error {
+	d := l.deps()
+	return d.installAwaited(ctx, orderFor(installJob(), knownDep, nil), d.openDependency)
+}
+
+func TestInstallAwaited_WhatTheLastCoreLeftHasEnded_InstallsItAnew(
+	t *testing.T,
+) {
+	l := newLibrary()
+	l.reading(installingFor("job-0"))
+	l.ending(
+		domainRuntime.ArrowRuntime{Ref: knownDep, State: domain.ArrowStateAbsent},
+		installEnded(installJob().ID, domainRuntime.ExecutionOutcomeSuccess),
+	)
+	refusals, begun := []error{apperrors.ErrStateViolation, nil}, []domain.Namespace{}
+	l.runtime.BeginInstallFn = func(
+>>>>>>> 0bde1c23:internal/app/repositories/lifecycle/internal/deps/install_awaiter_test.go
 		_ context.Context,
 		order domainRuntime.RunOrder,
 	) error {
 		*begun = append(*begun, order)
 		return err
 	}
+<<<<<<< HEAD:internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/awaiting/awaiter_test.go
+=======
+
+	require.NoError(t, l.awaitDependency(t.Context()))
+
+	assert.Equal(t, []domain.Namespace{knownDep, knownDep}, begun)
+>>>>>>> 0bde1c23:internal/app/repositories/lifecycle/internal/deps/install_awaiter_test.go
 }
 
 func TestRunAwaited(

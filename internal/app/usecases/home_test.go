@@ -105,13 +105,16 @@ func TestHomeUsecase_Refresh_TriggersTheRepository(t *testing.T) {
 	assert.Equal(t, 1, rec.RefreshCalls)
 }
 
-func TestContainerNew_HomeIsWiredOnlyWithARecommendation(t *testing.T) {
+func TestContainerNew_HomeIsWiredOnlyWithARecommendation(
+	t *testing.T,
+) {
 	base := func() *repositories.Container {
 		return &repositories.Container{
 			Arrow:      &ucmocks.MockArrow{},
 			Runtime:    &ucmocks.MockRuntime{},
 			Collection: &ucmocks.MockCollection{},
 			Graph:      &ucmocks.MockGraph{},
+			Lifecycle:  &ucmocks.MockLifecycle{},
 		}
 	}
 

@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -11,5 +12,8 @@ func OpensApp(
 	host OS,
 ) bool {
 	run, ok := s.(step.RunStep)
-	return ok && strings.Contains(run.Command.Resolve(host.String()), "${"+VarArrowApp+"}")
+	if !ok || slices.Contains(run.AsWritten, VarArrowApp) {
+		return false
+	}
+	return strings.Contains(run.Command.Resolve(host.String()), "${"+VarArrowApp+"}")
 }

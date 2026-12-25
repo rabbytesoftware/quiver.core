@@ -13,7 +13,7 @@ type MockResumed struct {
 	) error
 	ResumeRecoveryFn func(
 		ctx context.Context,
-	) error
+	) (hasSettled bool, err error)
 	TakeNeedsFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -22,11 +22,11 @@ type MockResumed struct {
 
 func (m *MockResumed) ResumeRecovery(
 	ctx context.Context,
-) error {
+) (hasSettled bool, err error) {
 	if m.ResumeRecoveryFn != nil {
 		return m.ResumeRecoveryFn(ctx)
 	}
-	return nil
+	return false, nil
 }
 
 func (m *MockResumed) TakeNeeds(

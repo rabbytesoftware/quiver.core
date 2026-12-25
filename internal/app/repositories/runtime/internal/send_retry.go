@@ -25,12 +25,16 @@ func SendRetryingConflicts(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	cmd asynxModels.Command[domainRuntime.ArrowRuntime],
 ) error {
+	settling := ctx
 	ctx = later.WithoutTurn(ctx)
 	_, err := axRuntime.Send(ctx, cmd)
 	wait := conflictRetryBackoff
 	for attempt := 1; sqlite.IsLostRace(err) && attempt < conflictRetryAttempts && tick.Pause(ctx, wait); attempt++ {
 		_, err = axRuntime.Send(ctx, cmd)
 		wait *= 2
+	}
+	if err == nil {
+		later.NoteWrite(settling)
 	}
 	return err
 }

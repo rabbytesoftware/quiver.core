@@ -58,13 +58,15 @@ type StreamItem struct {
 	Result discovery.Result
 }
 
-// DiscoveryUsecase runs discovery passes as jobs. Start never blocks on the
-// pipeline; results reach clients through OnResult and everything else through
-// Get.
 type DiscoveryUsecase interface {
 	Start(
 		ctx context.Context,
 		text string,
+	) (Job, error)
+
+	StartExtensions(
+		ctx context.Context,
+		q discovery.ExtensionQuery,
 	) (Job, error)
 
 	Get(
@@ -72,41 +74,27 @@ type DiscoveryUsecase interface {
 		id string,
 	) (*Job, error)
 
-	// Cancel stops a running pass. Nothing is wasted: every result verified so
-	// far is already in the vault.
 	Cancel(
 		ctx context.Context,
 		id string,
 	)
 
-	// Attach records a subscriber on the job's stream. A pass with no
-	// subscriber is cancelled once subscriberGrace elapses; attaching inside
-	// the grace keeps it running.
 	Attach(
 		id string,
 	)
 
-	// Detach is Attach's counterpart. The pass is cancelled only when the last
-	// subscriber has left and the grace has run out.
 	Detach(
 		id string,
 	)
 
-	// Replay returns every result the job has emitted so far, in order, so a
-	// subscriber that connected after the pass began still receives them.
 	Replay(
 		id string,
 	) []StreamItem
 
-	// Done is closed when the job has finished. It is already closed for a job
-	// that is finished or unknown, so a subscriber never waits on a pass that
-	// can no longer emit.
 	Done(
 		id string,
 	) <-chan struct{}
 
-	// OnResult registers a listener for verified results. Listeners accumulate;
-	// registering does not replace the previous one.
 	OnResult(
 		emit func(StreamItem),
 	)
@@ -187,24 +175,35 @@ func (d *discoveryUsecase) Start(
 	ctx context.Context,
 	text string,
 ) (Job, error) {
-	if d.pipeline == nil {
-		return Job{}, fmt.Errorf("discover: discovery is not configured")
-	}
-
 	query := strings.TrimSpace(text)
 	if query == "" {
 		return Job{}, fmt.Errorf("discover: query text is empty")
 	}
+	return d.begin(ctx, query, func(
+		ctx context.Context,
+		emit func(discovery.Result),
+	) (discovery.Outcome, error) {
+		return d.pipeline.Discover(ctx, query, emit)
+	})
+}
 
-	// The pass outlives the request that started it: Gin cancels the request
-	// context the moment the 202 is written, which would abort the pipeline
-	// before it fetched anything.
+func (d *discoveryUsecase) begin(
+	ctx context.Context,
+	text string,
+	pass func(
+		ctx context.Context,
+		emit func(discovery.Result),
+	) (discovery.Outcome, error),
+) (Job, error) {
+	if d.pipeline == nil {
+		return Job{}, fmt.Errorf("discover: discovery is not configured")
+	}
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 
 	now := d.now()
 	s := &session{
 		id:        uuid.NewString(),
-		query:     query,
+		query:     strings.TrimSpace(text),
 		cancel:    cancel,
 		status:    JobRunning,
 		expiresAt: now.Add(jobGrace),
@@ -217,7 +216,7 @@ func (d *discoveryUsecase) Start(
 	job := jobOfLocked(s)
 	d.mu.Unlock()
 
-	go d.run(runCtx, s)
+	go d.run(runCtx, s, pass)
 
 	return job, nil
 }
@@ -339,15 +338,17 @@ func (d *discoveryUsecase) OnResult(
 	d.listeners = append(d.listeners, emit)
 }
 
-// run owns the pass. A failed pass still completes the job: a client waiting on
-// the summary must never be left reading "running" forever.
 func (d *discoveryUsecase) run(
 	ctx context.Context,
 	s *session,
+	pass func(
+		ctx context.Context,
+		emit func(discovery.Result),
+	) (discovery.Outcome, error),
 ) {
 	defer s.cancel()
 
-	outcome, err := d.pipeline.Discover(ctx, s.query, d.emitter(s))
+	outcome, err := pass(ctx, d.emitter(s))
 	if err != nil {
 		slog.WarnContext(ctx, "discovery: pass failed", "job", s.id, "err", err)
 	}

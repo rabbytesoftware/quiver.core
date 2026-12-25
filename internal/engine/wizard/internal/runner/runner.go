@@ -46,6 +46,7 @@ type runner struct {
 func New(
 	rt wizrt.Runtime,
 	sh shelf.Shelf,
+	names shelf.Names,
 	depExec stepdeps.Executor,
 	extractMaxBytes int64,
 	patience time.Duration,
@@ -64,6 +65,8 @@ func New(
 	adapt(r.dispatch, domainstep.StepTypeExtract, stepextract.NewHandler(extractMaxBytes))
 	adapt(r.dispatch, domainstep.StepTypePortable, stepportable.NewHandler(extractMaxBytes))
 	adapt(r.dispatch, domainstep.StepTypeUnexpose, wizstep.Handler[domainstep.UnexposeStep](r.exposer))
+	adapt(r.dispatch, domainstep.StepTypeYield, stepexpose.NewYieldHandler(names))
+	adapt(r.dispatch, domainstep.StepTypeRegain, stepexpose.NewRegainHandler(names))
 
 	return r
 }

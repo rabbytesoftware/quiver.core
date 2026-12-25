@@ -579,13 +579,18 @@ func TestRecover_WhatCannotBeReadOrWrittenYet_IsSettledLater(
 			tc.hurt(store, true)
 			recovery := recoverTransients(t.Context(), (&mockCatalog{}).listFn(), onlyTestNs, store, (&machine{}).wizard(),
 				withHooks((&stamps{}).hooks()))
-			require.Error(t, recovery.Resume(t.Context()))
+			require.Error(t, onlyError(recovery.Resume(t.Context())))
 			require.Error(t, recovery.Settle(t.Context(), testNs()))
 
 			tc.hurt(store, false)
 
 			require.NoError(t, recovery.Settle(t.Context(), testNs()))
-			require.NoError(t, recovery.Resume(t.Context()))
+			hasSettled, err := recovery.Resume(t.Context())
+			require.NoError(t, err)
+			assert.True(t, hasSettled)
+			hasSettled, err = recovery.Resume(t.Context())
+			require.NoError(t, err)
+			assert.False(t, hasSettled)
 			got, err := store.Get(t.Context(), testNs().String())
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got.State)
@@ -694,7 +699,7 @@ func TestRecover_AFinishedRunTheCatalogCannotTake(
 			got, err := ax.Get(t.Context(), testNs().String())
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got.State)
-			assert.Equal(t, tc.want == domain.ArrowStateReady, recovery.Resume(t.Context()) == nil)
+			assert.Equal(t, tc.want == domain.ArrowStateReady, onlyError(recovery.Resume(t.Context())) == nil)
 		})
 	}
 }
@@ -781,11 +786,11 @@ func TestRecover_AFinishedRunThatLeftItsRow_StampsNothing(
 	require.NoError(t, err)
 	recovery := recoverTransients(t.Context(), (&mockCatalog{}).listFn(), onlyTestNs, store, (&machine{}).wizard(),
 		withHooks(runtimeinternal.CatalogHooks{MarkInstalled: failingToStamp(assert.AnError)}))
-	require.Error(t, recovery.Resume(t.Context()))
+	require.Error(t, onlyError(recovery.Resume(t.Context())))
 	_, err = store.SendWait(t.Context(), seededRow{row: domainRuntime.ArrowRuntime{Ref: testNs(), State: domain.ArrowStateAbsent}})
 	require.NoError(t, err)
 
-	assert.NoError(t, recovery.Resume(t.Context()))
+	assert.NoError(t, onlyError(recovery.Resume(t.Context())))
 }
 
 type slowRow struct {
@@ -884,4 +889,11 @@ func TestPutOff_AProgramFollowedFromARepeatedWrite_WakesAgainWhenItsEndFails(
 	<-woken
 	require.NoError(t, drains.Stop(t.Context()))
 	require.Error(t, recovery.Settle(t.Context(), testNs()))
+}
+
+func onlyError(
+	_ bool,
+	err error,
+) error {
+	return err
 }

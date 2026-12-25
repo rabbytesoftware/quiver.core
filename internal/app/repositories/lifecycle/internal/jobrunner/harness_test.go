@@ -17,6 +17,7 @@ import (
 	queuemocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/holding"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parentturn"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -50,6 +51,7 @@ type fakeCore struct {
 	listErr  error
 	rowErr   error
 	settled  int
+<<<<<<< HEAD
 	onRead   func()
 	onRecord func(
 		job downloadjob.Job,
@@ -64,6 +66,16 @@ type fakeCore struct {
 	stopped  chan string
 	holdSize bool
 	stuck    chan struct{}
+=======
+
+	wasUnsettled bool
+	verdicts     []verdict
+	refresh      []string
+	works        chan work
+	stopped      chan string
+	holdSize     bool
+	stuck        chan struct{}
+>>>>>>> 0bde1c23
 }
 
 type switchCore struct {
@@ -271,11 +283,13 @@ func (f *fakeCore) settledTimes() int {
 
 func (f *fakeCore) SettleRows(
 	context.Context,
-) error {
+) (hasSettled bool, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.settled++
-	return f.rowErr
+	hasSettled = f.wasUnsettled && f.rowErr == nil
+	f.wasUnsettled = f.rowErr != nil
+	return hasSettled, f.rowErr
 }
 
 func (f *fakeCore) becomes(
@@ -342,6 +356,7 @@ type brittleQueue struct {
 	unwritable atomic.Bool
 	unreadable atomic.Bool
 	refused    chan string
+<<<<<<< HEAD
 	slow       atomic.Pointer[slowRead]
 	onFinish   func()
 }
@@ -363,6 +378,9 @@ func (q *brittleQueue) slowDown() *slowRead {
 	next := &slowRead{taken: make(chan struct{}), letOn: make(chan struct{})}
 	q.slow.Store(next)
 	return next
+=======
+	advanced   chan string
+>>>>>>> 0bde1c23
 }
 
 func (q *brittleQueue) Queue(
@@ -401,7 +419,21 @@ func (q *brittleQueue) Advance(
 		q.refused <- string(stage) + " " + id
 		return assert.AnError
 	}
-	return q.DownloadQueue.Advance(ctx, id, stage)
+	err := q.DownloadQueue.Advance(ctx, id, stage)
+	if err == nil {
+		q.advanced <- string(stage) + " " + id
+	}
+	return err
+}
+
+func (q *brittleQueue) awaitStage(
+	stage downloadjob.Stage,
+	id string,
+) {
+	wanted := string(stage) + " " + id
+	for wanted != <-q.advanced {
+		continue
+	}
 }
 
 func (q *brittleQueue) RecordSteps(
@@ -430,7 +462,29 @@ func openQueue(
 	return queue
 }
 
+type rows map[domain.Namespace]domain.Namespace
+
+func (r rows) Get(
+	_ context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	parent, extends := r[ns]
+	if !extends {
+		return &domain.Arrow{}, nil
+	}
+	return &domain.Arrow{Extends: &domain.Extends{Arrow: parent.BareNamespace()}}, nil
+}
+
+func (r rows) ParentOf(
+	_ context.Context,
+	ns domain.Namespace,
+) (parent domain.Namespace, linked bool, err error) {
+	parent, linked = r[ns]
+	return parent, linked, nil
+}
+
 type harness struct {
+<<<<<<< HEAD
 	t        *testing.T
 	core     *fakeCore
 	switches *switchCore
@@ -440,6 +494,16 @@ type harness struct {
 	changes  chan downloadjob.Queue
 	pauses   chan func()
 	lasting  chan time.Duration
+=======
+	t       *testing.T
+	core    *fakeCore
+	queue   *brittleQueue
+	runner  jobrunner.JobRunner
+	held    holding.Holding
+	turns   *parentturn.ParentTurn
+	extends rows
+	changes chan downloadjob.Queue
+>>>>>>> 0bde1c23
 }
 
 func newHarness(
@@ -448,10 +512,11 @@ func newHarness(
 	t.Helper()
 	folder := t.TempDir()
 	stored := openQueue(t)
-	queue := &brittleQueue{DownloadQueue: stored, refused: make(chan string, 100)}
+	queue := &brittleQueue{DownloadQueue: stored, refused: make(chan string, 100), advanced: make(chan string, 1000)}
 	h := &harness{
 		t:       t,
 		queue:   queue,
+		extends: rows{},
 		held:    holding.New(filepath.Join(folder, "downloads")),
 		changes: make(chan downloadjob.Queue, 1000),
 		pauses:  make(chan func(), 1000), lasting: make(chan time.Duration, 1000),
@@ -467,11 +532,17 @@ func newHarness(
 			restores: make(chan domain.Namespace, 100),
 		},
 	}
+<<<<<<< HEAD
 	h.switches = &switchCore{fakeCore: h.core}
 	performers := map[downloadjob.Verb]jobrunner.Performer{
 		downloadjob.VerbInstall: h.core, downloadjob.VerbUpdate: h.core, downloadjob.VerbSwitch: h.switches,
 	}
 	h.runner = jobrunner.New(queue, h.core, performers, h.held, h.core.Lives, h.core.SettleRows, h.after)
+=======
+	h.turns = parentturn.New(h.extends, h.extends)
+	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core, downloadjob.VerbUpdate: h.core}
+	h.runner = jobrunner.New(queue, h.core, performers, h.held, h.turns, h.core.Lives, h.core.SettleRows)
+>>>>>>> 0bde1c23
 	require.NoError(t, queue.OnChanged(h.changed))
 	stored.Ready()
 	t.Cleanup(func() { require.NoError(t, h.runner.Stop(context.Background())) })

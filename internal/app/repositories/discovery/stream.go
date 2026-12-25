@@ -1,18 +1,28 @@
 package discovery
 
-import "sync"
+import (
+	"sync"
 
-// stream serialises the caller's callback, so an emit written for one goroutine
-// stays correct while the fetch pool runs many.
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+)
+
 type stream struct {
-	mu   sync.Mutex
-	emit func(Result)
+	mu     sync.Mutex
+	emit   func(Result)
+	wanted func(domain.Arrow) bool
 }
 
 func newStream(
 	emit func(Result),
+	wanted func(domain.Arrow) bool,
 ) *stream {
-	return &stream{emit: emit}
+	return &stream{emit: emit, wanted: wanted}
+}
+
+func everyArrow(
+	domain.Arrow,
+) bool {
+	return true
 }
 
 func (s *stream) send(

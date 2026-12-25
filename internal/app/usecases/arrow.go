@@ -11,7 +11,11 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	runtimerepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
+<<<<<<< HEAD
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/switching"
+=======
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/port"
+>>>>>>> 0bde1c23
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -97,25 +101,31 @@ type ArrowUsecase interface {
 }
 
 type arrowUsecase struct {
+	port.RowRemover
+
 	arrow     arrowrepo.Arrow
 	graph     graph.Graph
 	runtime   runtimerepo.Runtime
 	lifecycle lifecycle.Lifecycle
+	parents   port.ParentReader
 }
 
-// NewArrowUsecase wires arrow, graph, and runtime repositories and the
-// lifecycle into an ArrowUsecase.
 func NewArrowUsecase(
 	arrow arrowrepo.Arrow,
 	graph graph.Graph,
 	runtime runtimerepo.Runtime,
 	lc lifecycle.Lifecycle,
+	rows port.RowRemover,
+	parents port.ParentReader,
 ) ArrowUsecase {
 	return &arrowUsecase{
+		RowRemover: rows,
+
 		arrow:     arrow,
 		graph:     graph,
 		runtime:   runtime,
 		lifecycle: lc,
+		parents:   parents,
 	}
 }
 
@@ -134,6 +144,7 @@ func (u *arrowUsecase) AdoptInstalled(
 	return u.arrow.AdoptInstalled(ctx, ns, resolvedRef)
 }
 
+<<<<<<< HEAD
 func (u *arrowUsecase) Remove(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -141,6 +152,8 @@ func (u *arrowUsecase) Remove(
 	return u.lifecycle.Remove(ctx, ns)
 }
 
+=======
+>>>>>>> 0bde1c23
 func (u *arrowUsecase) Update(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -171,7 +184,7 @@ func (u *arrowUsecase) List(
 	for _, view := range views {
 		u.fillStates(ctx, view.Versions)
 	}
-	return mappers.ArrowListDTOsFrom(views, domain.CurrentOS()), nil
+	return u.parents.WithParents(ctx, mappers.ArrowListDTOsFrom(views, domain.CurrentOS()))
 }
 
 func (u *arrowUsecase) fillStates(
@@ -216,6 +229,10 @@ func (u *arrowUsecase) GetDetail(
 		view.LastReturn = rt.LastReturn
 	}
 	detail := mappers.ArrowDetailDTOFrom(view)
+	detail.Parent, err = u.parents.ParentOf(ctx, detail.Namespace, detail.State)
+	if err != nil {
+		return nil, fmt.Errorf("get detail: %w", err)
+	}
 	detail.Methods, err = u.lifecycle.Methods(ctx, view.Metadata)
 	if err != nil {
 		return nil, fmt.Errorf("get detail: %w", err)
@@ -276,7 +293,6 @@ func (u *arrowUsecase) GetDependencies(
 // seededFilename is what a manifest posted to the seed endpoint is cached as.
 const seededFilename = "ARROW.md"
 
-// Seed registers posted manifest bytes as a pin of ns's own ref.
 func (u *arrowUsecase) Seed(
 	ctx context.Context,
 	ns domain.Namespace,

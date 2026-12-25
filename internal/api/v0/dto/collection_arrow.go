@@ -17,12 +17,17 @@ type CollectionArrowDTO struct {
 	Accepts       []extension.AcceptedTypeDTO `json:"accepts,omitempty" yaml:"accepts,omitempty"`
 }
 
-func quiverArrowDTOFrom(a models.CollectionArrowDTO) CollectionArrowDTO {
+func quiverArrowDTOFrom(
+	a models.CollectionArrowDTO,
+) CollectionArrowDTO {
 	return CollectionArrowDTO{
-		Namespace:   string(a.Namespace),
-		Resolved:    a.Resolved,
-		Name:        a.Name,
-		Description: a.Description,
-		Media:       a.Media,
+		Namespace:     string(a.Namespace),
+		Resolved:      a.Resolved,
+		Name:          a.Name,
+		Description:   a.Description,
+		Media:         a.Media,
+		Extends:       a.Extends.String(),
+		ExtensionType: a.ExtensionType,
+		Accepts:       extension.AcceptedTypeDTOsFrom(a.Accepts),
 	}
 }

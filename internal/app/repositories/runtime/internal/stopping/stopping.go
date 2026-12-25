@@ -21,6 +21,10 @@ type Stopping interface {
 			ctx context.Context,
 		) (bool, error),
 	) error
+	AwaitUninstall(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	Changed(
 		ns domain.Namespace,
 	)
@@ -42,13 +46,36 @@ func (s *stopping) Await(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	return s.Until(ctx, ns, func(ctx context.Context) (bool, error) {
+	if err := s.Until(ctx, ns, s.hasLeft(ns, isStopping)); err != nil {
+		return fmt.Errorf("await the end of a stop: %w", err)
+	}
+	return nil
+}
+
+func (s *stopping) AwaitUninstall(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if err := s.Until(ctx, ns, s.hasLeft(ns, isUninstalling)); err != nil {
+		return fmt.Errorf("await the end of an uninstall: %w", err)
+	}
+	return nil
+}
+
+func (s *stopping) hasLeft(
+	ns domain.Namespace,
+	isGoingOn func(
+		state domain.ArrowState,
+	) bool,
+) func(
+	ctx context.Context,
+) (bool, error) {
+	return func(
+		ctx context.Context,
+	) (bool, error) {
 		state, err := s.state(ctx, ns)
-		if err != nil {
-			return false, fmt.Errorf("await the end of a stop: %w", err)
-		}
-		return !isStopping(state), nil
-	})
+		return err == nil && !isGoingOn(state), err
+	}
 }
 
 func (s *stopping) Until(
@@ -130,4 +157,10 @@ func isStopping(
 	state domain.ArrowState,
 ) bool {
 	return state == domain.ArrowStateStopping || state == domain.ArrowStateDraining
+}
+
+func isUninstalling(
+	state domain.ArrowState,
+) bool {
+	return state == domain.ArrowStateUninstalling
 }

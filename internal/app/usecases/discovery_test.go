@@ -16,8 +16,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-// discoverFn is the shape of discovery.Discovery's only method, so a test can
-// supply one as a closure.
 type discoverFn func(
 	ctx context.Context,
 	text string,
@@ -25,7 +23,19 @@ type discoverFn func(
 ) (discovery.Outcome, error)
 
 type stubPipeline struct {
-	fn discoverFn
+	fn         discoverFn
+	extensions func(
+		ctx context.Context,
+		q discovery.ExtensionQuery,
+	) (discovery.Outcome, error)
+}
+
+func (s *stubPipeline) DiscoverExtensions(
+	ctx context.Context,
+	q discovery.ExtensionQuery,
+	_ func(discovery.Result),
+) (discovery.Outcome, error) {
+	return s.extensions(ctx, q)
 }
 
 func (s *stubPipeline) Discover(
@@ -423,12 +433,15 @@ func TestDiscovery_OnResult_NilListenerIgnored(t *testing.T) {
 	waitCompleted(t, uc, started.ID)
 }
 
-func TestContainerNew_WithoutDiscovery_LeavesUsecaseNil(t *testing.T) {
+func TestContainerNew_WithoutDiscovery_LeavesUsecaseNil(
+	t *testing.T,
+) {
 	repos := &repositories.Container{
 		Arrow:      &ucmocks.MockArrow{},
 		Runtime:    &ucmocks.MockRuntime{},
 		Collection: &ucmocks.MockCollection{},
 		Graph:      &ucmocks.MockGraph{},
+		Lifecycle:  &ucmocks.MockLifecycle{},
 	}
 
 	c, err := New(repos, nil, nil, nil, nil)
@@ -436,12 +449,15 @@ func TestContainerNew_WithoutDiscovery_LeavesUsecaseNil(t *testing.T) {
 	assert.Nil(t, c.Discovery)
 }
 
-func TestContainerNew_WithDiscovery_BuildsUsecase(t *testing.T) {
+func TestContainerNew_WithDiscovery_BuildsUsecase(
+	t *testing.T,
+) {
 	repos := &repositories.Container{
 		Arrow:      &ucmocks.MockArrow{},
 		Runtime:    &ucmocks.MockRuntime{},
 		Collection: &ucmocks.MockCollection{},
 		Graph:      &ucmocks.MockGraph{},
+		Lifecycle:  &ucmocks.MockLifecycle{},
 		Discovery:  &stubPipeline{},
 	}
 

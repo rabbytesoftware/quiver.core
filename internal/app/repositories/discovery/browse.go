@@ -29,7 +29,7 @@ func (d *discovery) Browse(
 	unique := dedupe(candidates)
 	plan := d.plan(ctx, unique, req.Budget)
 
-	stream := newStream(emit)
+	stream := newStream(emit, everyArrow)
 	for _, hit := range plan.cached {
 		stream.send(d.cachedResult(ctx, hit))
 	}
@@ -60,9 +60,6 @@ func waitsOf(
 	return waits
 }
 
-// resolvePending resolves the new candidates in search order, stopping early
-// once the vault's hits plus the newly proven ones reach want. A want of zero
-// resolves every pending candidate.
 func (d *discovery) resolvePending(
 	ctx context.Context,
 	plan browsePlan,

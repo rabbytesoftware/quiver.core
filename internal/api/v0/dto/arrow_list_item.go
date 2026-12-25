@@ -50,6 +50,10 @@ func ArrowListItemDTOFrom(
 		CompatibleOS:   platformNames(a.CompatibleOS),
 		Stars:          a.Stars,
 		Startable:      a.Startable,
+		Parent:         string(a.Parent),
+		Extends:        a.Extends.String(),
+		ExtensionType:  a.ExtensionType,
+		Accepts:        extension.AcceptedTypeDTOsFrom(a.Accepts),
 	}
 }
 

@@ -16,11 +16,11 @@ func (a *advancer) FetchVersion(
 ) (manifest.Fetched, error) {
 	identity, found, err := a.store.ResolveInstall(ctx, ns, arrowstore.FromFreshRefs())
 	if err != nil {
-		return manifest.Fetched{}, fmt.Errorf("fetch version %s: %w", ns, MapResolveErr(err))
+		return manifest.Fetched{}, fmt.Errorf("fetch version %s: %w", ns, apperrors.FromResolve(err))
 	}
 	version, err := a.store.ResolveAdoption(ctx, identity, found.Resolved.Ref)
 	if err != nil {
-		return manifest.Fetched{}, fmt.Errorf("fetch version %s: %w", ns, MapResolveErr(err))
+		return manifest.Fetched{}, fmt.Errorf("fetch version %s: %w", ns, apperrors.FromResolve(err))
 	}
 	arrow, err := a.manifold.ParseArrow(version.Manifest)
 	if err != nil {

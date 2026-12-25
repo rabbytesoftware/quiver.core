@@ -38,7 +38,7 @@ func TestVerification_Offer(
 			t *testing.T,
 		) {
 			asked := 0
-			v := newVerification(countingVerify(&asked, tc.err), nil, 1, tc.goal)
+			v := newVerification(countingVerify(&asked, tc.err), newStream(nil, everyArrow), 1, tc.goal)
 
 			offerThree(tc.ctx, v)
 

@@ -66,7 +66,11 @@ The Arrow channel additionally honours a `user_installed` query filter (see § 4
 
 Pushes an `ArrowDTO` whenever the catalog mutates: an arrow is added, takes over from another version of itself, is advanced to a new version, has its manifest refreshed, is marked installed or uninstalled, has a version check recorded, learns another number of stars, has its folder measured after an install or an update, is promoted to user-installed, is used, or is forgotten. Routes are registered in `internal/api/v0/endpoints/arrows/routes.go` via `ws.Dispatch`, which forwards to the WS broadcaster when the request carries `Upgrade: websocket`.
 
+<<<<<<< HEAD
 **Triggers:** `arrow.added.*`, `arrow.retargeted.*`, `arrow.advanced.*`, `arrow.manifest_refreshed.*`, `arrow.installed.*`, `arrow.uninstalled.*`, `arrow.available_checked.*`, `arrow.stars_checked.*`, `arrow.measured.*`, `arrow.app_recorded.*`, `arrow.user_installed.*`, `arrow.last_used.*`, plus the asynx `OnForget` hook when an arrow is deleted.
+=======
+**Triggers:** `arrow.added.*`, `arrow.advanced.*`, `arrow.manifest_refreshed.*`, `arrow.installed.*`, `arrow.uninstalled.*`, `arrow.available_checked.*`, `arrow.stars_checked.*`, `arrow.measured.*`, `arrow.user_installed.*`, `arrow.last_used.*`, `arrow.dropped.*`, `arrow.needed.*`, plus the asynx `OnForget` hook when an arrow is deleted.
+>>>>>>> 0bde1c23
 
 It also pushes an `upserted` frame with `user_installed: false` when a cached manifest that had expired is served and then refreshed from its host in the background, or when a view of a refless namespace answered from the vault is re-checked behind the answer and the namespace now stands at another commit, for an arrow that has no catalog row. The frame is the signal to re-read `GET /v0/arrow/{ns}` and any collection that lists it.
 
@@ -152,6 +156,8 @@ Streams the verified results of one discovery pass (`POST /v0/search/discover` r
 **Terminal signal.** When the pass finishes, the server flushes every queued frame and closes the socket with close code `1000` and reason `completed`. That close frame is the end-of-stream marker, so no second payload type is needed. Any other close (or none) means the stream was interrupted: reconnect to be replayed. The job summary is readable once the socket has closed.
 
 **Filters.** `os` (e.g. `?os=linux/amd64`) keeps only results whose compiled targets include that platform. This is the same rule `GET /v0/search?os=` applies to the vault lane, and it applies to replayed frames too. Pass the same value to both so the stream and the re-query cover the same set. An unknown platform value selects nothing here (the REST endpoint answers 400).
+
+**Extensions.** A pass started with `extends` streams only extensions of that arrow that it accepts; nothing on the socket chooses them. Their frames carry `extends` and `extension_type`, and a frame of an arrow that takes extensions carries `accepts`, as in `GET /v0/search`.
 
 **Backpressure.** Each subscriber has a 64-frame send buffer. Results are delivered once and cannot be recovered from the wire, so a subscriber that lets the buffer fill is disconnected with close code `1013` (`slow consumer`) instead of silently losing frames; reconnecting replays what it missed. (Replay itself waits for buffer space, so a backlog longer than the buffer is delivered whole.)
 
@@ -287,7 +293,11 @@ The mapping is implemented in two places: the arrow repository's own subscribers
 | `arrow.advanced.*` | catalog projection | `arrowEventDTO` | `"upserted"` |
 | `arrow.manifest_refreshed.*` | catalog projection | `arrowEventDTO` | `"upserted"` |
 | `arrow.installed.*`, `arrow.uninstalled.*` | catalog projection | `arrowEventDTO` | `"upserted"` |
+<<<<<<< HEAD
 | `arrow.available_checked.*`, `arrow.stars_checked.*`, `arrow.measured.*`, `arrow.app_recorded.*`, `arrow.user_installed.*`, `arrow.last_used.*` | catalog projection | `arrowEventDTO` | `"upserted"` |
+=======
+| `arrow.available_checked.*`, `arrow.stars_checked.*`, `arrow.measured.*`, `arrow.user_installed.*`, `arrow.last_used.*`, `arrow.dropped.*`, `arrow.needed.*` | catalog projection | `arrowEventDTO` | `"upserted"` |
+>>>>>>> 0bde1c23
 | `OnForget(Arrow)` | catalog projection | `arrowEventDTO` | `"removed"` |
 
 The broadcast is gated on the read-model write — if it fails, no broadcast fires.

@@ -101,7 +101,7 @@ func (h *Handlers) Cancel(
 }
 
 // @Summary      Move a download
-// @Description  Puts a waiting job at another place of the queue. Position 0 downloads it now, and also ends a pause. A position past the end means last.
+// @Description  Puts a waiting job at another place of the queue. Position 0 downloads it now, and also ends a pause. One that has to wait for another arrow goes behind the job that downloads or is paused instead, and ends no pause. A position past the end means last.
 // @Tags         downloads
 // @Accept       json
 // @Param        job   path  string                   true  "Job id"

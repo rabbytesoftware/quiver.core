@@ -19,13 +19,15 @@ const pathDirReserved = `;"%`
 type pathDir struct {
 	scan   discover.Scan
 	editor userpath.Editor
+	listed PathEntries
 }
 
 func NewPathDir(
 	scan discover.Scan,
 	editor userpath.Editor,
-) models.Exposer {
-	return &pathDir{scan: scan, editor: editor}
+	listed PathEntries,
+) *pathDir {
+	return &pathDir{scan: scan, editor: editor, listed: listed}
 }
 
 func (p *pathDir) Find(
@@ -62,6 +64,37 @@ func (p *pathDir) Remove(
 	return p.editor.Drop(ctx, func(entry string) bool {
 		return claimedDir(l.Namespaces, filepath.Clean(entry), claim, keep)
 	})
+}
+
+func (p *pathDir) ClaimedFolders(
+	l models.Layout,
+	claim models.Claim,
+) (claimed []string, err error) {
+	entries, err := p.listed.Entries()
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		if !claimedDir(l.Namespaces, filepath.Clean(entry), claim, nil) {
+			continue
+		}
+		claimed = append(claimed, entry)
+	}
+	return claimed, nil
+}
+
+func (p *pathDir) TakeDown(
+	ctx context.Context,
+	folder string,
+) error {
+	return p.editor.Drop(ctx, func(entry string) bool { return userpath.Same(entry, folder, true) })
+}
+
+func (p *pathDir) PutBack(
+	ctx context.Context,
+	folder string,
+) error {
+	return p.editor.Append(ctx, folder)
 }
 
 func (p *pathDir) refusal(

@@ -65,6 +65,7 @@ func TestPlanUpdate_Refused(
 		{"what is available cannot be read", uncheckable, apperrors.ErrFetchFailed},
 		{"the manifest of the target cannot be read", withoutManifest, apperrors.ErrFetchFailed},
 		{"the run could not start", unpreparable, apperrors.ErrMissingVariable},
+		{"an installed extension would no longer fit", stranding, apperrors.ErrExtensionNotAccepted},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -108,11 +109,42 @@ func unpreparable(
 	f.runtime.PrepareFn = func(context.Context, domainRuntime.RunOrder) error { return apperrors.ErrMissingVariable }
 }
 
+func stranding(
+	f *bracketFixture,
+) {
+	f.graph.ExtensionsOfFn = func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
+		return []domain.Namespace{"github.com/acme/maps@stable"}, nil
+	}
+	f.arrow.GetFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
+		if ns == rollingRow {
+			return &domain.Arrow{Namespace: ns, Extensions: []domain.ExtensionType{{Key: "map"}}}, nil
+		}
+		return &domain.Arrow{Namespace: ns, Extends: &domain.Extends{Arrow: rollingRow.BareNamespace(), Type: "map"}}, nil
+	}
+}
+
+func TestCarryOut_AnUpdateThatWouldStrandAnExtensionTouchesNothing(
+	t *testing.T,
+) {
+	f := availableFixture(domain.ArrowStateRunning)
+	stranding(f)
+
+	err := f.usecase().updater.CarryOut(t.Context(), updateJob(rollingRow, rollingTarget(), nil))
+
+	require.ErrorIs(t, err, apperrors.ErrExtensionNotAccepted)
+	assert.Empty(t, f.log.all())
+	assert.Equal(t, domain.ArrowStateRunning, f.currentState())
+}
+
 func gaining(
 	f *bracketFixture,
 ) {
 	f.graph.DiffDepsFn = func(_, _ *domain.Arrow) models.DepDiff {
+<<<<<<< HEAD
 		return models.DepDiff{Added: []domain.Namespace{gainedDep}}
+=======
+		return models.DepDiff{Added: []domain.DependencyEdge{{Namespace: gainedDep.WithRef("default"), Constraint: gainedDep.Ref(), Type: domain.ToolDep}}}
+>>>>>>> 0bde1c23
 	}
 }
 

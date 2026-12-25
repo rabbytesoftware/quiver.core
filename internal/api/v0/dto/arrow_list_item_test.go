@@ -231,6 +231,7 @@ func TestArrowListItemDTOFrom_PlatformsStarsHostConfidenceAndStartable(
 				Stars:          new(1240),
 				HostConfidence: "high",
 				Startable:      true,
+				Parent:         "github.com/char2cs/crowbar@stable",
 			},
 			want: dto.ArrowListItemDTO{
 				Versions:       []dto.InstalledVersionItemDTO{},
@@ -238,6 +239,7 @@ func TestArrowListItemDTOFrom_PlatformsStarsHostConfidenceAndStartable(
 				Stars:          new(1240),
 				HostConfidence: "high",
 				Startable:      true,
+				Parent:         "github.com/char2cs/crowbar@stable",
 			},
 		},
 		{

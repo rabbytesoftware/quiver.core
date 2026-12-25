@@ -280,7 +280,11 @@ func TestRecovery_AJobOfALaterVersion_FailsAloneAndQuietly(
 ) {
 	h := newHarness(t)
 	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core}
+<<<<<<< HEAD
 	h.runner = jobrunner.New(laterVersionQueue{jobQueue: h.queue}, h.core, performers, h.held, h.core.Lives, h.core.SettleRows, h.after)
+=======
+	h.runner = jobrunner.New(laterVersionQueue{jobQueue: h.queue}, h.core, performers, h.held, h.turns, h.core.Lives, h.core.SettleRows)
+>>>>>>> 0bde1c23
 	h.enqueue("stage", "known")
 	require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{ID: "verb", Namespace: nsOf("verb"), Verb: "teleport"}))
 
@@ -302,7 +306,11 @@ func TestRecovery_AVerbWithNothingToRecord_IsDoneWithItsRun(
 	h := newHarness(t)
 	h.core.runtimes[nsOf("a")] = succeeded("a")
 	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: plainPerformer{Performer: h.core}}
+<<<<<<< HEAD
 	h.runner = jobrunner.New(h.queue, h.core, performers, h.held, h.core.Lives, h.core.SettleRows, h.after)
+=======
+	h.runner = jobrunner.New(h.queue, h.core, performers, h.held, h.turns, h.core.Lives, h.core.SettleRows)
+>>>>>>> 0bde1c23
 	h.enqueue("a")
 	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
 

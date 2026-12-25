@@ -44,15 +44,18 @@ func (h *handler) Execute(
 		return err
 	}
 
+	text := textOf(req, s)
+
 	closeSurface, err := openSurface(req, s.UI)
 	if err != nil {
 		return err
 	}
 	defer closeSurface()
 
-	config := runtime.NewConfig([]string{req.Expand(s.Command.Resolve(req.OSArch.String()))})
+	config := runtime.NewConfig([]string{text.command})
 	config.ShellWrap = true
 	config.WorkDir = req.WorkDir
+	config.Env = text.env
 	config.Output = req.Output
 	config.Own = req.Own
 	config.Patience = req.Patience

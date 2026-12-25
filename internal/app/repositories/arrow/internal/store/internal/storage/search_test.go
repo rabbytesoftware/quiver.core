@@ -233,3 +233,54 @@ func TestStorage_Search_LoadVersionsError(
 	_, err := s.Search(context.Background(), storage.Query{Text: "chrom", Limit: 10})
 	require.ErrorContains(t, err, "load versions")
 }
+
+func TestStorage_Search_ExtensionsOfOneArrow(
+	t *testing.T,
+) {
+	const crowbar = domain.Namespace("github.com/char2cs/crowbar")
+	extends := func(parent domain.Namespace, extensionType string) func(*domain.Arrow) {
+		return func(arrow *domain.Arrow) { arrow.Extends = &domain.Extends{Arrow: parent, Type: extensionType} }
+	}
+	s := newTestStore(t)
+	seedSearchable(t, s, "github.com/user/whole@v1.0.0", nil)
+	seedSearchable(t, s, "github.com/user/theme@v1.0.0", extends(crowbar, "theme"))
+	seedSearchable(t, s, "github.com/user/plugin@v1.0.0", extends(crowbar, "extension"))
+	seedSearchable(t, s, "github.com/user/forked@v1.0.0", extends("github.com/fork/crowbar", "theme"))
+	seedSearchable(t, s, "github.com/user/mixed@v1.0.0", extends(crowbar, "theme"))
+	seedSearchable(t, s, "github.com/user/mixed@v2.0.0", nil)
+	testCases := []struct {
+		name  string
+		query storage.Query
+		want  []domain.Namespace
+	}{
+		{
+			name:  "every arrow",
+			query: storage.Query{Text: "chromium"},
+			want:  []domain.Namespace{"github.com/user/forked", "github.com/user/mixed", "github.com/user/plugin", "github.com/user/theme", "github.com/user/whole"},
+		},
+		{
+			name:  "of a parent",
+			query: storage.Query{Text: "chromium", Extends: crowbar},
+			want:  []domain.Namespace{"github.com/user/mixed", "github.com/user/plugin", "github.com/user/theme"},
+		},
+		{name: "of a type", query: storage.Query{Text: "chromium", Extends: crowbar, ExtensionType: "theme"}, want: []domain.Namespace{"github.com/user/mixed", "github.com/user/theme"}},
+		{name: "of a parent without any", query: storage.Query{Text: "chromium", Extends: "github.com/user/whole"}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			found, err := s.Search(t.Context(), tc.query)
+			require.NoError(t, err)
+
+			assert.ElementsMatch(t, tc.want, namespacesIn(found))
+		})
+	}
+}
+
+func namespacesIn(
+	found []storage.ViewModel,
+) (namespaces []domain.Namespace) {
+	for _, vm := range found {
+		namespaces = append(namespaces, vm.Namespace)
+	}
+	return namespaces
+}

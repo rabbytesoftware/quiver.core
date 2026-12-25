@@ -26,13 +26,13 @@ func newVerification(
 		candidate provider.Candidate,
 		stream *stream,
 	) error,
-	emit func(Result),
+	stream *stream,
 	atOnce int,
 	goal int,
 ) *verification {
 	return &verification{
 		verify:  verify,
-		stream:  newStream(emit),
+		stream:  stream,
 		slots:   make(chan struct{}, atOnce),
 		goal:    goal,
 		counted: newCounters(),

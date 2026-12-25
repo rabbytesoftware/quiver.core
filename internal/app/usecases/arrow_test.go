@@ -11,7 +11,14 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	arrowrepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
+<<<<<<< HEAD
+=======
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
+>>>>>>> 0bde1c23
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
+	runtimerepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/parentage"
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/rowremoval"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
@@ -24,7 +31,21 @@ func newArrowUC(
 	g *ucmocks.MockGraph,
 	rt *ucmocks.MockRuntime,
 ) ArrowUsecase {
+<<<<<<< HEAD
 	return NewArrowUsecase(a, g, rt, lifecycle.New(a, rt, g, nil, nil, &ucmocks.MockDownloadQueue{}, "", nil))
+=======
+	lc, _ := lifecycle.New(a, rt, g, &ucmocks.MockDownloadQueue{}, a, &ucmocks.MockRuntimeNames{}, "")
+	return arrowUCWith(a, g, rt, lc)
+}
+
+func arrowUCWith(
+	a arrowrepo.Arrow,
+	g graph.Graph,
+	rt runtimerepo.Runtime,
+	lc lifecycle.Lifecycle,
+) ArrowUsecase {
+	return NewArrowUsecase(a, g, rt, lc, rowremoval.New(a, g, rt, lc), parentage.New(g))
+>>>>>>> 0bde1c23
 }
 
 // --- tests ---
@@ -403,7 +424,7 @@ func TestArrowGetDetail_Methods(
 			var asked domain.Arrow
 			lc := lifecycleAnswering(&asked, tc.methods, tc.err)
 
-			detail, err := NewArrowUsecase(arrowShowing(installed), &ucmocks.MockGraph{}, &ucmocks.MockRuntime{}, lc).GetDetail(t.Context(), "test/arrow")
+			detail, err := arrowUCWith(arrowShowing(installed), &ucmocks.MockGraph{}, &ucmocks.MockRuntime{}, lc).GetDetail(t.Context(), "test/arrow")
 
 			require.ErrorIs(t, err, tc.err)
 			assert.Equal(t, installed, asked)
@@ -641,7 +662,7 @@ func TestArrowUsecase_Remove_BareNamespaceResolvesToCataloguedRef(
 	}
 	rt := &ucmocks.MockRuntime{
 		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
-			return domain.ArrowStateReady, nil
+			return domain.ArrowStateAbsent, nil
 		},
 	}
 	gr := &ucmocks.MockGraph{}
@@ -739,7 +760,9 @@ func TestArrowAdoptInstalled_DelegatesAndLeavesTheRuntimeAlone(t *testing.T) {
 	}
 }
 
-func TestArrowUsecase_Update_RechecksThroughTheLifecycle(t *testing.T) {
+func TestArrowUsecase_Update_RechecksThroughTheLifecycle(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/user/app@stable")
 	want := models.UpdateResult{Available: &domain.Available{Ref: "stable", Commit: "c2"}}
 	lc := &ucmocks.MockLifecycle{
@@ -749,7 +772,7 @@ func TestArrowUsecase_Update_RechecksThroughTheLifecycle(t *testing.T) {
 		},
 	}
 
-	got, err := NewArrowUsecase(&ucmocks.MockArrow{}, &ucmocks.MockGraph{}, &ucmocks.MockRuntime{}, lc).Update(context.Background(), ns)
+	got, err := arrowUCWith(&ucmocks.MockArrow{}, &ucmocks.MockGraph{}, &ucmocks.MockRuntime{}, lc).Update(context.Background(), ns)
 
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
@@ -860,7 +883,12 @@ func checkRemoval(
 	}
 	g, rt := &ucmocks.MockGraph{}, &ucmocks.MockRuntime{}
 
+<<<<<<< HEAD
 	err := NewArrowUsecase(a, g, rt, lifecycle.New(a, rt, g, nil, nil, queue, "", nil)).Remove(t.Context(), ns)
+=======
+	lc, _ := lifecycle.New(a, rt, g, queue, a, &ucmocks.MockRuntimeNames{}, "")
+	err := arrowUCWith(a, g, rt, lc).Remove(t.Context(), ns)
+>>>>>>> 0bde1c23
 
 	require.ErrorIs(t, err, tc.cancelled)
 	assert.Equal(t, []string{"cancel a"}, queue.Calls)
@@ -929,7 +957,7 @@ func (m *measuredArrow) MeasureUsage(
 func TestArrowUsecase_MeasureUsage(
 	t *testing.T,
 ) {
-	uc := NewArrowUsecase(&measuredArrow{}, nil, nil, nil)
+	uc := NewArrowUsecase(&measuredArrow{}, nil, nil, nil, nil, nil)
 
 	got, err := uc.MeasureUsage(context.Background(), "github.com/user/repo@stable")
 	_, refused := uc.MeasureUsage(context.Background(), "github.com/user/other@stable")
@@ -937,6 +965,45 @@ func TestArrowUsecase_MeasureUsage(
 	require.NoError(t, err)
 	assert.Equal(t, diskusage.Usage{Bytes: 10, Files: 1}, got)
 	assert.ErrorIs(t, refused, apperrors.ErrStateViolation)
+}
+
+const (
+	serverRow = domain.Namespace("github.com/acme/server@stable")
+	mapsRow   = domain.Namespace("github.com/acme/maps@stable")
+)
+
+func TestArrow_ListAndDetailNameTheParentOfAnExtension(
+	t *testing.T,
+) {
+	for _, unreadable := range []error{nil, assert.AnError} {
+		a := &ucmocks.MockArrow{
+			ListFn: func(context.Context, *bool) ([]models.ArrowView, error) {
+				return []models.ArrowView{{Namespace: mapsRow.BareNamespace(), Versions: []models.VersionView{{Namespace: mapsRow}}}}, nil
+			},
+			GetDetailFn: func(context.Context, domain.Namespace) (*models.ArrowDetailView, error) {
+				return &models.ArrowDetailView{Metadata: domain.Arrow{Namespace: mapsRow}, State: domain.ArrowStateReady}, nil
+			},
+		}
+		rt := &ucmocks.MockRuntime{GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) {
+			return domain.ArrowStateReady, nil
+		}}
+		g := &ucmocks.MockGraph{}
+		g.ParentOfFn = func(context.Context, domain.Namespace) (domain.Namespace, bool, error) {
+			return serverRow, true, unreadable
+		}
+
+		arrows, listErr := newArrowUC(a, g, rt).List(t.Context(), nil)
+		detail, detailErr := newArrowUC(a, g, rt).GetDetail(t.Context(), mapsRow)
+
+		require.ErrorIs(t, listErr, unreadable)
+		require.ErrorIs(t, detailErr, unreadable)
+		if unreadable != nil {
+			continue
+		}
+		require.Len(t, arrows, 1)
+		assert.Equal(t, serverRow, arrows[0].Parent)
+		assert.Equal(t, serverRow, detail.Parent)
+	}
 }
 
 func TestArrowRemove_WhatIsStillToBeWritten_IsSettledFirst(
@@ -968,7 +1035,7 @@ func installingUntilSettled(
 ) *ucmocks.MockRuntime {
 	rt, state := &ucmocks.MockRuntime{}, domain.ArrowStateInstalling
 	rt.SettleFn = func(context.Context, domain.Namespace) error {
-		state = map[bool]domain.ArrowState{true: domain.ArrowStateReady, false: state}[unsettled == nil]
+		state = map[bool]domain.ArrowState{true: domain.ArrowStateAbsent, false: state}[unsettled == nil]
 		return unsettled
 	}
 	rt.GetStateFn = func(context.Context, domain.Namespace) (domain.ArrowState, error) { return state, readErr }

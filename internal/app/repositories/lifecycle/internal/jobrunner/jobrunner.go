@@ -8,7 +8,11 @@ import (
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/conclusion"
+<<<<<<< HEAD
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/steering"
+=======
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/gate"
+>>>>>>> 0bde1c23
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -43,10 +47,11 @@ type jobRunner struct {
 	sizer    *sizer
 	fetcher  *fetcher
 	carrier  *carrier
+	gate     *gate.Gate
 
 	settleRows func(
 		ctx context.Context,
-	) error
+	) (hasSettled bool, err error)
 }
 
 func New(
@@ -54,12 +59,14 @@ func New(
 	runtime Runtime,
 	performers map[downloadjob.Verb]Performer,
 	holding Holding,
+	families gate.Families,
 	lives func(
 		ctx context.Context,
 		job downloadjob.Job,
 	) (bool, error),
 	settleRows func(
 		ctx context.Context,
+<<<<<<< HEAD
 	) error,
 	after func(
 		pause time.Duration,
@@ -70,21 +77,37 @@ func New(
 	ledger := newLedger(queue, crew.wake, after)
 	ending := conclusion.New(queue, runtime, concludersOf(performers))
 	carrier := newCarrier(crew, ledger, queue, runtime, performers, ending)
+=======
+	) (hasSettled bool, err error),
+) JobRunner {
+	crew := newCrew()
+	ledger := newLedger(queue, crew.wake)
+	entrance := gate.New(families)
+	conclude := conclusion.New(queue, finishersOf(performers)).Done
+	families.OnFree(crew.wake)
+	carrier := newCarrier(crew, ledger, queue, runtime, performers, conclude, entrance)
+>>>>>>> 0bde1c23
 	sizer := newSizer(crew, ledger, queue, runtime, performers, holding, carrier)
 	return &jobRunner{
 		queue:    queue,
 		holding:  holding,
 		crew:     crew,
 		ledger:   ledger,
+<<<<<<< HEAD
 		recovery: newRecovery(ledger, queue, runtime, performers, holding, lives, ending, carrier),
+=======
+		recovery: newRecovery(ledger, queue, runtime, performers, conclude, entrance, holding, lives),
+>>>>>>> 0bde1c23
 		sizer:    sizer,
 		fetcher:  newFetcher(crew, ledger, queue, runtime, performers, holding, sizer, carrier),
 		carrier:  carrier,
+		gate:     entrance,
 
 		settleRows: settleRows,
 	}
 }
 
+<<<<<<< HEAD
 func concludersOf(
 	performers map[downloadjob.Verb]Performer,
 ) map[downloadjob.Verb]conclusion.Concluder {
@@ -100,6 +123,23 @@ func concludersOf(
 }
 
 func (r *jobRunner) Recover(
+=======
+func finishersOf(
+	performers map[downloadjob.Verb]Performer,
+) map[downloadjob.Verb]conclusion.Finisher {
+	finishers := make(map[downloadjob.Verb]conclusion.Finisher, len(performers))
+	for verb, performer := range performers {
+		finisher, finishes := performer.(conclusion.Finisher)
+		if !finishes {
+			continue
+		}
+		finishers[verb] = finisher
+	}
+	return finishers
+}
+
+func (r *jobRunner) Start(
+>>>>>>> 0bde1c23
 	ctx context.Context,
 ) {
 	queue, err := r.queue.Queue(context.WithoutCancel(ctx))
@@ -134,6 +174,7 @@ func (r *jobRunner) Stop(
 }
 
 func (r *jobRunner) Wake() {
+	r.ledger.call()
 	r.crew.wake()
 }
 
@@ -165,7 +206,10 @@ func (r *jobRunner) run(
 func (r *jobRunner) goOn(
 	ctx context.Context,
 ) {
-	unsettled := r.settleRows(ctx)
+	hasSettled, unsettled := r.settleRows(ctx)
+	if hasSettled {
+		r.ledger.call()
+	}
 	err := r.step(ctx)
 	if isRefusal(err) {
 		err = nil
@@ -183,30 +227,56 @@ func (r *jobRunner) step(
 	ctx context.Context,
 ) error {
 	r.ledger.retry(ctx)
+<<<<<<< HEAD
 	r.recovery.restoreWaiting(ctx)
 	r.recovery.goOn(ctx)
+=======
+	if r.recovery.restoreWaiting(ctx) {
+		r.crew.wake()
+	}
+	running := r.fetcher.running()
+>>>>>>> 0bde1c23
 	queue, err := r.queue.Queue(context.WithoutCancel(ctx))
 	if err != nil {
 		return err
 	}
 	if !r.recovery.done {
 		r.recovery.recover(ctx, queue)
-		r.Wake()
+		r.crew.wake()
 		return nil
 	}
+	r.recovery.goOn(ctx)
 	r.forgetGone(queue)
-	if r.fetcher.stopReplaced(queue) {
+	r.takeBack(ctx, queue)
+	next, waits := r.gate.Next(ctx, queue, running)
+	if r.fetcher.stopReplaced(queue, next) {
 		return nil
 	}
 	err = r.holding.Sweep(func() (downloadjob.Queue, error) { return r.queue.Queue(context.WithoutCancel(ctx)) })
 	if err != nil {
 		slog.WarnContext(ctx, "job runner: delete the folders no job needs", "err", err)
 	}
-	if err := r.fetcher.requeueReplaced(ctx, queue); err != nil {
+	if err := r.fetcher.requeueReplaced(ctx, queue, next); err != nil {
+		return err
+	}
+	if err := r.fetcher.lead(ctx, queue); err != nil {
 		return err
 	}
 	r.sizer.start(ctx, queue)
-	return r.fetcher.start(ctx, queue)
+	if queue.Paused || !waits || next.ID == running {
+		return nil
+	}
+	return r.fetcher.start(ctx, next)
+}
+
+func (r *jobRunner) takeBack(
+	ctx context.Context,
+	queue downloadjob.Queue,
+) {
+	for _, jobID := range r.gate.Returning(ctx, queue) {
+		r.gate.TakeBack(jobID)
+		r.sizer.askAgain(jobID)
+	}
 }
 
 func (r *jobRunner) forgetGone(
@@ -219,4 +289,5 @@ func (r *jobRunner) forgetGone(
 	r.sizer.forget(isGone)
 	r.fetcher.forget(isGone)
 	r.carrier.forget(isGone)
+	r.gate.Forget(isGone)
 }

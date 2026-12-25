@@ -47,6 +47,9 @@ func SearchResultDTOFrom(
 		Origin:         r.Origin,
 		Confidence:     r.Confidence,
 		HostConfidence: r.HostConfidence,
+		Extends:        r.Extends.String(),
+		ExtensionType:  r.ExtensionType,
+		Accepts:        extension.AcceptedTypeDTOsFrom(r.Accepts),
 	}
 }
 
@@ -59,6 +62,7 @@ func SearchResultDTOFromDiscovery(
 	}
 
 	return SearchResultDTOFrom(models.SearchResult{
+		Extension:      models.ExtensionOf(r.Arrow),
 		Namespace:      r.Namespace,
 		Name:           r.Arrow.Name,
 		Description:    r.Arrow.Description,

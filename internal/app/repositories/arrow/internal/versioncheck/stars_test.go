@@ -118,7 +118,7 @@ func (b *starBench) over(
 	r *arrowStoreMocks.MockCQRS,
 ) versioncheck.VersionCheck {
 	badge := versioncheck.NewBadge(b.axArrow, nil)
-	advancer := advance.New(r, b.axArrow, nil, nil, nil, badge.Sync, door.New())
+	advancer := advance.New(r, b.axArrow, nil, nil, nil, badge.Sync, door.New(), nil)
 	return versioncheck.New(r, b.axArrow, advancer, badge, b.host, func() time.Time { return b.clock })
 }
 

@@ -4,12 +4,11 @@ import "encoding/json"
 
 type RunStep struct {
 	BasicStep
-	Command  Overrideable[string] `json:"command"`
-	Elevated Overrideable[bool]   `json:"elevated"`
-	Timeout  Overrideable[string] `json:"timeout"`
-	// UI, when set, is the interface that exists exactly while this run's
-	// process runs.
-	UI *UIOptions `json:"ui,omitempty"`
+	Command   Overrideable[string] `json:"command"`
+	Elevated  Overrideable[bool]   `json:"elevated"`
+	Timeout   Overrideable[string] `json:"timeout"`
+	UI        *UIOptions           `json:"ui,omitempty"`
+	AsWritten []string             `json:"as_written,omitempty"`
 }
 
 func (s RunStep) Resolve(os string) Step {
@@ -34,6 +33,13 @@ func NewRunStep(
 	}
 }
 
+func (s RunStep) LeavingAsWritten(
+	names []string,
+) RunStep {
+	s.AsWritten = names
+	return s
+}
+
 // WithUI returns the step with ui as the interface it opens while it runs.
 func (s RunStep) WithUI(
 	ui UIOptions,
@@ -51,6 +57,7 @@ func (s RunStep) MarshalJSON() ([]byte, error) {
 		Elevated      Overrideable[bool]   `json:"elevated"`
 		Timeout       Overrideable[string] `json:"timeout"`
 		UI            *UIOptions           `json:"ui,omitempty"`
+		AsWritten     []string             `json:"as_written,omitempty"`
 	}
 	return json.Marshal(wire{
 		Kind:          s.Type(),
@@ -60,10 +67,13 @@ func (s RunStep) MarshalJSON() ([]byte, error) {
 		Elevated:      s.Elevated,
 		Timeout:       s.Timeout,
 		UI:            s.UI,
+		AsWritten:     s.AsWritten,
 	})
 }
 
-func (s *RunStep) UnmarshalJSON(data []byte) error {
+func (s *RunStep) UnmarshalJSON(
+	data []byte,
+) error {
 	var wire struct {
 		Kind          StepType             `json:"type"`
 		Title         string               `json:"title"`
@@ -72,6 +82,7 @@ func (s *RunStep) UnmarshalJSON(data []byte) error {
 		Elevated      Overrideable[bool]   `json:"elevated"`
 		Timeout       Overrideable[string] `json:"timeout"`
 		UI            *UIOptions           `json:"ui,omitempty"`
+		AsWritten     []string             `json:"as_written,omitempty"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
@@ -81,5 +92,6 @@ func (s *RunStep) UnmarshalJSON(data []byte) error {
 	s.Elevated = wire.Elevated
 	s.Timeout = wire.Timeout
 	s.UI = wire.UI
+	s.AsWritten = wire.AsWritten
 	return nil
 }

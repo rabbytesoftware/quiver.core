@@ -11,9 +11,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 )
 
-// CheckAvailable re-resolves ns against a live snapshot, records the answer
-// as the row's Available and syncs the runtime badge to it. Unlike the
-// passive check it reports failures, and records nothing when it fails.
 func (a *advancer) CheckAvailable(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -28,18 +25,12 @@ func (a *advancer) CheckAvailable(
 
 	snap, err := a.manifold.FreshSnapshot(ctx, ns)
 	if err != nil {
-		return nil, fmt.Errorf("check available %s: %w", ns, MapResolveErr(err))
+		return nil, fmt.Errorf("check available %s: %w", ns, apperrors.FromResolve(err))
 	}
 
 	available, _, err := a.RecordAvailable(ctx, ns, func(current domain.Arrow) (*domain.Available, bool, error) {
-		target, outdated, err := manifold.Drift(current.SelectorKind, ns.Ref(), current.Resolved, snap)
-		if err != nil {
-			return nil, false, fmt.Errorf("%w: %w", apperrors.ErrNotFound, err)
-		}
-		if !outdated || a.store.KnownAbsent(ctx, ns, target) {
-			return nil, true, nil
-		}
-		return &target, true, nil
+		target, err := a.aheadOf(ctx, ns, current, snap)
+		return target, err == nil, err
 	})
 	if err != nil {
 		return nil, mapSendErr("check available", ns, err)
@@ -49,6 +40,22 @@ func (a *advancer) CheckAvailable(
 	return available, nil
 }
 
+func (a *advancer) aheadOf(
+	ctx context.Context,
+	ns domain.Namespace,
+	current domain.Arrow,
+	snap domain.RefSnapshot,
+) (*domain.Available, error) {
+	target, outdated, err := manifold.Drift(current.SelectorKind, ns.Ref(), current.Resolved, snap)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", apperrors.ErrNotFound, err)
+	}
+	if !outdated || current.Extends == nil && a.store.KnownAbsent(ctx, ns, target) {
+		return nil, nil
+	}
+	return &target, nil
+}
+
 func (a *advancer) TargetUnmoved(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -56,13 +63,13 @@ func (a *advancer) TargetUnmoved(
 ) (bool, error) {
 	current, err := a.axArrow.Get(ctx, ns.String())
 	if err != nil {
-		return false, fmt.Errorf("target unmoved %s: %w", ns, MapGetErr(err))
+		return false, fmt.Errorf("target unmoved %s: %w", ns, apperrors.FromRead(err))
 	}
 	asking, cancel := context.WithTimeout(ctx, answerLimit)
 	defer cancel()
 	snap, err := a.manifold.FreshSnapshot(asking, ns)
 	if err != nil {
-		return false, fmt.Errorf("target unmoved %s: %w", ns, MapResolveErr(err))
+		return false, fmt.Errorf("target unmoved %s: %w", ns, apperrors.FromResolve(err))
 	}
 	commit, ok := manifold.RefCommit(current.SelectorKind, ns.Ref(), target.Ref, snap)
 	return ok && commit == target.Commit, nil
@@ -96,7 +103,14 @@ func (a *advancer) FetchTarget(
 	if !exists {
 		return manifest.Fetched{}, fmt.Errorf("fetch target %s: %w", ns, apperrors.ErrNotFound)
 	}
-	return a.readTarget(ctx, ns, target, known)
+	fetched, err := a.readTarget(ctx, ns, target, known)
+	if err != nil {
+		return manifest.Fetched{}, err
+	}
+	if err := a.checkBrought(ctx, ns, fetched.Arrow); err != nil {
+		return manifest.Fetched{}, fmt.Errorf("fetch target: %w", err)
+	}
+	return fetched, nil
 }
 
 func (a *advancer) StageTarget(
@@ -104,6 +118,10 @@ func (a *advancer) StageTarget(
 	ns domain.Namespace,
 	target manifest.Fetched,
 ) (*domain.Arrow, error) {
+	err := a.checkStaged(ctx, ns, target)
+	if err != nil {
+		return nil, fmt.Errorf("stage target: %w", err)
+	}
 	m := target.Arrow
 	leave, err := a.door.EnterNeeds("update", m)
 	if err != nil {
@@ -115,12 +133,14 @@ func (a *advancer) StageTarget(
 		return nil, fmt.Errorf("stage target %s: %w", ns, err)
 	}
 	err = a.sendRetryingConflicts(ctx, arrowcmds.RefreshManifest{
-		Namespace: ns,
-		ArrowMeta: m.ArrowMeta,
-		Variables: m.Variables,
-		Netbridge: m.Netbridge,
-		Targets:   m.Targets,
-		Readme:    m.Readme,
+		Namespace:  ns,
+		ArrowMeta:  m.ArrowMeta,
+		Variables:  m.Variables,
+		Netbridge:  m.Netbridge,
+		Targets:    m.Targets,
+		Extends:    m.Extends,
+		Extensions: m.Extensions,
+		Readme:     m.Readme,
 	})
 	if err != nil {
 		return nil, mapSendErr("stage target", ns, err)

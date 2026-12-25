@@ -574,6 +574,10 @@ Forget-as-a-Service (asynx v0.4.0) supplies the `OnForget` event that the arrow 
 
 **Closing the index.** A schema that can't be made closes the database before `Open` answers, because Windows can't remove a file that is still open. Every use of the index runs under one lock with `Close`, so no query gets a handle that is gone, and a sweep that comes after `Close` leaves the index alone.
 
+**Extensions in the index.** `extends`, `extension_type` and `accepts` (the accepted types as JSON) are written from the manifest with the rest of `IndexMeta`; `IndexMetaOf(arrow)` takes from an arrow everything the vault can't read itself. A row has the first two or the last, never both. `IndexQuery.Extends` and `ExtensionType` keep the extensions of one arrow and of one type.
+
+**A tag twice.** A manifest may repeat a tag, and the index writes it once: the tag is part of a key, and refusing the second would make the arrow impossible to find.
+
 **Stars in the index.** Only a search learns stars, and its row expires with the index TTL. Caching the same `namespace@ref` again without a number (a manifest read, an install) keeps the newest number any ref of that namespace has, so a later write never forgets what a search found.
 
 ---

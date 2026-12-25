@@ -19,7 +19,11 @@ func (a *advancer) Add(
 ) error {
 	identity, arrow, err := a.store.ResolveInstall(ctx, ns, arrowstore.CacheWhenAbsent(a.identityExists))
 	if err != nil {
-		return fmt.Errorf("add: %w", MapResolveErr(err))
+		return fmt.Errorf("add: %w", apperrors.FromResolve(err))
+	}
+	arrow, err = a.fittingNew(ctx, identity, arrow)
+	if err != nil {
+		return fmt.Errorf("add: %w", err)
 	}
 	leave, err := a.door.EnterRow("add", identity, arrow)
 	if err != nil {
@@ -31,6 +35,25 @@ func (a *advancer) Add(
 		return err
 	}
 	return a.addOwned(ctx, identity, arrow)
+}
+
+func (a *advancer) fittingNew(
+	ctx context.Context,
+	identity domain.Namespace,
+	newest *domain.Arrow,
+) (*domain.Arrow, error) {
+	exists, err := a.identityExists(ctx, identity)
+	if err != nil {
+		return nil, fmt.Errorf("look for %s: %w", identity, err)
+	}
+	if exists {
+		return newest, nil
+	}
+	chosen, err := a.NewestFitting(ctx, identity, newest)
+	if err != nil || chosen == newest {
+		return chosen, err
+	}
+	return chosen, apperrors.FromResolve(a.store.CacheRelease(ctx, identity, releaseOf(chosen)))
 }
 
 func (a *advancer) addOwned(
@@ -61,7 +84,7 @@ func (a *advancer) AddDependency(
 ) (domain.Namespace, error) {
 	identity, arrow, err := a.store.ResolveInstall(ctx, ns, arrowstore.CacheWhenAbsent(a.identityExists))
 	if err != nil {
-		return "", fmt.Errorf("add dependency %s: %w", ns, MapResolveErr(err))
+		return "", fmt.Errorf("add dependency %s: %w", ns, apperrors.FromResolve(err))
 	}
 
 	exists, err := a.axArrow.Exists(ctx, identity.String())
@@ -70,6 +93,10 @@ func (a *advancer) AddDependency(
 	}
 	if exists {
 		return identity, a.useAsDependency(ctx, identity)
+	}
+	arrow, err = a.fittingNew(ctx, identity, arrow)
+	if err != nil {
+		return "", fmt.Errorf("add dependency %s: %w", identity, err)
 	}
 	leave, err := a.door.EnterRow("add", identity, arrow)
 	if err != nil {
@@ -122,10 +149,14 @@ func (a *advancer) create(
 		Variables:      arrow.Variables,
 		Netbridge:      arrow.Netbridge,
 		Targets:        arrow.Targets,
+		Extends:        arrow.Extends,
+		Extensions:     arrow.Extensions,
 		Readme:         arrow.Readme,
 		DirectInstall:  arrow.UserInstalled,
 		SelectorKind:   arrow.SelectorKind,
 		Resolved:       arrow.Resolved,
+		Available:      arrow.Available,
+		InstalledAt:    arrow.InstalledAt,
 		AppPlaced:      arrow.AppPlaced,
 		Stars:          stars,
 		StarsCheckedAt: checkedAt,

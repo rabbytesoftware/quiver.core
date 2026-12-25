@@ -2,6 +2,7 @@ package commands
 
 import (
 	"fmt"
+	"time"
 
 	asynxModels "github.com/char2cs/asynx/models"
 
@@ -9,21 +10,18 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 )
 
-// AdvanceArrow moves an existing row to a newly installed ref in place: the
-// row's identity, install stamps and selector kind are kept, while the
-// manifest and Resolved are replaced, and Available is cleared. With
-// KeepNewerAvailable, Available is cleared only when it names what was just
-// installed: an update's commit keeps a release a check recorded beyond its
-// target while the update ran.
 type AdvanceArrow struct {
 	Namespace          domain.Namespace
 	ArrowMeta          domain.ArrowMeta
 	Variables          []domain.Variable
 	Netbridge          []netbridge.PortDef
 	Targets            map[domain.OS]domain.Target
+	Extends            *domain.Extends
+	Extensions         []domain.ExtensionType
 	Readme             string
 	Resolved           domain.Resolved
 	KeepNewerAvailable bool
+	InstalledAt        time.Time
 }
 
 func (c AdvanceArrow) AggregateID() string {
@@ -55,8 +53,13 @@ func (c AdvanceArrow) EmitEvent(
 	next.Variables = c.Variables
 	next.Netbridge = c.Netbridge
 	next.Targets = c.Targets
+	next.Extends = c.Extends
+	next.Extensions = c.Extensions
 	next.Readme = c.Readme
 	next.Resolved = c.Resolved
+	if !c.InstalledAt.IsZero() {
+		next.InstalledAt = c.InstalledAt
+	}
 	if !c.KeepNewerAvailable || c.names(next.Available) {
 		next.Available = nil
 	}

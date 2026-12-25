@@ -268,7 +268,9 @@ func TestNew_Success(
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
-	g, err := graph.New(db, testOS, nil)
+	links, err := graph.NewLinks(db)
+	require.NoError(t, err)
+	g, err := graph.New(db, testOS, nil, links)
 	require.NoError(t, err)
 	require.NotNil(t, g)
 }
@@ -282,10 +284,59 @@ func TestNew_StoreError(
 	require.NoError(t, err)
 	require.NoError(t, sqlDB.Close())
 
-	_, err = graph.New(db, testOS, nil)
+	_, err = graph.New(db, testOS, nil, nil)
+	require.Error(t, err)
+	_, err = graph.NewLinks(db)
 	require.Error(t, err)
 }
 
+<<<<<<< HEAD
+=======
+// ─── Unplan: resolve error ────────────────────────────────────────────────────
+
+func TestUnplan_ResolveError(t *testing.T) {
+	resolveManifest := func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) {
+		return nil, errors.New("manifest error")
+	}
+	g := newGraph(t, newTestStore(t), resolveManifest)
+	_, err := g.Unplan(context.Background(), domain.Namespace("github.com/user/pkg@v1"))
+	require.Error(t, err)
+}
+
+// ─── Orphans: HasDependents error ────────────────────────────────────────────
+
+func TestOrphans_HasDependentsError(
+	t *testing.T,
+) {
+	ns := domain.Namespace("github.com/user/pkg@v1")
+	depNs := domain.Namespace("github.com/user/dep@v1")
+
+	resolveManifest := func(_ context.Context, n domain.Namespace) (*domain.Arrow, error) {
+		if n.BareNamespace() == ns.BareNamespace() {
+			return arrowWithTools(n, depNs), nil
+		}
+		return &domain.Arrow{Namespace: n}, nil
+	}
+
+	es := &errStore{edgesToBareErr: errors.New("db error")}
+	g := graph.NewTestable(testOS, es, resolveManifest)
+	_, err := g.Orphans(context.Background(), ns)
+	require.Error(t, err)
+}
+
+// ─── GetDependents: EdgesToBare error ────────────────────────────────────────
+
+func TestGetDependents_EdgesToBareError(t *testing.T) {
+	es := &errStore{edgesToBareErr: errors.New("db error")}
+	g := graph.NewTestable(testOS, es, nil)
+	_, err := g.GetDependents(
+		context.Background(),
+		domain.Namespace("github.com/user/dep@v1"),
+	)
+	require.Error(t, err)
+}
+
+>>>>>>> 0bde1c23
 // ─── RemoveDependencies error paths ──────────────────────────────────────────
 
 func TestRemoveDependencies_DeleteFromError(
@@ -307,4 +358,37 @@ func edgesTo(
 ) ([]store.DepEdgeRow, error) {
 	rows, err := edges.EdgesToBare(ctx, namespace)
 	return slices.DeleteFunc(rows, func(row store.DepEdgeRow) bool { return row.ToVersion != version }), err
+}
+
+func TestDependents_AreAskedBySelector(
+	t *testing.T,
+) {
+	const library = domain.Namespace("github.com/acme/library")
+	edges := newTestStore(t)
+	for parent, selector := range map[string]string{"github.com/acme/one": "v1.*", "github.com/acme/two": "v2.*", "github.com/acme/any": ""} {
+		require.NoError(t, edges.Save(t.Context(), parent, "stable", []store.DepEdgeRow{{
+			FromNamespace: parent, FromVersion: "stable", ToNamespace: library.String(), ToVersion: selector, DepType: "tool",
+		}}))
+	}
+	g := newGraph(t, edges, nil)
+	testCases := []struct {
+		row  domain.Namespace
+		want []domain.Namespace
+	}{
+		{library + "@v1.*", []domain.Namespace{"github.com/acme/any@stable", "github.com/acme/one@stable"}},
+		{library + "@v2.*", []domain.Namespace{"github.com/acme/any@stable", "github.com/acme/two@stable"}},
+		{library + "@v3.*", []domain.Namespace{"github.com/acme/any@stable"}},
+		{library, []domain.Namespace{"github.com/acme/any@stable", "github.com/acme/one@stable", "github.com/acme/two@stable"}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.row.String(), func(t *testing.T) {
+			dependents, err := g.GetDependents(t.Context(), tc.row)
+			require.NoError(t, err)
+			others, err := g.HasDependents(t.Context(), tc.row, "github.com/acme/any@stable")
+			require.NoError(t, err)
+
+			assert.ElementsMatch(t, tc.want, dependents)
+			assert.Equal(t, len(tc.want) > 1, others)
+		})
+	}
 }

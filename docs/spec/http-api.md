@@ -86,7 +86,7 @@ Clients read `code`. It never changes once released. `error` is for people and m
 |---|---|---|---|
 | `ErrNotFound` | 404 | `not_found` | `"not found"` |
 | `ErrAlreadyExists` | 409 | `already_exists` | `"already exists"` |
-| `ErrStateViolation` | 422 | `state_violation` | what was refused and the state, as `"cannot stop: arrow is ready"`, or `"state violation"` |
+| `ErrStateViolation` | 422 | `state_violation` | what was refused and the state, as `"cannot stop: arrow is ready"` or `"cannot uninstall: github.com/acme/maps@stable is updating"`, or `"state violation"` |
 | `ErrMethodNotFound` | 404 | `method_not_found` | `"method not found"` |
 | `ErrFetchFailed` | 502 | `fetch_failed` | `"fetch failed"`, `"fetch failed: the repository is too large"` or `"fetch failed: the manifest is too large"` |
 | `ErrInvalidNamespace` | 400 | `invalid_namespace` | `"invalid namespace"` |
@@ -111,6 +111,7 @@ Clients read `code`. It never changes once released. `error` is for people and m
 | `ErrExtensionNotAccepted` | 422 | `extension_not_accepted` | `"the arrow this extends does not accept it"` |
 | `ErrVersionNeeded` | 422 | `version_needed` | `"other arrows need this version"` |
 | `ErrArrowRunning` | 422 | `arrow_running` | `"arrow is running"` |
+| `ErrArrowInstalled` | 422 | `arrow_installed` | names what is installed, as `"still installed, uninstall first: github.com/valve/steamcmd@stable"` |
 | `ErrMethodRunning` | 422 | `method_running` | `"another method is already running beside the arrow"` |
 | `ErrDownloadNotFound` | 404 | `download_not_found` | `"download not found"` |
 | `ErrDownloadAlreadyInstalling` | 422 | `download_already_installing` | `"download is already installing"`; when a cancel or a removal is refused because a step of the job still runs, `detail.namespaces` names the arrows whose steps run |
@@ -132,7 +133,11 @@ Clients read `code`. It never changes once released. `error` is for people and m
 
 "In the job" means the code is in a download job's `failure` and not in an answer. They have no HTTP status of their own, so they would be 500.
 
+<<<<<<< HEAD
 `detail` is present when the error says what it is about: any error with a `Detail()` method fills it. `dependents_exist` has `{"namespaces": [...]}`, the arrows that need this one ([usecases.md §2.4](usecases.md)). `folders_unreadable` has `{"path": …, "backup": …}`, the list that can't be read and its copy: one of them has to be put back, and neither may be deleted ([vault.md](vault.md) §7.2). Stop is the one action that still works then.
+=======
+`detail` is present when the error says what it is about: any error with a `Detail()` method fills it. `dependents_exist` has `{"namespaces": [...]}`, the arrows that need this one. `arrow_installed` has the same, with the arrows to uninstall first. `extension_not_accepted` has `{"namespaces": [...], "problems": [{"rule", "method", "step", "text"}]}`: the extension, and every reason the arrow it extends has against it ([manifests/v0/arrow.md §3.5](manifests/v0/arrow.md)). Adding an extension takes the newest of its last 10 releases that fits, when its namespace names a channel or a constraint or nothing. Adding one without such a release answers it, and so does an update to a version that no longer fits; the row then keeps the manifest it has.
+>>>>>>> 0bde1c23
 
 A 5xx is logged with its whole chain, because the answer holds only a constant sentence. `no_surface` is a 503 but its chain isn't logged: an arrow without an open window is an expected state. The request log (§5) still has its line for every request. A 4xx already tells the caller what was wrong and isn't logged.
 
@@ -179,7 +184,11 @@ The Arrow resource manages catalog entries: registration, version checks, manife
 | GET | `/arrow/{ns}` | Get full detail for a single arrow (or upgrade to WS) | Sync |
 | GET | `/arrow/{ns}/manifest` | Get the manifest as its author wrote it | Sync |
 | GET | `/arrow/{ns}/readme` | Get the manifest's prose | Sync |
+<<<<<<< HEAD
 | GET | `/arrow/{ns}/dependents` | List the arrows an uninstall or a removal of this version would be refused for | Sync |
+=======
+| GET | `/arrow/{ns}/dependents` | List arrows that depend on this one: on this selector when `{ns}` has one, on any otherwise | Sync |
+>>>>>>> 0bde1c23
 | GET | `/arrow/{ns}/dependencies` | Get the resolved dependency plan | Sync |
 | GET | `/arrow/{ns}/channels` | List the channels the repository publishes | Sync |
 | GET | `/arrow/{ns}/usage` | Measure the arrow's folder now | Sync |
@@ -206,15 +215,34 @@ Returns **200 OK** with the mutation-result envelope (`UpdateResultDTO` under `d
 
 #### DELETE /arrow/{ns} — Remove
 
+<<<<<<< HEAD
 Deregisters one catalog row, addressed by its identity (`namespace@selector`) or by the bare namespace, which reaches the preferred catalogued row. The use case layer rejects the call if the runtime is active or if another arrow needs this version of it. An arrow whose state can't be read (`state_unreadable`) can be removed, and added again, also when other arrows need it; they get it back with their next install. Returns **200 OK** on success. Errors: 404 (not found), 422 (`state_violation`, dependents exist, or `download_already_installing`; §6.8 says when), 500 (`folders_unreadable` or `work_dir_unavailable` when the removal of its folder can't be written down: the row stays).
 
 #### GET /arrow/{ns}/dependents — Who needs it
 
 The arrows an uninstall or a removal of this version would be refused for now, by the same rule as the refusal ([usecases.md §2.4](usecases.md)): who names this version, and who keeps it for its files. An arrow that names the repository without a version is listed only while no other version is installed. The list is empty when nothing keeps it. A bare `{ns}` reaches the preferred catalogued row. Errors: 404 (not in the catalog), 500.
+=======
+Deregisters one catalog row, addressed by its identity (`namespace@selector`) or by the bare namespace, which reaches the preferred catalogued row. With the last version of an arrow in the library, every row that extends it goes too (`extends.arrow`), whether it was ever installed or only added. While another version of the arrow stays in the library, no extension goes. A job of any row that goes and is still `queued` or `downloading` is cancelled. An arrow whose state can't be read (`state_unreadable`) can be removed, and added again, also when other arrows need it; they get it back with their next install. An extension whose state can't be read is removed by itself first. Returns **200 OK** on success.
+
+The call never replaces an uninstall, so it is refused while something would be left behind:
+
+| Answer | When |
+|---|---|
+| `state_violation` | The arrow runs, or the steps of an install or an update run |
+| `arrow_installed` | The arrow is installed, or an extension of it is or is being installed. `detail.namespaces` names what has to be uninstalled first |
+| `method_running` | A method of the arrow still runs beside it |
+| `program_left` | A program that the last run of the arrow, or of an extension of it, left behind is still there. `detail` has its arrow and a process of it |
+| `dependents_exist` | Other arrows depend on it, or on an extension that would go with it |
+| `download_already_installing` | §6.8 says when |
+
+An arrow whose last run is an uninstall that didn't end well can be removed although it is `ready` or `outdated`: that is the way out when its uninstall always fails.
+
+Errors: 404 (not found), 422 (as above), 500.
+>>>>>>> 0bde1c23
 
 #### GET /arrow — List
 
-Returns all registered arrows, grouped by bare namespace. Optional query parameter `user_installed=true|false` filters to user-installed (or non-user-installed) entries. Each item carries one entry per catalog row (`versions[]`) — the same repository can be registered under several selectors.
+Returns all registered arrows, grouped by bare namespace. Optional query parameter `user_installed=true|false` filters to user-installed (or non-user-installed) entries. Each item carries one entry per catalog row (`versions[]`) — the same repository can be registered under several selectors. An installed extension also has `parent`, the row it is installed in with its version.
 
 If the request carries `Upgrade: websocket`, the connection is upgraded and the client receives Arrow DTO pushes on catalog changes — see [websocket.md](websocket.md). The WS stream's `user_installed` filter defaults to `true` when unspecified (the REST endpoint has no such default).
 
@@ -252,7 +280,7 @@ Asking stores nothing. `usage` on the detail changes after an install or an upda
 
 Returns full detail for a single arrow including current state, the active run (if any), and the most recent completed return. Supports WS upgrade — same dispatch as `GET /arrow`.
 
-The DTO (`ArrowDetailDTO`) carries: `namespace`, `name`, `description`, `license`, `state`, `tags`, `installed_at` (omitted while the arrow is not on disk), `last_used_at` (omitted while the arrow has never been run), `user_installed`, `selector_kind` (`pin`, `channel`, `constraint` or `commit`), `resolved_ref`, `installed_commit`, `available` (`{ref, commit}`, omitted when current), `outdated` (true exactly when `available` is set), `origin`, `inference` (omitted unless inferred), `stars` (omitted while unknown), `usage` (`{bytes, files, measured_at}`, omitted until it is measured once and while nothing is installed), `active_run` (nullable), `last_return` (nullable), `methods`. `active_run` and `last_return` each contain a method name, variables map, and step list. `last_return` additionally carries an `outcome` (`success` | `failed` | `cancelled`) and the `execution_id` of the run it ended, and `job_id`, the download job that run belonged to (also on a dependency the job installed), which is left out for a run without a job; `active_run` carries a `pid` for service-style executions.
+The DTO (`ArrowDetailDTO`) carries: `namespace`, `name`, `description`, `license`, `state`, `tags`, `installed_at` (omitted while the arrow is not on disk), `last_used_at` (omitted while the arrow has never been run), `user_installed`, `selector_kind` (`pin`, `channel`, `constraint` or `commit`), `resolved_ref`, `installed_commit`, `available` (`{ref, commit}`, omitted when current), `outdated` (true exactly when `available` is set), `origin`, `inference` (omitted unless inferred), `stars` (omitted while unknown), `extends` and `extension_type` (on an extension only), `accepts` (on an arrow that takes extensions only, §6.4), `usage` (`{bytes, files, measured_at}`, omitted until it is measured once and while nothing is installed), `parent` (only on an installed extension: the row it is installed in with its version, e.g. `github.com/char2cs/crowbar@stable`), `active_run` (nullable), `last_return` (nullable), `methods`. `active_run` and `last_return` each contain a method name, variables map, and step list. `last_return` additionally carries an `outcome` (`success` | `failed` | `cancelled`) and the `execution_id` of the run it ended, and `job_id`, the download job that run belonged to (also on a dependency the job installed), which is left out for a run without a job; `active_run` carries a `pid` for service-style executions.
 
 **Methods.** `methods` is what the arrow can do on this computer, in the order to show it: `install`, `update`, `execute`, `stop` and `uninstall` as far as it has them, then its custom methods in the manifest's order. `execute` is there exactly when the arrow is `startable`; `stop` doesn't depend on that. It is `[]` when there is nothing to run here, never null.
 
@@ -398,14 +426,29 @@ Triggers a lifecycle method. The optional JSON body is `{"variables": {"KEY": "v
 
 | `{method}` | Use case call |
 |---|---|
+<<<<<<< HEAD
 | `install` / `_install` | `Install(ns, vars)` — puts an install job in the download queue; its dependencies are part of it |
 | `uninstall` / `_uninstall` | `Uninstall(ns, vars)` — reverse-deps check (`dependents_exist` when another arrow needs this one) + cascade cleanup |
+=======
+| `install` | `Install(ns, vars)` — puts an install job in the download queue; its dependencies are part of it |
+| `uninstall` | `Uninstall(ns, vars)` — reverse-deps check, the extensions of the arrow one after another, then the arrow, + cascade cleanup. The answer comes when the arrow itself begins to uninstall, which can take as long as its extensions take. If the client leaves, the work goes on |
+>>>>>>> 0bde1c23
 | `execute` | `Execute(ns, MethodExecute, vars)` — start the services it names, then run the manifest's `_execute` |
 | `stop` / `_stop` | `Stop(ns)` — ask the arrow's program to quit; ignores body variables. `data` is `{"steps_skipped": bool}`: true when the arrow has stop steps and they couldn't be run, because its folder can't be used and nothing about it was recorded; the program is asked to quit all the same ([vault.md §7](vault.md)). `data` is `null` when the runtime can't be read back; the stop was accepted. If the program goes on, the arrow is `running` again and `last_return` is a failed `_stop` with the reason on its last step |
 | `update` / `_update` | `Update(ns, vars)` — re-resolve the selector and put an update job in the download queue. A platform the target has no manifest for, a missing value or a port number that can't be had is refused at once. The app keeps running while its files download; then the job checks the same once more, stops the app, stages the target manifest, syncs dependency changes, runs the target's `update` steps, and advances the row only if the target is unmoved when they succeed. A row with nothing ahead gets no job and the response is **200**. A row whose previous update has not settled (`settling: true`) is refused with **422** (state violation), and so is one with a method running beside it (`method_running`). The only route that runs update steps; see [manifests/v0/versioning.md §8](manifests/v0/versioning.md) |
 | anything else | `Execute(ns, method, vars)` — custom user-defined method. On a running arrow it runs beside it, one at a time; a second one is refused with **422** `method_running` |
 
-Returns **202 Accepted** with the mutation envelope as soon as the use case layer accepts the command. For `install` and `update`, `data.job_id` names the job in the download queue (§6.8); asking again while the job isn't finished answers 202 with the same job. The first runtime event of such a job comes after its download, and a failure of the download is only on the job. The exceptions are idempotent no-ops, answered **200** with the same envelope and followed by no runtime event: `install` of an arrow that is already installed, and `update` of an arrow with nothing newer. Progress is streamed via the `/runtime` WS endpoints. Errors: 404 (arrow not found, method not found), 422 (`state_violation`, missing required variable, no platform target, dependents block uninstall, `download_already_installing`; §6.8 says which of the two an uninstall gets, `service_failed`: a service of the arrow could not be started, so the arrow wasn't either; `detail.namespaces` names it, or `port_taken`: a port number in `variables` that another arrow holds or on which a program listens, or the number the arrow already has when another program listens on it now while the arrow is idle; `detail` is `{"name": "GAME_PORT", "port": 25565}` and nothing was started. A value for a port that is no port number is `invalid_config`), 409 (already running, cyclic dependency, or another identity's workdir occupies this identity's path (a directory an earlier layout created under a spelling that differs only by case): remove that identity first — no step runs, and removing the arrow still succeeds), 502 (fetch failed during install), 500.
+Returns **202 Accepted** with the mutation envelope as soon as the use case layer accepts the command. For `install` and `update`, `data.job_id` names the job in the download queue (§6.8); asking again while the job isn't finished answers 202 with the same job. The first runtime event of such a job comes after its download, and a failure of the download is only on the job. The exceptions are idempotent no-ops, answered **200** with the same envelope and followed by no runtime event: `install` of an arrow that is already installed, and `update` of an arrow with nothing newer. Progress is streamed via the `/runtime` WS endpoints. Errors: 404 (arrow not found, method not found), 422 (`state_violation`, missing required variable, no platform target, dependents block uninstall, `download_already_installing`; §6.8 says which of the two an uninstall gets, `service_failed`: a service of the arrow could not be started, so the arrow wasn't either; `detail.namespaces` names it, or `port_taken`: a port number in `variables` that another arrow holds or on which a program listens, or the number the arrow already has when another program listens on it now while the arrow is idle; `detail` is `{"name": "GAME_PORT", "port": 25565}` and nothing was started. A value for a port that is no port number is `invalid_config`; for extensions `extension_parent_missing`, `extension_not_accepted` or `extension_removal_failed`, see below), 409 (already running, cyclic dependency, or another identity's workdir occupies this identity's path (a directory an earlier layout created under a spelling that differs only by case): remove that identity first — no step runs, and removing the arrow still succeeds), 502 (fetch failed during install), 500.
+
+**Extensions.** A refusal that comes up after the job was queued is the job's `failure`, with the same code and `detail`.
+
+| `code` | When | `detail` |
+|---|---|---|
+| `extension_parent_missing` | Install, update, start or a custom method of an extension, and the arrow it extends isn't installed | `namespaces`: that arrow, without a version |
+| `extension_not_accepted` | The same methods, and the arrow it extends doesn't accept it. Also an update of an arrow that would strand an installed extension | `namespaces`: the extensions; `problems` as in §4 |
+| `extension_removal_failed` | Uninstall of an arrow, and an extension of it couldn't be stopped or uninstalled, or the arrow couldn't go after an extension was gone. The arrow is still installed | `namespaces`: that extension, or the arrow itself when it was refused after an extension was gone; `removed`: those that are gone; `message`: why |
+
+Stop and uninstall of an extension are never refused with these, and every step runs. When a command names a version, a namespace, a value of a dependency or a folder that holds a character a shell reads, or a name Quiver knows that has no value, the program gets the name as it is written there, such as `${REF}`.
 
 #### GET /runtime, GET /runtime/{ns} — Runtime, or its events
 
@@ -446,7 +489,7 @@ Registered from `internal/api/v0/endpoints/search/routes.go`.
 
 | Method | Path | Summary |
 |---|---|---|
-| GET | `/search?q=&limit=&os=` | Offline search over the catalog and the vault index ("Lane A") |
+| GET | `/search?q=&limit=&os=&extends=&type=` | Offline search over the catalog and the vault index ("Lane A") |
 | POST | `/search/discover` | Start a network discovery pass; **202** with a job id |
 | GET | `/search/discover/{job}` | Job summary; with `Upgrade: websocket`, the result stream ([websocket.md § 3.4](websocket.md)) |
 
@@ -455,6 +498,16 @@ Registered from `internal/api/v0/endpoints/search/routes.go`.
 **Limit.** `limit` (default 25, cap 100) counts arrows, not refs: the vault lane keeps every ref of the best-ranked bare namespaces, and the merged answer is cut to `limit` only after ranking and grouping.
 
 **OS filter.** `os` selects arrows whose compiled targets include that platform, in both lanes. The discovery stream applies the same rule to its own results through `?os=` on the WebSocket, so passing the same value to both keeps them consistent.
+
+**Extensions of one arrow.** `extends` (an arrow's namespace without a version) and `type` (one of its types) are parameters of `GET /search` and fields of the body of `POST /search/discover`. With `extends`:
+
+- `q` has to hold a word, else 400 with `search_words_required`. An `extends` that isn't one namespace without a version is 400 with `invalid_namespace`, and `type` without `extends` is 400.
+- `GET /search` stays offline. It answers with the extensions in the library and those that were seen, in a followed collection or by a search, when the arrow they extend accepts them. Each version in the library is asked about, and `versions` lists those that are accepted. An extension without any, such as one that was added before the arrow it extends, is left out, unless another version of it was seen that is accepted: that one is answered, `installed` because the library holds the extension, with no `provenance`. With `os`, only versions for that platform count, and they are judged by their steps there; without it, by their steps on this computer. The live pass takes no `os` when it starts, so it always judges for this computer. That is asked of the versions of the arrow in the library or, when there are none, of the manifest the vault keeps of it. An arrow this computer knows nothing about accepts nothing.
+- The pass asks the hosts for one topic, `quiver-ext-<name>`, instead of the general ones, and makes no second search without a topic. A candidate is streamed when its manifest extends exactly that arrow, with that type, and the arrow accepts it; every other one counts as skipped. If neither the library nor the vault has the extended arrow, it is read from its host first.
+
+An extension is an arrow, so one with the topic `quiver-arrow` is in the general search too. The texts and the topic are in [manifests/v0/arrow.md §3.5](manifests/v0/arrow.md).
+
+**What an arrow extends and accepts.** The arrow list, the arrow detail, search results (the home shelves and the stream included) and the members of a collection carry `extends` and `extension_type` on an extension, and `accepts` on an arrow that takes extensions: `[{key, label, plural}]` in the manifest's order. Each is omitted on every other arrow.
 
 **Stream vs. re-query.** Every result a discovery pass streams has been written to the vault index before it is emitted, so the re-query for the same text (same `os`, `limit` large enough for the result set) returns it, keyed by the same bare `namespace`. The stream is unranked and its rows describe only what the pass knew; clients replace it with the re-query once the stream closes. `known` is true when the arrow is already on this machine, in the catalog or as a manifest in the vault index, so every `GET /search` result has it. A client that shows a streamed row over its own list keeps its own row when `known` is true. `installed` is narrower: the catalog holds the arrow. `provenance` is empty when the pass doesn't know it, and `compatible_os` is what the last compile found; the install resolves it again. A contract test (`internal/api/v0/dto/search_contract_test.go`) pins the shared key.
 
@@ -563,8 +616,13 @@ Every install, every update and every switch of an installed arrow is a job in o
 | DELETE | `/download` | Clears the finished jobs |
 | POST | `/download/{job}/pause` | Pauses the queue. The job must be at the front |
 | POST | `/download/{job}/resume` | Lets the queue go on. The same rule |
+<<<<<<< HEAD
 | POST | `/download/{job}/move` | Body `{"position": 2}`. 0 is "Download now", and also ends a pause. A number past the end means last |
 | DELETE | `/download/{job}` | Cancels a job whose steps haven't started, or a switch at any time before its steps ended well |
+=======
+| POST | `/download/{job}/move` | Body `{"position": 2}`. 0 is "Download now", and also ends a pause unless the job has to wait for another arrow (below). A number past the end means last |
+| DELETE | `/download/{job}` | Cancels a job whose steps haven't started |
+>>>>>>> 0bde1c23
 
 All of them answer **200**. `GET /download` answers `{"paused": bool, "jobs": [...]}`:
 
@@ -590,7 +648,11 @@ A job is `installing` from the moment its files are here until the arrow's row i
 
 A job that is still `queued` or `downloading` refuses neither. It is cancelled.
 
+<<<<<<< HEAD
 Cancelling a switch whose steps run answers 200 at once. Its steps are ended, what was installed only for it is taken away again, and the job is `cancelled`; the arrow is the version it was. When the steps ended well in the same moment, the switch is done instead and the job is `done`. Once the steps have ended well, cancelling answers 422 like for any other job. If the app is open then, the job stays `installing` and names the arrow in `waiting_for` until it is closed, and the switch goes on by itself. Meanwhile the app can be used, started and stopped; anything that would change the arrow, add the new version or make another arrow need the old one answers 422 `state_violation`.
+=======
+Uninstalling an arrow whose extension is updated or installed answers `state_violation` too, with `{"namespaces": [...]}`: the arrow of the family that is busy. A job of an extension stays `queued` while its parent, or another extension of it, is updated, installed or uninstalled, and the jobs behind it go on. The job that downloads, or the paused one, is always at position 0: a job that starts to download moves there. A job that has to wait and is moved to 0 while another one downloads or is paused goes behind that one, to position 1, and ends no pause. While nothing downloads and nothing is paused it goes to 0, and the next job that starts to download moves before it.
+>>>>>>> 0bde1c23
 
 When nobody can read the state of the job's arrow (`state_unreadable`), its job can be cancelled and the arrow removed at any stage, once no step of that job for a dependency runs any more.
 

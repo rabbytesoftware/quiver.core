@@ -6,42 +6,40 @@ import "strings"
 // $NAME is the shell's, whatever it names.
 const varOpen = "${"
 
-// Expand substitutes every ${...} reference in raw with the matching value from
-// r.Vars, leaving every other byte for the shell.
-//
-// ${...} is the manifest's syntax for injecting Quiver's own variables, not an
-// environment-variable mechanism: $HOME, $(cmd), backticks and "$@" are handed
-// through untouched. A ${...} whose name r.Vars does not carry is left verbatim,
-// so a typo stays visible instead of silently collapsing to an empty string.
 func (r Request) Expand(
 	raw string,
 ) string {
 	var out strings.Builder
 	out.Grow(len(raw))
-
-	rest := raw
-	for {
-		start := strings.Index(rest, varOpen)
-		if start < 0 {
-			out.WriteString(rest)
-			return out.String()
-		}
-
-		out.WriteString(rest[:start])
-		body := rest[start+len(varOpen):]
-
-		end := strings.IndexByte(body, '}')
-		if end < 0 {
-			out.WriteString(rest[start:])
-			return out.String()
-		}
-
-		if value, ok := r.Vars[body[:end]]; ok {
-			out.WriteString(value)
-		} else {
-			out.WriteString(rest[start : start+len(varOpen)+end+1])
-		}
-
-		rest = body[end+1:]
+	for rest := raw; rest != ""; {
+		next, length := r.next(rest)
+		out.WriteString(next)
+		rest = rest[length:]
 	}
+	return out.String()
+}
+
+func (r Request) next(
+	rest string,
+) (expanded string, length int) {
+	start := strings.Index(rest, varOpen)
+	if start < 0 {
+		return rest, len(rest)
+	}
+	if start > 0 {
+		return rest[:start], start
+	}
+	name, _, isClosed := strings.Cut(rest[len(varOpen):], "}")
+	if !isClosed {
+		return rest, len(rest)
+	}
+	if inner := strings.LastIndex(name, varOpen); inner >= 0 {
+		outer := len(varOpen) + inner
+		return rest[:outer], outer
+	}
+	written := rest[:len(varOpen)+len(name)+1]
+	if value, isKnown := r.Vars[name]; isKnown {
+		return value, len(written)
+	}
+	return written, len(written)
 }

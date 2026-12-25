@@ -29,6 +29,11 @@ func TestStepReferences(
 			want:  map[string]struct{}{"TARGET_PATH": {}},
 		},
 		{
+			name:  "a name in the default of the shell",
+			steps: []step.Step{step.NewRunStep("clear", `echo "${CACHE:-${TOKEN}}/x" ${REF:-x}`, false, "1m", true)},
+			want:  map[string]struct{}{"CACHE:-${TOKEN": {}, "REF:-x": {}},
+		},
+		{
 			name:  "fetch names its url, destination and checksum",
 			steps: []step.Step{step.NewFetchStep("get", "${ASSET_URL}", "${WORKDIR}/x", "${ASSET_SUM}", "5m", true)},
 			want:  map[string]struct{}{"ASSET_URL": {}, "WORKDIR": {}, "ASSET_SUM": {}},
@@ -68,6 +73,28 @@ func TestStepReferences(
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.want, stepreferences.StepReferences(tt.steps))
+		})
+	}
+}
+
+func TestInnermostReferences(
+	t *testing.T,
+) {
+	tests := []struct {
+		name    string
+		command string
+		want    map[string]struct{}
+	}{
+		{"no name", "echo ${}", map[string]struct{}{}},
+		{"a name of its own", "echo ${A}", map[string]struct{}{"A": {}}},
+		{"in a default", "echo ${A:-${B}} ${C}", map[string]struct{}{"B": {}, "C": {}}},
+		{"in a default of a default", `echo "${A:-${B:-${C}}}/x" ${D:-x}`, map[string]struct{}{"C": {}, "D:-x": {}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			steps := []step.Step{step.NewRunStep("clear", tt.command, false, "1m", true)}
+
+			assert.Equal(t, tt.want, stepreferences.InnermostReferences(steps))
 		})
 	}
 }

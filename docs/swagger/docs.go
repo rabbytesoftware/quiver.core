@@ -185,7 +185,7 @@ const docTemplate = `{
                 }
             },
             "delete": {
-                "description": "Deregisters an arrow, addressed by the namespace it was registered under (bare or versioned).",
+                "description": "Deregisters an arrow, addressed by the namespace it was registered under (bare or versioned), and with its last version in the library every row that extends it. An installed arrow has to be uninstalled first; one whose last run is a failed uninstall may be removed.",
                 "tags": [
                     "arrows"
                 ],
@@ -213,7 +213,7 @@ const docTemplate = `{
                         }
                     },
                     "422": {
-                        "description": "State violation, other arrows depend on it, or download_already_installing: a download job still installs or records it",
+                        "description": "State violation, arrow_installed: it or an extension of it is still installed, other arrows depend on it, or download_already_installing: a download job still installs or records it",
                         "schema": {
                             "$ref": "#/definitions/libs.ErrResponse"
                         }
@@ -1812,7 +1812,7 @@ const docTemplate = `{
         },
         "/download/{job}/move": {
             "post": {
-                "description": "Puts a waiting job at another place of the queue. Position 0 downloads it now, and also ends a pause. A position past the end means last.",
+                "description": "Puts a waiting job at another place of the queue. Position 0 downloads it now, and also ends a pause. One that has to wait for another arrow goes behind the job that downloads or is paused instead, and ends no pause. A position past the end means last.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2211,7 +2211,11 @@ const docTemplate = `{
         },
         "/runtime/{ns}/{method}": {
             "post": {
+<<<<<<< HEAD
                 "description": "Triggers a lifecycle method on an arrow (install, uninstall, execute, stop, update, or any custom method defined in the manifest). _install, _update, _stop and _uninstall mean the same as without the underscore. Returns 202 Accepted immediately when work started; progress is streamed via WebSocket. An install or an update becomes a job of the download queue: the 202 carries data.job_id, and asking again before that job ends answers with the same one. Returns 200 when there was nothing to do (install of an installed arrow, update of an arrow with nothing newer): no runtime event follows.",
+=======
+                "description": "Triggers a lifecycle method on an arrow (install, uninstall, execute, stop, update, or any custom method defined in the manifest). Returns 202 Accepted immediately when work started; progress is streamed via WebSocket. An install or an update becomes a job of the download queue: the 202 carries data.job_id, and asking again before that job ends answers with the same one. Returns 200 when there was nothing to do (install of an installed arrow, update of an arrow with nothing newer): no runtime event follows. An uninstall removes the arrow's extensions first and answers when the arrow itself begins to uninstall.",
+>>>>>>> 0bde1c23
                 "consumes": [
                     "application/json"
                 ],
@@ -2287,7 +2291,11 @@ const docTemplate = `{
                         }
                     },
                     "422": {
+<<<<<<< HEAD
                         "description": "State violation, a service of the arrow could not be started, the arrow installed no app to start (no_app), a port number that was asked for is already in use, or download_already_installing: an uninstall while a download job still installs or records the arrow",
+=======
+                        "description": "State violation, a service of the arrow could not be started, a port number that was asked for is already in use, or download_already_installing: an uninstall while a download job still installs or records the arrow. For extensions extension_parent_missing, extension_not_accepted or extension_removal_failed",
+>>>>>>> 0bde1c23
                         "schema": {
                             "$ref": "#/definitions/libs.ErrResponse"
                         }
@@ -2303,7 +2311,7 @@ const docTemplate = `{
         },
         "/search": {
             "get": {
-                "description": "Searches everything this machine already knows about: arrows installed, arrows pulled in as dependencies, arrows from followed collections, and every arrow Quiver has resolved recently. The search is offline and always answers — it never reaches the network.\n\nThe query is split on whitespace and an arrow matches when every word appears, case-insensitively, in its namespace (owner and repository name included), name, description or tags, so short and multi-word queries work. Limit counts arrows, not versions.\n\nResults are ranked by textual relevance, then boosted for an exact name match, membership of a followed collection, and stars. Installed state, provenance and known versions are reported, never scored.\n\nEvery result a discovery pass streams is indexed before it is emitted, so this endpoint returns it for the same query, keyed by the same bare namespace.\n\nThe os filter is advisory: the compatible-OS list is a denormalised projection of the last compile, and install-time re-resolution is authoritative. Treat it as a hint, not a gate.",
+                "description": "Searches everything this machine already knows about: arrows installed, arrows pulled in as dependencies, arrows from followed collections, and every arrow Quiver has resolved recently. The search is offline and always answers — it never reaches the network.\n\nThe query is split on whitespace and an arrow matches when every word appears, case-insensitively, in its namespace (owner and repository name included), name, description or tags, so short and multi-word queries work. Limit counts arrows, not versions.\n\nResults are ranked by textual relevance, then boosted for an exact name match, membership of a followed collection, and stars. Installed state, provenance and known versions are reported, never scored.\n\nEvery result a discovery pass streams is indexed before it is emitted, so this endpoint returns it for the same query, keyed by the same bare namespace.\n\nWith extends, only the extensions of that arrow are searched, and type keeps one of its types. An extension that was only seen, in a followed collection or a search, is left out when the arrow it extends does not accept it.\n\nThe os filter is advisory: the compatible-OS list is a denormalised projection of the last compile, and install-time re-resolution is authoritative. Treat it as a hint, not a gate.",
                 "produces": [
                     "application/json"
                 ],
@@ -2318,6 +2326,18 @@ const docTemplate = `{
                         "name": "q",
                         "in": "query",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Namespace, without a version, of the arrow whose extensions are searched",
+                        "name": "extends",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "One of the extension types of that arrow. Needs extends.",
+                        "name": "type",
+                        "in": "query"
                     },
                     {
                         "type": "integer",
@@ -2363,7 +2383,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "Missing q, or an unknown os value",
+                        "description": "Missing q, an unknown os value, a type without extends, an extends that is not one namespace without a version, or no words beside extends (search_words_required)",
                         "schema": {
                             "$ref": "#/definitions/libs.ErrResponse"
                         }
@@ -2379,7 +2399,7 @@ const docTemplate = `{
         },
         "/search/discover": {
             "post": {
-                "description": "Searches the configured git hosts for arrows nobody on this machine has seen yet, and returns immediately with a job id. It does not wait for providers.\n\nEvery candidate is proven before it is reported: its manifest is fetched, parsed and compiled, then written to the vault. That is what makes the results renderable without a second round trip, and what makes a later POST /v0/arrow/{ns} on a discovered namespace serve from cache.\n\nVerified results stream from GET /v0/search/discover/{job} with an Upgrade header; a late or reconnecting subscriber is replayed what it missed, and the socket closes with code 1000 when the pass finishes. Counts and per-provider failures never appear on that stream; read them once from the same path without the header, after the socket closes.",
+                "description": "Searches the configured git hosts for arrows nobody on this machine has seen yet, and returns immediately with a job id. It does not wait for providers.\n\nEvery candidate is proven before it is reported: its manifest is fetched, parsed and compiled, then written to the vault. That is what makes the results renderable without a second round trip, and what makes a later POST /v0/arrow/{ns} on a discovered namespace serve from cache.\n\nWith extends, the pass looks for extensions of that arrow by their topic and streams only those that extend exactly that arrow and that it accepts; type keeps one of its types.\n\nVerified results stream from GET /v0/search/discover/{job} with an Upgrade header; a late or reconnecting subscriber is replayed what it missed, and the socket closes with code 1000 when the pass finishes. Counts and per-provider failures never appear on that stream; read them once from the same path without the header, after the socket closes.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2421,7 +2441,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "Missing or blank q, or a body that is not JSON",
+                        "description": "Missing or blank q (search_words_required with extends), a type without extends, an extends that is not one namespace without a version, or a body that is not JSON",
                         "schema": {
                             "$ref": "#/definitions/libs.ErrResponse"
                         }

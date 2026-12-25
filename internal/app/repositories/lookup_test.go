@@ -126,3 +126,45 @@ func answering(
 		},
 	}
 }
+
+func TestParents(
+	t *testing.T,
+) {
+	const crowbar = domain.Namespace("github.com/char2cs/crowbar")
+	kept := []domain.Arrow{{Namespace: crowbar + "@stable"}, {Namespace: crowbar + "@nightly"}}
+	unread := errors.New("unread")
+	testCases := []struct {
+		name       string
+		kept       []domain.Arrow
+		keptErr    error
+		resolveErr error
+		want       []domain.Arrow
+		wantErr    error
+	}{
+		{name: "the versions this machine has", kept: kept, want: kept},
+		{name: "one read from its host", want: []domain.Arrow{{Namespace: crowbar, ArrowMeta: domain.ArrowMeta{Name: "Crowbar"}}}},
+		{name: "this machine cannot be read", keptErr: unread, wantErr: unread},
+		{name: "its host cannot be read", resolveErr: unread, wantErr: unread},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			hosted := &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: "Crowbar"}}
+			cat := &ucmocks.MockArrow{ResolveManifestFn: always(hosted, tc.resolveErr)}
+			cat.ParentVersionsFn = always(tc.kept, tc.keptErr)
+
+			got, err := lookup.Parents(cat)(t.Context(), crowbar)
+
+			require.ErrorIs(t, err, tc.wantErr)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func always[T any](
+	answer T,
+	err error,
+) func(context.Context, domain.Namespace) (T, error) {
+	return func(context.Context, domain.Namespace) (T, error) {
+		return answer, err
+	}
+}

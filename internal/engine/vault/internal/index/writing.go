@@ -30,6 +30,9 @@ func (i *Index) Upsert(
 		RowExpireAt: now.Add(ttl).Unix(),
 	}
 	row.setGenerator(meta.Arrow.Generator)
+	if err := row.setExtension(meta); err != nil {
+		return err
+	}
 
 	return i.db.Transaction(func(tx *gorm.DB) error {
 		return replaceRow(tx, row, meta, now)

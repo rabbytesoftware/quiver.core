@@ -2,6 +2,7 @@ package order
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -145,6 +146,7 @@ func failingFor(
 	}
 }
 
+<<<<<<< HEAD:internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/order/listing_test.go
 func TestListing_Missing_WhatInstallsCountsToo(
 	t *testing.T,
 ) {
@@ -218,3 +220,118 @@ func TestListing_Needs_AreTheRowsAnArrowNeeds(
 		})
 	}
 }
+=======
+type kinRecord struct {
+	release domain.Arrow
+	refusal error
+	joinErr error
+	calls   []string
+	marked  []domain.Namespace
+	markErr error
+}
+
+func (r *kinRecord) Choose(
+	context.Context,
+	domain.Namespace,
+) (release domain.Arrow, parent domain.Namespace, err error) {
+	r.calls = append(r.calls, "choose")
+	return r.release, "github.com/acme/server@stable", r.refusal
+}
+
+func (r *kinRecord) Join(
+	context.Context,
+	domain.Namespace,
+	domain.Namespace,
+) (undo func(ctx context.Context) error, err error) {
+	r.calls = append(r.calls, "join")
+	return func(context.Context) error {
+		r.calls = append(r.calls, "undo")
+		return nil
+	}, r.joinErr
+}
+
+func (r *kinRecord) Leave(
+	context.Context,
+	domain.Namespace,
+) error {
+	r.calls = append(r.calls, "leave")
+	return nil
+}
+
+func (r *kinRecord) MarkParent(
+	_ context.Context,
+	extension domain.Namespace,
+) error {
+	r.marked = append(r.marked, extension)
+	return r.markErr
+}
+
+func (r *kinRecord) IsNeeded(
+	_ context.Context,
+	arrow domain.Arrow,
+	_ domain.Namespace,
+) (bool, error) {
+	return arrow.UserInstalled, r.refusal
+}
+
+func extending(
+	ns domain.Namespace,
+) *domain.Arrow {
+	return &domain.Arrow{Namespace: ns, Resolved: recordedAt, Extends: &domain.Extends{Arrow: "github.com/acme/server", Type: "map"}}
+}
+
+func (l *library) depsWith(
+	record *kinRecord,
+) *deps {
+	d := l.deps()
+	d.family.Choosing, d.family.Joining, d.family.Keeping = record, record, record
+	d.installPlanner.family = d.family
+	return d
+}
+
+func TestOrders_ADependencyThatIsAnExtensionIsRefused(
+	t *testing.T,
+) {
+	missing := apperrors.NewAffectedArrows(apperrors.ErrExtensionParentMissing, []domain.Namespace{"github.com/acme/server"})
+	testCases := []struct {
+		name   string
+		change func(l *library)
+		want   error
+	}{
+		{"none is one", func(*library) {}, nil},
+		{"one with a row", func(l *library) {
+			l.arrow.GetFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) { return extending(ns), nil }
+		}, missing},
+		{"one without a row", func(l *library) {
+			l.arrow.ResolveManifestFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) { return extending(ns), nil }
+		}, missing},
+		{"one that is installed", func(l *library) {
+			l.arrow.GetFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) { return extending(ns), nil }
+			l.states[knownDep] = domain.ArrowStateReady
+		}, nil},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			l, record := newLibrary(), &kinRecord{}
+			tc.change(l)
+
+			_, err := l.depsWith(record).PrepareOrders(t.Context(), installJob())
+
+			assert.Equal(t, tc.want == nil, err == nil)
+			assert.ErrorIs(t, err, errors.Unwrap(tc.want))
+			assert.Empty(t, record.calls)
+		})
+	}
+}
+
+func TestOrders_ADependencyThatCannotBeReadIsAnError(
+	t *testing.T,
+) {
+	l := newLibrary()
+	l.arrow.GetFn = func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, assert.AnError }
+
+	_, err := l.deps().PrepareOrders(t.Context(), installJob())
+
+	assert.ErrorIs(t, err, assert.AnError)
+}
+>>>>>>> 0bde1c23:internal/app/repositories/lifecycle/internal/deps/install_orders_test.go

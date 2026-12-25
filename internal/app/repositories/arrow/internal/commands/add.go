@@ -16,13 +16,17 @@ type AddArrow struct {
 	Variables      []domain.Variable
 	Netbridge      []netbridge.PortDef
 	Targets        map[domain.OS]domain.Target
+	Extends        *domain.Extends
+	Extensions     []domain.ExtensionType
 	Readme         string
 	DirectInstall  bool
 	SelectorKind   domain.SelectorKind
 	Resolved       domain.Resolved
+	Available      *domain.Available
 	Stars          *int
 	StarsCheckedAt time.Time
 	AppPlaced      *bool
+	InstalledAt    time.Time
 }
 
 func (c AddArrow) AggregateID() string {
@@ -55,12 +59,16 @@ func (c AddArrow) EmitEvent(
 		Variables:      c.Variables,
 		Netbridge:      c.Netbridge,
 		Targets:        c.Targets,
+		Extends:        c.Extends,
+		Extensions:     c.Extensions,
 		Readme:         c.Readme,
 		UserInstalled:  c.DirectInstall,
 		SelectorKind:   c.SelectorKind,
 		Resolved:       c.Resolved,
+		Available:      c.Available,
 		Stars:          c.Stars,
 		StarsCheckedAt: c.StarsCheckedAt,
 		AppPlaced:      c.AppPlaced,
+		InstalledAt:    c.InstalledAt,
 	}
 }

@@ -63,7 +63,12 @@ type updater struct {
 
 	targets  Targets
 	services Services
+<<<<<<< HEAD
 	failures Failures
+=======
+	drops    Drops
+	look     Look
+>>>>>>> 0bde1c23
 }
 
 func NewUpdater(
@@ -74,7 +79,9 @@ func NewUpdater(
 	settler Settler,
 	deps Deps,
 	services Services,
+	extensions Extensions,
 	manifests Manifests,
+<<<<<<< HEAD
 	failures Failures,
 	entrance Entrance,
 ) Updater {
@@ -85,6 +92,20 @@ func NewUpdater(
 		targets:  targets,
 		services: services,
 		failures: failures,
+=======
+	drops Drops,
+	look Look,
+) Updater {
+	return &updater{
+		updatePlanner: &updatePlanner{
+			arrow: arrow, runtime: runtime, graph: graph, settler: settler, deps: deps,
+			extensions: extensions, manifests: manifests,
+		},
+		targets:  targets,
+		services: services,
+		drops:    drops,
+		look:     look,
+>>>>>>> 0bde1c23
 	}
 }
 
@@ -129,6 +150,7 @@ func (u *updater) CarryOut(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
+	defer u.look.HoldLook()()
 	settled, stop := u.settler.Outcome(job.Namespace)
 	defer stop()
 	leave, err := u.begin(ctx, job)
@@ -194,6 +216,7 @@ func (u *updater) begin(
 	if err != nil {
 		return nil, err
 	}
+<<<<<<< HEAD
 	leave, err = u.entrance.EnterNeeds("update", current, target.Arrow)
 	if err != nil {
 		return nil, fmt.Errorf("update: %w", err)
@@ -213,6 +236,10 @@ func (u *updater) change(
 ) error {
 	if err := u.keepInstalled(ctx, job.Namespace); err != nil {
 		return err
+=======
+	if err := u.keepInstalled(ctx, current, target); err != nil {
+		return fmt.Errorf("update: %w", err)
+>>>>>>> 0bde1c23
 	}
 	began, err := u.stopAndBegin(ctx, job, current, target)
 	if err != nil && !began {
@@ -237,14 +264,23 @@ func (u *updater) recordFailure(
 
 func (u *updater) keepInstalled(
 	ctx context.Context,
-	ns domain.Namespace,
+	current *domain.Arrow,
+	target manifest.Fetched,
 ) error {
-	installed, err := u.arrow.InstalledManifest(ctx, ns)
-	if err == nil {
-		err = u.manifests.KeepInstalled(ns, installed)
-	}
+	installed, err := u.arrow.InstalledManifest(ctx, current.Namespace)
 	if err != nil {
-		return fmt.Errorf("update: %w", err)
+		return fmt.Errorf("read what is installed: %w", err)
+	}
+	installed.Needs, err = u.look.MeantBy(ctx, *current)
+	if err != nil {
+		return fmt.Errorf("what is needed so far: %w", err)
+	}
+	installed.Aside, err = u.look.VersionsOf(ctx, u.graph.DiffDeps(current, target.Arrow).Gained())
+	if err != nil {
+		return fmt.Errorf("which versions make way: %w", err)
+	}
+	if err := u.manifests.KeepInstalled(current.Namespace, installed); err != nil {
+		return fmt.Errorf("keep what is installed: %w", err)
 	}
 	return nil
 }
@@ -270,11 +306,14 @@ func (u *updater) stageAndBegin(
 	current *domain.Arrow,
 	target manifest.Fetched,
 ) (began bool, err error) {
-	staged, err := u.arrow.StageTarget(ctx, job.Namespace, target)
+	staged, err := u.stage(ctx, job.Namespace, current, target)
 	if err != nil {
 		return false, fmt.Errorf("update: %w", err)
 	}
 	if err := u.deps.SyncTargetDeps(ctx, job, current, staged); err != nil {
+		return false, fmt.Errorf("update: %w", err)
+	}
+	if err := u.drops.Return(ctx, *staged); err != nil {
 		return false, fmt.Errorf("update: %w", err)
 	}
 	undo := u.targets.Put(job.Namespace, job.Target)

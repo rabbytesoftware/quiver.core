@@ -78,6 +78,7 @@ func TestNewSchema_ColumnsAreStable(
 			columns: []string{
 				"namespace", "ref", "installed_at", "last_used_at",
 				"last_version_check_at", "user_installed", "manifest",
+				"extends", "extension_type",
 			},
 		},
 		{
@@ -132,6 +133,32 @@ func TestNewSchema_MigrateError(
 	ro := openTestDB(t, readOnlyDSN(path))
 
 	require.ErrorContains(t, storage.NewSchema(ro), "storage: migrate")
+}
+
+func TestNewSchema_LibraryOfAnOlderCore_KeepsItsRows(
+	t *testing.T,
+) {
+	path := filepath.Join(t.TempDir(), "store.db")
+	db := openTestDB(t, path)
+	s, err := storage.New(db)
+	require.NoError(t, err)
+	whole := testArrow("github.com/user/chromium@v1.0.0")
+	require.NoError(t, s.SaveVersion(t.Context(), whole.Namespace, whole))
+	for _, statement := range []string{
+		`DROP INDEX idx_catalog_arrow_versions_extends`,
+		`ALTER TABLE catalog_arrow_versions DROP COLUMN extends`,
+		`ALTER TABLE catalog_arrow_versions DROP COLUMN extension_type`,
+	} {
+		require.NoError(t, db.Exec(statement).Error)
+	}
+
+	s, err = storage.New(db)
+	require.NoError(t, err)
+	found, err := s.Search(t.Context(), storage.Query{Text: "chromium"})
+
+	require.NoError(t, err)
+	require.Len(t, found, 1)
+	assert.Equal(t, whole.Name, found[0].Metadata.Name)
 }
 
 func TestNewSchema_CreateFTSError(

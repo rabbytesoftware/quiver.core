@@ -31,10 +31,17 @@ type ledger struct {
 
 	mu       sync.Mutex
 	open     map[string]func(ctx context.Context) error
+<<<<<<< HEAD
 	paused   map[string]int
 	pauses   map[string]time.Duration
 	begun    int
 	isClosed bool
+=======
+	due      map[string]time.Time
+	pauses   map[string]time.Duration
+	isCalled bool
+	timer    *time.Timer
+>>>>>>> 0bde1c23
 }
 
 func newLedger(
@@ -105,6 +112,9 @@ func (l *ledger) await(
 func isRefusal(
 	err error,
 ) bool {
+	if _, isPostponed := errors.AsType[*conclusion.PostponedError](err); isPostponed {
+		return false
+	}
 	return errors.Is(err, apperrors.ErrDownloadNotFound) ||
 		errors.Is(err, apperrors.ErrDownloadFinished) ||
 		errors.Is(err, apperrors.ErrDownloadAlreadyInstalling) ||
@@ -185,20 +195,48 @@ func (l *ledger) endPause(
 	return true
 }
 
+func (l *ledger) call() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.isCalled = true
+}
+
 func (l *ledger) retry(
 	ctx context.Context,
 ) {
+<<<<<<< HEAD
 	for jobID, entry := range l.ready() {
+=======
+	for jobID, entry := range l.takeDue() {
+>>>>>>> 0bde1c23
 		l.write(ctx, jobID, entry)
 	}
 }
 
+<<<<<<< HEAD
 func (l *ledger) ready() map[string]func(ctx context.Context) error {
+=======
+func (l *ledger) takeDue() map[string]func(ctx context.Context) error {
+>>>>>>> 0bde1c23
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	entries := maps.Clone(l.open)
+<<<<<<< HEAD
 	maps.DeleteFunc(entries, func(jobID string, _ func(ctx context.Context) error) bool { return l.isPaused(jobID) })
+=======
+	maps.DeleteFunc(entries, func(jobID string, _ func(ctx context.Context) error) bool { return !l.isNext(jobID) })
+	l.isCalled = false
+>>>>>>> 0bde1c23
 	return entries
+}
+
+func (l *ledger) isNext(
+	jobID string,
+) bool {
+	if _, hasItsTime := l.due[jobID]; hasItsTime {
+		return l.isDue(jobID)
+	}
+	return l.isCalled
 }
 
 func (l *ledger) holds(

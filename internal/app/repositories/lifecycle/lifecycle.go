@@ -2,20 +2,32 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/admission"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/commits"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
+<<<<<<< HEAD
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/entrance"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/hold"
+=======
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/dropping"
+>>>>>>> 0bde1c23
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/holding"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/keeping"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/leftover"
+<<<<<<< HEAD
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/retarget"
+=======
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parentturn"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/removal"
+>>>>>>> 0bde1c23
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/settle"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/verb"
@@ -88,7 +100,11 @@ type lifecycle struct {
 	arrow    Arrow
 	runtime  Runtime
 	queue    Queue
+<<<<<<< HEAD
 	names    hold.Hold
+=======
+	removal  *removal.Removal
+>>>>>>> 0bde1c23
 	targets  bracket.Targets
 	commits  commits.Commits
 	settler  settle.Settler
@@ -105,7 +121,10 @@ func New(
 	folders Folders,
 	ports Ports,
 	queue Queue,
+	library Library,
+	names dropping.Names,
 	downloadsRoot string,
+<<<<<<< HEAD
 	own OwnRow,
 ) Lifecycle {
 	turned := newTurnedRuntime(runtime)
@@ -127,12 +146,46 @@ func New(
 		arrow, turned, folders, ports, dependencies, targetDeps, held, queue, queue, names, needs, entered, settler.Settling,
 	)
 	ends.switching = switching
+=======
+) (repository Lifecycle, isFree IsFreeFn) {
+	turned := &turnedRuntime{Runtime: runtime}
+	targets := bracket.NewTargets()
+	inFlight := commits.New()
+	held := holding.New(downloadsRoot)
+	withdrawing := &withdrawer{runtime: runtime, queue: queue, holding: held, whileNothingBegins: turned.whileNothingBegins}
+	services := service.New(arrow, runtime, graph)
+	turns := parentturn.New(arrow, graph)
+	accepting := admission.New(arrow, runtime, graph, turns, domain.CurrentOS())
+	leaving := removal.New(runtime, runtime, runtime, graph, turns, withdrawing.Withdraw, withdrawing.requireNotInstalling)
+	keeps := keeping.New(keeping.Sources{
+		Marker: arrow, States: runtime, Kinship: graph, Library: library, HasJob: withdrawing.hasJob,
+	}, domain.CurrentOS())
+	drops := dropping.New(dropping.Sources{
+		Library: library, Rows: arrow, Runtime: runtime, Names: names, Keeping: keeps, Removal: leaving, Queue: queue, Manifests: held,
+	}, domain.CurrentOS())
+	settler := settle.New(arrow, runtime, targets, inFlight, held, drops)
+	withdrawing.restore = settler.RestoreInterrupted
+	dependencies := deps.New(arrow, turned, services, deps.Family{
+		Plans:    graph,
+		Needs:    graph,
+		Brackets: targets,
+		Choosing: accepting,
+		Joining:  accepting,
+		Keeping:  keeps,
+		Removal:  leaving,
+		Leaving:  runtime,
+		Dropping: drops,
+	}, settler.OnUpdateEnded)
+	stranding := admission.NewStranding(arrow, runtime, graph, domain.CurrentOS())
+	updater := bracket.NewUpdater(arrow, turned, graph, targets, settler, dependencies, services, stranding, held, drops, drops)
+>>>>>>> 0bde1c23
 	performers := map[downloadjob.Verb]jobrunner.Performer{
 		downloadjob.VerbInstall: dependencies,
 		downloadjob.VerbUpdate:  updater,
 		downloadjob.VerbSwitch:  switching,
 	}
 	left := leftover.New(runtime, dependencies)
+<<<<<<< HEAD
 	jobs := jobrunner.New(queue, runtime, performers, held, left.Lives, runtime.ResumeRecovery, afterwards)
 	withdrawing.abandon, withdrawing.running, withdrawing.letGo = jobs.Abandon, left.Running, switching.LetGo
 	enqueuing := &enqueuer{arrow: arrow, queue: queue, holding: held, deps: dependencies, updater: updater}
@@ -153,6 +206,34 @@ func New(
 		advancer:    bracket.NewAdvancer(arrow, runtime, graph, targets),
 		jobs:        jobs,
 	}
+=======
+	settleRows := func(ctx context.Context) (hasSettled bool, err error) {
+		hasSettled, err = runtime.ResumeRecovery(ctx)
+		return hasSettled, errors.Join(err, drops.Look(ctx))
+	}
+	jobs := jobrunner.New(queue, runtime, performers, held, turns, left.Lives, settleRows)
+	withdrawing.abandon, withdrawing.running = jobs.Abandon, left.Running
+	drops.OnArmed(jobs.Wake)
+	turns.OnChange(drops.Rearm)
+	turns.DroppedBy(drops.DroppedBy)
+	open := &openJobs{queue: queue, runtime: runtime}
+	return &lifecycle{
+		enqueuer: &enqueuer{
+			arrow: arrow, runtime: runtime, queue: queue, open: open, holding: held, deps: dependencies, updater: updater,
+		},
+		withdrawer: withdrawing,
+		runtime:    runtime,
+		queue:      queue,
+		removal:    leaving,
+		targets:    targets,
+		commits:    inFlight,
+		settler:    settler,
+		deps:       dependencies,
+		updater:    updater,
+		advancer:   bracket.NewAdvancer(arrow, runtime, graph, targets),
+		jobs:       jobs,
+	}, turns.IsFree
+>>>>>>> 0bde1c23
 }
 
 func (l *lifecycle) enter(
@@ -370,7 +451,7 @@ func (l *lifecycle) UpdateTarget(
 func (l *lifecycle) Drain(
 	ctx context.Context,
 ) error {
-	return l.commits.Drain(ctx)
+	return errors.Join(l.removal.Drain(ctx), l.commits.Drain(ctx))
 }
 
 func (l *lifecycle) RetireLeft(
