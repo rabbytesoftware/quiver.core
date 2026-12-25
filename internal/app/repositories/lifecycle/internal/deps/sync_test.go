@@ -107,90 +107,18 @@ func TestRuntimeSyncDeps_AddedDepIsItsOwnRow_IsRefused(t *testing.T) {
 	require.ErrorIs(t, err, apperrors.ErrInvalidManifest)
 }
 
-func TestLetGo_ADependencyWhoseFamilyIsBusy(
+func TestSyncDeps_WhatCannotBeMarkedAsDropped_StopsTheUpdate(
 	t *testing.T,
 ) {
-	testCases := []struct {
-		name        string
-		namedBefore bool
-		namedLater  bool
-		state       domain.ArrowState
-		isNamed     func(context.Context) (bool, error)
-		want        []domain.Namespace
-	}{
-		{"goes once its family is free", false, false, domain.ArrowStateReady, byNobodyElse, []domain.Namespace{neededNoMore}},
-		{"stays when something names it meanwhile", false, true, domain.ArrowStateReady, byNobodyElse, nil},
-		{"stays when something names it", true, true, domain.ArrowStateReady, byNobodyElse, nil},
-		{"stays when only a manifest names it", false, false, domain.ArrowStateReady, byAManifest(nil), nil},
-		{"stays when a manifest cannot be read", false, false, domain.ArrowStateReady, byAManifest(assert.AnError), nil},
-		{"isn't there", false, false, domain.ArrowStateAbsent, byNobodyElse, nil},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			var gone []domain.Namespace
-			uc := droppedDependency(tc.state, &gone)
-			graph := uc.deps.needs.(*mocks.MockGraph)
-			graph.HasDependentsFn = answeringNamed(tc.namedBefore)
-			free, _, err := uc.turns.Enter(t.Context(), downloadjob.Job{ID: "u", Namespace: neededNoMore, Verb: downloadjob.VerbUpdate})
-			require.NoError(t, err)
-
-			uc.deps.LetGo(t.Context(), neededNoMore, tc.isNamed)
-			require.Empty(t, gone)
-			graph.HasDependentsFn = answeringNamed(tc.namedLater)
-			free()
-
-			require.NoError(t, uc.removal.Drain(t.Context()))
-			assert.Equal(t, tc.want, gone)
-		})
-	}
-}
-
-func byAManifest(
-	unread error,
-) func(
-	ctx context.Context,
-) (bool, error) {
-	return func(
-		context.Context,
-	) (bool, error) {
-		return true, unread
-	}
-}
-
-func answeringNamed(
-	isNamed bool,
-) func(
-	ctx context.Context,
-	ns domain.Namespace,
-	excluded domain.Namespace,
-) (bool, error) {
-	return func(
+	uc, uninstalled := orphanFixture(rollingRow, &domainRuntime.DepSyncInfo{RemovedDeps: []domain.Namespace{declaredCommitDep}})
+	uc.arrow.(*mocks.MockArrow).MarkDroppedFn = func(
 		context.Context,
 		domain.Namespace,
-		domain.Namespace,
-	) (bool, error) {
-		return isNamed, nil
-	}
-}
-
-func droppedDependency(
-	state domain.ArrowState,
-	gone *[]domain.Namespace,
-) *harness {
-	arrow := &mocks.MockArrow{GetFn: func(
-		_ context.Context,
-		ns domain.Namespace,
-	) (*domain.Arrow, error) {
-		return &domain.Arrow{Namespace: ns}, nil
-	}}
-	rt := &mocks.MockRuntime{GetStateFn: always(state)}
-	rt.BeginUninstallFn = func(
-		_ context.Context,
-		ns domain.Namespace,
-		_ map[string]string,
 	) error {
-		*gone = append(*gone, ns)
-		return nil
+		return assert.AnError
 	}
-	return newUC(arrow, rt, &mocks.MockGraph{})
+
+	require.ErrorIs(t, uc.syncDeps(t.Context(), rollingRow), assert.AnError)
+
+	assert.Empty(t, *uninstalled)
 }

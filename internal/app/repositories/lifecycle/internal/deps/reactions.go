@@ -42,7 +42,7 @@ func (d *deps) maybeAutoUninstallStopped(
 		return
 	}
 	stillUnneeded := func(ctx context.Context) (bool, error) { return d.isUnneeded(ctx, ns, "") }
-	if err := d.uninstallOnceFree(ctx, ns, stillUnneeded); err != nil {
+	if err := d.family.Retiring.RetireOnceFree(ctx, ns, stillUnneeded); err != nil {
 		slog.WarnContext(ctx, "retire a dependency that has stopped", "ns", ns, "err", err)
 	}
 }
@@ -102,73 +102,7 @@ func (d *deps) retireWithout(
 	if err != nil || !unneeded {
 		return err
 	}
-	return d.retire(ctx, depNs, state, isUnneeded)
-}
-
-func (d *deps) isWanted(
-	ctx context.Context,
-	ns domain.Namespace,
-	arrow domain.Arrow,
-) (bool, error) {
-	if arrow.UserInstalled {
-		return true, nil
-	}
-	needed, err := d.family.Keeping.NeedsParent(ctx, ns)
-	if err != nil {
-		return false, fmt.Errorf("which extensions need %s: %w", ns, err)
-	}
-	return needed, nil
-}
-
-func (d *deps) retire(
-	ctx context.Context,
-	ns domain.Namespace,
-	state domain.ArrowState,
-	isUnneeded func(
-		ctx context.Context,
-	) (bool, error),
-) error {
-	if state == domain.ArrowStateUninstalling {
-		return nil
-	}
-	if state.CanBegin(domain.MethodUninstall) {
-		return d.uninstallOnceFree(ctx, ns, isUnneeded)
-	}
-	if err := d.stopIfItRuns(ctx, ns, state); err != nil {
-		return err
-	}
-	return fmt.Errorf("%s is %s and goes once it has ended: %w", ns, state, apperrors.ErrArrowRunning)
-}
-
-func (d *deps) stopIfItRuns(
-	ctx context.Context,
-	ns domain.Namespace,
-	state domain.ArrowState,
-) error {
-	if state != domain.ArrowStateRunning {
-		return nil
-	}
-	if err := d.runtime.BeginStop(ctx, ns); err != nil {
-		return fmt.Errorf("stop %s: %w", ns, err)
-	}
-	return nil
-}
-
-func (d *deps) uninstallOnceFree(
-	ctx context.Context,
-	ns domain.Namespace,
-	isUnneeded func(
-		ctx context.Context,
-	) (bool, error),
-) error {
-	if err := d.withdraw(ctx, ns); err != nil {
-		return fmt.Errorf("withdraw the job of %s: %w", ns, err)
-	}
-	leave := func(ctx context.Context) error { return d.runtime.BeginUninstall(ctx, ns, nil) }
-	if err := d.family.Removal.RetireUnneeded(ctx, ns, isUnneeded, leave); err != nil {
-		return fmt.Errorf("uninstall %s: %w", ns, err)
-	}
-	return nil
+	return d.family.Retiring.Retire(ctx, depNs, state, isUnneeded)
 }
 
 func (d *deps) isUnneeded(
@@ -191,7 +125,7 @@ func (d *deps) isUnneeded(
 	if err != nil {
 		return false, fmt.Errorf("read %s: %w", ns, err)
 	}
-	wanted, err := d.isWanted(ctx, ns, *arrow)
+	wanted, err := d.family.Retiring.IsWanted(ctx, *arrow)
 	return err == nil && !wanted, err
 }
 

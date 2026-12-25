@@ -17,14 +17,4 @@ type Removal interface {
 			ctx context.Context,
 		) error,
 	) error
-	RetireUnneeded(
-		ctx context.Context,
-		ns domain.Namespace,
-		isUnneeded func(
-			ctx context.Context,
-		) (bool, error),
-		leave func(
-			ctx context.Context,
-		) error,
-	) error
 }

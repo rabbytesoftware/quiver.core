@@ -24,9 +24,7 @@ func TestNames(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			arrow := &domain.Arrow{Targets: map[domain.OS]domain.Target{domain.OSLinuxAMD64: {}, domain.OSDarwinARM64: tc.target}}
-
-			assert.Equal(t, tc.want, names(arrow, library))
+			assert.Equal(t, tc.want, names(tc.target, library))
 		})
 	}
 }

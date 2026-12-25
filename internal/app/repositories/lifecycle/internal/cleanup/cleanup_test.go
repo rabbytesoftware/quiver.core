@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -18,6 +17,7 @@ const (
 	library = domain.Namespace("github.com/acme/library@stable")
 	older   = domain.Namespace("github.com/acme/library@v1.*")
 	app     = domain.Namespace("github.com/acme/app@stable")
+	gone    = domain.Namespace("github.com/acme/gone@stable")
 )
 
 type stored struct {
@@ -26,8 +26,7 @@ type stored struct {
 	kept       domain.Available
 	queueErr   error
 	listErr    error
-	getErr     error
-	named      []domain.DependencyEdge
+	named      map[domain.OS]domain.Target
 	letGo      []domain.Namespace
 	isNamed    IsNamedFn
 }
@@ -58,10 +57,13 @@ func (s *stored) List(
 ) ([]models.ArrowView, error) {
 	return []models.ArrowView{
 		{Versions: []models.VersionView{
-			{Namespace: library, Metadata: domain.Arrow{Namespace: library}},
-			{Namespace: older, Metadata: domain.Arrow{Namespace: older, UserInstalled: true}},
+			{Namespace: library, Metadata: domain.Arrow{Dropped: true}},
+			{Namespace: older},
 		}},
-		{Versions: []models.VersionView{{Namespace: app, Metadata: domain.Arrow{Namespace: app, UserInstalled: true}}}},
+		{Versions: []models.VersionView{{
+			Namespace: app,
+			Metadata:  domain.Arrow{Resolved: domain.Resolved{Ref: "v1", Commit: "c1"}, Targets: s.named},
+		}}},
 	}, s.listErr
 }
 
@@ -73,14 +75,8 @@ func (s *stored) take(
 	s.letGo, s.isNamed = append(s.letGo, dependency), isNamed
 }
 
-func (s *stored) Get(
-	_ context.Context,
-	ns domain.Namespace,
-) (*domain.Arrow, error) {
-	if ns != app {
-		return nil, apperrors.ErrNotFound
-	}
-	return &domain.Arrow{Resolved: domain.Resolved{Ref: "v1", Commit: "c1"}, Targets: map[domain.OS]domain.Target{domain.OSLinuxAMD64: {Tools: s.named}}}, s.getErr
+func (s *stored) cleanup() *Cleanup {
+	return New(s, s, s, s.take, domain.OSLinuxAMD64)
 }
 
 func TestLookOnce(
@@ -97,15 +93,14 @@ func TestLookOnce(
 		{"a job still installs", stored{stage: downloadjob.StageInstalling}, nil, nil},
 		{"a manifest isn't put back yet", stored{unrestored: []domain.Namespace{app}, kept: installed}, nil, nil},
 		{"a manifest of an earlier release was left", stored{unrestored: []domain.Namespace{app}}, []domain.Namespace{library}, nil},
-		{"a manifest of an arrow that is gone", stored{unrestored: []domain.Namespace{older}, kept: installed}, []domain.Namespace{library}, nil},
-		{"whose manifest it is cannot be read", stored{unrestored: []domain.Namespace{app}, getErr: assert.AnError}, nil, assert.AnError},
+		{"a manifest of an arrow that is gone", stored{unrestored: []domain.Namespace{gone}, kept: installed}, []domain.Namespace{library}, nil},
 		{"the queue cannot be read", stored{queueErr: assert.AnError}, nil, assert.AnError},
 		{"the library cannot be read", stored{listErr: assert.AnError}, nil, assert.AnError},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			now := tc.before
-			looking := New(&now, &now, &now, now.take)
+			looking := now.cleanup()
 
 			require.ErrorIs(t, looking.LookOnce(t.Context()), tc.err)
 			assert.Equal(t, tc.first, now.letGo)
@@ -121,24 +116,24 @@ func TestLookOnce(
 func TestLookOnce_WhatAManifestNamesIsKnown(
 	t *testing.T,
 ) {
+	naming := domain.Target{Tools: []domain.DependencyEdge{{Namespace: library}}}
 	testCases := []struct {
-		name string
-		rows stored
-		want bool
-		err  error
+		name  string
+		named map[domain.OS]domain.Target
+		want  bool
 	}{
-		{"nothing names it", stored{}, false, nil},
-		{"an arrow names it", stored{named: []domain.DependencyEdge{{Namespace: library}}}, true, nil},
-		{"an arrow cannot be read", stored{getErr: assert.AnError}, false, assert.AnError},
+		{"nothing names it", nil, false},
+		{"an arrow names it", map[domain.OS]domain.Target{domain.OSLinuxAMD64: naming}, true},
+		{"an arrow names it for another system", map[domain.OS]domain.Target{domain.OSWindowsAMD64: naming}, false},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			rows := tc.rows
-			require.NoError(t, New(&rows, &rows, &rows, rows.take).LookOnce(t.Context()))
+			rows := stored{named: tc.named}
+			require.NoError(t, rows.cleanup().LookOnce(t.Context()))
 
 			named, err := rows.isNamed(t.Context())
 
-			require.ErrorIs(t, err, tc.err)
+			require.NoError(t, err)
 			assert.Equal(t, tc.want, named)
 			rows.listErr = assert.AnError
 			_, err = rows.isNamed(t.Context())

@@ -409,16 +409,18 @@ func TestWithdrawFrom_AnExtensionStaysWhereItIsUntilItsJobIsCancelled(
 	assert.Equal(t, []string{"cancelled", "moved"}, []string{<-happened, <-happened})
 }
 
+type withdrawal struct {
+	name      string
+	extension domain.Namespace
+	refused   error
+	want      int
+	wantErr   error
+}
+
 func TestWithdrawFrom_WhoseJobIsCancelled(
 	t *testing.T,
 ) {
-	testCases := []struct {
-		name      string
-		extension domain.Namespace
-		refused   error
-		want      int
-		wantErr   error
-	}{
+	testCases := []withdrawal{
 		{"an extension of the parent", maps, nil, 1, nil},
 		{"a job that can't be cancelled", maps, assert.AnError, 1, assert.AnError},
 		{"an extension of another version", themes, nil, 0, nil},
@@ -426,18 +428,24 @@ func TestWithdrawFrom_WhoseJobIsCancelled(
 		{"an extension whose link cannot be read", unread, nil, 0, assert.AnError},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			turns, cancelled := turnsOf(), 0
-			cancel := func(context.Context) error {
-				cancelled++
-				return tc.refused
-			}
-
-			err := turns.WithdrawFrom(t.Context(), server, tc.extension, cancel)
-
-			require.ErrorIs(t, err, tc.wantErr)
-			assert.Equal(t, tc.want, cancelled)
-			assert.NoError(t, turns.Join(t.Context(), tc.extension, olderServer, func() error { return nil }))
-		})
+		t.Run(tc.name, func(t *testing.T) { checkWithdrawal(t, tc) })
 	}
+}
+
+func checkWithdrawal(
+	t *testing.T,
+	tc withdrawal,
+) {
+	t.Helper()
+	turns, cancelled := turnsOf(), 0
+	cancel := func(context.Context) error {
+		cancelled++
+		return tc.refused
+	}
+
+	err := turns.WithdrawFrom(t.Context(), server, tc.extension, cancel)
+
+	require.ErrorIs(t, err, tc.wantErr)
+	assert.Equal(t, tc.want, cancelled)
+	assert.NoError(t, turns.Join(t.Context(), tc.extension, olderServer, func() error { return nil }))
 }

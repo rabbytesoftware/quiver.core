@@ -22,7 +22,7 @@ func newUC(
 	rt *ucmocks.MockRuntime,
 	g *ucmocks.MockGraph,
 ) RuntimeUsecase {
-	lc, _ := lifecycle.New(a, rt, g, &ucmocks.MockDownloadQueue{}, "")
+	lc, _ := lifecycle.New(a, rt, g, &ucmocks.MockDownloadQueue{}, a, "")
 	return NewRuntimeUsecase(a, rt, lc)
 }
 

@@ -28,7 +28,7 @@ func newArrowUC(
 	g *ucmocks.MockGraph,
 	rt *ucmocks.MockRuntime,
 ) ArrowUsecase {
-	lc, _ := lifecycle.New(a, rt, g, &ucmocks.MockDownloadQueue{}, "")
+	lc, _ := lifecycle.New(a, rt, g, &ucmocks.MockDownloadQueue{}, a, "")
 	return arrowUCWith(a, g, rt, lc)
 }
 
@@ -927,7 +927,7 @@ func checkRemoval(
 	}
 	g, rt := &ucmocks.MockGraph{}, &ucmocks.MockRuntime{}
 
-	lc, _ := lifecycle.New(a, rt, g, queue, "")
+	lc, _ := lifecycle.New(a, rt, g, queue, a, "")
 	err := arrowUCWith(a, g, rt, lc).Remove(t.Context(), ns)
 
 	require.ErrorIs(t, err, tc.cancelled)

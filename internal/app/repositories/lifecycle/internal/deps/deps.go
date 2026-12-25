@@ -86,13 +86,6 @@ type Deps interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domain.Namespace, error)
-	LetGo(
-		ctx context.Context,
-		dependency domain.Namespace,
-		isNamed func(
-			ctx context.Context,
-		) (bool, error),
-	)
 	RetireNeedsOf(
 		ctx context.Context,
 		gone domain.Namespace,
@@ -109,7 +102,6 @@ type deps struct {
 	plans       kin.Plans
 	needs       kin.Needs
 	family      Family
-	withdraw    func(ctx context.Context, ns domain.Namespace) error
 	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime)
 }
 
@@ -118,7 +110,6 @@ func New(
 	runtime Runtime,
 	services Services,
 	family Family,
-	withdraw func(ctx context.Context, ns domain.Namespace) error,
 	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime),
 ) Deps {
 	return &deps{
@@ -133,7 +124,6 @@ func New(
 		plans:          family.Plans,
 		needs:          family.Needs,
 		family:         family,
-		withdraw:       withdraw,
 		updateEnded:    updateEnded,
 	}
 }

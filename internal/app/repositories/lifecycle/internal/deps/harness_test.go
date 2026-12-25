@@ -5,10 +5,12 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/admission"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/dropping"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/keeping"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parentturn"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/removal"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/retirement"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -57,7 +59,7 @@ func newUC(
 ) *harness {
 	h := &harness{arrow: a}
 	h.targets = bracket.NewTargets()
-	h.deps = New(a, rt, service.New(a, rt, g), h.family(a, rt, g), h.withdraw, func(_ context.Context, rt domainRuntime.ArrowRuntime) {
+	h.deps = New(a, rt, service.New(a, rt, g), h.family(a, rt, g), func(_ context.Context, rt domainRuntime.ArrowRuntime) {
 		h.updatesEnded = append(h.updatesEnded, rt)
 	}).(*deps)
 	return h
@@ -71,14 +73,18 @@ func (h *harness) family(
 	h.turns = parentturn.New(a, g)
 	h.removal = removal.New(rt, rt, rt, g, h.turns, h.withdraw, idle)
 	accepting := admission.New(a, rt, g, h.turns, domain.CurrentOS())
+	keeps := keeping.New(a, rt, g, noJob)
+	retiring := retirement.New(rt, keeps, h.removal, h.withdraw)
 	return Family{
 		Brackets: h.targets,
 		Plans:    g,
 		Needs:    g,
 		Choosing: accepting,
 		Joining:  accepting,
-		Keeping:  keeping.New(a, rt, g, noJob),
+		Keeping:  keeps,
 		Removal:  h.removal,
+		Retiring: retiring,
+		Dropping: dropping.New(a, a, rt, g, retiring),
 	}
 }
 

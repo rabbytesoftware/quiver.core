@@ -156,7 +156,6 @@ type kinRecord struct {
 	calls   []string
 	marked  []domain.Namespace
 	markErr error
-	needed  bool
 }
 
 func (r *kinRecord) Choose(
@@ -193,13 +192,6 @@ func (r *kinRecord) MarkParent(
 ) error {
 	r.marked = append(r.marked, extension)
 	return r.markErr
-}
-
-func (r *kinRecord) NeedsParent(
-	context.Context,
-	domain.Namespace,
-) (bool, error) {
-	return r.needed, r.refusal
 }
 
 func extending(

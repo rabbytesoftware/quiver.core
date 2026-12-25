@@ -6,10 +6,12 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/admission"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/dropping"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/keeping"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parentturn"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/removal"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/retirement"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -58,15 +60,20 @@ func newDetachedUC(
 	h.settler = New(a, rt, h.targets, h.commits, h.kept)
 	turns := parentturn.New(a, g)
 	accepting := admission.New(a, rt, g, turns, domain.CurrentOS())
+	keeps := keeping.New(a, rt, g, noJob)
+	leaving := removal.New(rt, rt, rt, g, turns, withdrawNothing, withdrawNothing)
+	retiring := retirement.New(rt, keeps, leaving, withdrawNothing)
 	h.deps = deps.New(a, rt, service.New(a, rt, g), deps.Family{
 		Brackets: h.targets,
 		Plans:    g,
 		Needs:    g,
 		Choosing: accepting,
 		Joining:  accepting,
-		Keeping:  keeping.New(a, rt, g, noJob),
-		Removal:  removal.New(rt, rt, rt, g, turns, withdrawNothing, withdrawNothing),
-	}, withdrawNothing, h.onUpdateEnded)
+		Keeping:  keeps,
+		Removal:  leaving,
+		Retiring: retiring,
+		Dropping: dropping.New(a, a, rt, g, retiring),
+	}, h.onUpdateEnded)
 	stranding := admission.NewStranding(a, rt, g, domain.CurrentOS())
 	h.updater = bracket.NewUpdater(a, h.runtime, g, h.targets, h.settler, h.deps, h.deps, stranding, h.kept)
 	return h

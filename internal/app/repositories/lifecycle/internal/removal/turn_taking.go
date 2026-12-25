@@ -73,12 +73,20 @@ func (r *Removal) withdrawingFrom(
 		ctx context.Context,
 		row domain.Namespace,
 	) error {
-		withdraw := func(ctx context.Context) error { return r.withdraw(ctx, row) }
-		if row == parent {
-			return withdraw(ctx)
-		}
-		return r.turns.WithdrawFrom(ctx, parent, row, withdraw)
+		return r.withdrawFrom(ctx, parent, row)
 	}
+}
+
+func (r *Removal) withdrawFrom(
+	ctx context.Context,
+	parent domain.Namespace,
+	row domain.Namespace,
+) error {
+	withdraw := func(ctx context.Context) error { return r.withdraw(ctx, row) }
+	if row == parent {
+		return withdraw(ctx)
+	}
+	return r.turns.WithdrawFrom(ctx, parent, row, withdraw)
 }
 
 func (r *Removal) cancelJobs(

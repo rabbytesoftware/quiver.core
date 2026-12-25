@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -65,8 +64,8 @@ func (d *deps) syncDeps(
 			return err
 		}
 	}
-	for _, declared := range rt.PendingDepSync.RemovedDeps {
-		d.LetGo(ctx, declared, byNobodyElse)
+	if err := d.family.Dropping.Drop(ctx, rt.PendingDepSync.RemovedDeps); err != nil {
+		return fmt.Errorf("sync deps: %w", err)
 	}
 	return nil
 }
@@ -88,59 +87,6 @@ func (d *deps) ensureAddedDeps(
 		identities[depNs] = identity
 	}
 	return identities, nil
-}
-
-func (d *deps) LetGo(
-	ctx context.Context,
-	declared domain.Namespace,
-	isNamed func(
-		ctx context.Context,
-	) (bool, error),
-) {
-	depNs, err := d.arrow.ResolveCatalogued(ctx, declared)
-	if err != nil {
-		return
-	}
-	isDropped := func(ctx context.Context) (bool, error) { return d.isDropped(ctx, depNs, isNamed) }
-	dropped, err := isDropped(ctx)
-	if err != nil || !dropped {
-		return
-	}
-	state, err := d.runtime.GetState(ctx, depNs)
-	if err != nil || needsInstall(state) {
-		return
-	}
-	if err := d.retire(ctx, depNs, state, isDropped); err != nil {
-		slog.InfoContext(ctx, "retire a dependency nobody names any more", "ns", depNs, "err", err)
-	}
-}
-
-func (d *deps) isDropped(
-	ctx context.Context,
-	ns domain.Namespace,
-	isNamed func(
-		ctx context.Context,
-	) (bool, error),
-) (bool, error) {
-	arrow, err := d.arrow.Get(ctx, ns)
-	if err != nil || arrow == nil {
-		return false, err
-	}
-	wanted, err := d.isWanted(ctx, ns, *arrow)
-	if err != nil || wanted {
-		return false, err
-	}
-	named, err := d.needs.HasDependents(ctx, ns, "")
-	if err == nil && !named {
-		named, err = isNamed(ctx)
-	}
-	return err == nil && !named, err
-}
-
-func byNobodyElse(
-	context.Context,
-) (bool, error) {
-	return false, nil
 }
 
 func edgesToNs(

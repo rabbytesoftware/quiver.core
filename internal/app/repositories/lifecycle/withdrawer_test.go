@@ -89,7 +89,7 @@ func TestWithdraw_FilesThatCannotBeDeleted_StopNothing(
 ) {
 	root := filepath.Join(t.TempDir(), "file")
 	require.NoError(t, os.WriteFile(root, nil, 0o600))
-	lc, _ := lifecycle.New(&mocks.MockArrow{}, &mocks.MockRuntime{}, &mocks.MockGraph{}, openQueue(t), root)
+	lc, _ := lifecycle.New(&mocks.MockArrow{}, &mocks.MockRuntime{}, &mocks.MockGraph{}, openQueue(t), &mocks.MockLibrary{}, root)
 
 	assert.NoError(t, lc.Withdraw(t.Context(), row))
 }
@@ -109,7 +109,7 @@ func TestWithdraw_AQueueThatCannotBeRead(
 	t *testing.T,
 ) {
 	queue := unreadableQueue{jobQueue: openQueue(t)}
-	lc, _ := lifecycle.New(&mocks.MockArrow{}, &mocks.MockRuntime{}, &mocks.MockGraph{}, queue, t.TempDir())
+	lc, _ := lifecycle.New(&mocks.MockArrow{}, &mocks.MockRuntime{}, &mocks.MockGraph{}, queue, &mocks.MockLibrary{}, t.TempDir())
 
 	assert.ErrorIs(t, lc.Withdraw(t.Context(), row), assert.AnError)
 	assert.ErrorIs(t, lc.Uninstall(t.Context(), row, nil), assert.AnError)
@@ -139,7 +139,7 @@ func stoppingUnneeded(
 	arrow := &mocks.MockArrow{GetFn: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
 		return &domain.Arrow{Namespace: ns}, nil
 	}}
-	lc, _ := lifecycle.New(arrow, rt, graph, queue, t.TempDir())
+	lc, _ := lifecycle.New(arrow, rt, graph, queue, &mocks.MockLibrary{}, t.TempDir())
 	require.NoError(t, lc.Start())
 	react(t.Context(), domainRuntime.ArrowRuntime{Ref: service, LastReturn: &domainRuntime.Return{Method: domain.MethodStop}})
 	require.NoError(t, lc.Drain(t.Context()))

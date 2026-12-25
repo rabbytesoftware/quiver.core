@@ -11,8 +11,4 @@ type Keeping interface {
 		ctx context.Context,
 		extension domain.Namespace,
 	) error
-	NeedsParent(
-		ctx context.Context,
-		parent domain.Namespace,
-	) (bool, error)
 }

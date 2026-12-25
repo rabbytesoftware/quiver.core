@@ -11,12 +11,14 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/cleanup"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/commits"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/dropping"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/holding"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/keeping"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/leftover"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parentturn"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/removal"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/retirement"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/settle"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -127,6 +129,7 @@ func New(
 	runtime Runtime,
 	graph Graph,
 	queue Queue,
+	library Library,
 	downloadsRoot string,
 ) (repository Lifecycle, isFree IsFreeFn) {
 	turned := &turnedRuntime{Runtime: runtime}
@@ -139,15 +142,20 @@ func New(
 	turns := parentturn.New(arrow, graph)
 	accepting := admission.New(arrow, runtime, graph, turns, domain.CurrentOS())
 	leaving := removal.New(runtime, runtime, runtime, graph, turns, withdrawing.Withdraw, withdrawing.requireNotInstalling)
+	keeps := keeping.New(arrow, runtime, graph, withdrawing.hasJob)
+	retiring := retirement.New(turned, keeps, leaving, withdrawing.Withdraw)
+	drops := dropping.New(arrow, library, runtime, graph, retiring)
 	dependencies := deps.New(arrow, turned, services, deps.Family{
 		Plans:    graph,
 		Needs:    graph,
 		Brackets: targets,
 		Choosing: accepting,
 		Joining:  accepting,
-		Keeping:  keeping.New(arrow, runtime, graph, withdrawing.hasJob),
+		Keeping:  keeps,
 		Removal:  leaving,
-	}, withdrawing.Withdraw, settler.OnUpdateEnded)
+		Retiring: retiring,
+		Dropping: drops,
+	}, settler.OnUpdateEnded)
 	stranding := admission.NewStranding(arrow, runtime, graph, domain.CurrentOS())
 	updater := bracket.NewUpdater(arrow, turned, graph, targets, settler, dependencies, services, stranding, held)
 	performers := map[downloadjob.Verb]jobrunner.Performer{
@@ -155,7 +163,7 @@ func New(
 		downloadjob.VerbUpdate:  updater,
 	}
 	left := leftover.New(runtime, dependencies)
-	dropped := cleanup.New(arrow, queue, held, dependencies.LetGo)
+	dropped := cleanup.New(library, queue, held, drops.LetGo, domain.CurrentOS())
 	settleRows := func(ctx context.Context) (hasSettled bool, err error) {
 		hasSettled, err = runtime.ResumeRecovery(ctx)
 		return hasSettled, errors.Join(err, dropped.LookOnce(ctx))

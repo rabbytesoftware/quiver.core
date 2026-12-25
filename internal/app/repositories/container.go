@@ -143,7 +143,7 @@ func New(
 		return nil, fmt.Errorf("repositories: %w", err)
 	}
 
-	lc, isFree := lifecycle.New(cat, rt, g, downloads, downloadsRoot)
+	lc, isFree := lifecycle.New(cat, rt, g, downloads, cat, downloadsRoot)
 	targets.Set(lc.UpdateTarget)
 
 	c := &Container{
