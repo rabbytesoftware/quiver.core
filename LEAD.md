@@ -116,3 +116,6 @@ Don't stop the checks of the switching for this. 42d87223 is still wanted as a c
 Seen at a37fccc7 (claude/atlantis-corejoin-switch), counted against 526aa11d:
 1. internal/app/repositories/lifecycle/internal/bracket/advancer_test.go:435: a comment above the changed TestRuntimeInstall_RowInstalledWhileWaiting_BeginsNothing; its signature (line 437) is also on one line.
 2. Depth over 3 in tests: deps/deps_test.go:418 (5), deps/leaving_test.go:255, deps/internal/installation/internal/order/listing_test.go:196 and catalogued_test.go:63 (all under lifecycle/internal), runtime/internal/supersession_test.go:230, runtime/internal/retry_test.go:315.
+
+## 01:05Z
+Downloads: a11de9f3 is reviewed; only 70 to 74 follow, all small (a leftover hook goes, an order at the start, a message of the CLI, tests). You can take a11de9f3 into the joined state now; the handover code of Core's own update is gone there, so where 42d87223 still has it, it goes. The small state comes as a merge on top.
