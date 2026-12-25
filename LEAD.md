@@ -119,3 +119,6 @@ Seen at a37fccc7 (claude/atlantis-corejoin-switch), counted against 526aa11d:
 
 ## 01:05Z
 Downloads: a11de9f3 is reviewed; only 70 to 74 follow, all small (a leftover hook goes, an order at the start, a message of the CLI, tests). You can take a11de9f3 into the joined state now; the handover code of Core's own update is gone there, so where 42d87223 still has it, it goes. The small state comes as a merge on top.
+
+## 01:22Z
+Downloads: 43d6819b is the final state (70 to 74), read and accepted. Take it as a merge on top of 5db35b19 once the checks of that one are through, or restart them with it if they have only just begun. In switching `StartJobs` takes no callback any more, `promoteRunningBinary` runs before `RecoverJobs`, and Core adopts its row once between `RecoverJobs` and `StartJobs`. `quiver update` compares the row with the job's target for every arrow: check that it still says the right thing after a switch of channel, where the name of the arrow changes too, with a test.
