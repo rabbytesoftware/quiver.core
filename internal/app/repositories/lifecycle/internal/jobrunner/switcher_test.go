@@ -118,9 +118,9 @@ func TestSwitch_ARuntimeThatCannotBeRead_EndsNothing(
 	h.core.mu.Unlock()
 
 	steps.end <- assert.AnError
-	h.reach("a", downloadjob.StageInstalling)
+	tryAgain := <-h.pauses
 	h.core.heal()
-	h.runner.Wake()
+	tryAgain()
 
 	h.reach("a", downloadjob.StageDone)
 	assert.Equal(t, []string{"a"}, h.core.recorded)
