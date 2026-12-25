@@ -1,5 +1,5 @@
-FINISHED dec957ab38768b8ea1b94db1209b09a8f8764feb
-2026-12-25T00:06:15Z
+WORKING on the notes of 00:10Z
+2026-12-25T00:11:44Z
 
 Open questions: none that stop anything. What I'd like looked at is under "Choices" and "Not certain".
 
