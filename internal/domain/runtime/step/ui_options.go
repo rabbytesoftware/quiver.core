@@ -20,3 +20,10 @@ type UIOptions struct {
 func (o UIOptions) Listens() bool {
 	return o.Static == ""
 }
+
+func OpensSurface(
+	s Step,
+) bool {
+	run, ok := s.(RunStep)
+	return ok && run.UI != nil
+}

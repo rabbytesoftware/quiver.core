@@ -225,16 +225,18 @@ func TestBring_WhatFailsInstallsNothing(
 ) {
 	const added = domain.Namespace("github.com/acme/added@stable")
 	testCases := []struct {
-		name   string
-		change func(a *mocks.MockArrow, rt *mocks.MockRuntime)
+		name     string
+		stateErr error
+		markErr  error
 	}{
-		{"its state can't be read", func(_ *mocks.MockArrow, rt *mocks.MockRuntime) { rt.GetStateFn = stateOrError("", assert.AnError) }},
-		{"it can't be marked", func(a *mocks.MockArrow, _ *mocks.MockRuntime) { a.MarkDroppedFn = refuseMark }},
+		{"its state can't be read", assert.AnError, nil},
+		{"it can't be marked", nil, assert.AnError},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			a, rt := &mocks.MockArrow{}, &mocks.MockRuntime{GetStateFn: stateOrError(domain.ArrowStateAbsent, nil)}
-			tc.change(a, rt)
+			a := &mocks.MockArrow{}
+			a.MarkDroppedFn = answering(tc.markErr)
+			rt := &mocks.MockRuntime{GetStateFn: stateOrError(domain.ArrowStateAbsent, tc.stateErr)}
 
 			require.ErrorIs(t, newUC(a, rt, &mocks.MockGraph{}).deps.bring(t.Context(), downloadjob.Job{}, &domain.Arrow{}, added), assert.AnError)
 		})
@@ -256,9 +258,16 @@ func stateOrError(
 	}
 }
 
-func refuseMark(
-	context.Context,
-	domain.Namespace,
+func answering(
+	err error,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
 ) error {
-	return assert.AnError
+	return func(
+		context.Context,
+		domain.Namespace,
+	) error {
+		return err
+	}
 }

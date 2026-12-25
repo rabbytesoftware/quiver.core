@@ -128,7 +128,7 @@ func New(
 	graph Graph,
 	queue Queue,
 	library Library,
-	names Names,
+	names dropping.Names,
 	downloadsRoot string,
 ) (repository Lifecycle, isFree IsFreeFn) {
 	turned := &turnedRuntime{Runtime: runtime}
