@@ -162,3 +162,8 @@ How it comes about, as I read it: `awaitFirst` answers with the kernel's note of
 Whether the first is over is known since `noteFirstOver`; it isn't to be asked again from the list. Once its end was told: it is never among those left, and its exit code is always collected (the wait for it is short then, it has ended). Only a first process whose end was never told may be left. Look for the same question asked twice at the other callers of `awaitFirst` and `hasEnded` (`noteKilled`, `isFirstGone`), and in the recovery after a restart.
 A test that doesn't depend on the kernel's timing: a list that still shows the first one once its end was told. On 50e8a28e, on top of claude/atlantis-ends, before the words branch; and then the stress run of this package on macOS that you had for 43, if there is a way for you; the CI of the pull request shows it otherwise.
 `CHECKED <branch> <hash>` for each of the four branches as it is ready.
+
+## 03:49Z
+STOP. All work ends for tonight. This stands above every note before it.
+Start nothing new: no further point, no merge, no test round. End the runs that are going. Commit what is there and push it to your own branch as it is (unfinished work as a commit that says so in its subject), so that nothing is lost with the machine.
+Then write STATUS.md: line 1 `STOPPED <hash>`, below it what is done, what is half done and where, what is untested. Push it, stop waiting for notes, and end the session.
