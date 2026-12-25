@@ -138,3 +138,7 @@ Where the packages in internal folders of a whole layer go in the parts after mi
 
 ## 01:48Z
 - The formatting check of CI is `make fmt` (gofumpt, then goimports with -local), not gofmt, and it must leave no diff. On ea90e808 it changes internal/app/repositories/graph/graph_test.go: a blank line is missing before `DeleteFrom` and before `EdgesToBare` of `errStore`. Mend it with the test slips, one parameter a line there too, and run `make fmt` before every hash you name from now on.
+
+## 01:49Z
+- Lint of CI is `golangci-lint run ./...` with v2.12.1 over everything, not only what is new. On ea90e808: `New` in internal/app/container.go:198 (101 lines) and `New` in internal/app/repositories/container.go:66 (105) are over the 100 of funlen, and the format of graph_test.go. Split both by what they put together, with names that say it (not a cut to get under the number); the extensions add to both, so leave room. Then gosec as the CI job runs it (see ci.yml, Code Quality & Security), since that step never ran there. From now on run exactly the commands of ci.yml for a hash you name.
+- This comes before the merges of misc: push it to claude/atlantis-corejoin-switch as soon as build, lint, gosec, `make fmt` and the tests of the touched packages pass, and name it `PR5 <hash>` in STATUS.
