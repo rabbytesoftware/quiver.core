@@ -30,3 +30,10 @@ S35. From S32: a surface isn't cleaned up any more when its row is gone. runtime
 S36. docs/spec/usecases.md:315, the row of `Execute`: `_install` goes to `Install` and `_uninstall` to `Uninstall`, as `_update` does.
 S37. `_stop` asked for as a method goes to `Execute` and not to `Stop` (handlers.go:60-69). Look what the ordinary stop does that this way leaves out (services, who waits, the row it is asked for); when something is left out it goes to `Stop`, like the other three; when nothing is, say so in STATUS.
 S38. Four levels in two of your tests: lifecycle/enqueuer_test.go:293, lifecycle/lifecycle_test.go:482; three are allowed.
+
+## 00:07Z
+On S35, at d082001e: internal/app/repositories/runtime/internal/drain.go, `dropped` (about line 193). The superseded branch returns before `d.report.isRowGone` is written, so a true set by an earlier event stays.
+
+Order that shows it: the row goes; a late step or pid event is dropped as "its row is gone"; the arrow is added and started again under the same name, with a surface; the old run ends. `end` is refused as superseded, `isRowGone` is still true, and `finish` calls `releaseSurface`, which closes the surface of the new run.
+
+Right: a superseded answer also says the row is not gone (clear `isRowGone` there). Test with a gone row first and another run having the name before the end; the present "another run has the name" cases have the name taken before the first event.
