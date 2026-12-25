@@ -94,6 +94,16 @@ func newFixture(
 	return f
 }
 
+func (f *fixture) fill(
+	t *testing.T,
+	shelves map[string]store.Snapshot,
+) {
+	t.Helper()
+	for id, snap := range shelves {
+		require.NoError(t, f.store.Replace(t.Context(), id, snap.RefreshedAt, snap.Entries))
+	}
+}
+
 func (f *fixture) awaitRefresh(t *testing.T) {
 	t.Helper()
 	select {
@@ -377,24 +387,32 @@ func TestStart_EmptySnapshot_RefreshesAtOnce(t *testing.T) {
 	assert.Equal(t, 1, f.browser.Calls)
 }
 
-func TestDue(t *testing.T) {
+func TestDue(
+	t *testing.T,
+) {
+	filled := []store.Entry{{Namespace: "github.com/a/one"}}
+	recent, old := store.Snapshot{RefreshedAt: now.Add(-time.Hour), Entries: filled}, store.Snapshot{RefreshedAt: now.Add(-25 * time.Hour), Entries: filled}
 	testCases := []struct {
 		name  string
-		write map[string]time.Time
+		write map[string]store.Snapshot
 		want  bool
 	}{
 		{name: "nothing ever refreshed", want: true},
-		{name: "one shelf missing", write: map[string]time.Time{"popular": now.Add(-time.Hour)}, want: true},
-		{name: "every shelf recent", write: map[string]time.Time{"popular": now.Add(-time.Hour), "fresh": now.Add(-2 * time.Hour)}, want: false},
-		{name: "one shelf older than the interval", write: map[string]time.Time{"popular": now.Add(-time.Hour), "fresh": now.Add(-25 * time.Hour)}, want: true},
-		{name: "exactly one interval old", write: map[string]time.Time{"popular": now.Add(-24 * time.Hour), "fresh": now}, want: true},
+		{name: "one shelf missing", write: map[string]store.Snapshot{"popular": recent}, want: true},
+		{name: "every shelf recent", write: map[string]store.Snapshot{"popular": recent, "fresh": recent}, want: false},
+		{name: "one shelf older than the interval", write: map[string]store.Snapshot{"popular": recent, "fresh": old}, want: true},
+		{
+			name: "exactly one interval old", want: true,
+			write: map[string]store.Snapshot{"popular": {RefreshedAt: now.Add(-24 * time.Hour), Entries: filled}, "fresh": recent},
+		},
+		{name: "one shelf came back empty just now", write: map[string]store.Snapshot{"popular": recent, "fresh": {RefreshedAt: now}}, want: true},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
 			f := newFixture(t, defaultConfig(), nil)
-			for id, at := range tc.write {
-				require.NoError(t, f.store.Replace(context.Background(), id, at, nil))
-			}
+			f.fill(t, tc.write)
 
 			assert.Equal(t, tc.want, recommendation.Due(f.repo, context.Background()))
 		})
