@@ -1,5 +1,27 @@
-WORKING step 1 is on three levels: claude/atlantis-up-usage 9a1dc227, claude/atlantis-up-internet 9fa3c361, claude/atlantis-corejoin c10de097; claude/atlantis-corejoin-switch 9e9537ba is being checked; the extensions are being merged by your three answers
-2026-12-25T03:47:38Z
+STOPPED 86b5b249b85ff4444194c40947bef37dcbf9f82c
+2026-12-25T03:53:06Z
+
+That hash is the unfinished merge on claude/atlantis-corejoin-ext: it doesn't build. The last whole hash of each level is below. All runs are ended, nothing waits.
+
+Done
+- claude/atlantis-up-usage 9a1dc227 (bf128839 in it), claude/atlantis-up-internet 9fa3c361, claude/atlantis-corejoin c10de097 (50e8a28e), claude/atlantis-corejoin-switch 9e9537ba (4a5e20d3). All pushed.
+- On each of the four: make fmt (no difference), vet for linux with and without the integration tag, the whole lint (0) and gosec (0). Tests: internal/app and tests/kit on the first three (62, 67 and, with the wizard, 120 packages passed); internal, cmd and tests/contractexample on 9e9537ba, 331 packages passed, engine/netbridge failed for want of IPv6.
+
+Untested
+- No full round was finished on these four hashes. Of 9a1dc227 build, make fmt, vet for the three systems, build-docs, the whole lint and gosec passed; its tests, race, integration and coverage were ended.
+- On 9e9537ba: no race, no integration, no coverage, no vet for Windows and macOS, no build-docs. The integration suites that matter for what came last are selfupdate, killed, switching, downloads and crash.
+- On 9fa3c361 no vet for Windows and macOS, on c10de097 it is clean; race, integration and coverage on neither.
+- The last hashes with a full round are 6b7392ab (switching) and 0d8531c9 (corejoin). Nothing ran on Windows or macOS here.
+
+Half done: claude/atlantis-corejoin-ext 86b5b249, 0bde1c23 merged into 9e9537ba, both are its parents
+- Settled, builds, tests passed: internal/engine (netbridge fails for want of IPv6 only), internal/domain, app/repositories/runtime, app/repositories/discovery. The columns of the extensions are in vault/internal/index.
+- Settled, not all green: app/repositories/arrow. TestAdd_ANewRowStartsWithTheStarsKnown/adopted has to expect the InstalledAt an adoption stamps now. TestRetarget_DecidesEveryFieldOfARow has to name Extends and Extensions (new version), Dropped and Brought (carried over). arrow/keepfolder only waits for usecases/mocks to build.
+- Settled, never compiled or tested: app/repositories/downloadqueue (one job for each arrow, `Open` and `IsBehindAnother` are gone; its tests from the extensions that expect a second job have to go or change), app/repositories/usage.go, api/v0/dto. app/errors and app/models were built, but not tested.
+- Decided there: the arrow store stays the one source for advance, so the small interfaces of the extensions beside it are gone; a new release is looked for that fits before the door is entered; Retarget carries Dropped and Brought over; a row that was switched ends the marks of what it names; DepDiff has full names, its `Lost` and `Gained` are `Removed` and `Added`; FromCache is gone, because putting a manifest claims no folder any more; a stop by what a run recorded leaves names as written for an extension too, with a test.
+- 70 files still have conflict marks: app/repositories/lifecycle (43), graph (3), container.go and its test, app/usecases (8), the runtime handlers and their test, docs/spec (8), AGENTS.md, docs/swagger (3, to be generated anew).
+- Left over from the extensions, to be moved into installation/ or deleted: lifecycle/internal/deps/install.go, install_planner_test.go, install_test.go, needs_test.go, orphan_test.go, and brackets.go in internal/kin and in internal/installation.
+- Your answers Q1 (the mark is the one owner; Retire, RetireLeft, settle/retire*.go and LeftDeps go), Q2 and the four rules of Q3 aren't carried out in lifecycle yet. Q3 is only in the queue's command. The rows a switch retires aren't marked yet.
+- Not begun: the links of an extension that follow a switched name with the test on a whole Core, the turn a dropped name and a switch share, the turn and the fit check of a parent that is switched, 9f0fc6f4 and what follows it, the split of files that are too long, the last review.
 
 Report, code only.
 
