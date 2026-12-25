@@ -113,3 +113,6 @@ To your question about test files over 500 lines: the limit is for source files 
 
 ## 01:48Z
 - The formatting check of CI is `make fmt` (gofumpt, then goimports with -local), not gofmt, and it must leave no diff: run it before every hash you name.
+
+## 01:52Z
+At ed8370c1: internal/app/repositories/arrow/internal/store/named.go and searching.go are new files without a named.go / searching.go test beside them; give each its test file and move the tests of these functions there. option.go:5, `type Option func(*storeOptions)`, needs one parameter a line.
