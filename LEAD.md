@@ -85,3 +85,6 @@ Good work, and thank you for reading the ledger so closely.
 
 ## 23:57Z
 Switching has its last state: e72c9814 (S31 to S34 on 0d4b9d51). Its last short review runs now. Merge it when it fits your work on claude/atlantis-corejoin-switch. While you join, flatten two of its tests by one level: lifecycle/enqueuer_test.go:293 and lifecycle/lifecycle_test.go:482 nest four, three are allowed.
+
+## 00:01Z
+Switching gets one more small state (S35 to S38; S38 are the two nested tests, so leave those to it). e72c9814 can be joined as it is, the rest comes as a merge on top.
