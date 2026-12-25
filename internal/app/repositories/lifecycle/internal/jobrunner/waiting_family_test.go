@@ -417,3 +417,28 @@ func TestFamilies_AFamilyThatCannotBeReadFailsTheJob(
 	h.next("fetch v1", "maps").end <- nil
 	assert.Equal(t, apperrors.CodeInternal, h.reach("maps", downloadjob.StageFailed).Ending.Code)
 }
+
+func TestFamilies_ASwitchKeepsItsTurnUntilItIsRecorded(
+	t *testing.T,
+) {
+	for name, begin := range switchesThatWaitForTheirApp() {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.extends[nsOf("maps")] = nsOf("a")
+			begin(h)
+			require.Equal(t, "a", <-h.core.waits)
+			h.enqueue("maps", "other")
+			h.next("fetch v1", "other").end <- nil
+			h.next("install", "other").end <- nil
+			h.reach("other", downloadjob.StageDone)
+			assert.Equal(t, downloadjob.StageQueued, h.stages()["maps"])
+
+			close(h.core.open)
+
+			h.next("fetch v1", "maps").end <- nil
+			h.next("install", "maps").end <- nil
+			h.reach("maps", downloadjob.StageDone)
+			assert.Equal(t, downloadjob.StageDone, h.stages()["a"])
+		})
+	}
+}

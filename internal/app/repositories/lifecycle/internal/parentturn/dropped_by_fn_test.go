@@ -67,3 +67,34 @@ func TestEnter_WhatAnUpdateDropsCannotBeRead(
 
 	require.ErrorIs(t, err, assert.AnError)
 }
+
+func TestEnter_ASwitchAndAnUpdateThatDropTheSameGoOneAfterTheOther(
+	t *testing.T,
+) {
+	const library = domain.Namespace("github.com/acme/library@stable")
+	updating, switching := jobOf("github.com/acme/first@stable", downloadjob.VerbUpdate), jobOf("github.com/acme/second@stable", downloadjob.VerbSwitch)
+	for name, order := range map[string][]downloadjob.Job{
+		"the update first": {updating, switching},
+		"the switch first": {switching, updating},
+	} {
+		t.Run(name, func(t *testing.T) {
+			turns := turnsOf()
+			turns.DroppedBy(func(
+				context.Context,
+				downloadjob.Job,
+			) ([]domain.Namespace, error) {
+				return []domain.Namespace{library}, nil
+			})
+
+			leave, entered, err := turns.Enter(t.Context(), order[0])
+			require.NoError(t, err)
+			_, isBeside, err := turns.Enter(t.Context(), order[1])
+			require.NoError(t, err)
+			leave()
+			_, isNext, err := turns.Enter(t.Context(), order[1])
+			require.NoError(t, err)
+
+			assert.Equal(t, []bool{true, false, true}, []bool{entered, isBeside, isNext})
+		})
+	}
+}

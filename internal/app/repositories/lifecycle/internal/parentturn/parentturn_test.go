@@ -81,6 +81,8 @@ func TestEnter_WhoWaitsWhileAnExtensionIsInstalled(
 		{"an update of another extension", jobOf(skins, downloadjob.VerbUpdate), false},
 		{"an update of the parent", jobOf(server, downloadjob.VerbUpdate), false},
 		{"an update of another version of the parent", jobOf(olderServer, downloadjob.VerbUpdate), false},
+		{"a switch of another extension", jobOf(skins, downloadjob.VerbSwitch), false},
+		{"a switch of the parent", jobOf(server, downloadjob.VerbSwitch), false},
 		{"an install of the parent", jobOf(server, downloadjob.VerbInstall), true},
 		{"an update of an arrow without a row", jobOf("github.com/acme/other@stable", downloadjob.VerbUpdate), true},
 	}
@@ -467,4 +469,37 @@ func TestOnChange_AnUninstallThatIsOnlyTriedChangesNothing(
 	done()
 
 	assert.Equal(t, []string{"free", "changed", "free"}, calls)
+}
+
+func TestEnter_WhoWaitsWhileTheParentIsSwitched(
+	t *testing.T,
+) {
+	testCases := map[string]struct {
+		job  downloadjob.Job
+		free bool
+	}{
+		"an install of an extension":           {jobOf(maps, downloadjob.VerbInstall), false},
+		"an update of an extension":            {jobOf(maps, downloadjob.VerbUpdate), false},
+		"an update of another version of it":   {jobOf(olderServer, downloadjob.VerbUpdate), false},
+		"an update of an arrow without a link": {jobOf("github.com/acme/other@stable", downloadjob.VerbUpdate), true},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			turns := turnsOf()
+			leave, entered, err := turns.Enter(t.Context(), jobOf(server, downloadjob.VerbSwitch))
+			require.NoError(t, err)
+			require.True(t, entered)
+
+			free, err := turns.IsFree(t.Context(), tc.job)
+			require.NoError(t, err)
+			_, _, refused := turns.TakeToUninstall(server)
+			leave()
+			afterwards, err := turns.IsFree(t.Context(), tc.job)
+			require.NoError(t, err)
+
+			assert.Equal(t, tc.free, free)
+			assert.True(t, afterwards)
+			require.ErrorIs(t, refused, apperrors.ErrStateViolation)
+		})
+	}
 }

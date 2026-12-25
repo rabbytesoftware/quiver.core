@@ -22,9 +22,16 @@ func interruptedSwitch(
 ) *harness {
 	t.Helper()
 	h := newHarness(t)
-	h.enqueueSwitch("a")
-	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+	h.interruptSwitch("a")
 	return h
+}
+
+func (h *harness) interruptSwitch(
+	id string,
+) {
+	h.t.Helper()
+	h.enqueueSwitch(id)
+	require.NoError(h.t, h.queue.Advance(h.t.Context(), id, downloadjob.StageInstalling))
 }
 
 func TestSwitch_CutOff_GoesOnOnlyWhenCoreIsReady(
@@ -158,33 +165,36 @@ func TestSwitch_AReleaseThatMoved_IsPlannedWithWhatGoesThen(
 	assert.Equal(t, redis, job.Retired)
 }
 
-func TestSwitch_ThatWaitsForAnOpenApp_HoldsNobodyElseUp(
-	t *testing.T,
+func switchesThatWaitForTheirApp() map[string]func(
+	h *harness,
 ) {
-	tests := map[string]func(
-		t *testing.T,
-	) *harness{
-		"after its steps": func(t *testing.T) *harness {
-			h := newHarness(t)
+	return map[string]func(
+		h *harness,
+	){
+		"after its steps": func(h *harness) {
 			h.core.open = make(chan struct{})
 			h.enqueueSwitch("a")
 			h.start()
 			h.next("fetch v2", "a").end <- nil
 			h.next("install", "a").end <- nil
-			return h
 		},
-		"after a restart": func(t *testing.T) *harness {
-			h := interruptedSwitch(t)
+		"after a restart": func(h *harness) {
+			h.interruptSwitch("a")
 			h.core.open = make(chan struct{})
 			h.core.runtimes = map[domain.Namespace]*domainRuntime.ArrowRuntime{nsOf("a"): succeeded("a")}
 			h.start()
 			h.runner.GoOn()
-			return h
 		},
 	}
-	for name, begin := range tests {
+}
+
+func TestSwitch_ThatWaitsForAnOpenApp_HoldsNobodyElseUp(
+	t *testing.T,
+) {
+	for name, begin := range switchesThatWaitForTheirApp() {
 		t.Run(name, func(t *testing.T) {
-			h := begin(t)
+			h := newHarness(t)
+			begin(h)
 			require.Equal(t, "a", <-h.core.waits)
 			h.enqueue("b")
 			h.next("fetch v1", "b").end <- nil
