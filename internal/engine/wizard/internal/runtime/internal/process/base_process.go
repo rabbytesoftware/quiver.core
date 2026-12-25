@@ -254,11 +254,18 @@ func (p *baseProcess) end(
 ) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), p.grace)
 	defer cancel()
-	err := p.open(process).Signal(ctx, domainstep.SignalKindKill)
-	if err == nil || errors.Is(err, program.ErrNotRunning) {
+	running := p.open(process)
+	err := running.Signal(ctx, domainstep.SignalKindKill)
+	if errors.Is(err, program.ErrNotRunning) {
 		return nil
 	}
-	return fmt.Errorf("process: end %d: %w", process.PID, err)
+	if err == nil {
+		err = running.AwaitEnd(ctx, p.grace)
+	}
+	if err != nil {
+		return fmt.Errorf("process: end %d: %w", process.PID, err)
+	}
+	return nil
 }
 
 func (p *baseProcess) endFirst() error {

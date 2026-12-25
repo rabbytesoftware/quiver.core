@@ -115,9 +115,9 @@ When the context a program runs within ends, the process's own `kill` is called,
 
 A program is a process and what it started. `Program` answers for all of it.
 
-- `Look()` reads the family anew. It is the only one that changes what is known: who belongs to the program, who is spared, whether it is the browser. Everything below only answers from the last look.
+- `Look()` reads the family anew, and once more when it found nobody: a process that starts another one and ends while the system's list is read leaves neither of them in it. It is the only one that changes what is known: who belongs to the program, who is spared, whether it is the browser. Everything below only answers from the last look.
 - `Signal(ctx, kind)` signals what is left of the program, and says `ErrNotRunning` when nothing is. The context bounds it.
-- `AwaitEnd(ctx, patience)` waits until nothing is left. It says `ErrStillRunning` when the patience is over and the error of the context when that ended first.
+- `AwaitEnd(ctx, patience)` waits until nothing is left. After a `kill`, whoever a look still finds is killed again, because a process that was just being started may have missed the first one. That was seen on macOS. It says `ErrStillRunning` when the patience is over and the error of the context when that ended first.
 - `Left()` is what is left: the process itself, or one of those that belong to it, and nil when the program is gone.
 - `Linger(ctx, every, patience, moved)` follows the program like `Follow`, for `patience` at most.
 - `Present()` is everybody who still runs, those that don't count too.
@@ -189,7 +189,7 @@ Another kind is `ErrInvalidSignal`.
 
 ### Ending a program
 
-`End(ctx, process, patience)` is for a program that must go: one left behind that nothing can take back, or one that started after it was stopped. It asks with `graceful`, waits for `patience`, and then ends what is left with `kill`. It reports a program that is still there after that.
+`End(ctx, process, patience)` is for a program that must go: one left behind that nothing can take back, or one that started after it was stopped. It asks with `graceful`, waits for `patience`, and then ends what is left with `kill`. It reports a program that is still there after that. One that ended by itself before the `kill` reached it is what was asked for and no error.
 
 Stopping an arrow doesn't use it. Core never ends an arrow by force on its own. See [wizard.md § Stopping an arrow](wizard.md#stopping-an-arrow).
 
