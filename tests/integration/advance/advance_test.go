@@ -566,7 +566,8 @@ func (s *AdvanceSuite) TestAdvance_AMissingValueOfTheTargetLeavesTheRunningArrow
 	env, tc, f := s.runningStable(s.stableManifest())
 	ns := f.ns("stable")
 	asking := strings.ReplaceAll(string(s.stableManifest()), "command: echo update-ran", `command: echo "${TOKEN}" >> "${WORKDIR}/tokens"; echo update-ran`)
-	v130 := s.publish(f, "v1.3.0", []byte(asking+"variables:\n  - name: TOKEN\n    type: string\n"))
+	asking = strings.Replace(asking, "variables:\n", "variables:\n  - name: TOKEN\n    type: string\n", 1)
+	v130 := s.publish(f, "v1.3.0", []byte(asking))
 
 	s.Equal(http.StatusUnprocessableEntity, tc.Execute(ns, domain.MethodUpdate, nil))
 
