@@ -240,7 +240,10 @@ For the full type catalog see [domain.md](domain.md). For namespaces and `namesp
 | `core/config` | YAML config loader. Embedded `default.yaml` overlaid by `~/.quiver/config.yaml`. Exposes `GetAPI()`, `GetManifold()`, `GetVault()`, `GetNetbridge()`, `GetLogger()`, `GetArrows()`. |
 | `core/metadata` | Embedded `metadata.yaml` with version, paths template (`{{home}}/state/events`, etc.), and platform table for resolving raw URLs (GitHub, GitLab, Bitbucket). |
 | `core/paths` | Concrete on-disk path resolution with per-path mutex on `MkdirAll`. Bridges metadata templates to absolute paths (`Events()`, `Store()`, `Namespaces()`, `Logs()`, plus `*At(homeDir)` variants for tests). |
-| `core/logger` | `slog` initialization. Stderr-only when disabled; rotating file under `logs/Quiver.log` plus stdout when enabled. |
+| `core/logger` | `slog` initialization. Stderr-only when disabled; rotating file under `logs/Quiver.log` plus stdout when enabled. Each goes on without the other: the file when nobody reads stdout any more, stdout when the disk is full. The file is written first. Stdout never holds anybody up: up to 256 lines wait for a reader that is slow, and what doesn't fit is dropped. What is logged after it was closed goes nowhere, so nothing opens the file again. |
+| `core/filelock` | An exclusive lock on a file that the system lets go of when its process ends. The file names who held it last. |
+| `core/throttle` | How long a host asks to be left alone, read out of a 429 or a 403. |
+| `core/tick` | Waiting for the next tick or for a length of time, until a context ends. |
 | `core/shutdown` | Bounded release of what a process holds: `Sequence` and `Split` run ordered phases, `Share` is a part of the time a context has left, and `Group` owns background work, so a stop refuses more of it, cancels what runs and waits for it. Its `Wait` refuses more too, but lets what runs finish. |
 | `core/turn` | `Turn[K]` lets work on one key wait for the work before it on the same key, for as long as its context allows. Work on two keys never waits for each other. |
 | `core/fns` | FetchNShare — strategy-dispatched filesystem and HTTP I/O (`Read`, `Write`, `Download`, `Fetch`, `Copy`, etc.). Local strategy for paths, remote strategy for `http://` and `https://` URLs. |
@@ -299,7 +302,7 @@ The binary is a single Cobra command tree. `quiver daemon` is the only subcomman
 Configuration sources are layered:
 
 1. `internal/core/metadata/metadata.yaml` is embedded at compile time. It declares paths templates (`{{home}}/state/events`, `{{home}}/vault`, etc.), platform raw-URL templates, and product identity. The `home` field has an OS-aware default (`~/.quiver` on Unix, `{{PROFILE}}\Documents\.quiver` on Windows).
-2. `internal/core/config/default.yaml` is also embedded — it provides defaults for `api.host`, `api.port`, `manifold.fetch_timeout`, `vault.sweep_interval`, `vault.ttl`, `netbridge`, `logger`, and `arrows.auto_retry`.
+2. `internal/core/config/default.yaml` is also embedded — it provides defaults for `api.host`, `api.port`, `manifold.fetch_timeout`, `vault.sweep_interval`, `vault.ttl`, `netbridge`, `logger`, and `arrows`.
 3. At process start, `config.Get()` overlays any present fields from `~/.quiver/config.yaml` (resolved via `metadata.GetConfigPath()`) onto the embedded defaults. Missing fields keep their embedded values.
 
 Path resolution is centralized in `core/paths`. Every component asks `paths.Events()`, `paths.Store()`, `paths.Namespaces()`, etc. — never `os.MkdirAll` or string concatenation. Per-path mutexes serialize concurrent first-time creation across goroutines.

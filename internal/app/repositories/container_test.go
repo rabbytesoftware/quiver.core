@@ -19,7 +19,6 @@ import (
 	appmocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
 	repositories "github.com/rabbytesoftware/quiver.core/internal/app/repositories"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/lookup"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	authdomain "github.com/rabbytesoftware/quiver.core/internal/domain/auth"
@@ -144,7 +143,7 @@ func newTestContainer(
 		nil,
 		axPairingCode,
 		axDevice,
-		db,
+		":memory:",
 	)
 	require.NoError(t, err)
 	return c
@@ -191,7 +190,7 @@ func newTestContainerWithVaultAndManifold(
 		nil,
 		axPairingCode,
 		axDevice,
-		db,
+		":memory:",
 	)
 	require.NoError(t, err)
 	return c
@@ -242,7 +241,7 @@ func TestNew_RuntimeWiringFails_ReleasesCollectionStore(
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
 		&mocks.Netbridge{}, domain.OSDarwinARM64, nil, nil,
-		nil, nil, nil, nil,
+		nil, nil, nil, "",
 	)
 	require.Error(t, err)
 
@@ -298,7 +297,7 @@ func TestNew_OnArrowAdded_TriggersSyncDependencies(
 		nil,
 		axPairingCode,
 		axDevice,
-		db,
+		":memory:",
 	)
 	require.NoError(t, err)
 
@@ -319,7 +318,11 @@ func TestNew_OnArrowAdded_TriggersSyncDependencies(
 
 	var syncCalled atomic.Bool
 
-	require.NoError(t, c.Arrow.OnArrowAdded(func(_ context.Context, _ domain.Namespace, _ domain.Arrow) error {
+	require.NoError(t, c.Arrow.OnArrowAdded(func(
+		_ context.Context,
+		_ domain.Namespace,
+		_ domain.Arrow,
+	) error {
 		syncCalled.Store(true)
 		return nil
 	}))
@@ -602,7 +605,7 @@ func newDiscoverableContainer(
 		nil,
 		axPairingCode,
 		axDevice,
-		db,
+		":memory:",
 	)
 	require.NoError(t, err)
 	return c, axArrow
@@ -646,11 +649,11 @@ func TestDiscovery_CandidateInTheCatalogIsFlaggedKnown(
 	require.NoError(t, adoptPin(c, ns))
 	axArrow.WaitPublish()
 
-	known, err := lookup.Known(c.Arrow)(context.Background(), ns.BareNamespace())
+	known, err := repositories.KnownTo(c.Arrow)(context.Background(), ns.BareNamespace())
 	require.NoError(t, err)
 	assert.True(t, known)
 
-	missing, err := lookup.Known(c.Arrow)(
+	missing, err := repositories.KnownTo(c.Arrow)(
 		context.Background(),
 		domain.Namespace("github.com/user/absent"),
 	)
@@ -1173,7 +1176,7 @@ func TestNew_GraphFails_ReturnsError(
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
 		&mocks.Netbridge{}, domain.OSDarwinARM64, nil, nil,
-		nil, nil, nil, nil,
+		nil, nil, nil, "",
 	)
 	require.Error(t, err)
 	assert.Nil(t, c)
@@ -1207,7 +1210,7 @@ func TestNew_ArrowFails_ReturnsError(
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
 		&mocks.Netbridge{}, domain.OSDarwinARM64, nil, nil,
-		nil, nil, nil, nil,
+		nil, nil, nil, "",
 	)
 	require.Error(t, err)
 	require.ErrorIs(t, err, errSubscribeBoom)
@@ -1233,7 +1236,7 @@ func TestNew_CollectionFails_ReturnsError(
 		db, axArrow, axRuntime, axCollection, t.TempDir(),
 		nil, nil, nil, nil,
 		&mocks.Netbridge{}, domain.OSDarwinARM64, nil, nil,
-		nil, nil, nil, nil,
+		nil, nil, nil, "",
 	)
 	require.Error(t, err)
 	assert.Nil(t, c)
@@ -1258,7 +1261,7 @@ func TestNew_PairingCodeFails_ReturnsError(
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
 		&mocks.Netbridge{}, domain.OSDarwinARM64, nil, nil,
-		nil, nil, newTestAsynxDevice(t), db,
+		nil, nil, newTestAsynxDevice(t), ":memory:",
 	)
 	require.Error(t, err)
 	assert.Nil(t, c)
@@ -1283,7 +1286,7 @@ func TestNew_DeviceFails_ReturnsError(
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
 		&mocks.Netbridge{}, domain.OSDarwinARM64, nil, nil,
-		nil, newTestAsynxPairingCode(t), nil, db,
+		nil, newTestAsynxPairingCode(t), nil, ":memory:",
 	)
 	require.Error(t, err)
 	assert.Nil(t, c)

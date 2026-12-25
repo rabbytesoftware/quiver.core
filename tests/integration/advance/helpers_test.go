@@ -28,8 +28,6 @@ const wait = 120 * time.Second
 const (
 	installMarker = "install-marker"
 	updateRefs    = "update-refs"
-	holdFile      = "hold"
-	releaseFile   = "release"
 )
 
 // fixture is a repo owned by one test: its tags move, so it is never shared.
@@ -103,8 +101,11 @@ func (s *AdvanceSuite) checkAvailable(tc *kit.TypedClient, ns string) *dto.Avail
 	return result.Available
 }
 
-func (s *AdvanceSuite) update(tc *kit.TypedClient, ns string) {
-	s.Require().Equal(http.StatusAccepted, tc.Execute(ns, domain.MethodUpdate, nil))
+func (s *AdvanceSuite) update(
+	tc *kit.TypedClient,
+	ns string,
+) {
+	s.Require().Equal(http.StatusAccepted, tc.Execute(ns, domain.MethodUpdate, kit.NotHeld().Vars()))
 }
 
 // waitAdvanced waits until the row stands at commit with nothing ahead of it
@@ -206,4 +207,14 @@ func (p *detailPoller) stop() (int, []int) {
 
 func (p *detailPoller) halt() {
 	p.once.Do(func() { close(p.done) })
+}
+
+func (s *AdvanceSuite) updateHeld(
+	tc *kit.TypedClient,
+	ns string,
+) kit.HeldStep {
+	held := kit.NewHeldStep(s.T())
+	s.Require().Equal(http.StatusAccepted, tc.Execute(ns, domain.MethodUpdate, held.Vars()))
+	held.WaitBegun(s.T())
+	return held
 }

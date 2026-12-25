@@ -7,7 +7,9 @@ type Option func(*storeOptions)
 func WithRefreshed(
 	fn func(domain.Arrow),
 ) Option {
-	return func(o *storeOptions) {
+	return func(
+		o *storeOptions,
+	) {
 		o.onRefreshed = fn
 	}
 }

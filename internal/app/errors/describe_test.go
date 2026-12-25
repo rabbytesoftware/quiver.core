@@ -19,6 +19,7 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
 )
 
 type description struct {
@@ -168,6 +169,16 @@ func TestDescribe_WrappedErrors(
 			description{code: "not_found", sentence: "not found"},
 		},
 		{
+			"a repository too large says so",
+			fmt.Errorf("add: %w: %w", apperrors.ErrFetchFailed, resolver.ErrRepositoryTooLarge),
+			description{code: "fetch_failed", sentence: "fetch failed: the repository is too large"},
+		},
+		{
+			"a manifest too large says so",
+			fmt.Errorf("add: %w: %w", apperrors.ErrFetchFailed, resolver.ErrManifestTooLarge),
+			description{code: "fetch_failed", sentence: "fetch failed: the manifest is too large"},
+		},
+		{
 			"a state violation says why",
 			fmt.Errorf("uninstall: %w", apperrors.NewStateViolation("stop", "ready")),
 			description{code: "state_violation", sentence: "cannot stop: arrow is ready"},
@@ -214,7 +225,9 @@ func TestDescribe_WrappedErrors(
 		},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
 			assert.Equal(t, tc.want, describe(tc.err))
 		})
 	}

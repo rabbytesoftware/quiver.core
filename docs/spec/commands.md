@@ -62,7 +62,7 @@ Removal is performed via `axArrow.Forget(namespace)`, not a dedicated command. T
 | `MarkUninstalled` | `arrow.uninstalled.<ns>` | yes | `current != nil` | namespace |
 | `MarkLastUsed` | `arrow.last_used.<ns>` | yes | `current != nil` | namespace |
 | `RecordAvailable` | `arrow.available_checked.<ns>` | yes | `current != nil` and `current.Resolved` equals the `Resolved` the answer was judged against | namespace |
-| `RecordStars` | `arrow.stars_checked.<ns>` | yes | `current != nil` and its last star check is not later than this one | namespace |
+| `RecordStars` | `arrow.stars_checked.<ns>` | yes | `current != nil` and the stars were not asked for later than by this one | namespace |
 | `RecordUsage` | `arrow.measured.<ns>` | yes | `current != nil`, installed, with another number of bytes or files than this one, not measured later than this | namespace |
 | `RefreshManifest` | `arrow.manifest_refreshed.<ns>` | yes | `current != nil` | namespace |
 | `AdvanceArrow` | `arrow.advanced.<ns>` | yes | `current != nil` | namespace |
@@ -89,7 +89,7 @@ Records what a version check found ahead of the row (`Available`), or clears it 
 
 ### `RecordStars` (`arrow.stars_checked`)
 
-Records what a star check learned (`Stars`) and when (`StarsCheckedAt`). One is sent for each row of the repository, so every version shows the same number. A check that got no answer sends the old number with its own time, which is what keeps a host that refuses from being asked again the same day. Validation refuses an answer older than the one the row has.
+Records what a version check learned of the stars (`Stars`) and when (`StarsCheckedAt`). One is sent for each row of the repository, so every version shows the same number. A check that got no answer sends the old number with its own time, which is what keeps a host that refuses from being asked again the same day. Validation refuses an answer older than the one the row has.
 
 ### `RecordUsage` (`arrow.measured`)
 

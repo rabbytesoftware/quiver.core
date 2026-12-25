@@ -25,6 +25,11 @@ type Manifold interface {
 		namespace domain.Namespace,
 	) (*domain.Arrow, []byte, string, error)
 
+	ResolveFoundArrow(
+		ctx context.Context,
+		namespace domain.Namespace,
+	) (*domain.Arrow, []byte, string, error)
+
 	ResolveArrowAt(
 		ctx context.Context,
 		namespace domain.Namespace,
@@ -147,7 +152,7 @@ func newManifold(
 	}
 
 	return withOptions(&manifold{
-		rsv:       resolver.New(fetchTimeout, lookup),
+		rsv:       resolver.New(fetchTimeout, lookup, ""),
 		parser:    parser.New(translator.NewTranslator(), compiler.New(), ruleset.New()),
 		hosts:     lookup,
 		timeout:   fetchTimeout,
@@ -200,6 +205,25 @@ func (m *manifold) ResolveArrow(
 	namespace domain.Namespace,
 ) (*domain.Arrow, []byte, string, error) {
 	raw, filename, err := m.resolveArrowBytes(ctx, namespace)
+	return m.arrowFrom(ctx, namespace, raw, filename, err)
+}
+
+func (m *manifold) ResolveFoundArrow(
+	ctx context.Context,
+	namespace domain.Namespace,
+) (*domain.Arrow, []byte, string, error) {
+	rawFilesOnly := &manifold{rsv: m.rsv.RawFilesOnly(), parser: m.parser}
+	raw, filename, err := rawFilesOnly.resolveArrowBytes(ctx, namespace)
+	return m.arrowFrom(ctx, namespace, raw, filename, err)
+}
+
+func (m *manifold) arrowFrom(
+	ctx context.Context,
+	namespace domain.Namespace,
+	raw []byte,
+	filename string,
+	err error,
+) (*domain.Arrow, []byte, string, error) {
 	draftedFrom := ""
 	if err != nil && m.fl != nil {
 		raw, filename, draftedFrom, err = m.fl.Recover(ctx, namespace, err)
@@ -316,16 +340,36 @@ func (m *manifold) FreshSnapshot(
 	return m.snapshots.FreshSnapshot(ctx, ns)
 }
 
+func isFinal(
+	err error,
+) bool {
+	var busy *resolver.HostBusyError
+	tooLarge := errors.Is(err, resolver.ErrRepositoryTooLarge) || errors.Is(err, resolver.ErrManifestTooLarge)
+	return tooLarge || errors.Is(err, ErrInvalidManifest) || errors.As(err, &busy)
+}
+
 func (m *manifold) ResolveArrowAtCommit(
 	ctx context.Context,
 	ns domain.Namespace,
 	ref string,
 	commit string,
 ) (*domain.Arrow, []byte, string, error) {
-	arrow, raw, filename, err := m.ResolveArrow(ctx, ns.WithRef(commit))
-	fallBack := ref != "" && ref != commit && !errors.Is(err, ErrInvalidManifest)
-	if err != nil && fallBack {
-		arrow, raw, filename, err = m.ResolveArrow(ctx, ns.WithRef(ref))
+	return arrowAtCommit(ctx, ns, ref, commit, m.ResolveArrow)
+}
+
+func arrowAtCommit(
+	ctx context.Context,
+	ns domain.Namespace,
+	ref string,
+	commit string,
+	resolve func(
+		ctx context.Context,
+		namespace domain.Namespace,
+	) (*domain.Arrow, []byte, string, error),
+) (*domain.Arrow, []byte, string, error) {
+	arrow, raw, filename, err := resolve(ctx, ns.WithRef(commit))
+	if err != nil && ref != "" && ref != commit && !isFinal(err) {
+		arrow, raw, filename, err = resolve(ctx, ns.WithRef(ref))
 	}
 	if err != nil {
 		return nil, nil, "", fmt.Errorf("manifold: resolve arrow %s at %s (commit %s): %w", ns, ref, commit, err)

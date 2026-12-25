@@ -202,16 +202,15 @@ func TestFootprint_AFolderThatIsALinkToNothingIsAnError(
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
-func TestFootprint_WhatDisappearsWhileCounting(
+func TestFootprint_WhatDisappearsWhileCountingIsSkipped(
 	t *testing.T,
 ) {
 	testCases := []struct {
 		name string
 		gone string
-		want size
 	}{
-		{name: "a file", gone: "b", want: withoutTheRemovedFile()},
-		{name: "a folder", gone: "c", want: size{bytes: 23, files: 3}},
+		{name: "a file", gone: "b"},
+		{name: "a folder", gone: "c"},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(
@@ -222,17 +221,9 @@ func TestFootprint_WhatDisappearsWhileCounting(
 			ctx := &checkedContext{Context: context.Background()}
 			ctx.onCheck = removeOnCheck(t, 2, filepath.Join(root, tc.gone))
 
-			assert.Equal(t, tc.want, measure(t, ctx, root))
+			assert.Equal(t, size{bytes: 23, files: 3}, measure(t, ctx, root))
 		})
 	}
-}
-
-func withoutTheRemovedFile() size {
-	isSizeReadWithTheFolder := runtime.GOOS == "windows"
-	if isSizeReadWithTheFolder {
-		return size{bytes: 43, files: 4}
-	}
-	return size{bytes: 23, files: 3}
 }
 
 func removeOnCheck(

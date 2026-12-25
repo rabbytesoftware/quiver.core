@@ -101,18 +101,17 @@ var errNotDiscovery = errors.New("stub provider: discovery never asks this")
 
 // ─── stub manifold ───────────────────────────────────────────────────────────
 
-// stubManifold answers ResolveArrow from a table keyed by the exact namespace
-// it was asked for, and records every namespace so tests can assert on the
-// requests made rather than only on what came back.
 type stubManifold struct {
 	mu        sync.Mutex
 	requested []domain.Namespace
 	resolve   func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, []byte, string, error)
 	parse     func(raw []byte) (*domain.Arrow, error)
 	snap      *domain.RefSnapshot
+
+	snapshotErr error
 }
 
-func (s *stubManifold) ResolveArrow(
+func (s *stubManifold) ResolveFoundArrow(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (*domain.Arrow, []byte, string, error) {
@@ -120,6 +119,13 @@ func (s *stubManifold) ResolveArrow(
 	s.requested = append(s.requested, ns)
 	s.mu.Unlock()
 	return s.resolve(ctx, ns)
+}
+
+func (s *stubManifold) ResolveArrow(
+	_ context.Context,
+	_ domain.Namespace,
+) (*domain.Arrow, []byte, string, error) {
+	return nil, nil, "", errors.New("a search reads nothing as if a person had named it")
 }
 
 func (s *stubManifold) requests() []domain.Namespace {
@@ -170,6 +176,9 @@ func (s *stubManifold) Snapshot(
 	_ context.Context,
 	_ domain.Namespace,
 ) (domain.RefSnapshot, error) {
+	if s.snapshotErr != nil {
+		return domain.RefSnapshot{}, s.snapshotErr
+	}
 	if s.snap == nil {
 		return domain.RefSnapshot{}, errors.New("not used")
 	}

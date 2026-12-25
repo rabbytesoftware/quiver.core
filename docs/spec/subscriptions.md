@@ -70,16 +70,15 @@ The arrow repository claims exactly one subscriber per arrow topic (`RegisterRea
 
 - One walk of the folder serves everybody who asks for the same arrow while it runs. Somebody who leaves doesn't stop it for the others, and the last one to leave does.
 - `RecordUsage` never joins a walk that already runs. A client may have begun that one while the arrow was still being updated, and its count would then be of a half-updated folder.
-- `Shutdown` cancels every walk and starts no other. The wait for them shares the half of the time that is left with the star check below. A number lost that way comes back after the next install or update, and `GET /v0/arrow/{ns}/usage` measures again whenever it is asked.
+- `Shutdown` cancels every walk and starts no other. It waits for them for at most half of the time that is left, so the event store always has the other half to drain. A number lost that way comes back after the next install or update, and `GET /v0/arrow/{ns}/usage` measures again whenever it is asked.
 
-**The star check** (`arrow/internal/starcheck`) is what sends `arrow.stars_checked`:
+**The stars** are asked by the version check (`arrow/internal/versioncheck`), which is what sends `arrow.stars_checked`:
 
-- Opening the page of an arrow in the library (`GetDetail`) starts one in the background when the row's number is older than `arrows.star_ttl` (default `24h`). The page doesn't wait for it. A list never starts one, and an arrow that isn't in the library asks nothing.
-- One request serves every row of the repository, and pages opened at the same time share it. A row added later takes the number the others have. A fork is a repository of its own.
-- A repository is asked at most once per `arrows.star_ttl`, whether it answers or not.
-- An arrow without a number of its own shows what the repository's other rows have, or else what a search found (`vault.FindStars`). When neither knows, there is no number: never 0.
+- Every version check of a row also asks for the stars of its repository when the row's number is older than `arrows.star_ttl` (default `24h`). A check runs in the background when the page of an arrow in the library is opened (`GetDetail`), installed or not, at most once per `arrows.version_check_ttl`; every `arrows.version_check_interval` for the installed rows; and for Core's own row at boot. A page doesn't wait for it. A list never starts one, and an arrow that isn't in the library asks nothing.
+- One answer serves every row of the repository. Who asks at the same time shares the request, which the provider sees to ([manifold.md](./manifold.md)). A row added later, by a person, as a dependency or by an adoption, takes the number the others have. A fork is a repository of its own.
+- A repository is asked at most once per `arrows.star_ttl`, whether it answers or not, also over a restart, since the time is on the rows. Only a limit that names its time is different: nothing is recorded, nobody asks the host's API for any repository until the time is over, and the next version check after it asks again.
+- An arrow without a number of its own shows what the repository's other rows have, or else what a search found (`store.KnownStars`, over `vault.FindStars`). When neither knows, there is no number: never 0.
 - The rows of one repository are read by themselves (`store.ListRepository`), so an arrow without a number doesn't cost a read of the whole catalog.
-- `Shutdown` starts no new check and ends the running ones, which then record nothing: the arrow is asked for again the next time its page is opened. It waits for them for at most half of the time it was given, so the event store always has the other half to drain. A host that doesn't answer can't hold it, because a request for a repository's metadata lets its caller leave while the answer is still on its way to the provider's cache.
 
 The graph repository has no subscription of its own: its edges are written by the `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks the repositories container wires (see [Use-Case Wiring](#use-case-wiring)).
 
@@ -130,7 +129,7 @@ The lifecycle repository (`app/repositories/lifecycle`) registers one further ca
 | Source callback | Reaction |
 |---|---|
 | `Runtime.OnRuntimeEnded` | lifecycle `deps.OnRuntimeEnded` — stops the services that nothing needs any more, uninstalls orphaned dependencies, and hands an update's end to the settling (see [usecases.md § Services](usecases.md)) |
-| `Runtime.OnRuntimeEnded` | `keepusage` (`container.go::wireUsage`) — after an `_install` or `_update` that succeeded, has the arrow's folder measured and recorded (`Arrow.RecordUsage`). It runs in the background: a walk of a big folder inside the subscriber would hold every later event of that runtime, and waiting there for the arrow aggregate could close a circle between the two aggregates' workers. The container's shutdown ends and waits for it after the runtime drained and before the arrow store closes |
+| `Runtime.OnRuntimeEnded` | `arrow.KeepUsage` (`container.go::wireUsage`) — after an `_install` or `_update` that succeeded, has the arrow's folder measured and recorded (`Arrow.RecordUsage`). It runs in the background: a walk of a big folder inside the subscriber would hold every later event of that runtime, and waiting there for the arrow aggregate could close a circle between the two aggregates' workers. The container's shutdown ends and waits for it after the runtime drained and before the arrow store closes |
 
 The end of **any** run stops the services that Quiver started and that no running arrow needs. The end is reported however the run ended, so a program that quits by itself, fails or is stopped all count. The end of a service's own run does the same, which is how the services of a service stop after it.
 
@@ -308,6 +307,14 @@ Every phase runs even when an earlier one fails, and each gets its own share of 
 Because nothing wires this to a process signal, in practice the daemon currently terminates abruptly. Subscriptions stop firing the moment the process dies; partial executions are surfaced on the next start by `RecoverTransients`.
 
 See [wizard.md § Shutdown](wizard.md#shutdown) and [runtime.md § Shutdown](runtime.md#shutdown) for the engine-side details.
+
+### One Core for a socket
+
+A Core binds its socket file a moment before it listens on it. A second Core that dials in between is refused exactly as it is by the file a crash left behind, so an unanswered file says nothing about its owner. Whoever listens on a socket therefore holds an exclusive lock on the file beside it, `quiver.sock.lock` for `quiver.sock` (`core/gateway/transports`, over `core/filelock`), from before it looks at the socket file until it has closed the listener. Who doesn't get the lock says that a daemon is already running and leaves at once. Only the holder may take a socket file for a leftover and remove it, and only when the connection is refused: on Linux a full backlog means that somebody listens, and any other failure to dial says nothing, so the file stays. macOS calls a full backlog refused too, which only matters beside a Core of an earlier version.
+
+Who closes lets go of the lock right after its file is gone. A successor can't lose in between: a self-update starts the new Core only when the old process has ended, and with it every lock it held, and whoever else sees that the socket is gone still has to start a process before that one asks for the lock.
+
+The file of the lock stays. A Core of an earlier version holds no such lock, so the holder still dials before it removes anything, and an earlier version started at the same instant can still take the socket file of a newer one. When it closes, it removes the socket file only if that is still the one it bound.
 
 ---
 

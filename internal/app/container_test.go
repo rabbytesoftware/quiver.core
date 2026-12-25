@@ -14,13 +14,14 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/adapter"
 	"github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
-	"github.com/rabbytesoftware/quiver.core/internal/app/internal/readmodel"
+	adapterSqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine"
+	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
 // testAddArrowCmd is a minimal Command[domain.Arrow] used to drive newAsynx's
@@ -187,7 +188,9 @@ func TestContainer_Shutdown_ClosesArrowsReadModel(t *testing.T) {
 		"arrows.db must be closed once every aggregate has drained")
 }
 
-func TestDiscardRepos_ReleasesArrowsHandleAndRepositories(t *testing.T) {
+func TestDiscardRepos_ReleasesArrowsHandleAndRepositories(
+	t *testing.T,
+) {
 	home := t.TempDir()
 
 	engines, err := engine.New(context.Background(), engine.WithHomeDir(home))
@@ -205,7 +208,7 @@ func TestDiscardRepos_ReleasesArrowsHandleAndRepositories(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, sqlDB.PingContext(context.Background()))
 
-	discardRepos(c.repos, c.arrowsDB, c.deviceDB)
+	discardRepos(c.repos, c.arrowsDB)
 
 	assert.Error(t, sqlDB.PingContext(context.Background()),
 		"a failed construction must release the arrows handle")
@@ -213,8 +216,7 @@ func TestDiscardRepos_ReleasesArrowsHandleAndRepositories(t *testing.T) {
 		c.repos.Collection.Follow(context.Background(), "github.com/org/repo", &domain.Collection{}, nil),
 		"a failed construction must release the repositories it already built")
 
-	// Releasing what is already released reports rather than panics.
-	discardRepos(c.repos, c.arrowsDB, c.deviceDB)
+	discardRepos(c.repos, c.arrowsDB)
 }
 
 func TestNew_CollectionStoreUnopenable_ReturnsError(t *testing.T) {
@@ -263,9 +265,9 @@ func release(
 	t.Cleanup(func() { _ = c.Shutdown(context.Background()) })
 }
 
-// newContainer wires the real thing on a temp home: the container's job is to
-// compose engines and adapters, and a stubbed engine would not exercise that.
-func newContainer(t *testing.T) *Container {
+func newContainer(
+	t *testing.T,
+) *Container {
 	t.Helper()
 
 	home := t.TempDir()
@@ -275,6 +277,7 @@ func newContainer(t *testing.T) *Container {
 	engines, err := engine.New(ctx, engine.WithHomeDir(home))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = engines.Shutdown(context.Background()) })
+	engines.Manifold = &mocks.HostlessManifold{Manifold: engines.Manifold}
 
 	adapters, err := adapter.New(adapter.WithHomeDir(home))
 	require.NoError(t, err)
@@ -399,7 +402,7 @@ func TestContainer_Start_SelfRegistrationFails_LogsAndContinues(
 ) {
 	c := newContainer(t)
 	c.version = "stable-25.9.2-test"
-	require.NoError(t, readmodel.Close(c.arrowsDB))
+	require.NoError(t, adapterSqlite.CloseDB(c.arrowsDB))
 
 	assert.NotPanics(t, func() { c.Start(context.Background()) })
 }
