@@ -218,3 +218,9 @@ The review of the behaviour of 0bde1c23..2b1ac981: G94 to G97, G100 and G101 hol
 
   A row that was never installed has to give up what it placed too. Check that giving up works when that row has no work folder, or only half of one. Test with the whole Core, exactly these steps; and once more where a person's own lib@v2 is there and P newly gains lib@v1, whose install fails half way.
 - **G106.** Same file: the rows set aside regain without anyone they may take from; before these commits the replaced version was one. If the failed update's own expose placed a command of such a row, the row never gets it back. Name the replaced version there as well, with a test.
+
+## 23:12Z
+At d455ba7e two tests of the parents are gone while the code they held is still there:
+1. `TestRemove_WhatItsLastRunLeftStillRuns_IsRefused` (deps/leaving_test.go at 9e9537ba): `rowremoval.requireEnded` (lifecycle/internal/rowremoval/rowremoval.go:174) still refuses with `ErrProgramLeft`, but no test of the removal asks for it; `rowremoval_test.go` puts only `ErrStateUnreadable` into `left`. A case there: `RequireEnded` answers `apperrors.NewProgramLeft`, `Remove` returns it and no row goes.
+2. `TestBring_WhatFailsInstallsNothing` (deps/sync_test.go at 0bde1c23): `installation.bring` (deps/internal/installation/synced.go:67) still stops when the state can't be read or `MarkBrought` fails, but `heldLook.markErr` is never set by any test. Both cases belong beside `synced_test.go`.
+Worth a look the same way: the other test names of both parents that are no longer there.
