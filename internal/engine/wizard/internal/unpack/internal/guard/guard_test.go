@@ -512,5 +512,10 @@ func TestGuard_File_AnotherProgramHasItOpen_SaysSoWhereThatRefusesIt(
 
 	err := g.File(t.Context(), "plain", 0o644, strings.NewReader("new"))
 
-	assert.ErrorIs(t, err, want)
+	require.ErrorIs(t, err, want)
+	if want == nil {
+		return
+	}
+	assert.ErrorContains(t, err, "replace plain")
+	assert.NotContains(t, err.Error(), "file exists")
 }

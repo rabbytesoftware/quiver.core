@@ -127,5 +127,9 @@ func TestSwap_AFileInItIsOpen_SaysWhatTheSystemAllowsToSay(
 
 	err := Swap(staged, dest, filepath.Join(root, "aside"), os.Rename)
 
-	assert.ErrorIs(t, err, want)
+	require.ErrorIs(t, err, want)
+	if want == nil {
+		return
+	}
+	assert.ErrorContains(t, err, dest)
 }
