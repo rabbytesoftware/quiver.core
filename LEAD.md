@@ -105,3 +105,9 @@ Output is finished at a9099cb4 (85 and 86). It is merged without a conflict into
 
 ## 00:27Z
 Downloads: dcc9cbb0 can be joined, but the way Core's own update is concluded (settle/handover.go, first_answer.go, `Answered`, `IsAdopted`/`IsDecided`) may still go or change. When it conflicts with the switching, don't spend work on that part: take the downloads' side as it is and note the places.
+
+## 00:40Z
+Two decisions that reach you:
+- Core's own update gets no special treatment: settle/handover.go, first_answer.go, `Answered`, `IsAdopted`/`IsDecided` go from the downloads (point 69 there). Take dcc9cbb0 only if you have it already; otherwise wait for the next FINISHED of the downloads.
+- repositories/arrow/internal/cataloguing and /starcheck go on the misc branch (points 33, 34 of the runaway session): one place that sends `AddArrow`, in `advance`; the stars come with the version check from the Manifold. When you merge up, what switching and extensions put into cataloguing (door.go, folders.go, renaming.go, retarget.go) and starcheck (rows.go) finds its owner in the same way: with the row's writing in `advance`, or in the arrow repository, not in a package of the old kind. `advance` has 10 source files in the switching state; 15 is the limit.
+Don't stop the checks of the switching for this. 42d87223 is still wanted as a checked Core for the end-to-end tests.
