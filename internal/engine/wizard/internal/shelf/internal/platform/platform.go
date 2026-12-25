@@ -12,6 +12,9 @@ type Platform struct {
 	Desktop  models.Exposer
 	Path     models.PathManager
 	SafeName func(name string) bool
+
+	Claimants []models.Claimant
+	Folders   models.Folders
 }
 
 type Seams struct {

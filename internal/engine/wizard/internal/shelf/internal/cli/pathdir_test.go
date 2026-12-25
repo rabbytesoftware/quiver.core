@@ -20,7 +20,7 @@ import (
 
 type pathDirFixture struct {
 	*mocks.Sandbox
-	exposer models.Exposer
+	exposer *pathDir
 }
 
 func newPathDirFixture(
@@ -184,4 +184,24 @@ func TestPathDir_Remove_ReadError(t *testing.T) {
 	err := f.exposer.Remove(context.Background(), f.Layout(t), models.NamespaceClaim(mocks.BareA), nil)
 
 	require.ErrorIs(t, err, boom)
+}
+
+func TestPathDir_ItsFoldersCanBeNamedAndPutBack(
+	t *testing.T,
+) {
+	f := newPathDirFixture(t)
+	own := filepath.Join(f.Workdir(t, mocks.NsA), "bin")
+	f.UserPath.Value = strings.Join([]string{`C:\Windows`, own}, userpath.Separator)
+	layout := f.Layout(t)
+
+	folders, err := f.exposer.ClaimedFolders(layout, models.NamespaceClaim(mocks.BareA))
+	require.NoError(t, err)
+	assert.Equal(t, []string{own}, folders)
+	f.UserPath.Value = `C:\Windows`
+	require.NoError(t, f.exposer.PutBack(t.Context(), own))
+
+	assert.Equal(t, []string{`C:\Windows`, own}, f.entries())
+	f.UserPath.ReadErr = assert.AnError
+	_, err = f.exposer.ClaimedFolders(layout, models.NamespaceClaim(mocks.BareA))
+	require.ErrorIs(t, err, assert.AnError)
 }

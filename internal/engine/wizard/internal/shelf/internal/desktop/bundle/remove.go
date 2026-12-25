@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf/internal/ownership"
 )
 
 func (e *exposer) Remove(
@@ -18,38 +19,46 @@ func (e *exposer) Remove(
 	claim models.Claim,
 	keep map[string]bool,
 ) error {
-	var errs []error
-	for _, dir := range l.Apps {
-		errs = append(errs, e.removeAppsIn(dir, claim, keep))
-	}
-	return errors.Join(errs...)
+	claimed, err := e.Claimed(l, claim)
+	return errors.Join(err, ownership.RemoveClaimed(claimed, keep))
 }
 
-func (e *exposer) removeAppsIn(
+func (e *exposer) Places(
+	l models.Layout,
+) []string {
+	return l.Apps
+}
+
+func (e *exposer) Claimed(
+	l models.Layout,
+	claim models.Claim,
+) (claimed []string, err error) {
+	failures := []error{}
+	for _, dir := range l.Apps {
+		found, err := e.claimedIn(dir, claim)
+		claimed = append(claimed, found...)
+		failures = append(failures, err)
+	}
+	return claimed, errors.Join(failures...)
+}
+
+func (e *exposer) claimedIn(
 	dir string,
 	claim models.Claim,
-	keep map[string]bool,
-) error {
+) (claimed []string, err error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return fmt.Errorf("list %s: %w", dir, err)
+		return nil, fmt.Errorf("list %s: %w", dir, err)
 	}
-
-	var errs []error
 	for _, d := range entries {
 		path := filepath.Join(dir, d.Name())
-		if keep[path] || !d.IsDir() || !strings.HasSuffix(d.Name(), models.BundleExt) {
+		if !d.IsDir() || !strings.HasSuffix(d.Name(), models.BundleExt) || !e.bundles.Owner(path).ClaimedBy(claim) {
 			continue
 		}
-		if !e.bundles.Owner(path).ClaimedBy(claim) {
-			continue
-		}
-		if err := os.RemoveAll(path); err != nil {
-			errs = append(errs, fmt.Errorf("remove %s: %w", path, err))
-		}
+		claimed = append(claimed, path)
 	}
-	return errors.Join(errs...)
+	return claimed, nil
 }

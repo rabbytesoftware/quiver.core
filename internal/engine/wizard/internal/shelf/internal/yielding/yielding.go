@@ -1,0 +1,204 @@
+package yielding
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf/internal/models"
+)
+
+const (
+	aside      = ".quiver-yielded"
+	folderMode = 0o750
+)
+
+type Yielding struct {
+	claimants []models.Claimant
+	folders   models.Folders
+	rename    func(
+		from string,
+		to string,
+	) error
+}
+
+func New(
+	claimants []models.Claimant,
+	folders models.Folders,
+	rename func(
+		from string,
+		to string,
+	) error,
+) *Yielding {
+	return &Yielding{claimants: claimants, folders: folders, rename: rename}
+}
+
+func (y *Yielding) SetAside(
+	l models.Layout,
+	owner models.Claim,
+) error {
+	claimed, err := y.claimed(l, owner)
+	if err != nil {
+		return err
+	}
+	folders, err := y.folders.ClaimedFolders(l, owner)
+	if err != nil {
+		return err
+	}
+	if err := note(owner.Workdir, folders); err != nil {
+		return err
+	}
+	for _, loc := range claimed {
+		if err := y.setAside(l, owner.Workdir, loc); err != nil {
+			return fmt.Errorf("set %s aside: %w", loc, err)
+		}
+	}
+	return nil
+}
+
+func (y *Yielding) places(
+	l models.Layout,
+) (all []string) {
+	for _, claimant := range y.claimants {
+		all = append(all, claimant.Places(l)...)
+	}
+	return all
+}
+
+func (y *Yielding) claimed(
+	l models.Layout,
+	claim models.Claim,
+) (all []string, err error) {
+	for _, claimant := range y.claimants {
+		found, err := claimant.Claimed(l, claim)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, found...)
+	}
+	return all, nil
+}
+
+func (y *Yielding) setAside(
+	l models.Layout,
+	workdir string,
+	loc string,
+) error {
+	place := strconv.Itoa(slices.Index(y.places(l), filepath.Dir(loc)))
+	root := filepath.Join(workdir, aside, place)
+	if err := os.MkdirAll(root, folderMode); err != nil {
+		return err
+	}
+	kept, err := os.MkdirTemp(root, "")
+	if err != nil {
+		return err
+	}
+	return y.rename(loc, filepath.Join(kept, filepath.Base(loc)))
+}
+
+func (y *Yielding) GiveBack(
+	ctx context.Context,
+	l models.Layout,
+	workdir string,
+	from []models.Claim,
+) error {
+	if isThere, err := exists(filepath.Join(workdir, aside)); err != nil || !isThere {
+		return err
+	}
+	takers, err := y.takers(l, from)
+	if err != nil {
+		return err
+	}
+	failures := []error{y.putBack(ctx, workdir)}
+	for i, place := range y.places(l) {
+		failures = append(failures, y.giveBackTo(l, place, filepath.Join(workdir, aside, strconv.Itoa(i)), takers))
+	}
+	return errors.Join(failures...)
+}
+
+func (y *Yielding) takers(
+	l models.Layout,
+	from []models.Claim,
+) (map[string]string, error) {
+	takers := map[string]string{}
+	for _, claim := range from {
+		claimed, err := y.claimed(l, claim)
+		if err != nil {
+			return nil, err
+		}
+		for _, loc := range claimed {
+			takers[loc] = claim.Workdir
+		}
+	}
+	return takers, nil
+}
+
+func (y *Yielding) giveBackTo(
+	l models.Layout,
+	place string,
+	kept string,
+	takers map[string]string,
+) error {
+	entries, err := filepath.Glob(filepath.Join(kept, "*", "*"))
+	if err != nil {
+		return err
+	}
+	failures := []error{}
+	for _, entry := range entries {
+		failures = append(failures, y.giveBack(l, entry, filepath.Join(place, filepath.Base(entry)), takers))
+	}
+	return errors.Join(failures...)
+}
+
+func (y *Yielding) giveBack(
+	l models.Layout,
+	entry string,
+	loc string,
+	takers map[string]string,
+) error {
+	isFree, err := y.makeFree(l, loc, takers)
+	if err != nil || !isFree {
+		return err
+	}
+	if err := y.rename(entry, loc); err != nil {
+		return fmt.Errorf("give %s back: %w", loc, err)
+	}
+	return os.Remove(filepath.Dir(entry))
+}
+
+func (y *Yielding) makeFree(
+	l models.Layout,
+	loc string,
+	takers map[string]string,
+) (bool, error) {
+	isHeld, err := exists(loc)
+	if err != nil || !isHeld {
+		return err == nil, err
+	}
+	taker, isTaken := takers[loc]
+	if !isTaken {
+		return false, nil
+	}
+	return true, y.setAside(l, taker, loc)
+}
+
+func exists(
+	path string,
+) (bool, error) {
+	_, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func Forget(
+	workdir string,
+) error {
+	return os.RemoveAll(filepath.Join(workdir, aside))
+}

@@ -10,6 +10,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step/naming"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
 	wizrt "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf"
@@ -66,6 +67,8 @@ func New(
 	adapt(r.dispatch, domainstep.StepTypeExtract, stepextract.NewHandler(extractMaxBytes))
 	adapt(r.dispatch, domainstep.StepTypePortable, stepportable.NewHandler(extractMaxBytes))
 	adapt(r.dispatch, domainstep.StepTypeUnexpose, wizstep.Handler[domainstep.UnexposeStep](r.exposer))
+	adapt(r.dispatch, naming.StepTypeYield, stepexpose.NewYieldHandler(sh))
+	adapt(r.dispatch, naming.StepTypeRegain, stepexpose.NewRegainHandler(sh))
 
 	return r
 }

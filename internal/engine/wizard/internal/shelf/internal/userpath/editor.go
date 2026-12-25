@@ -12,6 +12,7 @@ import (
 // runs never lose each other's entries, and appends only: existing entries,
 // their order and their spelling are kept as they are.
 type Editor interface {
+	Entries() ([]string, error)
 	Location() string
 	Contains(
 		dir string,
@@ -39,6 +40,16 @@ func NewEditor(
 
 func (e *editor) Location() string {
 	return e.path.Location()
+}
+
+func (e *editor) Entries() ([]string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	current, err := e.path.Read()
+	if err != nil {
+		return nil, fmt.Errorf("read user path: %w", err)
+	}
+	return strings.Split(current, Separator), nil
 }
 
 func (e *editor) Contains(

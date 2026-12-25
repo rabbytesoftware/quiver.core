@@ -26,7 +26,7 @@ type exposer struct {
 func New(
 	h host.Host,
 	bundles ownership.Bundles,
-) models.Exposer {
+) *exposer {
 	return &exposer{host: h, bundles: bundles}
 }
 

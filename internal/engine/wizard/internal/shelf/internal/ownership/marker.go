@@ -70,41 +70,34 @@ func FileHolder(
 	return marker.holder(string(data)), nil
 }
 
-func RemoveMarked(
+func ClaimedFiles(
 	dir string,
 	prefix string,
 	suffix string,
 	marker Marker,
 	claim models.Claim,
-	keep map[string]bool,
-) error {
+) (claimed []string, err error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return fmt.Errorf("list %s: %w", dir, err)
+		return nil, fmt.Errorf("list %s: %w", dir, err)
 	}
-
-	var errs []error
+	failures := []error{}
 	for _, e := range entries {
+		if !e.Type().IsRegular() || !hasPrefixSuffix(e.Name(), prefix, suffix) {
+			continue
+		}
 		loc := filepath.Join(dir, e.Name())
-		if keep[loc] || !e.Type().IsRegular() || !hasPrefixSuffix(e.Name(), prefix, suffix) {
-			continue
-		}
 		h, err := FileHolder(loc, marker)
-		if err != nil {
-			errs = append(errs, err)
+		failures = append(failures, err)
+		if err != nil || !h.ClaimedBy(claim) {
 			continue
 		}
-		if !h.ClaimedBy(claim) {
-			continue
-		}
-		if err := os.Remove(loc); err != nil {
-			errs = append(errs, fmt.Errorf("remove %s: %w", loc, err))
-		}
+		claimed = append(claimed, loc)
 	}
-	return errors.Join(errs...)
+	return claimed, errors.Join(failures...)
 }
 
 func hasPrefixSuffix(

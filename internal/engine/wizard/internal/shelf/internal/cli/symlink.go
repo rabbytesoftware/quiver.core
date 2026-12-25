@@ -28,7 +28,7 @@ func NewSymlink(
 	scan discover.Scan,
 	signer Signer,
 	enclosing func(target string) ownership.Holder,
-) models.Exposer {
+) *symlink {
 	return &symlink{host: h, scan: scan, signer: signer, enclosing: enclosing}
 }
 
@@ -76,29 +76,36 @@ func (s *symlink) Remove(
 	claim models.Claim,
 	keep map[string]bool,
 ) error {
+	claimed, err := s.Claimed(l, claim)
+	return errors.Join(err, ownership.RemoveClaimed(claimed, keep))
+}
+
+func (s *symlink) Places(
+	l models.Layout,
+) []string {
+	return []string{l.Bin}
+}
+
+func (s *symlink) Claimed(
+	l models.Layout,
+	claim models.Claim,
+) (claimed []string, err error) {
 	entries, err := os.ReadDir(l.Bin)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return fmt.Errorf("list %s: %w", l.Bin, err)
+		return nil, fmt.Errorf("list %s: %w", l.Bin, err)
 	}
-
-	var errs []error
 	for _, e := range entries {
 		loc := filepath.Join(l.Bin, e.Name())
-		if keep[loc] || e.Type()&fs.ModeSymlink == 0 {
-			continue
-		}
 		target, err := os.Readlink(loc)
 		if err != nil || !s.linkHolder(l.Namespaces, target).ClaimedBy(claim) {
 			continue
 		}
-		if err := os.Remove(loc); err != nil {
-			errs = append(errs, fmt.Errorf("remove %s: %w", loc, err))
-		}
+		claimed = append(claimed, loc)
 	}
-	return errors.Join(errs...)
+	return claimed, nil
 }
 
 func (s *symlink) markDeclared(

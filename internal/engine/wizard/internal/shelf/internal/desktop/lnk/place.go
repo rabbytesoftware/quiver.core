@@ -31,7 +31,7 @@ type exposer struct {
 
 func New(
 	scan discover.Scan,
-) models.Exposer {
+) *exposer {
 	return &exposer{scan: scan}
 }
 
@@ -81,38 +81,42 @@ func (e *exposer) Remove(
 	claim models.Claim,
 	keep map[string]bool,
 ) error {
+	claimed, err := e.Claimed(l, claim)
+	return errors.Join(err, ownership.RemoveClaimed(claimed, keep))
+}
+
+func (e *exposer) Places(
+	l models.Layout,
+) []string {
+	return []string{startMenuDir(l.AppData)}
+}
+
+func (e *exposer) Claimed(
+	l models.Layout,
+	claim models.Claim,
+) (claimed []string, err error) {
 	dir := startMenuDir(l.AppData)
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return fmt.Errorf("list %s: %w", dir, err)
+		return nil, fmt.Errorf("list %s: %w", dir, err)
 	}
-
-	var errs []error
+	failures := []error{}
 	for _, d := range entries {
-		loc := filepath.Join(dir, d.Name())
-		if keep[loc] || !d.Type().IsRegular() || !fsguard.HasSuffixFold(d.Name(), fileExt) {
+		if !d.Type().IsRegular() || !fsguard.HasSuffixFold(d.Name(), fileExt) {
 			continue
 		}
-		errs = append(errs, removeClaimed(loc, claim))
+		loc := filepath.Join(dir, d.Name())
+		h, err := holder(loc)
+		failures = append(failures, err)
+		if err != nil || !h.ClaimedBy(claim) {
+			continue
+		}
+		claimed = append(claimed, loc)
 	}
-	return errors.Join(errs...)
-}
-
-func removeClaimed(
-	loc string,
-	claim models.Claim,
-) error {
-	h, err := holder(loc)
-	if err != nil || !h.ClaimedBy(claim) {
-		return err
-	}
-	if err := os.Remove(loc); err != nil {
-		return fmt.Errorf("remove %s: %w", loc, err)
-	}
-	return nil
+	return claimed, errors.Join(failures...)
 }
 
 // holder reads a shortcut's owner from its description. A shortcut that does
