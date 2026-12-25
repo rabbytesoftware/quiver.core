@@ -249,3 +249,12 @@ To prove with a whole Core and without any code that knows it is Core's row:
 If one of these can't hold without a special case, stop and say exactly which and why, in STATUS, instead of adding one.
 Then look at what the CLI does after `quiver update` (returning.go, returning_core.go): keep only what an arrow's ordinary update needs when Core goes away and comes back, and drop what waited for the new Core's word. If 67 and 68 fall away with that, all the better.
 After it: FINISHED with 66 to 69 and the full checks.
+
+## 01:04Z
+The reviews of a11de9f3 are in. The handover is gone cleanly and the three cases hold. The last points:
+70. `concludedLate` goes too: lifecycle.go:77-85, :291-303, jobrunner.go:18-26, :49-51, :106-109, :169, :193-201, recovery.go:27, :57, :62-64 (`left`, `isPutOff`), container.go:69, and its sentences in versioning.md:710-712 and usecases.md:401. Its only use is Core's own row, and the owner wants no such thing. Core adopts its row once at the start, after the leftover jobs, like today. Accepted, one sentence in versioning.md: when Core ended between the steps and the record of its own update, the swap was rolled back, and the store fails at that start as well, the row names the new version until the next start.
+71. `promoteRunningBinary` runs before `RecoverJobs` again (container.go:66-67), as on develop: a stall in the recovery must not leave the old binary at Core's own path.
+72. `quiver update` of any arrow: when the job is done and the row names another version than the job's target, the command says so and ends with an error, instead of reporting success (following.go:81-94). That is a comparison for every arrow, not a word about Core.
+73. No test waits on synctest's clock: idle_watch_internal_test.go:17, :19 (`watchIdle` takes an `after(limit, then)` with `Reset` and `Stop`; the test checks the `Reset` and calls the kept `then`); speed_floor_internal_test.go:41, :53 (`speedFloor` takes `now`); resume_test.go:297 (the same clock through the config, `trickle.Read` moves it); reconnection_test.go:110-123 (the pause is handed in).
+74. reconnection.go:108-117 `pause` is `core/tick.Pause`: use that one.
+Only what these touch with -race, the integration packages of selfupdate and downloads, and the coverage job once at the end. Then FINISHED.
