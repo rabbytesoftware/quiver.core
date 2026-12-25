@@ -143,3 +143,8 @@ STATUS: `CHECKED <branch> <hash>` for each as soon as its full round is through;
 
 ## 03:08Z
 43. On claude/atlantis-ends, Windows. Seen on a real Windows 11: in 5 of 8 stops the stop is noted as failed, "program: end 7160: Access is denied.", though every program of the arrow had ended. internal/engine/wizard/internal/runtime/internal/program/tree_windows.go, endOne: TerminateProcess refuses a program that is ending by itself with ERROR_ACCESS_DENIED, and at that instant IsRunning still says yes. When it is refused, wait on the handle first, within the same patience: ended means ended, whoever did it; only one that is still there after it is a failure, with the refusal as its reason. The Windows test: a program on its way out while it is ended, on a signal; if the refusal can't be brought about for certain, put the call behind what the test already replaces there. The test runs on Windows in CI, so compile it with GOOS=windows go test -c.
+
+## 03:15Z
+43, your question: yes, base_process.go endFirstAlone waits for its first process the same way before it calls the refusal a failure. Same branch, same kind of test.
+40: two reads in a row that find nobody are enough; a chain that hands over faster than a look, again and again, is written down as a limit in docs/spec/runtime.md, one sentence.
+45. When 1f0eca50's successor, f9cb52d4 and f45b543b are through: `CHECKED <branch> <hash>` each. Their CI on macOS and Windows comes with the pull requests.
