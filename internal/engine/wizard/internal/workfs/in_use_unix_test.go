@@ -9,10 +9,10 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestIsInUse_NobodyKeepsAFileFromBeingReplaced(
+func TestReasonOf_NobodyKeepsAFileFromBeingReplaced(
 	t *testing.T,
 ) {
 	for _, refusal := range []error{syscall.EACCES, syscall.EPERM, syscall.ETXTBSY} {
-		assert.False(t, isInUse(refusal), refusal)
+		assert.NoError(t, reasonOf(refusal), refusal)
 	}
 }

@@ -2,8 +2,8 @@
 
 package workfs
 
-func isInUse(
+func reasonOf(
 	_ error,
-) bool {
-	return false
+) error {
+	return nil
 }

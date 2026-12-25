@@ -503,3 +503,14 @@ func TestGuard_File_WhatIsThereCannotGo_TellsThatReason(
 	require.ErrorContains(t, err, "unpack: replace full: ")
 	assert.NotContains(t, err.Error(), "file exists")
 }
+
+func TestGuard_File_AnotherProgramHasItOpen_SaysSoWhereThatRefusesIt(
+	t *testing.T,
+) {
+	g, dest := openGuardWithFile(t)
+	want := holdOpen(t, filepath.Join(dest, "plain"))
+
+	err := g.File(t.Context(), "plain", 0o644, strings.NewReader("new"))
+
+	assert.ErrorIs(t, err, want)
+}

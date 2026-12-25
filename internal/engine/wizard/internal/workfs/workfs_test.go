@@ -115,3 +115,17 @@ func writeVersion(
 	require.NoError(t, os.MkdirAll(dir, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "version"), []byte(version), 0o600))
 }
+
+func TestSwap_AFileInItIsOpen_SaysWhatTheSystemAllowsToSay(
+	t *testing.T,
+) {
+	root := t.TempDir()
+	staged, dest := filepath.Join(root, "staged"), filepath.Join(root, "app")
+	writeVersion(t, staged, "v2")
+	writeVersion(t, dest, "v1")
+	want := holdInItsFolder(t, filepath.Join(dest, "version"))
+
+	err := Swap(staged, dest, filepath.Join(root, "aside"), os.Rename)
+
+	assert.ErrorIs(t, err, want)
+}
