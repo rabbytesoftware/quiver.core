@@ -196,3 +196,12 @@ The extensions are at 9f0fc6f4 now (one more test than 0bde1c23). A few small co
 STOP. All work ends for tonight. This stands above every note before it.
 Start nothing new: no further point, no merge, no test round. End the runs that are going. Commit what is there and push it to your own branch as it is (unfinished work as a commit that says so in its subject), so that nothing is lost with the machine.
 Then write STATUS.md: line 1 `STOPPED <hash>`, below it what is done, what is half done and where, what is untested. Push it, stop waiting for notes, and end the session.
+
+## 22:34Z
+The stop note above is over: go on. A review of 0bde1c23..2b1ac981 (rules, names, docs) found three things. Do them on your branch after 2b1ac981 is merged:
+
+- **G102.** `DepSyncInfo.RemovedDeps` (`internal/domain/runtime/arrow_runtime.go`) is written and no longer read by any product code; its only reader in `lifecycle/internal/deps/sync.go` is gone. Drop the field, the argument that fills it (`runtime.go`, `commands/mark_outdated.go`), what computes it if nothing else uses that, and the sentence in `docs/spec/domain.md` (about line 436). If your merge gives it a reader again, say which one and keep it.
+- **G103.** `lifecycle/internal/dropping/restoring.go`: `fresh` is everything the replaced version needs, also through others, minus only what the installed one names directly. A library both versions need through another one therefore yields and is offered back. `docs/spec/wizard.md` ("Giving names up") says only what the new version needs anew. Make the code do what the document says: compare like with like, and add a test with a library shared through another dependency.
+- **G104.** `bracket.Library` is implemented by `Dropping`, while a library elsewhere is the catalog of arrows. Name the interface for what it asks. A log text in `staging_test.go` still says "what is meant"; put it right.
+
+The review of the behaviour of the same range is still running; what it finds follows here.
