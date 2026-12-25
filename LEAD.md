@@ -122,3 +122,10 @@ Downloads: a11de9f3 is reviewed; only 70 to 74 follow, all small (a leftover hoo
 
 ## 01:22Z
 Downloads: 43d6819b is the final state (70 to 74), read and accepted. Take it as a merge on top of 5db35b19 once the checks of that one are through, or restart them with it if they have only just begun. In switching `StartJobs` takes no callback any more, `promoteRunningBinary` runs before `RecoverJobs`, and Core adopts its row once between `RecoverJobs` and `StartJobs`. `quiver update` compares the row with the job's target for every arrow: check that it still says the right thing after a switch of channel, where the name of the arrow changes too, with a test.
+
+## 01:45Z
+ea90e808 is accepted and on a pull request of its own now, so Windows and macOS run on it. Next, while the extensions are finished:
+1. The slips in test files that this part brought or changed (against eaf96e86): signatures with a parameter on the same line and comments in vault_test.go, sweep_test.go, manifest_test.go, manifest_bench_test.go, graph store edges_test.go; a comment in deps_test.go:254; depth 4 in selector_test.go:413. One commit.
+2. The misc branch, first half: 8da8872a of claude/atlantis-pr-misc-runaway (points 28 to 32: no legacy devices, no internal folder of a whole layer, `arrows.auto_retry` gone, crash tests on a pipe). Merge it up one part at a time, each as a branch of its own so each pull request gets it: claude/atlantis-up-usage from 9dec152c (there also: folder usage reads with os.Lstat, the simpler test of the footprint, keepusage into repositories/arrow), then claude/atlantis-up-internet from 62dbe360, then claude/atlantis-corejoin from eaf96e86, then claude/atlantis-corejoin-switch. Where a package of a part lies in an internal folder of a whole layer, the table in the plan says where it goes. Build, vet and the tests of what moved after each merge; the full checks only on the last two.
+3. The second half (cataloguing and starcheck go) follows as a merge on top, so don't mend those two packages while you merge.
+Push each branch when its merge builds and its touched tests pass, and name the hash in STATUS.
