@@ -168,3 +168,14 @@ Two more fixes come for the chain from claude/atlantis-ends (the end of a progra
 
 ## 02:33Z
 W0, first of all, one line: on claude/atlantis-up-internet (dc76b3e9) TestAdvance_AMissingValueOfTheTargetLeavesTheRunningArrowAlone fails (CI job 159847882211, 502 instead of 422): the stable manifest has a `variables:` block there, and tests/integration/advance/advance_test.go:569 appends a second one. da23a83a on claude/atlantis-runaway mends it (the value goes into the block there is). Put that line on claude/atlantis-up-internet and into claude/atlantis-corejoin and claude/atlantis-corejoin-switch, run tests/integration/advance on each, and push up-internet by itself at once; I take it to the pull request as soon as STATUS names the hash.
+
+## 03:41Z
+6b7392ab is in its pull request; its Linux and macOS jobs run, Windows as well. Next, without waiting for full rounds in between (fmt, build, vet, lint and the tests of the touched packages after each merge; one full round per level at the end of 1):
+1. Three branches that are read and right, their own full rounds are still running:
+   - origin/claude/atlantis-misc bf128839 (an empty shelf is due at the next start) into the level of misc, and up through every level.
+   - origin/claude/atlantis-ends 50e8a28e (a program that ended before its kill; killed again at each look; Windows' refusal) into the level of process output, and up.
+   - origin/claude/atlantis-own-update 4a5e20d3 (an update whose row is at its target is done) into the level of the download manager.
+   Name the hash of every level. Should one of the three get another commit, it is named here.
+2. Then the big one: a new branch claude/atlantis-corejoin-ext from the new top, merge origin/claude/atlantis-ext-lifecycle at 0bde1c23 into it (base 432e2fdb, about 65 files changed on both sides). Its rules: what the lower levels decided stays (stars and version check in one, no star-check package, no cataloguing package, no case for Core's own row, switch and its two names, turns, the fold of `naming` into step); what extensions add goes on top of it. A row that is switched to another name keeps its extensions: their links follow the new name, as `Relink` does for an advance; test it with a whole Core. A dropped name (`Mark`, yield and regain) and a switch meet at the same turn: the one that came first goes on. In every conflict read both sides' tests and keep both; when two rules contradict each other, ask here with file and line instead of choosing.
+   Commits that still come on ext-lifecycle are merged after it.
+3. Files that then hold more than the rules allow (500 lines, 15 files a folder, one type a file) are split in this branch.
