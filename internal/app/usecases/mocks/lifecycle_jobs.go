@@ -81,9 +81,6 @@ func (m *MockLifecycleJobs) RecoverJobs(
 
 func (m *MockLifecycleJobs) StartJobs(
 	context.Context,
-	func(
-		ctx context.Context,
-	),
 ) {
 }
 

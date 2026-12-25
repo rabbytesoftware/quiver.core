@@ -398,7 +398,7 @@ The resolved map is attached to the `Begin*` command and flows through to the wi
 
 `RuntimeUsecase.Start(ctx)` — invoked by `app.Container.Start` from the host process — delegates to `runtime.Start(ctx)`, which calls `RecoverTransients` (see §2.2). Recovery is best-effort: per-arrow failures log a warning and continue.
 
-The download queue recovers after it (`lifecycle.RecoverJobs`, `jobrunner/recovery.go`), for every arrow alike and before the running build adopts its own row ([versioning.md §10.2](manifests/v0/versioning.md)). The runner starts after that (`lifecycle.StartJobs`). When a job had to be put off, it says so once all of them are concluded, and the running build adopts its row once more:
+The download queue recovers after it (`lifecycle.RecoverJobs`, `jobrunner/recovery.go`), for every arrow alike and before the running build adopts its own row ([versioning.md §10.2](manifests/v0/versioning.md)). The runner starts after that (`lifecycle.StartJobs`):
 
 | The job was | On the next start |
 |---|---|

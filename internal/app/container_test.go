@@ -16,12 +16,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	"github.com/rabbytesoftware/quiver.core/internal/app/internal/readmodel"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
-	"github.com/rabbytesoftware/quiver.core/internal/core/selfmanifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine"
 )
@@ -416,74 +413,6 @@ func TestContainer_Start_SelfRegistrationFails_LogsAndContinues(
 	require.NoError(t, readmodel.Close(c.arrowsDB))
 
 	assert.NotPanics(t, func() { c.Start(context.Background()) })
-}
-
-type offlineArrows struct {
-	arrow.Arrow
-}
-
-func (offlineArrows) CheckVersionNow(
-	context.Context,
-	domain.Namespace,
-) {
-}
-
-type startProbe struct {
-	lifecycle.Lifecycle
-	arrows        arrow.Arrow
-	isAdopted     bool
-	existsErr     error
-	concludedLate func(
-		ctx context.Context,
-	)
-}
-
-func (p *startProbe) RecoverJobs(
-	ctx context.Context,
-) {
-	p.isAdopted, p.existsErr = p.arrows.Exists(ctx, ownRow)
-}
-
-func (p *startProbe) StartJobs(
-	_ context.Context,
-	concludedLate func(
-		ctx context.Context,
-	),
-) {
-	p.concludedLate = concludedLate
-}
-
-const ownRow = domain.Namespace("github.com/rabbytesoftware/quiver.core@stable")
-
-func TestContainer_Start_TheRunningBuildAdoptsItselfAfterEveryJobTheLastCoreLeft(
-	t *testing.T,
-) {
-	c := newContainer(t)
-	c.version, c.commit, c.channel = "stable-25.9.2", "c1", "stable"
-	c.repos.Arrow = offlineArrows{Arrow: c.repos.Arrow}
-	probe := &startProbe{Lifecycle: c.repos.Lifecycle, arrows: c.repos.Arrow}
-	c.repos.Lifecycle = probe
-	c.Start(t.Context())
-	require.NoError(t, probe.existsErr)
-	assert.False(t, probe.isAdopted)
-	assert.Equal(t, "c1", installedCommit(t, c))
-	another := domain.Resolved{Ref: "stable-25.9.3", Commit: "c2", Fingerprint: "c2"}
-	require.NoError(t, c.repos.Arrow.Adopt(t.Context(), ownRow, domain.SelectorOrderedChannel, another, selfmanifest.Raw(), "ARROW.md"))
-	require.Equal(t, "c2", installedCommit(t, c))
-
-	probe.concludedLate(t.Context())
-
-	assert.Equal(t, "c1", installedCommit(t, c))
-}
-
-func installedCommit(
-	t *testing.T,
-	c *Container,
-) string {
-	t.Helper()
-	row, err := c.repos.Arrow.Get(t.Context(), ownRow)
-	require.NoError(t, err)
-	return row.Resolved.Commit
 }
 
 // drainProbe stands in for the runtime usecase and records, while Drain runs,

@@ -64,7 +64,7 @@ func (h *harness) start(
 	require.NoError(t, h.lc.Start())
 	h.follow(t)
 	h.lc.RecoverJobs(context.Background())
-	h.lc.StartJobs(context.Background(), func(context.Context) {})
+	h.lc.StartJobs(context.Background())
 	t.Cleanup(func() { require.NoError(t, h.lc.StopJobs(context.Background())) })
 }
 
@@ -236,7 +236,7 @@ func TestLifecycle_AProcessThatEndedLate_StopsUnneededServicesAndWakesTheJobs(
 	require.NoError(t, h.queue.Enqueue(t.Context(), job))
 	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
 	h.lc.RecoverJobs(context.Background())
-	h.lc.StartJobs(context.Background(), func(context.Context) {})
+	h.lc.StartJobs(context.Background())
 	t.Cleanup(func() { require.NoError(t, h.lc.StopJobs(context.Background())) })
 	current.Store(&domainRuntime.ArrowRuntime{Ref: row})
 
