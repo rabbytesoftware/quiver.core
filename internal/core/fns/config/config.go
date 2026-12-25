@@ -21,6 +21,18 @@ type Config struct {
 	IdleTimeout   time.Duration
 	LowestSpeed   int64
 	SlowLimit     time.Duration
+	Now           func() time.Time
+	After         func(
+		limit time.Duration,
+		then func(),
+	) Timer
+}
+
+func startTimer(
+	limit time.Duration,
+	then func(),
+) Timer {
+	return time.AfterFunc(limit, then)
 }
 
 func Default() Config {
@@ -38,6 +50,8 @@ func Default() Config {
 		IdleTimeout: DefaultIdleTimeout,
 		LowestSpeed: DefaultLowestSpeed,
 		SlowLimit:   DefaultSlowLimit,
+		Now:         time.Now,
+		After:       startTimer,
 	}
 }
 

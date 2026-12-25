@@ -207,3 +207,16 @@ func TestMultipleOptions(t *testing.T) {
 		t.Errorf("Expected BufferSize 128KB, got %d", cfg.BufferSize)
 	}
 }
+
+func TestDefault_HasTheClockOfTheSystem(
+	t *testing.T,
+) {
+	cfg := Default()
+
+	if cfg.Now().IsZero() {
+		t.Error("Expected the time of the system")
+	}
+	if !cfg.After(time.Hour, func() {}).Stop() {
+		t.Error("Expected a timer that can be stopped")
+	}
+}

@@ -25,13 +25,13 @@ func Resume(
 	dst string,
 	report func(received int64, total *int64),
 ) error {
-	watched, watch := watchIdle(ctx, cfg.IdleTimeout)
+	watched, watch := watchIdle(ctx, cfg.IdleTimeout, cfg.After)
 	defer watch.stop()
 
 	transfer := &resume{
 		client:     cfg.HTTPClient,
 		bufferSize: cfg.BufferSize,
-		speed:      newSpeedFloor(cfg.LowestSpeed, cfg.SlowLimit),
+		speed:      newSpeedFloor(cfg.LowestSpeed, cfg.SlowLimit, cfg.Now),
 	}
 	err := transfer.fetch(watched, url, partialAt(filepath.Clean(dst)), watch, report)
 	if err != nil && watched.Err() != nil {
