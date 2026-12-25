@@ -17,8 +17,6 @@ import (
 	adapterSqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
 	"github.com/rabbytesoftware/quiver.core/internal/app/bind"
 	"github.com/rabbytesoftware/quiver.core/internal/app/hub"
-	"github.com/rabbytesoftware/quiver.core/internal/app/internal/legacydevice"
-	"github.com/rabbytesoftware/quiver.core/internal/app/internal/readmodel"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories"
 	"github.com/rabbytesoftware/quiver.core/internal/app/selfarrow"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
@@ -51,7 +49,6 @@ type Container struct {
 
 	repos    *repositories.Container
 	arrowsDB *gormdb.DB
-	deviceDB *gormdb.DB
 	version  string
 	commit   string
 	channel  string
@@ -114,12 +111,8 @@ func (c *Container) Shutdown(
 		errs = append(errs, err)
 	}
 
-	if err := readmodel.Close(c.arrowsDB); err != nil {
+	if err := adapterSqlite.CloseDB(c.arrowsDB); err != nil {
 		errs = append(errs, fmt.Errorf("app container: close arrows db: %w", err))
-	}
-
-	if err := readmodel.Close(c.deviceDB); err != nil {
-		errs = append(errs, fmt.Errorf("app container: close device db: %w", err))
 	}
 
 	return errors.Join(errs...)
@@ -154,7 +147,6 @@ func (c *Container) shutdownRepos(ctx context.Context) error {
 func discardRepos(
 	repos *repositories.Container,
 	arrowsDB *gormdb.DB,
-	deviceDB *gormdb.DB,
 ) {
 	ctx, cancel := context.WithTimeout(context.Background(), shutdown.DiscardTimeout)
 	defer cancel()
@@ -162,8 +154,15 @@ func discardRepos(
 	if err := repos.Shutdown(ctx); err != nil {
 		slog.Warn("app container: release repositories after failed construction", "err", err)
 	}
-	readmodel.Discard(arrowsDB)
-	readmodel.Discard(deviceDB)
+	discardDB(arrowsDB)
+}
+
+func discardDB(
+	db *gormdb.DB,
+) {
+	if err := adapterSqlite.CloseDB(db); err != nil {
+		slog.Warn("app container: close db after failed construction", "err", err)
+	}
 }
 
 func New(
@@ -203,13 +202,11 @@ func New(
 		return nil, fmt.Errorf("app container: open db: %w", err)
 	}
 
-	axPairingCode, axDevice, deviceDB, err := newAuthStores(adapters, storePath)
+	axPairingCode, axDevice, err := newAuthStores(adapters)
 	if err != nil {
-		readmodel.Discard(db)
+		discardDB(db)
 		return nil, err
 	}
-
-	quiverDBPath := filepath.Join(storePath, "collections.db")
 
 	h := hub.NewHub()
 
@@ -218,7 +215,7 @@ func New(
 		axArrow,
 		axRuntime,
 		axCollection,
-		quiverDBPath,
+		filepath.Join(storePath, "collections.db"),
 		engines.Vault,
 		engines.Manifold,
 		engines.Wizard,
@@ -230,25 +227,22 @@ func New(
 		listRuntimeAggregates(adapters.Runtime.Events),
 		axPairingCode,
 		axDevice,
-		deviceDB,
+		filepath.Join(storePath, "device_store.db"),
 		repoOptions(cfg)...,
 	)
 	if err != nil {
-		readmodel.Discard(db)
-		readmodel.Discard(deviceDB)
+		discardDB(db)
 		return nil, fmt.Errorf("app container: repositories: %w", err)
 	}
 
-	deviceDB = legacydevice.Retire(deviceDB, storePath)
-
 	if err := repos.RegisterHubProjections(h); err != nil {
-		discardRepos(repos, db, deviceDB)
+		discardRepos(repos, db)
 		return nil, fmt.Errorf("app container: hub projections: %w", err)
 	}
 
 	uc, err := usecases.New(repos, engines.Manifold, engines.Vault, engines.Wizard, cfg.stop)
 	if err != nil {
-		discardRepos(repos, db, deviceDB)
+		discardRepos(repos, db)
 		return nil, fmt.Errorf("app container: usecases: %w", err)
 	}
 
@@ -258,7 +252,7 @@ func New(
 	axPairingCode.Ready()
 	axDevice.Ready()
 
-	container := assemble(cfg, uc, h, repos, db, deviceDB)
+	container := assemble(cfg, uc, h, repos, db)
 	container.Surface = usecases.NewSurfaceUsecase(uc.Runtime, engines.Surface)
 	return container, nil
 }
@@ -269,7 +263,6 @@ func assemble(
 	h *hub.Hub,
 	repos *repositories.Container,
 	db *gormdb.DB,
-	deviceDB *gormdb.DB,
 ) *Container {
 	return &Container{
 		Arrow:      uc.Arrow,
@@ -285,7 +278,6 @@ func assemble(
 		Hub:        h,
 		repos:      repos,
 		arrowsDB:   db,
-		deviceDB:   deviceDB,
 		version:    cfg.version,
 		commit:     cfg.commit,
 		channel:    cfg.channel,
@@ -324,24 +316,18 @@ func listRuntimeAggregates(
 
 func newAuthStores(
 	adapters *adapter.Container,
-	storePath string,
-) (bind.Bound[authdomain.PairingCode], bind.Bound[authdomain.Device], *gormdb.DB, error) {
+) (bind.Bound[authdomain.PairingCode], bind.Bound[authdomain.Device], error) {
 	axPairingCode, err := newAsynx[authdomain.PairingCode](adapters.PairingCode)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("app container: asynx pairingcode: %w", err)
+		return nil, nil, fmt.Errorf("app container: asynx pairingcode: %w", err)
 	}
 
 	axDevice, err := newAsynx[authdomain.Device](adapters.Device)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("app container: asynx device: %w", err)
+		return nil, nil, fmt.Errorf("app container: asynx device: %w", err)
 	}
 
-	deviceDB, err := legacydevice.Open(storePath)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-
-	return axPairingCode, axDevice, deviceDB, nil
+	return axPairingCode, axDevice, nil
 }
 
 func newAsynx[T any](

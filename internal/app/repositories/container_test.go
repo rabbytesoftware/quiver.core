@@ -19,7 +19,6 @@ import (
 	appmocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
 	repositories "github.com/rabbytesoftware/quiver.core/internal/app/repositories"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/lookup"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	authdomain "github.com/rabbytesoftware/quiver.core/internal/domain/auth"
@@ -105,7 +104,9 @@ func newTestAsynxCollection(t *testing.T) asynx.Asynx[domain.Collection] {
 	return ax
 }
 
-func newTestContainer(t *testing.T) *repositories.Container {
+func newTestContainer(
+	t *testing.T,
+) *repositories.Container {
 	t.Helper()
 
 	db, err := adapterSQLite.OpenDB(":memory:")
@@ -142,15 +143,12 @@ func newTestContainer(t *testing.T) *repositories.Container {
 		nil,
 		axPairingCode,
 		axDevice,
-		db,
+		":memory:",
 	)
 	require.NoError(t, err)
 	return c
 }
 
-// newTestContainerWithVaultAndManifold builds a container with a real vault
-// and an injected manifold, so tests can assert on the manifold call count a
-// resolution path actually produces.
 func newTestContainerWithVaultAndManifold(
 	t *testing.T,
 	v vault.Vault,
@@ -192,7 +190,7 @@ func newTestContainerWithVaultAndManifold(
 		nil,
 		axPairingCode,
 		axDevice,
-		db,
+		":memory:",
 	)
 	require.NoError(t, err)
 	return c
@@ -211,7 +209,9 @@ func (c testFollowCmd) EmitEvent(_ *domain.Collection) domain.Collection {
 	return domain.Collection{Namespace: c.ns}
 }
 
-func TestNew_RuntimeWiringFails_ReleasesCollectionStore(t *testing.T) {
+func TestNew_RuntimeWiringFails_ReleasesCollectionStore(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
@@ -241,7 +241,7 @@ func TestNew_RuntimeWiringFails_ReleasesCollectionStore(t *testing.T) {
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
 		nil, domain.OSDarwinARM64, nil, nil,
-		nil, nil, nil, nil,
+		nil, nil, nil, "",
 	)
 	require.Error(t, err)
 
@@ -260,7 +260,9 @@ func TestNew_Success_ReturnsNonNilContainer(t *testing.T) {
 	assert.NotNil(t, c.Cascade)
 }
 
-func TestNew_OnArrowAdded_TriggersSyncDependencies(t *testing.T) {
+func TestNew_OnArrowAdded_TriggersSyncDependencies(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
@@ -295,11 +297,10 @@ func TestNew_OnArrowAdded_TriggersSyncDependencies(t *testing.T) {
 		nil,
 		axPairingCode,
 		axDevice,
-		db,
+		":memory:",
 	)
 	require.NoError(t, err)
 
-	// Add an arrow with a dependency so SyncDependencies writes edges.
 	ns := domain.Namespace("github.com/user/myapp@v1.0.0")
 	depNs := domain.Namespace("github.com/user/dep@v0.1.0")
 
@@ -317,17 +318,18 @@ func TestNew_OnArrowAdded_TriggersSyncDependencies(t *testing.T) {
 
 	var syncCalled atomic.Bool
 
-	// Wire a second callback to detect sync.
-	require.NoError(t, c.Arrow.OnArrowAdded(func(_ context.Context, _ domain.Namespace, _ domain.Arrow) error {
+	require.NoError(t, c.Arrow.OnArrowAdded(func(
+		_ context.Context,
+		_ domain.Namespace,
+		_ domain.Arrow,
+	) error {
 		syncCalled.Store(true)
 		return nil
 	}))
 
-	// Trigger SyncDependencies directly to verify graph accepts it.
 	err = c.Graph.SyncDependencies(context.Background(), ns, arrow)
 	require.NoError(t, err)
 
-	// Verify HasDependents reports the dep edge was written.
 	hasDeps, err := c.Graph.HasDependents(context.Background(), depNs, domain.Namespace(""))
 	require.NoError(t, err)
 	assert.True(t, hasDeps, "expected dep edge to exist after SyncDependencies")
@@ -603,7 +605,7 @@ func newDiscoverableContainer(
 		nil,
 		axPairingCode,
 		axDevice,
-		db,
+		":memory:",
 	)
 	require.NoError(t, err)
 	return c, axArrow
@@ -638,18 +640,20 @@ func TestDiscovery_UnknownCandidateIsNotFlaggedKnown(t *testing.T) {
 	assert.Equal(t, 1, outcome.Skipped)
 }
 
-func TestDiscovery_CandidateInTheCatalogIsFlaggedKnown(t *testing.T) {
+func TestDiscovery_CandidateInTheCatalogIsFlaggedKnown(
+	t *testing.T,
+) {
 	c, axArrow := newDiscoverableContainer(t, nil)
 
 	ns := domain.Namespace("github.com/user/pkg@v1.0.0")
 	require.NoError(t, adoptPin(c, ns))
 	axArrow.WaitPublish()
 
-	known, err := lookup.Known(c.Arrow)(context.Background(), ns.BareNamespace())
+	known, err := repositories.KnownTo(c.Arrow)(context.Background(), ns.BareNamespace())
 	require.NoError(t, err)
 	assert.True(t, known)
 
-	missing, err := lookup.Known(c.Arrow)(
+	missing, err := repositories.KnownTo(c.Arrow)(
 		context.Background(),
 		domain.Namespace("github.com/user/absent"),
 	)
@@ -1152,13 +1156,11 @@ func TestRegisterHubProjections_RegisteredHooksBroadcast(t *testing.T) {
 
 // ─── New: construction failures ──────────────────────────────────────────────
 
-func TestNew_GraphFails_ReturnsError(t *testing.T) {
+func TestNew_GraphFails_ReturnsError(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
-	// arrow is constructed before graph, so a globally broken db (e.g. closed)
-	// would surface as an arrow failure instead. A view squatting on graph's
-	// table name leaves arrow's own tables untouched and fails only graph's
-	// migration.
 	require.NoError(t, db.Exec("CREATE VIEW graph_dep_edges AS SELECT 1 as from_namespace").Error)
 
 	axArrow := newTestAsynxArrow(t)
@@ -1174,7 +1176,7 @@ func TestNew_GraphFails_ReturnsError(t *testing.T) {
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
 		nil, domain.OSDarwinARM64, nil, nil,
-		nil, nil, nil, nil,
+		nil, nil, nil, "",
 	)
 	require.Error(t, err)
 	assert.Nil(t, c)
@@ -1182,7 +1184,9 @@ func TestNew_GraphFails_ReturnsError(t *testing.T) {
 
 var errSubscribeBoom = errors.New("subscribe boom")
 
-func TestNew_ArrowFails_ReturnsError(t *testing.T) {
+func TestNew_ArrowFails_ReturnsError(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
@@ -1206,14 +1210,16 @@ func TestNew_ArrowFails_ReturnsError(t *testing.T) {
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
 		nil, domain.OSDarwinARM64, nil, nil,
-		nil, nil, nil, nil,
+		nil, nil, nil, "",
 	)
 	require.Error(t, err)
 	require.ErrorIs(t, err, errSubscribeBoom)
 	assert.Nil(t, c)
 }
 
-func TestNew_CollectionFails_ReturnsError(t *testing.T) {
+func TestNew_CollectionFails_ReturnsError(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
@@ -1226,18 +1232,19 @@ func TestNew_CollectionFails_ReturnsError(t *testing.T) {
 		_ = axCollection.Shutdown(context.Background())
 	})
 
-	// A directory is not a database file.
 	c, err := repositories.New(
 		db, axArrow, axRuntime, axCollection, t.TempDir(),
 		nil, nil, nil, nil,
 		nil, domain.OSDarwinARM64, nil, nil,
-		nil, nil, nil, nil,
+		nil, nil, nil, "",
 	)
 	require.Error(t, err)
 	assert.Nil(t, c)
 }
 
-func TestNew_PairingCodeFails_ReturnsError(t *testing.T) {
+func TestNew_PairingCodeFails_ReturnsError(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
@@ -1254,13 +1261,15 @@ func TestNew_PairingCodeFails_ReturnsError(t *testing.T) {
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
 		nil, domain.OSDarwinARM64, nil, nil,
-		nil, nil, newTestAsynxDevice(t), db,
+		nil, nil, newTestAsynxDevice(t), ":memory:",
 	)
 	require.Error(t, err)
 	assert.Nil(t, c)
 }
 
-func TestNew_DeviceFails_ReturnsError(t *testing.T) {
+func TestNew_DeviceFails_ReturnsError(
+	t *testing.T,
+) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 
@@ -1277,7 +1286,7 @@ func TestNew_DeviceFails_ReturnsError(t *testing.T) {
 		db, axArrow, axRuntime, axCollection, ":memory:",
 		nil, nil, nil, nil,
 		nil, domain.OSDarwinARM64, nil, nil,
-		nil, newTestAsynxPairingCode(t), nil, db,
+		nil, newTestAsynxPairingCode(t), nil, ":memory:",
 	)
 	require.Error(t, err)
 	assert.Nil(t, c)

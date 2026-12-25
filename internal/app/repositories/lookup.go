@@ -1,4 +1,4 @@
-package lookup
+package repositories
 
 import (
 	"context"
@@ -16,15 +16,21 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-func Arrow(
+func arrowIn(
 	axArrow asynx.Asynx[domain.Arrow],
-) func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error) {
-	return func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error) {
-		return arrow(ctx, axArrow, ns)
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	return func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error) {
+		return aggregate(ctx, axArrow, ns)
 	}
 }
 
-func arrow(
+func aggregate(
 	ctx context.Context,
 	axArrow asynx.Asynx[domain.Arrow],
 	ns domain.Namespace,
@@ -36,31 +42,41 @@ func arrow(
 	return &got, nil
 }
 
-func Dependents(
+func dependentsIn(
 	g graph.Graph,
 ) runtime.HasDependentsFn {
-	return func(ctx context.Context, ns domain.Namespace) (bool, error) {
+	return func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (bool, error) {
 		return g.HasDependents(ctx, ns, domain.Namespace(""))
 	}
 }
 
-func Catalog(
+func everyArrowIn(
 	cat repoarrow.Arrow,
-) func(ctx context.Context) ([]models.ArrowView, error) {
-	return func(ctx context.Context) ([]models.ArrowView, error) {
+) func(
+	ctx context.Context,
+) ([]models.ArrowView, error) {
+	return func(
+		ctx context.Context,
+	) ([]models.ArrowView, error) {
 		return cat.List(ctx, nil)
 	}
 }
 
-func Known(
+func knownTo(
 	cat repoarrow.Arrow,
 ) discovery.KnownFn {
-	return func(ctx context.Context, ns domain.Namespace) (bool, error) {
-		return known(ctx, cat, ns)
+	return func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (bool, error) {
+		return isCatalogued(ctx, cat, ns)
 	}
 }
 
-func known(
+func isCatalogued(
 	ctx context.Context,
 	cat repoarrow.Arrow,
 	ns domain.Namespace,

@@ -1,4 +1,4 @@
-package manifestrefresh
+package runtime
 
 import (
 	"context"
@@ -6,7 +6,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-type Catalog interface {
+type ManifestCatalog interface {
 	Get(
 		ctx context.Context,
 		ns domain.Namespace,

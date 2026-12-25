@@ -1,4 +1,4 @@
-package lookup_test
+package repositories
 
 import (
 	"context"
@@ -11,29 +11,38 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	appmocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/lookup"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-func TestKnown_LookupFailure_PropagatesTheError(t *testing.T) {
+func TestKnown_LookupFailure_PropagatesTheError(
+	t *testing.T,
+) {
 	locked := errors.New("database is locked")
 	broken := &ucmocks.MockArrow{
-		GetFn: func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) {
+		GetFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+		) (*domain.Arrow, error) {
 			return nil, locked
 		},
 	}
 
-	_, err := lookup.Known(broken)(context.Background(), domain.Namespace("github.com/u/r"))
+	_, err := knownTo(broken)(context.Background(), domain.Namespace("github.com/u/r"))
 	require.ErrorIs(t, err, locked)
 }
 
-func TestArrow_ReturnsAggregate(t *testing.T) {
+func TestArrow_ReturnsAggregate(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/user/pkg@v1.0.0")
 	want := domain.Arrow{Namespace: ns, ArrowMeta: domain.ArrowMeta{Name: "pkg"}}
 
-	get := lookup.Arrow(&appmocks.AsynxArrow{
-		GetFn: func(_ context.Context, _ string) (domain.Arrow, error) {
+	get := arrowIn(&appmocks.AsynxArrow{
+		GetFn: func(
+			_ context.Context,
+			_ string,
+		) (domain.Arrow, error) {
 			return want, nil
 		},
 	})
@@ -44,10 +53,15 @@ func TestArrow_ReturnsAggregate(t *testing.T) {
 	assert.Equal(t, want, *got)
 }
 
-func TestArrow_PropagatesError(t *testing.T) {
+func TestArrow_PropagatesError(
+	t *testing.T,
+) {
 	boom := errors.New("not found")
-	get := lookup.Arrow(&appmocks.AsynxArrow{
-		GetFn: func(_ context.Context, _ string) (domain.Arrow, error) {
+	get := arrowIn(&appmocks.AsynxArrow{
+		GetFn: func(
+			_ context.Context,
+			_ string,
+		) (domain.Arrow, error) {
 			return domain.Arrow{}, boom
 		},
 	})
@@ -56,10 +70,16 @@ func TestArrow_PropagatesError(t *testing.T) {
 	assert.ErrorIs(t, err, boom)
 }
 
-func TestDependents_ExcludesNobody(t *testing.T) {
+func TestDependents_ExcludesNobody(
+	t *testing.T,
+) {
 	var seenExclude domain.Namespace
-	check := lookup.Dependents(&ucmocks.MockGraph{
-		HasDependentsFn: func(_ context.Context, _, exclude domain.Namespace) (bool, error) {
+	check := dependentsIn(&ucmocks.MockGraph{
+		HasDependentsFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+			exclude domain.Namespace,
+		) (bool, error) {
 			seenExclude = exclude
 			return true, nil
 		},
@@ -71,10 +91,15 @@ func TestDependents_ExcludesNobody(t *testing.T) {
 	assert.Equal(t, domain.Namespace(""), seenExclude)
 }
 
-func TestCatalog_ListsEveryArrow(t *testing.T) {
+func TestCatalog_ListsEveryArrow(
+	t *testing.T,
+) {
 	var seenFilter *bool
-	list := lookup.Catalog(&ucmocks.MockArrow{
-		ListFn: func(_ context.Context, userInstalled *bool) ([]models.ArrowView, error) {
+	list := everyArrowIn(&ucmocks.MockArrow{
+		ListFn: func(
+			_ context.Context,
+			userInstalled *bool,
+		) ([]models.ArrowView, error) {
 			seenFilter = userInstalled
 			return []models.ArrowView{{Namespace: "github.com/user/pkg"}}, nil
 		},
@@ -86,7 +111,9 @@ func TestCatalog_ListsEveryArrow(t *testing.T) {
 	assert.Nil(t, seenFilter, "the runtime wants the whole catalog, not just what a user asked for")
 }
 
-func TestKnown_AnswersWhetherTheCatalogHasTheArrow(t *testing.T) {
+func TestKnown_AnswersWhetherTheCatalogHasTheArrow(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name   string
 		getErr error
@@ -97,15 +124,26 @@ func TestKnown_AnswersWhetherTheCatalogHasTheArrow(t *testing.T) {
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			known, err := lookup.Known(&ucmocks.MockArrow{
-				GetFn: func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) {
-					return &domain.Arrow{}, tc.getErr
-				},
-			})(context.Background(), domain.Namespace("github.com/u/r"))
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			known, err := knownTo(answering(tc.getErr))(context.Background(), domain.Namespace("github.com/u/r"))
 
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, known)
 		})
+	}
+}
+
+func answering(
+	err error,
+) *ucmocks.MockArrow {
+	return &ucmocks.MockArrow{
+		GetFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+		) (*domain.Arrow, error) {
+			return &domain.Arrow{}, err
+		},
 	}
 }

@@ -1,4 +1,4 @@
-package manifestrefresh_test
+package runtime_test
 
 import (
 	"context"
@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/manifestrefresh"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -39,7 +39,9 @@ func (a *refreshingArrow) RefreshToTarget(
 func rememberedTarget(
 	target *domain.Available,
 ) func(domain.Namespace) (domain.Available, bool) {
-	return func(domain.Namespace) (domain.Available, bool) {
+	return func(
+		domain.Namespace,
+	) (domain.Available, bool) {
 		if target == nil {
 			return domain.Available{}, false
 		}
@@ -47,7 +49,9 @@ func rememberedTarget(
 	}
 }
 
-func TestManifestRefresh_StagesTheReleaseTheRunBuilds(t *testing.T) {
+func TestManifestRefresh_StagesTheReleaseTheRunBuilds(
+	t *testing.T,
+) {
 	installed := domain.Resolved{Ref: "v1.0.0", Commit: "c1"}
 	began := &domain.Available{Ref: "v1.1.0", Commit: "c2"}
 	testCases := []struct {
@@ -73,10 +77,12 @@ func TestManifestRefresh_StagesTheReleaseTheRunBuilds(t *testing.T) {
 		},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
 			cat := &refreshingArrow{row: &domain.Arrow{Resolved: installed, Available: tc.available}}
 
-			err := manifestrefresh.ManifestRefresh(cat, rememberedTarget(began))(context.Background(), "github.com/u/r@stable", tc.method)
+			err := runtime.ManifestRefresh(cat, rememberedTarget(began))(context.Background(), "github.com/u/r@stable", tc.method)
 
 			require.NoError(t, err)
 			assert.Equal(t, []domain.Available{tc.want}, cat.staged)
@@ -84,7 +90,9 @@ func TestManifestRefresh_StagesTheReleaseTheRunBuilds(t *testing.T) {
 	}
 }
 
-func TestManifestRefresh_Failures(t *testing.T) {
+func TestManifestRefresh_Failures(
+	t *testing.T,
+) {
 	errBoom := errors.New("boom")
 	target := &domain.Available{Ref: "v1.1.0", Commit: "c2"}
 	testCases := []struct {
@@ -99,8 +107,10 @@ func TestManifestRefresh_Failures(t *testing.T) {
 		{name: "update began toward no remembered target", cat: &refreshingArrow{row: &domain.Arrow{Available: target}}, method: domain.MethodUpdate, wantErr: apperrors.ErrStateViolation},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			err := manifestrefresh.ManifestRefresh(tc.cat, rememberedTarget(tc.target))(context.Background(), "github.com/u/r@stable", tc.method)
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			err := runtime.ManifestRefresh(tc.cat, rememberedTarget(tc.target))(context.Background(), "github.com/u/r@stable", tc.method)
 
 			require.ErrorIs(t, err, tc.wantErr)
 		})

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"time"
 
 	"github.com/char2cs/asynx"
 	gormdb "gorm.io/gorm"
@@ -17,10 +16,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/device"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/lookup"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/manifestrefresh"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/preinstalled"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/shelfconfig"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/pairingcode"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/recommendation"
@@ -71,7 +66,7 @@ func New(
 	listRuntimeAggregates runtime.ListRuntimeAggregatesFn,
 	axPairingCode asynx.Asynx[authdomain.PairingCode],
 	axDevice asynx.Asynx[authdomain.Device],
-	deviceDB *gormdb.DB,
+	deviceDBPath string,
 	opts ...Option,
 ) (*Container, error) {
 	cfg := resolveOpts(opts)
@@ -90,7 +85,7 @@ func New(
 		return nil, fmt.Errorf("repositories: quiver: %w", err)
 	}
 
-	targets := manifestrefresh.NewUpdateTargets()
+	targets := runtime.NewUpdateTargets()
 	rt, err := newRuntime(cat, axArrow, axRuntime, w, surfaces, nb, v, g, os, listRuntimeAggregates, targets.Lookup)
 	if err != nil {
 		discardCollection(coll)
@@ -121,7 +116,7 @@ func New(
 		return nil, fmt.Errorf("repositories: pairingcode: %w", err)
 	}
 
-	dev, err := device.New(deviceDB, axDevice)
+	dev, err := device.NewFromDBPath(axDevice, deviceDBPath)
 	if err != nil {
 		discardCollection(coll)
 		return nil, fmt.Errorf("repositories: device: %w", err)
@@ -171,7 +166,7 @@ func newRuntime(
 	updateTarget func(domain.Namespace) (domain.Available, bool),
 ) (runtime.Runtime, error) {
 	return runtime.New(
-		lookup.Arrow(axArrow),
+		arrowIn(axArrow),
 		cat.Get,
 		axRuntime,
 		w,
@@ -181,28 +176,12 @@ func newRuntime(
 		cat.MarkInstalled,
 		cat.MarkUninstalled,
 		cat.MarkLastUsed,
-		lookup.Dependents(g),
-		lookup.Catalog(cat),
+		dependentsIn(g),
+		everyArrowIn(cat),
 		os,
 		listRuntimeAggregates,
-		manifestrefresh.ManifestRefresh(cat, updateTarget),
+		runtime.ManifestRefresh(cat, updateTarget),
 	)
-}
-
-func arrowOptions(
-	w wizardPkg.Wizard,
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	os domain.OS,
-	versionCheckInterval *time.Duration,
-) []repoarrow.Option {
-	opts := []repoarrow.Option{
-		repoarrow.WithVersionOutdatedSync(runtime.SetVersionOutdated(axRuntime)),
-	}
-	if versionCheckInterval != nil {
-		opts = append(opts, repoarrow.WithVersionCheckInterval(*versionCheckInterval))
-	}
-
-	return append(opts, preinstalled.Preinstalled(w, axRuntime, os)...)
 }
 
 func newDiscovery(
@@ -217,7 +196,7 @@ func newDiscovery(
 
 	search := config.GetSearch()
 
-	return discovery.New(providers, m, v, lookup.Known(cat), discovery.Config{
+	return discovery.New(providers, m, v, knownTo(cat), discovery.Config{
 		Topics:           metadata.GetDiscovery().Topics,
 		PerProviderLimit: search.PerProviderLimit,
 		FetchConcurrency: search.FetchConcurrency,
@@ -238,7 +217,7 @@ func newRecommendation(
 		return nil, nil
 	}
 
-	return recommendation.New(db, disc, v, lookup.Known(cat), shelfconfig.ShelfConfig(config.GetRecommendation()))
+	return recommendation.New(db, disc, v, knownTo(cat), recommendation.ConfigFrom(config.GetRecommendation()))
 }
 
 // discardCollection closes the collections database opened by NewFromDBPath when

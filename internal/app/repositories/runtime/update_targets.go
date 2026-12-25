@@ -1,4 +1,4 @@
-package manifestrefresh
+package runtime
 
 import (
 	"sync/atomic"
