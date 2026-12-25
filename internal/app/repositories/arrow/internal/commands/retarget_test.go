@@ -21,9 +21,13 @@ func stableArrow() domain.Arrow {
 		Variables:      []domain.Variable{{Name: "OLD"}},
 		Netbridge:      []netbridge.PortDef{{Name: "old"}},
 		Targets:        map[domain.OS]domain.Target{domain.OSLinuxAMD64: {}},
+		Extends:        &domain.Extends{Arrow: "github.com/u/server", Type: "map"},
+		Extensions:     []domain.ExtensionType{{Key: "old"}},
 		Readme:         "the old one",
 		InstalledAt:    time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC),
 		UserInstalled:  true,
+		Dropped:        true,
+		Brought:        true,
 		LastUsedAt:     time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC),
 		SelectorKind:   domain.SelectorChannel,
 		Resolved:       domain.Resolved{Ref: "v1", Commit: "c1", Fingerprint: "c1"},
@@ -43,6 +47,8 @@ func nightlyArrow() domain.Arrow {
 		Variables:    []domain.Variable{{Name: "NEW"}},
 		Netbridge:    []netbridge.PortDef{{Name: "new"}},
 		Targets:      map[domain.OS]domain.Target{domain.OSDarwinARM64: {}},
+		Extends:      &domain.Extends{Arrow: "github.com/u/server", Type: "mod"},
+		Extensions:   []domain.ExtensionType{{Key: "new"}},
 		Readme:       "the new one",
 		SelectorKind: domain.SelectorPointerChannel,
 		Resolved:     domain.Resolved{Ref: "nightly", Commit: "c9", Fingerprint: "c9"},
@@ -54,7 +60,7 @@ func TestRetarget_EmitEvent(
 ) {
 	want := nightlyArrow()
 	want.InstalledAt = stableArrow().InstalledAt
-	want.UserInstalled = true
+	want.UserInstalled, want.Dropped, want.Brought = true, true, true
 	want.LastUsedAt = stableArrow().LastUsedAt
 	want.Stars = new(120)
 	want.StarsCheckedAt = stableArrow().StarsCheckedAt
@@ -82,11 +88,15 @@ func TestRetarget_DecidesEveryFieldOfARow(
 		"Variables":      "new version",
 		"Netbridge":      "new version",
 		"Targets":        "new version",
+		"Extends":        "new version",
+		"Extensions":     "new version",
 		"Readme":         "new version",
 		"SelectorKind":   "new version",
 		"Resolved":       "new version",
 		"InstalledAt":    "carried over",
 		"UserInstalled":  "carried over",
+		"Dropped":        "carried over",
+		"Brought":        "carried over",
 		"LastUsedAt":     "carried over",
 		"Stars":          "carried over",
 		"StarsCheckedAt": "carried over",

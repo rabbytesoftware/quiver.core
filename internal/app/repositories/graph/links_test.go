@@ -57,12 +57,9 @@ func TestExtensions_AreNotDependents(
 	ctx := context.Background()
 	linked := newLinkedGraph(t, mapsRow)
 
-	needed, err := linked.HasDependents(ctx, serverRow, "")
-	require.NoError(t, err)
 	dependents, err := linked.GetDependents(ctx, serverRow)
 	require.NoError(t, err)
 
-	assert.False(t, needed)
 	assert.Empty(t, dependents)
 }
 

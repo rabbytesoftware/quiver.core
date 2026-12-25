@@ -12,7 +12,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	arrowrepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
-	runtimerepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/parentage"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -21,8 +20,21 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
+type markedLibrary interface {
+	arrowrepo.Arrow
+
+	MarkDropped(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
+	MarkNeeded(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
+}
+
 func newArrowUC(
-	a arrowrepo.Arrow,
+	a markedLibrary,
 	g *ucmocks.MockGraph,
 	rt *ucmocks.MockRuntime,
 ) ArrowUsecase {
@@ -35,7 +47,12 @@ func newArrowUC(
 func TestArrowRemove_StateViolationGuard(
 	t *testing.T,
 ) {
-	rt := &ucmocks.MockRuntime{GetRuntimeFn: answers(&domainRuntime.ArrowRuntime{State: domain.ArrowStateRunning}, nil)}
+	rt := &ucmocks.MockRuntime{GetStateFn: func(
+		context.Context,
+		domain.Namespace,
+	) (domain.ArrowState, error) {
+		return domain.ArrowStateRunning, nil
+	}}
 
 	err := newArrowUC(&ucmocks.MockArrow{}, &ucmocks.MockGraph{}, rt).Remove(t.Context(), "test/arrow@v1")
 
@@ -406,7 +423,7 @@ func TestArrowGetDetail_Methods(
 			var asked domain.Arrow
 			lc := lifecycleAnswering(&asked, tc.methods, tc.err)
 
-			detail, err := arrowUCWith(arrowShowing(installed), &ucmocks.MockGraph{}, &ucmocks.MockRuntime{}, lc).GetDetail(t.Context(), "test/arrow")
+			detail, err := NewArrowUsecase(arrowShowing(installed), &ucmocks.MockGraph{}, &ucmocks.MockRuntime{}, lc, parentage.New(&ucmocks.MockGraph{})).GetDetail(t.Context(), "test/arrow")
 
 			require.ErrorIs(t, err, tc.err)
 			assert.Equal(t, installed, asked)
@@ -754,7 +771,7 @@ func TestArrowUsecase_Update_RechecksThroughTheLifecycle(
 		},
 	}
 
-	got, err := arrowUCWith(&ucmocks.MockArrow{}, &ucmocks.MockGraph{}, &ucmocks.MockRuntime{}, lc).Update(context.Background(), ns)
+	got, err := NewArrowUsecase(&ucmocks.MockArrow{}, &ucmocks.MockGraph{}, &ucmocks.MockRuntime{}, lc, nil).Update(context.Background(), ns)
 
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
@@ -935,7 +952,7 @@ func (m *measuredArrow) MeasureUsage(
 func TestArrowUsecase_MeasureUsage(
 	t *testing.T,
 ) {
-	uc := NewArrowUsecase(&measuredArrow{}, nil, nil, nil, nil, nil)
+	uc := NewArrowUsecase(&measuredArrow{}, nil, nil, nil, nil)
 
 	got, err := uc.MeasureUsage(context.Background(), "github.com/user/repo@stable")
 	_, refused := uc.MeasureUsage(context.Background(), "github.com/user/other@stable")

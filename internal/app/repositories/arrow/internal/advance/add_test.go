@@ -115,11 +115,12 @@ func TestAdd_ANewRowStartsWithTheStarsKnown(
 		add  func(
 			cat advance.Advancer,
 		) error
-		want domain.Arrow
+		want        domain.Arrow
+		isInstalled bool
 	}{
 		{name: "added by a person", add: added, want: owned},
 		{name: "a dependency", add: addedAsDependency, want: kept},
-		{name: "adopted", add: adoptedInstalled, want: adopted},
+		{name: "adopted", add: adoptedInstalled, want: adopted, isInstalled: true},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(
@@ -132,6 +133,8 @@ func TestAdd_ANewRowStartsWithTheStarsKnown(
 
 			got, err := axArrow.Get(context.Background(), ns.String())
 			require.NoError(t, err)
+			assert.Equal(t, tc.isInstalled, !got.InstalledAt.IsZero())
+			tc.want.InstalledAt = got.InstalledAt
 			assert.Equal(t, tc.want, got)
 		})
 	}

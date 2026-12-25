@@ -9,7 +9,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
-func TestEnqueue_AnArrowHasOneJobOfAVerbAndOneThatWaits(
+func TestEnqueue_AnArrowHasOneUnfinishedJob(
 	t *testing.T,
 ) {
 	exists := apperrors.ErrAlreadyExists
@@ -25,7 +25,7 @@ func TestEnqueue_AnArrowHasOneJobOfAVerbAndOneThatWaits(
 		{"the same is waiting", downloadjob.Job{Verb: downloadjob.VerbUpdate, Stage: downloadjob.StageQueued}, exists},
 		{"the same is installing", downloadjob.Job{Verb: downloadjob.VerbUpdate, Stage: downloadjob.StageInstalling}, exists},
 		{"another one is downloading", downloadjob.Job{Verb: downloadjob.VerbInstall, Stage: downloadjob.StageDownloading}, exists},
-		{"another one is installing", downloadjob.Job{Verb: downloadjob.VerbInstall, Stage: downloadjob.StageInstalling}, nil},
+		{"another one is installing", downloadjob.Job{Verb: downloadjob.VerbInstall, Stage: downloadjob.StageInstalling}, exists},
 		{"another one has ended", downloadjob.Job{Verb: downloadjob.VerbInstall, Stage: downloadjob.StageDone}, nil},
 	}
 	for _, tc := range testCases {

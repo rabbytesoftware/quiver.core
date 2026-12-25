@@ -683,7 +683,7 @@ func TestGet_Members_SayWhatTheyExtendAndAccept(
 	t *testing.T,
 ) {
 	types := []domain.ExtensionType{{Key: "theme"}}
-	arrows := &ucmocks.MockArrow{ResolveManifestFn: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
+	arrows := &ucmocks.MockArrow{ResolveFoundManifestFn: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
 		if ns == "github.com/char2cs/crowbar@stable" {
 			return &domain.Arrow{Extensions: types}, nil
 		}

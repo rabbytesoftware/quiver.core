@@ -71,8 +71,8 @@ func TestArrowOptions_WithoutAWizard_DetectNothing(
 ) {
 	interval := time.Hour
 
-	assert.Len(t, arrowOptions(nil, nil, domain.CurrentOS(), nil), 1)
-	assert.Len(t, arrowOptions(nil, nil, domain.CurrentOS(), &interval), 2)
+	assert.Len(t, arrowOptions(nil, nil, domain.CurrentOS(), nil, nil), 2)
+	assert.Len(t, arrowOptions(nil, nil, domain.CurrentOS(), &interval, nil), 3)
 }
 
 func TestArrowOptions_TheWizardsAnswerDecidesTheState(
@@ -103,7 +103,7 @@ func TestArrowOptions_TheWizardsAnswerDecidesTheState(
 				Snapshot:  domain.RefSnapshot{Head: "main", Tags: map[string]string{"v1.0.0": "c1"}},
 			}
 			cat, err := repoarrow.New(db, newAsynx[domain.Arrow](t), &mocks.Vault{}, host.Manifold(), nil,
-				arrowOptions(w, axRuntime, domain.CurrentOS(), nil)...)
+				arrowOptions(w, axRuntime, domain.CurrentOS(), nil, nil)...)
 			require.NoError(t, err)
 
 			require.NoError(t, cat.Add(ctx, ns))
