@@ -67,8 +67,17 @@ func holdingDetail(
 	arrow domain.Arrow,
 ) *arrowStoreMocks.MockCQRS {
 	return &arrowStoreMocks.MockCQRS{
-		GetDetailFn: func(context.Context, domain.Namespace) (*models.ArrowDetailView, error) {
+		GetDetailFn: func(
+			context.Context,
+			domain.Namespace,
+		) (*models.ArrowDetailView, error) {
 			return &models.ArrowDetailView{Metadata: arrow}, nil
+		},
+		KnownStarsFn: func(
+			context.Context,
+			domain.Namespace,
+		) (*int, time.Time) {
+			return new(42), time.Time{}
 		},
 	}
 }
@@ -85,9 +94,11 @@ func TestGetDetail_ShowsStars(
 		{name: "what a search found when the row has none", want: new(42)},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
 			row := domain.Arrow{Namespace: testNs(), Stars: tc.row}
-			cat := arrowRepo.NewTestable(holdingDetail(row), newTestAsynxArrow(t), &mocks.Vault{FindStarsResult: new(42)}, nil)
+			cat := arrowRepo.NewTestable(holdingDetail(row), newTestAsynxArrow(t), nil, nil)
 
 			view, err := cat.GetDetail(context.Background(), testNs())
 
@@ -104,30 +115,30 @@ func TestGetDetail_ChecksTheStarsOfACataloguedArrow(
 	axArrow := newTestAsynxArrow(t)
 	_, err := axArrow.SendWait(context.Background(), arrowcmds.AddArrow{Namespace: ns})
 	require.NoError(t, err)
-	projected := make(chan domain.Arrow, 1)
 	r := holdingDetail(domain.Arrow{Namespace: ns})
-	r.ListFn = func(context.Context, *bool) ([]models.ArrowView, error) {
-		return []models.ArrowView{{
-			Namespace: ns.BareNamespace(),
-			Versions:  []models.VersionView{{Namespace: ns, Metadata: domain.Arrow{Namespace: ns}}},
-		}}, nil
+	r.NeedsVersionCheckFn = func(
+		context.Context,
+		domain.Namespace,
+		time.Time,
+	) (bool, error) {
+		return true, nil
 	}
-	r.ProjectFn = func(_ context.Context, arrow domain.Arrow) error {
-		projected <- arrow
-		return nil
+	r.ListRepositoryFn = func(
+		context.Context,
+		domain.Namespace,
+	) ([]domain.Arrow, error) {
+		return []domain.Arrow{{Namespace: ns}}, nil
 	}
-	hub := &recordingHub{}
+	hub := make(announcements, 1)
 	m := &mocks.Manifold{RepoMetadataResult: domain.RepoMetadata{Stars: new(120)}}
 	cat, err := arrowRepo.NewTestableProjecting(r, axArrow, &mocks.Vault{}, m, hub)
 	require.NoError(t, err)
 	before := time.Now()
 
 	_, err = cat.GetDetail(context.Background(), ns)
-	require.NoError(t, err)
-	require.NoError(t, cat.Shutdown(context.Background()))
 
-	got := <-projected
-	assert.Equal(t, new(120), got.Stars)
-	assert.False(t, got.StarsCheckedAt.Before(before))
-	assert.Equal(t, []apphub.ArrowEvent{{Kind: apphub.CatalogUpserted, Arrow: got}}, hub.events)
+	require.NoError(t, err)
+	got := <-hub
+	assert.Equal(t, new(120), got.Arrow.Stars)
+	assert.False(t, got.Arrow.StarsCheckedAt.Before(before))
 }

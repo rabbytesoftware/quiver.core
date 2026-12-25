@@ -15,6 +15,7 @@ import (
 
 	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	adapterSQLite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	apphub "github.com/rabbytesoftware/quiver.core/internal/app/hub"
 	arrowMocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
@@ -1627,4 +1628,58 @@ func TestArrowService_Add_ExecuteWithoutInstall_IsReady(t *testing.T) {
 	rt, err := axRuntime.Get(ctx, ns.String())
 	require.NoError(t, err)
 	assert.Equal(t, domain.ArrowStateReady, rt.State)
+}
+
+func TestRemove_NotFound(
+	t *testing.T,
+) {
+	axArrow := newTestAsynxArrow(t)
+	cat := arrowRepo.NewTestable(&arrowStoreMocks.MockCQRS{}, axArrow, nil, nil)
+	err := cat.Remove(context.Background(), testNs())
+	require.Error(t, err)
+	assert.ErrorIs(t, err, apperrors.ErrNotFound)
+}
+
+func TestRemove_AbsentRuntime_Success(
+	t *testing.T,
+) {
+	axArrow := newTestAsynxArrow(t)
+	ns := testNs()
+
+	_, err := axArrow.Send(context.Background(), addArrowCmd(ns))
+	require.NoError(t, err)
+
+	cat := arrowRepo.NewTestable(&arrowStoreMocks.MockCQRS{}, axArrow, nil, nil)
+	err = cat.Remove(context.Background(), ns)
+	require.NoError(t, err)
+
+	exists, err := axArrow.Exists(context.Background(), ns.String())
+	require.NoError(t, err)
+	assert.False(t, exists)
+}
+
+func TestRemove_NotFound_NoSeededArrow(
+	t *testing.T,
+) {
+	axArrow := newTestAsynxArrow(t)
+	cat := arrowRepo.NewTestable(&arrowStoreMocks.MockCQRS{}, axArrow, nil, nil)
+	err := cat.Remove(context.Background(), testNs())
+	require.Error(t, err)
+	assert.ErrorIs(t, err, apperrors.ErrNotFound)
+}
+
+func TestRemove_ExistsError(
+	t *testing.T,
+) {
+	axArrow := &arrowMocks.AsynxArrow{
+		ExistsFn: func(
+			ctx context.Context,
+			id string,
+		) (bool, error) {
+			return false, errors.New("db error")
+		},
+	}
+	cat := arrowRepo.NewTestable(&arrowStoreMocks.MockCQRS{}, axArrow, nil, nil)
+	err := cat.Remove(context.Background(), testNs())
+	require.Error(t, err)
 }

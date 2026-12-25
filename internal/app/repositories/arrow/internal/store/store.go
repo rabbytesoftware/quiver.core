@@ -2,9 +2,7 @@ package store
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -50,6 +48,14 @@ type Store interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Arrow, error)
+	KnownStars(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (stars *int, checkedAt time.Time)
+	ListRepository(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Arrow, error)
 	// ResolveInstall settles the identity a namespace is installed under and
 	// what that identity resolves to right now: a refless namespace follows
 	// its repository's default channel, any other keeps its ref as the
@@ -171,23 +177,6 @@ type storeService struct {
 	found           *storeService
 }
 
-// Option configures a Store.
-type Option func(*storeOptions)
-
-type storeOptions struct {
-	onRefreshed func(domain.Arrow)
-}
-
-// WithRefreshed reports each expired manifest the store has refreshed in the
-// background, as the arrow it now holds.
-func WithRefreshed(
-	fn func(domain.Arrow),
-) Option {
-	return func(o *storeOptions) {
-		o.onRefreshed = fn
-	}
-}
-
 func New(
 	db *gormdb.DB,
 	v vault.Vault,
@@ -216,10 +205,7 @@ func newStore(
 	clock func() time.Time,
 	opts ...Option,
 ) (Store, error) {
-	var o storeOptions
-	for _, opt := range opts {
-		opt(&o)
-	}
+	o := resolveOptions(opts)
 	st, err := storage.New(db)
 	if err != nil {
 		return nil, fmt.Errorf("store: storage: %w", err)
@@ -482,193 +468,6 @@ func (r *storeService) GetManifest(
 	return &vr.Metadata, nil
 }
 
-// ResolveManifest answers a catalogued identity from its row: the manifest
-// the row installed, never one fetched at wherever its selector points now.
-// A ref-less namespace answers from the row it is catalogued at. Only a
-// namespace with no row is resolved live, through the vault cache, the way
-// Add would install it. A manifest declares no version of its own, so the
-// returned arrow's Namespace is stamped with the identity it resolved.
-func (r *storeService) ResolveManifest(
-	ctx context.Context,
-	ns domain.Namespace,
-) (*domain.Arrow, error) {
-	vm, err := r.db.FindByKey(ctx, ns.BareNamespace().String())
-	if err != nil {
-		return nil, fmt.Errorf("reader resolve manifest: catalog lookup: %w", err)
-	}
-	if row, ok := cataloguedRow(vm, ns); ok {
-		return row, nil
-	}
-
-	shared, err, _ := r.flights.Do(ns.String(), func() (any, error) {
-		return r.resolveUncatalogued(context.WithoutCancel(ctx), ns)
-	})
-	if err != nil {
-		return nil, err
-	}
-	arrow := *shared.(*domain.Arrow)
-	return &arrow, nil
-}
-
-func (r *storeService) ResolveFoundManifest(
-	ctx context.Context,
-	ns domain.Namespace,
-) (*domain.Arrow, error) {
-	return r.found.ResolveManifest(ctx, ns)
-}
-
-// resolveUncatalogued is what every concurrent resolution of one namespace
-// shares: a page opens its detail, manifest, readme and dependencies at once,
-// and each would otherwise resolve the same repository from scratch.
-func (r *storeService) resolveUncatalogued(
-	ctx context.Context,
-	ns domain.Namespace,
-) (*domain.Arrow, error) {
-	if ns.Ref() == "" {
-		return r.resolveRefless(ctx, ns)
-	}
-
-	arrow, err := r.resolveAtRef(ctx, ns)
-	if err != nil {
-		return nil, fmt.Errorf("reader resolve manifest: %w", err)
-	}
-	arrow.Namespace = ns
-	return arrow, nil
-}
-
-// cataloguedRow is the row ns names: its preferred row when ns has no ref.
-func cataloguedRow(
-	vm *storage.ViewModel,
-	ns domain.Namespace,
-) (*domain.Arrow, bool) {
-	if vm == nil || len(vm.Versions) == 0 {
-		return nil, false
-	}
-	if ns.Ref() == "" {
-		row := vm.Metadata
-		return &row, true
-	}
-	vr, ok := findVersionRef(vm.Versions, ns)
-	if !ok {
-		return nil, false
-	}
-	row := vr.Metadata
-	row.Namespace = vr.Namespace
-	return &row, true
-}
-
-// resolveAtRef falls back to reading a selector identity (pkg@v1.*,
-// pkg@stable) at its target commit, since no host serves a selector as a
-// ref. When that fails too, the original failure is the one that describes ns.
-func (r *storeService) resolveAtRef(
-	ctx context.Context,
-	ns domain.Namespace,
-) (*domain.Arrow, error) {
-	arrow, err := r.resolveManifest(ctx, ns)
-	if err == nil || r.manifold == nil {
-		return arrow, err
-	}
-	_, selected, selErr := r.ResolveInstall(ctx, ns, Preview())
-	if selErr != nil {
-		return nil, err
-	}
-	return selected, nil
-}
-
-// ResolveCatalogued maps a namespace as the caller typed it onto the one the
-// catalog actually holds it under.
-//
-// ResolveInstall guarantees nothing refless ever reaches the catalog, while
-// every command accepts a refless namespace. Without this the namespace that
-// arrow add has just accepted is rejected by install as not found.
-//
-// A refless namespace resolves to the preferred version — user-installed
-// first, then most recently installed — the same ranking the catalog already
-// uses to derive an arrow's own columns. An explicit ref is honoured only if
-// the catalog holds it.
-func (r *storeService) ResolveCatalogued(
-	ctx context.Context,
-	ns domain.Namespace,
-) (domain.Namespace, error) {
-	vm, err := r.db.FindByKey(ctx, ns.BareNamespace().String())
-	if err != nil {
-		return "", fmt.Errorf("reader resolve catalogued: %w", err)
-	}
-
-	if vm == nil || len(vm.Versions) == 0 {
-		return "", fmt.Errorf("reader resolve catalogued %s: %w", ns, apperrors.ErrNotFound)
-	}
-
-	if ns.Ref() == "" {
-		return vm.Versions[0].Namespace, nil
-	}
-
-	if vr, ok := findVersionRef(vm.Versions, ns); ok {
-		return vr.Namespace, nil
-	}
-	return "", fmt.Errorf("reader resolve catalogued %s: %w", ns, apperrors.ErrNotFound)
-}
-
-// sameCommitSelector reports whether ns spells vr's commit selector in
-// another case: a commit row is catalogued in lower case.
-func sameCommitSelector(
-	vr storage.VersionRef,
-	ns domain.Namespace,
-) bool {
-	return vr.Metadata.SelectorKind == domain.SelectorCommit &&
-		strings.EqualFold(vr.Namespace.Ref(), ns.Ref())
-}
-
-// Search translates the storage result into the app-layer contract: the
-// storage package is internal to this store, so its types cannot cross the
-// repository boundary.
-func (r *storeService) Search(
-	ctx context.Context,
-	q models.SearchQuery,
-) ([]models.CatalogHit, error) {
-	vms, err := r.db.Search(ctx, storage.Query{
-		Text:  q.Text,
-		OS:    q.OS,
-		Limit: q.Limit,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("reader search: %w", err)
-	}
-
-	hits := make([]models.CatalogHit, 0, len(vms))
-	for _, vm := range vms {
-		hits = append(hits, models.CatalogHit{
-			Namespace:  vm.Namespace,
-			Metadata:   vm.Metadata,
-			Refs:       refsOf(vm.Versions),
-			Provenance: vm.Provenance,
-		})
-	}
-	return hits, nil
-}
-
-func refsOf(
-	versions []storage.VersionRef,
-) []string {
-	refs := make([]string, 0, len(versions))
-	for _, vr := range versions {
-		refs = append(refs, vr.Namespace.Ref())
-	}
-	return refs
-}
-
-func findVersionRef(
-	versions []storage.VersionRef,
-	ns domain.Namespace,
-) (storage.VersionRef, bool) {
-	for _, vr := range versions {
-		if vr.Namespace.String() == ns.String() || sameCommitSelector(vr, ns) {
-			return vr, true
-		}
-	}
-	return storage.VersionRef{}, false
-}
-
 func hasUserInstalled(
 	versions []storage.VersionRef,
 ) bool {
@@ -678,16 +477,4 @@ func hasUserInstalled(
 		}
 	}
 	return false
-}
-
-// CacheError reports a manifest the vault could not cache under ns. A
-// workdir another identity owns (a case-folded directory from an earlier
-// layout) is a conflict the user resolves by removing that identity.
-func CacheError(
-	err error,
-) error {
-	if errors.Is(err, vault.ErrWorkDirCollision) {
-		return fmt.Errorf("cache manifest: another identity's workdir occupies its path, remove that identity first: %w: %w", apperrors.ErrAlreadyExists, err)
-	}
-	return fmt.Errorf("cache manifest: %w", err)
 }

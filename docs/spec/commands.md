@@ -88,7 +88,7 @@ Records what a version check found ahead of the row (`Available`), or clears it 
 
 ### `RecordStars` (`arrow.stars_checked`)
 
-Records what a star check learned (`Stars`) and when (`StarsCheckedAt`). One is sent for each row of the repository, so every version shows the same number. A check that got no answer sends the old number with its own time, which is what keeps a host that refuses from being asked again the same day. Validation refuses an answer older than the one the row has.
+Records what a version check learned of the stars (`Stars`) and when (`StarsCheckedAt`). One is sent for each row of the repository, so every version shows the same number. A check that got no answer sends the old number with its own time, which is what keeps a host that refuses from being asked again the same day. Validation refuses an answer older than the one the row has.
 
 ### `RefreshManifest` (`arrow.manifest_refreshed`)
 
