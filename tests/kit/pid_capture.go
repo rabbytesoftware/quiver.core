@@ -17,7 +17,7 @@ import (
 type pidRegistry struct {
 	mu   sync.Mutex
 	pids map[string]domainRuntime.ProcessID
-	all  []domainRuntime.ProcessID
+	all  []domainRuntime.Process
 
 	recorded chan struct{}
 }
@@ -28,14 +28,14 @@ func newPIDRegistry() *pidRegistry {
 
 func (r *pidRegistry) record(
 	ns string,
-	process domainRuntime.ProcessID,
+	process domainRuntime.Process,
 ) {
 	if !process.IsIdentified() {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.pids[ns] = process
+	r.pids[ns] = process.ProcessID
 	r.all = append(r.all, process)
 	select {
 	case r.recorded <- struct{}{}:
@@ -51,7 +51,7 @@ func (r *pidRegistry) get(
 	return r.pids[ns]
 }
 
-func (r *pidRegistry) snapshot() []domainRuntime.ProcessID {
+func (r *pidRegistry) snapshot() []domainRuntime.Process {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return slices.Clone(r.all)
@@ -99,7 +99,7 @@ func (w *pidCapturingWizard) Attach(
 	ctx context.Context,
 	process domainRuntime.Process,
 ) wizard.Execution {
-	w.pids.record(strconv.Itoa(process.PID), process.ProcessID)
+	w.pids.record(strconv.Itoa(process.PID), process)
 	return w.Wizard.Attach(ctx, process)
 }
 
@@ -132,7 +132,7 @@ func (e *pidSniffingExecution) observe(
 	ev wizard.Event,
 ) {
 	if ev.Kind == wizard.EventKindPID {
-		e.pids.record(e.ns, ev.Process.ProcessID)
+		e.pids.record(e.ns, ev.Process)
 	}
 }
 
@@ -154,9 +154,10 @@ func killRecorded(
 	wiz wizard.Wizard,
 ) {
 	for _, process := range pids.snapshot() {
-		if !wiz.IsSameProcess(process) {
+		if !wiz.IsSameProcess(process.ProcessID) {
 			continue
 		}
+		KillGroup(process.Group)
 		KillGroup(process.PID)
 	}
 }
