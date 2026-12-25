@@ -121,32 +121,26 @@ func isRefused(
 func TestEndOne_TheSystemRefuses_OnlyOneThatIsStillThereIsAFailure(
 	t *testing.T,
 ) {
-	for name, tc := range map[string]struct {
-		terminate func(
-			process windows.Handle,
-			code uint32,
-		) error
-		patience time.Duration
-		want     error
-	}{
-		"it was on its way out": {terminate: endsAndIsRefused, patience: time.Minute},
-		"it goes on":            {terminate: isRefused, want: windows.ERROR_ACCESS_DENIED},
-	} {
-		t.Run(name, func(
-			t *testing.T,
-		) {
-			cmd := exec.CommandContext(t.Context(), "ping", "-n", "300", "127.0.0.1")
-			require.NoError(t, cmd.Start())
-			defer func() { _, _ = cmd.Process.Kill(), cmd.Wait() }()
-			tr := newTree(everybodyRuns{}, nil, nil)
-			tr.terminate = tc.terminate
-			defer tr.release()
-			ctx, cancel := context.WithTimeout(t.Context(), tc.patience)
-			defer cancel()
+	assert.NoError(t, endOneWith(t, endsAndIsRefused, time.Minute), "it was on its way out")
+	assert.ErrorIs(t, endOneWith(t, isRefused, 0), windows.ERROR_ACCESS_DENIED, "it goes on")
+}
 
-			err := tr.endOne(ctx, domainRuntime.ProcessID{PID: cmd.Process.Pid})
-
-			require.ErrorIs(t, err, tc.want)
-		})
-	}
+func endOneWith(
+	t *testing.T,
+	terminate func(
+		process windows.Handle,
+		code uint32,
+	) error,
+	patience time.Duration,
+) error {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "ping", "-n", "300", "127.0.0.1")
+	require.NoError(t, cmd.Start())
+	defer func() { _, _ = cmd.Process.Kill(), cmd.Wait() }()
+	tr := newTree(everybodyRuns{}, nil, nil)
+	tr.terminate = terminate
+	defer tr.release()
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
+	defer cancel()
+	return tr.endOne(ctx, domainRuntime.ProcessID{PID: cmd.Process.Pid})
 }
