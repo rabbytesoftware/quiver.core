@@ -42,9 +42,9 @@ type downloadUsecase struct {
 
 func NewDownloadUsecase(
 	queue downloadqueue.DownloadQueue,
-	lifecycle lifecycle.Lifecycle,
+	lc lifecycle.Lifecycle,
 ) DownloadUsecase {
-	return &downloadUsecase{queue: queue, lifecycle: lifecycle}
+	return &downloadUsecase{queue: queue, lifecycle: lc}
 }
 
 func (u *downloadUsecase) Queue(

@@ -472,7 +472,7 @@ const docTemplate = `{
         },
         "/arrow/{ns}/dependents": {
             "get": {
-                "description": "Returns the namespaces of arrows that declare a dependency on this arrow, across all installed versions pointing at it.",
+                "description": "Returns the arrows an uninstall or a removal of this version would be refused for. An arrow that names it without a version is listed only while no other version is installed.",
                 "produces": [
                     "application/json"
                 ],
@@ -789,6 +789,101 @@ const docTemplate = `{
                     },
                     "502": {
                         "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/arrow/{ns}/switch": {
+            "post": {
+                "description": "Makes an installed arrow follow another selector in place: a channel, a constraint, a tag, a branch or a commit of the same repository. The row gets a new name (app@stable becomes app@nightly) and keeps its folder, ports, output and history. The switch is a job of the download queue: the 202 carries data.job_id, and asking for the same switch again before the job ends answers with the same one. The new version's update steps run, or its install steps when it has none. An arrow that is only in the library is renamed at once and answers 200. Every rule is asked again when the job's turn comes; a refusal then fails the job with the same code and changes nothing.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "arrows"
+                ],
+                "summary": "Switch arrow to another version",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Arrow namespace (e.g. github.com/user/repo@stable)",
+                        "name": "ns",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The selector to follow, and values for the new version's variables",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/switching.RequestDTO"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Nothing was installed: the row has its new name",
+                        "schema": {
+                            "$ref": "#/definitions/libs.MutationResponse"
+                        }
+                    },
+                    "202": {
+                        "description": "The switch is in the download queue",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/libs.MutationResultResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/download.AcceptedJobDTO"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid namespace, a body that is not JSON, a selector that names nothing the repository has, or a reserved variable",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "The arrow is not in the library, or the version it would go to cannot be found",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "The new name is already in the library",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "arrow_running, method_running, version_needed (another arrow names this version), state_violation (the arrow is busy), or what an update is refused for: a missing value, a port that is taken, no target for this platform",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Repository unreachable",
                         "schema": {
                             "$ref": "#/definitions/libs.ErrResponse"
                         }
@@ -1673,7 +1768,7 @@ const docTemplate = `{
         },
         "/download/{job}": {
             "delete": {
-                "description": "Takes a waiting job out of the queue and deletes its files. A job whose steps have started can no longer be cancelled.",
+                "description": "Takes a waiting job out of the queue and deletes its files. A job whose steps have started can no longer be cancelled, except a switch: its steps are ended and the arrow stays the version it was. Once those steps have run a switch can't be cancelled any more. If the app is open then, the switch waits and goes on when it is closed.",
                 "tags": [
                     "downloads"
                 ],
@@ -2156,7 +2251,7 @@ const docTemplate = `{
                         }
                     },
                     "202": {
-                        "description": "Method accepted; data is there for an install and an update",
+                        "description": "Method accepted. An install and an update answer with their job. A stop answers with data.steps_skipped instead: whether its stop steps were skipped, because neither the arrow's folder nor what the run recorded of it could be used",
                         "schema": {
                             "allOf": [
                                 {
@@ -3295,6 +3390,9 @@ const docTemplate = `{
                         "update",
                         "switch"
                     ]
+                },
+                "waiting_for": {
+                    "type": "string"
                 }
             }
         },
@@ -4161,6 +4259,9 @@ const docTemplate = `{
                         "$ref": "#/definitions/dto.StepProgressDTO"
                     }
                 },
+                "steps_skipped": {
+                    "type": "boolean"
+                },
                 "variables": {
                     "type": "object",
                     "additionalProperties": {
@@ -4183,6 +4284,9 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/dto.StepProgressDTO"
                     }
+                },
+                "steps_skipped": {
+                    "type": "boolean"
                 },
                 "surface": {
                     "$ref": "#/definitions/dto.SurfaceDTO"
@@ -4653,6 +4757,20 @@ const docTemplate = `{
                 "warnings": {
                     "type": "array",
                     "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "switching.RequestDTO": {
+            "type": "object",
+            "properties": {
+                "selector": {
+                    "type": "string"
+                },
+                "variables": {
+                    "type": "object",
+                    "additionalProperties": {
                         "type": "string"
                     }
                 }

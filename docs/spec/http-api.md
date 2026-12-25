@@ -125,11 +125,14 @@ Clients read `code`. It never changes once released. `error` is for people and m
 | `ErrStateUnreadable` | 500, and in the job | `state_unreadable` | `"the state of this arrow can't be read; remove the arrow and add it again"`; `detail.namespaces` names it |
 | `ErrOutputNotFound` | 404 | `output_not_found` | `"method has no output"`, or `"the output of the last run could not be kept: <reason>"` |
 | `ErrSearchWordsRequired` | 400 | `search_words_required` | `"searching inside an arrow needs words"` |
+| `vault.ErrFoldersUnreadable` | 500 | `folders_unreadable` | `"the list of arrow folders can't be read"` |
+| `ErrWorkDirUnavailable` | 500 | `work_dir_unavailable` | `"the folder of the arrow can't be used"` |
+| `vault.ErrWorkDirTaken` | 409 | `work_dir_taken` | `"that version already has a folder with files of its own"` |
 | anything else | 500 | `internal` | `"internal error"` |
 
 "In the job" means the code is in a download job's `failure` and not in an answer. They have no HTTP status of their own, so they would be 500.
 
-`detail` is present when the error says what it is about: any error with a `Detail()` method fills it. `dependents_exist` has `{"namespaces": [...]}`, the arrows that need this one.
+`detail` is present when the error says what it is about: any error with a `Detail()` method fills it. `dependents_exist` has `{"namespaces": [...]}`, the arrows that need this one ([usecases.md §2.4](usecases.md)). `folders_unreadable` has `{"path": …, "backup": …}`, the list that can't be read and its copy: one of them has to be put back, and neither may be deleted ([vault.md](vault.md) §7.2). Stop is the one action that still works then.
 
 A 5xx is logged with its whole chain, because the answer holds only a constant sentence. `no_surface` is a 503 but its chain isn't logged: an arrow without an open window is an expected state. The request log (§5) still has its line for every request. A 4xx already tells the caller what was wrong and isn't logged.
 
@@ -165,7 +168,7 @@ The v0 surface mounts four resources under `/v0`: **arrow**, **collection**, **r
 
 ### 6.1 Arrow
 
-The Arrow resource manages catalog entries: registration, version checks, manifest seeding, and validation. Every `{ns}` is a catalog identity `namespace@selector` — the selector (a channel, constraint, pinned ref or commit) never changes for the life of the row, so the path stays valid across updates. A refless `{ns}` reaches the preferred catalogued row. See [manifests/v0/versioning.md](manifests/v0/versioning.md). Lifecycle methods (`install`, `execute`, `stop`, `uninstall`, custom methods) belong to the Runtime resource (§6.3).
+The Arrow resource manages catalog entries: registration, version checks, manifest seeding, and validation. Every `{ns}` is a catalog identity `namespace@selector` — the selector (a channel, constraint, pinned ref or commit) is never changed by an update, so the path stays valid across updates; only a switch gives the arrow a new one. A refless `{ns}` reaches the preferred catalogued row. See [manifests/v0/versioning.md](manifests/v0/versioning.md). Lifecycle methods (`install`, `execute`, `stop`, `uninstall`, custom methods) belong to the Runtime resource (§6.3).
 
 | Method | Path | Summary | Async? |
 |---|---|---|---|
@@ -176,17 +179,18 @@ The Arrow resource manages catalog entries: registration, version checks, manife
 | GET | `/arrow/{ns}` | Get full detail for a single arrow (or upgrade to WS) | Sync |
 | GET | `/arrow/{ns}/manifest` | Get the manifest as its author wrote it | Sync |
 | GET | `/arrow/{ns}/readme` | Get the manifest's prose | Sync |
-| GET | `/arrow/{ns}/dependents` | List arrows that depend on this one | Sync |
+| GET | `/arrow/{ns}/dependents` | List the arrows an uninstall or a removal of this version would be refused for | Sync |
 | GET | `/arrow/{ns}/dependencies` | Get the resolved dependency plan | Sync |
 | GET | `/arrow/{ns}/channels` | List the channels the repository publishes | Sync |
 | GET | `/arrow/{ns}/usage` | Measure the arrow's folder now | Sync |
 | POST | `/arrow/{ns}/manifest` | Adopt a raw manifest as a pin of `{ns}`'s own ref | Sync |
 | POST | `/arrow/{ns}/adopt` | Register `{ns}` as already installed at a declared ref | Sync |
+| POST | `/arrow/{ns}/switch` | Make the arrow follow another selector, keeping its data | **Async** |
 | POST | `/arrow/{ns}/manifest/validate` | Validate a raw YAML manifest without writing it | Sync |
 
 #### POST /arrow/{ns} — Register
 
-Registers the arrow identified by `{ns}`. The ref after `@` is the selector the row follows, classified once against the repository's refs and stored; a refless `{ns}` is registered under the repository's default channel (`stable` when it has stable releases). The manifest is fetched at the commit the selector points at. No request body. Returns **201 Created** with the mutation envelope on success. Re-registering is idempotent and returns 201: an existing row is left as it is, and one that exists only as a dependency is promoted to user-installed. Errors: 400 (invalid namespace, or a selector that names no channel, ref, glob or commit), 404 (manifest or default channel not found), 409 (a concurrent registration of the same identity won the race, or another identity's workdir occupies this identity's path (a directory an earlier layout created under a spelling that differs only by case): remove that identity first), 502 (fetch failed), 500. When Fletcher could not synthesize a manifest for a repository without an `ARROW.md`, the 404 is the same as for any missing manifest; the not-fletchable reason (`host_unsupported`, `no_release_assets`, `no_usable_asset`, `no_digest`, `low_confidence`) stays in the wrapped error chain and never reaches the response.
+Registers the arrow identified by `{ns}`. The ref after `@` is the selector the row follows, classified once against the repository's refs and stored; a refless `{ns}` is registered under the repository's default channel (`stable` when it has stable releases). The manifest is fetched at the commit the selector points at. No request body. Returns **201 Created** with the mutation envelope on success. Re-registering is idempotent and returns 201: an existing row is left as it is, and one that exists only as a dependency is promoted to user-installed. Errors: 400 (invalid namespace, or a selector that names no channel, ref, glob or commit), 404 (manifest or default channel not found), 409 (a concurrent registration of the same identity won the race), 502 (fetch failed), 500. When Fletcher could not synthesize a manifest for a repository without an `ARROW.md`, the 404 is the same as for any missing manifest; the not-fletchable reason (`host_unsupported`, `no_release_assets`, `no_usable_asset`, `no_digest`, `low_confidence`) stays in the wrapped error chain and never reaches the response.
 
 #### PATCH /arrow/{ns} — Update
 
@@ -198,11 +202,15 @@ Re-checks the row's selector against a live ref snapshot and records what is ahe
 | Installed | Stays where it is — only `POST /runtime/{ns}/update` runs update steps | `available: {ref, commit}` |
 | Not installed | Advanced in place to `available` at once | `added_deps`, `removed_from_manifest`, `constrained_deps` |
 
-Returns **200 OK** with the mutation-result envelope (`UpdateResultDTO` under `data`: `added_deps`, `removed_from_manifest`, `safe_to_uninstall`, `constrained_deps`, and `available` when set). Errors: 400 (invalid namespace), 404 (not found, or the selector no longer resolves), 409 (advancing an uninstalled row, when another identity's workdir occupies this identity's path (a directory an earlier layout created under a spelling that differs only by case): remove that identity first), 422 (state violation), 502 (fetch failed), 500.
+Returns **200 OK** with the mutation-result envelope (`UpdateResultDTO` under `data`: `added_deps`, `removed_from_manifest`, `safe_to_uninstall`, `constrained_deps`, and `available` when set). Errors: 400 (invalid namespace), 404 (not found, or the selector no longer resolves), 422 (state violation), 502 (fetch failed), 500.
 
 #### DELETE /arrow/{ns} — Remove
 
-Deregisters one catalog row, addressed by its identity (`namespace@selector`) or by the bare namespace, which reaches the preferred catalogued row. The use case layer rejects the call if the runtime is active or if other arrows depend on it. An arrow whose state can't be read (`state_unreadable`) can be removed, and added again, also when other arrows need it; they get it back with their next install. Returns **200 OK** on success. Errors: 404 (not found), 422 (`state_violation`, dependents exist, or `download_already_installing`; §6.8 says when), 500.
+Deregisters one catalog row, addressed by its identity (`namespace@selector`) or by the bare namespace, which reaches the preferred catalogued row. The use case layer rejects the call if the runtime is active or if another arrow needs this version of it. An arrow whose state can't be read (`state_unreadable`) can be removed, and added again, also when other arrows need it; they get it back with their next install. Returns **200 OK** on success. Errors: 404 (not found), 422 (`state_violation`, dependents exist, or `download_already_installing`; §6.8 says when), 500 (`folders_unreadable` or `work_dir_unavailable` when the removal of its folder can't be written down: the row stays).
+
+#### GET /arrow/{ns}/dependents — Who needs it
+
+The arrows an uninstall or a removal of this version would be refused for now, by the same rule as the refusal ([usecases.md §2.4](usecases.md)): who names this version, and who keeps it for its files. An arrow that names the repository without a version is listed only while no other version is installed. The list is empty when nothing keeps it. A bare `{ns}` reaches the preferred catalogued row. Errors: 404 (not in the catalog), 500.
 
 #### GET /arrow — List
 
@@ -294,6 +302,33 @@ Registers `{ns}` under the identity `POST /arrow/{ns}` would file it under (the 
 
 `resolved_ref` is checked against a live ref snapshot. It must be a tag or branch the repository holds (else 404) and one the selector could resolve to (else 400): a member of the channel (a pointer channel, or the default-branch fallback, admits only its own ref), a tag the constraint's glob matches, the pin's own ref, or — for a commit selector — the selector itself or a ref at a commit it prefixes. The manifest is fetched at that ref's commit and written through the same adoption `quiver.core` uses for itself ([versioning.md §10](manifests/v0/versioning.md)): a new user-installed row, an in-place advance when the row stands elsewhere (the identity never changes), or nothing when it is already there. `/adopt` declares the catalog state only and leaves the runtime untouched: a client that also needs the arrow's installed state detected (the `preinstalled:` probe) must `POST /arrow/{ns}` first and then call `/adopt` — the order the tests cover. Returns **201 Created** with the mutation envelope, including when nothing changed. Errors: 400 (invalid namespace, a body that is not JSON, a missing `resolved_ref`, or a ref the selector could never resolve to), 404 (repository or ref not found), 409 (a concurrent registration of the same identity won the race, as for `POST /arrow/{ns}`), 422 (invalid manifest at the ref), 502 (fetch failed), 500.
 
+#### POST /arrow/{ns}/switch — Switch to another version
+
+Body: `{"selector": "nightly", "variables": {"PORT": "8080"}}`. `selector` is what the arrow follows from now on: a channel, a constraint, a tag, a branch or a commit of the same repository. `variables` are values for the new version, as for an update, and may be left out.
+
+| The arrow is | Answer |
+|---|---|
+| Installed | **202** with `data.job_id`. The switch is a job of the download queue (§6.8). Asking for the same switch again before the job ends answers with the same id |
+| Only in the library | **200**. It has its new name already, and there is no job. `namespace` is the row that was made: a short commit is written out, one in capitals is in small letters |
+
+When the job is done the arrow is `{ns}` with the new selector, and the old name is gone. On `/v0/arrow` the new row's message has `replaces` with the old name ([websocket.md](websocket.md)). What happens in which order is in [usecases.md §8.2](usecases.md).
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `invalid_namespace` | `selector` is empty or names nothing the repository has. A body that isn't JSON or has no `selector`, and a reserved variable, are 400 too |
+| 404 | `not_found` | The arrow isn't in the library, or the version it would go to can't be found |
+| 409 | `already_exists` | The new name is in the library already |
+| 422 | `arrow_running`, `method_running` | It runs, or a method runs beside it |
+| 422 | `state_violation` | It is busy, or another job of it waits, also one that was put in the queue at the same moment |
+| 422 | `version_needed` | Another arrow names this version, or keeps it for its files. `detail.namespaces` says who |
+| 422 | what an update is refused for | A missing value, a port that is taken, no target for this platform |
+| 502 | `fetch_failed` | The repository can't be read |
+| 409 | `work_dir_taken` | The new version already has a folder with files of its own. Usually found by the job |
+
+Quiver's own arrow follows a channel only (400 `channel_not_found` otherwise). Its switch writes `arrows.self_update_channel`, moves the row at once and answers with the job of an **update**, or 200 when nothing is ahead ([versioning.md §10.2](manifests/v0/versioning.md)).
+
+Every rule is asked again when the job's turn comes. What refuses it then is the job's `failure`, and nothing was changed. While the steps run and the arrow is moved, every other request for the old or the new name answers `state_violation`. When the person has the arrow's app open once the steps have ended, the job stays `installing` and moves nothing. The old name is free meanwhile, so the app can be stopped, and the switch goes on by itself when it has ended.
+
 #### POST /arrow/{ns}/manifest/validate — Validate
 
 Parses and rule-validates a raw YAML manifest **without writing** to the registry. The body is the raw manifest (YAML or whatever the manifold parser accepts). Returns the query envelope (`success: true`/`false` matching `data.valid`) with a `ValidationResult`:
@@ -366,9 +401,9 @@ Triggers a lifecycle method. The optional JSON body is `{"variables": {"KEY": "v
 | `install` | `Install(ns, vars)` — puts an install job in the download queue; its dependencies are part of it |
 | `uninstall` | `Uninstall(ns, vars)` — reverse-deps check + cascade cleanup |
 | `execute` | `Execute(ns, MethodExecute, vars)` — start the services it names, then run the manifest's `_execute` |
-| `stop` | `Stop(ns)` — ask the arrow's program to quit; ignores body variables. If it goes on, the arrow is `running` again and `last_return` is a failed `_stop` with the reason on its last step |
+| `stop` | `Stop(ns)` — ask the arrow's program to quit; ignores body variables. `data` is `{"steps_skipped": bool}`: true when the arrow has stop steps and they couldn't be run, because its folder can't be used and nothing about it was recorded; the program is asked to quit all the same ([vault.md §7](vault.md)). `data` is `null` when the runtime can't be read back; the stop was accepted. If the program goes on, the arrow is `running` again and `last_return` is a failed `_stop` with the reason on its last step |
 | `update` / `_update` | `Update(ns, vars)` — re-resolve the selector and put an update job in the download queue. A platform the target has no manifest for, a missing value or a port number that can't be had is refused at once. The app keeps running while its files download; then the job checks the same once more, stops the app, stages the target manifest, syncs dependency changes, runs the target's `update` steps, and advances the row only if the target is unmoved when they succeed. A row with nothing ahead gets no job and the response is **200**. A row whose previous update has not settled (`settling: true`) is refused with **422** (state violation), and so is one with a method running beside it (`method_running`). The only route that runs update steps; see [manifests/v0/versioning.md §8](manifests/v0/versioning.md) |
-| anything else | `Execute(ns, method, vars)` — custom user-defined method. On a running arrow it runs beside it, one at a time; a second one is refused with **422** `method_running` |
+| anything else | `Execute(ns, method, vars)` — custom user-defined method. `_install` and `_uninstall` are refused with **422** while the arrow is being switched, also while the switch waits for the app. On a running arrow it runs beside it, one at a time; a second one is refused with **422** `method_running` |
 
 Returns **202 Accepted** with the mutation envelope as soon as the use case layer accepts the command. For `install` and `update`, `data.job_id` names the job in the download queue (§6.8); asking again while the job isn't finished answers 202 with the same job. The first runtime event of such a job comes after its download, and a failure of the download is only on the job. The exceptions are idempotent no-ops, answered **200** with the same envelope and followed by no runtime event: `install` of an arrow that is already installed, and `update` of an arrow with nothing newer. Progress is streamed via the `/runtime` WS endpoints. Errors: 404 (arrow not found, method not found), 422 (`state_violation`, missing required variable, no platform target, dependents block uninstall, `download_already_installing`; §6.8 says which of the two an uninstall gets, `service_failed`: a service of the arrow could not be started, so the arrow wasn't either; `detail.namespaces` names it, or `port_taken`: a port number in `variables` that another arrow holds or on which a program listens, or the number the arrow already has when another program listens on it now while the arrow is idle; `detail` is `{"name": "GAME_PORT", "port": 25565}` and nothing was started. A value for a port that is no port number is `invalid_config`), 409 (already running, cyclic dependency, or another identity's workdir occupies this identity's path (a directory an earlier layout created under a spelling that differs only by case): remove that identity first — no step runs, and removing the arrow still succeeds), 502 (fetch failed during install), 500.
 
@@ -520,7 +555,7 @@ Returns **200 OK** with `{"platform": "linux/amd64"}`, the operating system and 
 
 ### 6.8 Downloads
 
-Every install and every update is a job in one queue. Its files are downloaded first and then its steps run. One job downloads at a time, and the next one starts while the previous one installs.
+Every install, every update and every switch of an installed arrow is a job in one queue. Its files are downloaded first and then its steps run. One job downloads at a time, and the next one starts while the previous one installs.
 
 | Method | Path | Summary |
 |---|---|---|
@@ -529,7 +564,7 @@ Every install and every update is a job in one queue. Its files are downloaded f
 | POST | `/download/{job}/pause` | Pauses the queue. The job must be at the front |
 | POST | `/download/{job}/resume` | Lets the queue go on. The same rule |
 | POST | `/download/{job}/move` | Body `{"position": 2}`. 0 is "Download now", and also ends a pause. A number past the end means last |
-| DELETE | `/download/{job}` | Cancels a job whose steps haven't started |
+| DELETE | `/download/{job}` | Cancels a job whose steps haven't started, or a switch at any time before its steps ended well |
 
 All of them answer **200**. `GET /download` answers `{"paused": bool, "jobs": [...]}`:
 
@@ -537,6 +572,7 @@ All of them answer **200**. `GET /download` answers `{"paused": bool, "jobs": [.
 |---|---|
 | `id`, `namespace`, `verb`, `target_ref` | `verb` is `install`, `update` or `switch` |
 | `switch_to` | Only on a switch: the namespace the row will have |
+| `waiting_for` | Only while a switch waits for an open app: the namespace of the arrow whose app has to be closed before the job goes on. The stage stays `installing` |
 | `stage` | `queued`, `downloading`, `installing`, then `done`, `failed` or `cancelled` |
 | `position` | 0 is the front; `null` once the steps started |
 | `files`, `received`, `total` | `received` is what is on the disk. `total` is `null` until the sizes were asked, or when a server doesn't tell |
@@ -549,10 +585,12 @@ A job is `installing` from the moment its files are here until the arrow's row i
 
 | Code | When |
 |---|---|
-| `state_violation` | The arrow is busy itself: it runs, or the steps of an install, an update or an uninstall run. For an uninstall also when nothing is installed |
-| `download_already_installing` | The arrow is at rest, but its job isn't finished: it installs a dependency, stages the new version, or records the row. `detail.namespaces` names the arrows whose steps run for the job, when some do |
+| `state_violation` | The arrow is busy itself: it runs, it is being switched, or the steps of an install, an update or an uninstall run. For an uninstall also when nothing is installed |
+| `download_already_installing` | The arrow is at rest, but its job isn't finished: it installs a dependency, stages the new version, or records the row. Also for a dependency that a switch is installing. `detail.namespaces` names the arrows whose steps run for the job, when some do |
 
 A job that is still `queued` or `downloading` refuses neither. It is cancelled.
+
+Cancelling a switch whose steps run answers 200 at once. Its steps are ended, what was installed only for it is taken away again, and the job is `cancelled`; the arrow is the version it was. When the steps ended well in the same moment, the switch is done instead and the job is `done`. Once the steps have ended well, cancelling answers 422 like for any other job. If the app is open then, the job stays `installing` and names the arrow in `waiting_for` until it is closed, and the switch goes on by itself. Meanwhile the app can be used, started and stopped; anything that would change the arrow, add the new version or make another arrow need the old one answers 422 `state_violation`.
 
 When nobody can read the state of the job's arrow (`state_unreadable`), its job can be cancelled and the arrow removed at any stage, once no step of that job for a dependency runs any more.
 
@@ -577,6 +615,7 @@ Errors: 400 (no position, or a negative one), 404 (no such job), 422 (it isn't a
 | `GET /v0/arrow/{ns}/usage` | Sync | 200 |
 | `POST /v0/arrow/{ns}/manifest` | Sync | 201 |
 | `POST /v0/arrow/{ns}/adopt` | Sync | 201 |
+| `POST /v0/arrow/{ns}/switch` | **Async** | **202** (200 when nothing of the arrow is installed) |
 | `POST /v0/arrow/{ns}/manifest/validate` | Sync | 200 (valid) / 422 (invalid) |
 | `POST /v0/collection/{ns}/follow` | Sync | 201 |
 | `DELETE /v0/collection/{ns}/follow` | Sync | 200 |

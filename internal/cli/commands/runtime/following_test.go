@@ -39,7 +39,7 @@ func followingOf(
 		latest = run
 	}
 	return following{
-		ns: "github.com/user/app", op: "install", events: eventsOf(runs...),
+		ns: "github.com/user/app", op: "install", method: "install", events: eventsOf(runs...),
 		job:  followedJob{id: "a", subject: subject, queues: queuesOf(job)},
 		read: func(context.Context, string) (apidto.ArrowRuntimeDTO, error) { return latest, nil },
 	}
@@ -84,6 +84,44 @@ func TestFollowing_AJobThatIsDoneWithoutARun_Ends(
 
 	require.NoError(t, last.Err)
 	assert.Equal(t, successOf(last), *last.Final)
+}
+
+func noting(
+	asked *string,
+) readRuntime {
+	return func(
+		_ context.Context,
+		ns string,
+	) (apidto.ArrowRuntimeDTO, error) {
+		*asked = ns
+		return returned("success"), nil
+	}
+}
+
+func TestFollowing_ASwitch_ReadsTheNameTheArrowHasNow(
+	t *testing.T,
+) {
+	tests := []struct {
+		name    string
+		stage   string
+		failure *download.FailureDTO
+		want    string
+	}{
+		{name: "it is done", stage: "done", want: "github.com/user/app@nightly"},
+		{name: "its steps failed", stage: "failed", failure: &download.FailureDTO{Code: "step_failed"}, want: "github.com/user/app"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			job := ended(tt.stage, tt.failure)
+			job.SwitchTo = "github.com/user/app@nightly"
+			run, asked := followingOf(job), ""
+			run.read = noting(&asked)
+
+			lastOf(run.stream(t.Context()))
+
+			assert.Equal(t, tt.want, asked)
+		})
+	}
 }
 
 func TestFollowing_ACoreWithoutAQueue_EndsWithTheRunOfTheStream(
@@ -254,14 +292,13 @@ func TestFollowing_AMethodBesideTheArrow_ShowsItsOwnSteps(
 	beside := apidto.ArrowRuntimeDTO{
 		State: "running", ActiveRun: arrow, SideRun: &apidto.RunRecordDTO{Method: "backup", Steps: saving("running")},
 	}
-	run := following{ns: "github.com/user/app", op: "backup", events: eventsOf(
-		apidto.ArrowRuntimeDTO{State: "running", ActiveRun: arrow}, beside, beside,
-		apidto.ArrowRuntimeDTO{State: "running", ActiveRun: arrow, LastSideReturn: &apidto.ReturnDTO{
-			ExecutionID: "side-1", Method: "backup", Outcome: "failed", Steps: saving("failed"),
-		}},
-	)}
+	over := apidto.ArrowRuntimeDTO{State: "running", ActiveRun: arrow, LastSideReturn: &apidto.ReturnDTO{
+		ExecutionID: "side-1", Method: "backup", Outcome: "failed", Steps: saving("failed"),
+	}}
+	run := followingOf(download.JobDTO{}, apidto.ArrowRuntimeDTO{State: "running", ActiveRun: arrow}, beside, beside, over)
+	run.op, run.method, run.job = "backup", "backup", followedJob{}
 
-	got := []flow.Event[output.Run](nil)
+	got := []flow.Event[output.Run]{}
 	for event := range run.stream(t.Context()) {
 		got = append(got, event)
 	}

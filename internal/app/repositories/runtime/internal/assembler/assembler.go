@@ -13,6 +13,7 @@ import (
 	assemblerinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
@@ -82,6 +83,9 @@ func (a *assemblerService) resolved(
 	if err != nil {
 		return domainRuntime.ResolvedExecution{}, err
 	}
+	if order.Recorded != nil {
+		return resolveRecorded(arrow, steps, availableIn, *order.Recorded)
+	}
 	vars, err := resolve(ctx, order.Namespace, arrow, order.Method, steps, order.Variables)
 	if err != nil {
 		return domainRuntime.ResolvedExecution{}, err
@@ -93,4 +97,17 @@ func (a *assemblerService) resolved(
 		AvailableIn: availableIn,
 		WorkDir:     vars[domain.VarWorkdir],
 	}, nil
+}
+
+func resolveRecorded(
+	arrow *domain.Arrow,
+	steps []domainStep.Step,
+	availableIn []domain.ArrowState,
+	run domainRuntime.Execution,
+) (domainRuntime.ResolvedExecution, error) {
+	vars, err := assemblerinternal.RecordedVariables(arrow, steps, run.Variables)
+	if err != nil {
+		return domainRuntime.ResolvedExecution{}, err
+	}
+	return domainRuntime.ResolvedExecution{Steps: steps, Variables: vars, AvailableIn: availableIn, WorkDir: run.WorkDir}, nil
 }

@@ -11,6 +11,19 @@ import (
 )
 
 type MockArrow struct {
+	MockSwitchedArrow
+
+	ListRowsFn func(
+		ctx context.Context,
+	) ([]domain.Namespace, error)
+	ListFn func(
+		ctx context.Context,
+		userInstalled *bool,
+	) ([]models.ArrowView, error)
+	ListRepositoryFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Arrow, error)
 	ResolveCataloguedFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -57,6 +70,10 @@ type MockArrow struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (domain.Namespace, error)
+	RemoveFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	MarkUserInstalledFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -69,8 +86,16 @@ type MockArrow struct {
 	) error
 }
 
-// ResolveCatalogued defaults to the identity so tests that predate namespace
-// resolution keep exercising the namespace they passed in.
+func (m *MockArrow) List(
+	ctx context.Context,
+	userInstalled *bool,
+) ([]models.ArrowView, error) {
+	if m.ListFn != nil {
+		return m.ListFn(ctx, userInstalled)
+	}
+	return []models.ArrowView{}, nil
+}
+
 func (m *MockArrow) ResolveCatalogued(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -91,6 +116,16 @@ func (m *MockArrow) Get(
 	return &domain.Arrow{Namespace: ns}, nil
 }
 
+func (m *MockArrow) ListRepository(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domain.Arrow, error) {
+	if m.ListRepositoryFn != nil {
+		return m.ListRepositoryFn(ctx, ns)
+	}
+	return []domain.Arrow{}, nil
+}
+
 func (m *MockArrow) Exists(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -99,6 +134,16 @@ func (m *MockArrow) Exists(
 		return m.ExistsFn(ctx, ns)
 	}
 	return false, nil
+}
+
+func (m *MockArrow) Remove(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if m.RemoveFn != nil {
+		return m.RemoveFn(ctx, ns)
+	}
+	return nil
 }
 
 func (m *MockArrow) CheckAvailable(
@@ -211,6 +256,8 @@ func (m *MockArrow) Advance(
 type MockRuntime struct {
 	MockRemnant
 	MockResumed
+	MockResting
+	MockSwitchedRuntime
 
 	PrepareFn        func(ctx context.Context, order domainRuntime.RunOrder) error
 	BeginInstallFn   func(ctx context.Context, order domainRuntime.RunOrder) error
@@ -254,6 +301,11 @@ type MockRuntime struct {
 		ns domain.Namespace,
 		addedDeps []domain.Namespace,
 		removedDeps []domain.Namespace,
+	) error
+	SettleDepSyncFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		pending domainRuntime.DepSyncInfo,
 	) error
 	ReconcileVersionBadgeFn func(
 		ctx context.Context,
@@ -348,6 +400,18 @@ func (m *MockRuntime) BeginUpdate(
 	return nil
 }
 
+func (m *MockRuntime) OnRuntimeEnded(
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
+) error {
+	if m.OnRuntimeEndedFn != nil {
+		return m.OnRuntimeEndedFn(fn)
+	}
+	return nil
+}
+
 func (m *MockRuntime) GetState(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -400,6 +464,17 @@ func (m *MockRuntime) MarkOutdated(
 	return nil
 }
 
+func (m *MockRuntime) SettleDepSync(
+	ctx context.Context,
+	ns domain.Namespace,
+	pending domainRuntime.DepSyncInfo,
+) error {
+	if m.SettleDepSyncFn != nil {
+		return m.SettleDepSyncFn(ctx, ns, pending)
+	}
+	return nil
+}
+
 func (m *MockRuntime) ReconcileVersionBadge(ctx context.Context, ns domain.Namespace) error {
 	if m.ReconcileVersionBadgeFn != nil {
 		return m.ReconcileVersionBadgeFn(ctx, ns)
@@ -416,84 +491,4 @@ func (m *MockRuntime) Forget(ctx context.Context, ns domain.Namespace) error {
 		return m.ForgetErr
 	}
 	return nil
-}
-
-type MockGraph struct {
-	ResolveFn func(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (models.Plan, error)
-	HasDependentsFn func(
-		ctx context.Context,
-		ns domain.Namespace,
-		excludeNs domain.Namespace,
-	) (bool, error)
-	GetDependentsFn func(
-		ctx context.Context,
-		ns domain.Namespace,
-	) ([]domain.Namespace, error)
-	DiffDepsFn          func(old, new *domain.Arrow) models.DepDiff
-	ServicesFn          func(ctx context.Context, ns domain.Namespace) ([]domain.Namespace, error)
-	ServiceDependentsFn func(ctx context.Context, ns domain.Namespace) ([]domain.Namespace, error)
-}
-
-func (m *MockGraph) Services(
-	ctx context.Context,
-	ns domain.Namespace,
-) ([]domain.Namespace, error) {
-	if m.ServicesFn != nil {
-		return m.ServicesFn(ctx, ns)
-	}
-	return nil, nil
-}
-
-func (m *MockGraph) ServiceDependents(
-	ctx context.Context,
-	ns domain.Namespace,
-) ([]domain.Namespace, error) {
-	if m.ServiceDependentsFn != nil {
-		return m.ServiceDependentsFn(ctx, ns)
-	}
-	return nil, nil
-}
-
-func (m *MockGraph) Resolve(
-	ctx context.Context,
-	ns domain.Namespace,
-) (models.Plan, error) {
-	if m.ResolveFn != nil {
-		return m.ResolveFn(ctx, ns)
-	}
-	return nil, nil
-}
-
-func (m *MockGraph) HasDependents(
-	ctx context.Context,
-	ns domain.Namespace,
-	excludeNs domain.Namespace,
-) (bool, error) {
-	if m.HasDependentsFn != nil {
-		return m.HasDependentsFn(ctx, ns, excludeNs)
-	}
-	return false, nil
-}
-
-func (m *MockGraph) GetDependents(
-	ctx context.Context,
-	ns domain.Namespace,
-) ([]domain.Namespace, error) {
-	if m.GetDependentsFn != nil {
-		return m.GetDependentsFn(ctx, ns)
-	}
-	return nil, nil
-}
-
-func (m *MockGraph) DiffDeps(
-	old *domain.Arrow,
-	new *domain.Arrow,
-) models.DepDiff {
-	if m.DiffDepsFn != nil {
-		return m.DiffDepsFn(old, new)
-	}
-	return models.DepDiff{}
 }

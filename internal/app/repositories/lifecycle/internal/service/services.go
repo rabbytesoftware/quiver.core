@@ -92,7 +92,8 @@ func (s *services) refuseUnlessStartable(
 	if rt == nil {
 		return apperrors.NewStateViolation("run", string(domain.ArrowStateAbsent))
 	}
-	if rt.State == domain.ArrowStateReady || rt.State == domain.ArrowStateOutdated && rt.PendingDepSync == nil {
+	isOnlyBehind := rt.State == domain.ArrowStateOutdated && !rt.NeedsDependencies()
+	if rt.State == domain.ArrowStateReady || isOnlyBehind {
 		return nil
 	}
 	return apperrors.NewStateViolation("run", string(rt.State))

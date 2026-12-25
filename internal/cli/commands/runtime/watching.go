@@ -5,6 +5,7 @@ import (
 
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
+	"github.com/rabbytesoftware/quiver.core/internal/cli/commands/runtime/internal/progress"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/output"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/component"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/flow"
@@ -15,7 +16,7 @@ import (
 type watching struct {
 	seen   output.Watch
 	state  string
-	steps  stepChanges
+	steps  progress.StepChanges
 	stages map[string]string
 	events <-chan apidto.ArrowRuntimeDTO
 	queues <-chan download.QueueEventDTO
@@ -28,7 +29,7 @@ func newWatching(
 ) *watching {
 	return &watching{
 		seen:   output.Watch{Subject: ns, Events: []apidto.ArrowRuntimeDTO{}, Jobs: []download.JobDTO{}},
-		steps:  stepChanges{},
+		steps:  progress.StepChanges{},
 		stages: map[string]string{},
 		events: events,
 		queues: queues,
@@ -42,22 +43,22 @@ func (w *watching) stream(
 
 	go func() {
 		defer close(out)
-		w.watch(showOn(ctx, out))
-		send(ctx, out, flow.Event[output.Watch]{Kind: flow.EventDone, Final: &w.seen})
+		w.watch(progress.ShowOn(ctx, out))
+		progress.Send(ctx, out, flow.Event[output.Watch]{Kind: flow.EventDone, Final: &w.seen})
 	}()
 
 	return out
 }
 
 func (w *watching) watch(
-	show show,
+	show progress.Show,
 ) {
 	for w.next(show) {
 	}
 }
 
 func (w *watching) next(
-	show show,
+	show progress.Show,
 ) bool {
 	select {
 	case event, open := <-w.events:
@@ -71,7 +72,7 @@ func (w *watching) next(
 
 func (w *watching) onRuntime(
 	event apidto.ArrowRuntimeDTO,
-	show show,
+	show progress.Show,
 ) {
 	if event.State == "" {
 		return
@@ -81,13 +82,13 @@ func (w *watching) onRuntime(
 		w.state = event.State
 		show(event.State, component.StepDone)
 	}
-	w.steps.reportRun(event.ActiveRun, show)
+	w.steps.ReportRun(event.ActiveRun, show)
 }
 
 func (w *watching) onEvent(
 	event download.QueueEventDTO,
 	open bool,
-	show show,
+	show progress.Show,
 ) {
 	if !open {
 		w.queues = nil
@@ -98,7 +99,7 @@ func (w *watching) onEvent(
 
 func (w *watching) onQueue(
 	jobs []download.JobDTO,
-	show show,
+	show progress.Show,
 ) {
 	for _, job := range jobs {
 		if !w.isNews(job) {
@@ -125,7 +126,7 @@ func (w *watching) isNews(
 
 func showJob(
 	job download.JobDTO,
-	show show,
+	show progress.Show,
 ) {
 	switch downloadjob.Stage(job.Stage) {
 	case downloadjob.StageQueued, downloadjob.StageDownloading, downloadjob.StageCancelled:

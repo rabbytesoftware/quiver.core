@@ -55,7 +55,20 @@ func (r ArrowRuntime) Ports() (names []string) {
 	return slices.Compact(names)
 }
 
-type DepSyncInfo struct {
-	AddedDeps   []domain.Namespace
-	RemovedDeps []domain.Namespace
+func (r *ArrowRuntime) HasSkippedSteps() bool {
+	if r.Execution != nil {
+		return r.Execution.StepsSkipped
+	}
+	return r.LastReturn != nil && r.LastReturn.StepsSkipped
+}
+
+func (r *ArrowRuntime) NeedsDependencies() bool {
+	return len(r.PendingDeps().AddedDeps) > 0
+}
+
+func (r *ArrowRuntime) PendingDeps() DepSyncInfo {
+	if r == nil || r.PendingDepSync == nil {
+		return DepSyncInfo{}
+	}
+	return *r.PendingDepSync
 }

@@ -57,6 +57,7 @@ Removal is performed via `axArrow.Forget(namespace)`, not a dedicated command. T
 | Command | Event Name | Snapshot | Validates | Aggregate Identity |
 |---|---|---|---|---|
 | `AddArrow` | `arrow.added.<ns>` | yes | `current == nil` (aggregate must not exist) | namespace |
+| `Retarget` | `arrow.retargeted.<new ns>` | yes | `current == nil` (the new version has no row yet) | the new version's namespace |
 | `SetUserInstalled` | `arrow.user_installed.<ns>` | yes | `current != nil` | namespace |
 | `MarkInstalled` | `arrow.installed.<ns>` | yes | `current != nil` | namespace |
 | `MarkUninstalled` | `arrow.uninstalled.<ns>` | yes | `current != nil` | namespace |
@@ -71,6 +72,29 @@ Removal is performed via `axArrow.Forget(namespace)`, not a dedicated command. T
 ### `AddArrow` (`arrow.added`)
 
 Triggered when the app layer has resolved the selector against the remote, fetched the manifest at the target commit, and parsed it into the domain model — or, for an adoption, parsed manifest bytes it already holds. The command writes a fresh `Arrow` aggregate carrying meta, variables, netbridge port definitions, the per-OS targets map, the readme, the user-install flag, the `SelectorKind`, the initial `Resolved`, and the stars already known with the time they were checked (another row of the repository has them, or a search found them). It rejects re-adding an existing aggregate; if the aggregate already exists the repository instead emits `SetUserInstalled` so a transitive dependency that the user later requests directly is promoted in place.
+
+### `Retarget` (`arrow.retargeted`)
+
+Writes the row of another version of an arrow that is already in the library. `Arrow.Retarget(from, to, release)` sends it as the step of a switch that comes after the folder was given to the new name ([vault.md §7.2](vault.md)). The old row stays until the repository's `Remove`, so at every moment one of the two is there.
+
+| On the new row | From |
+|---|---|
+| Manifest fields | `release.Manifest`, the bytes the switch was accepted with. They become the vault's copy too, under `release.Filename` |
+| `Resolved` | `release.Target`, the release the switch was asked for, even when the selector stands at another one by now |
+| `SelectorKind` | `release.SelectorKind`, classified when the switch was accepted |
+| `UserInstalled`, `InstalledAt`, `LastUsedAt` | The old row |
+| `Stars`, `StarsCheckedAt` | The old row: both versions are of one repository |
+| `Usage` | The old row, until the folder is measured again after the last move |
+| `Available` | Nil: nothing newer was looked for |
+| `SwitchedFrom` | The old row's namespace |
+
+A `models.Release` holds all that is needed from the host, so whoever runs the switch reads it before the folder is given away and keeps it. Nothing after that needs a network.
+
+Asking again for a switch that already wrote its row changes nothing and succeeds, also once the old row is gone: `SwitchedFrom` and `Resolved` say it is the same one. Any other row under the new name is `ErrAlreadyExists`. A target without a commit, the same version, another repository, or a commit selector in capitals is `ErrInvalidNamespace`; a manifest that can't be read, or without a file name, is `ErrInvalidManifest`; an old row that isn't there is `ErrNotFound`. A new field of `domain.Arrow` has to be given a row in this table, and a test fails until it is.
+
+### `ForgetSwitch` (`arrow.switch_forgotten`)
+
+Clears `SwitchedFrom`. Before a row is written under a name, and when the arrow that has it already is added or installed again, every row that was switched away from that name forgets it (`advance.ReleaseName`): the name belongs to a new arrow from then on. So `SwitchedFrom` names a row that is in the library only while a switch between the two isn't finished, and the next start can finish it ([usecases.md §8.2](usecases.md)).
 
 ### `SetUserInstalled` (`arrow.user_installed`)
 
@@ -127,7 +151,7 @@ Moves the row to a new version in place: replaces the manifest fields with the m
 
 ## ArrowRuntime Commands
 
-`ArrowRuntime` carries the live execution context for an Arrow: the current `State` (one of `absent`, `installing`, `ready`, `running`, `stopping`, `detached`, `uninstalling`, `updating`, `outdated`, `draining`, `removed`), an optional `Execution` block (method name, step progress array, variables, the process of the step that runs, work directory), the most recent `LastReturn` (method, outcome, completed steps, variables snapshot), the arrow's own `Process`, an optional `SideRun` beside the arrow with its `LastSideReturn`, and an optional `PendingDepSync` describing dependency drift discovered while the arrow was idle.
+`ArrowRuntime` carries the live execution context for an Arrow: the current `State` (one of `absent`, `installing`, `ready`, `running`, `stopping`, `detached`, `uninstalling`, `updating`, `outdated`, `draining`, `removed`), an optional `Execution` block (method name, step progress array, variables, the process of the step that runs, work directory), the most recent `LastReturn` (method, outcome, completed steps, variables snapshot), the arrow's own `Process`, an optional `SideRun` beside the arrow with its `LastSideReturn`, and an optional `PendingDepSync`: the dependencies an update touches, until it is settled (see [below](#carrying-pendingdepsync)).
 
 Lifecycle methods are constants in the `domain` package: `MethodInstall`, `MethodUninstall`, `MethodUpdate`, `MethodStop`, plus the user-supplied method name passed to `BeginExecution`. Each `Begin*` command produces the event `runtime.begun.<ns>` so subscribers can observe execution start uniformly regardless of method.
 
@@ -137,6 +161,7 @@ Every command builds the next row from the current one (`carried`), so the run b
 |---|---|---|---|
 | `BeginInstall` | `runtime.begun.<ns>` | yes | `current == nil` OR `Execution == nil` AND state is `absent`/`removed` |
 | `BeginUninstall` | `runtime.begun.<ns>` | yes | state is `ready` or `outdated`, `Execution == nil`, no `SideRun` |
+| `InheritState` | `runtime.inherited.<new ns>` | yes | the old row is installed and at rest; the new name has nothing installed |
 | `BeginExecution` | `runtime.begun.<ns>` | yes | `Execution == nil`; state matches `AvailableIn` (default `ready` when empty); for a custom method, no `SideRun` |
 | `stop.Begin` | `runtime.begun.<ns>` | yes | state is `running` or `detached`; not already stopping |
 | `BeginUpdate` | `runtime.begun.<ns>` | yes | state is `outdated` or `ready`, no `SideRun` |
@@ -152,9 +177,11 @@ Every command builds the next row from the current one (`carried`), so the run b
 | `side.Advance` | `runtime.side_advanced.<ns>` | yes | `SideRun` is the run it names |
 | `side.End` | `runtime.side_ended.<ns>` | yes | `SideRun` is the run it names |
 | `RecoverInterrupted` | `runtime.recovered.<ns>` | yes | current state is transient (`installing`, `uninstalling`, `updating`, `running`, `stopping`, `draining`) |
-| `TakeNeeds` | `runtime.needs_taken.<ns>` | yes | `NeedsLeft` is set |
+| `MarkOutdated` | `runtime.outdated.<ns>` | yes | aggregate absent OR state is `ready` or `outdated` |
+| `badge.Clear` | `runtime.outdated_cleared.<ns>` | yes | state is `outdated`, `Execution == nil`, no dependency left to install |
+| `needs.Settle` | `runtime.deps_settled.<ns>` | yes | the aggregate exists |
+| `needs.Take` | `runtime.needs_taken.<ns>` | yes | `NeedsLeft` is set |
 | `RecordUnended` | `runtime.unended_recorded.<ns>` | yes | the row exists |
-| `MarkOutdated` | `runtime.outdated.<ns>` | yes | aggregate absent OR state is `ready` |
 
 ### `BeginInstall` (`runtime.begun`)
 
@@ -174,15 +201,15 @@ It also records `Ports`, the names of the ports this run opens, and `Service`, w
 
 ### `stop.Begin` (`runtime.begun`)
 
-Signals intent to halt a running or detached arrow. Validation requires `State == running` or `State == detached` and forbids re-entry while a stop is already in progress. The emitted aggregate sets `State = stopping`, and replaces `Execution` with the `_stop` method block, which carries the run it ends in `Stops`. A method that runs beside the arrow is left to finish or fail. The repository tries the send up to five times on `ErrPipelineFailed`, then surfaces `ErrStateViolation`. The only conflict comes from a second process writing to the same store; any other pipeline failure is retried too. The running execution's own `AdvanceStep`/`RecordPID` never conflict with it, because Asynx runs the commands of an aggregate one at a time.
+Signals intent to halt a running or detached arrow. Validation requires `State == running` or `State == detached` and forbids re-entry while a stop is already in progress. The emitted aggregate sets `State = stopping`, and replaces `Execution` with the `_stop` method block, which carries the run it ends in `Stops`. It has the stop's own variables, or those of the run it stops when the stop has none, as one without steps does. `StepsSkipped` says that the arrow has stop steps and they couldn't be run ([vault.md §7](vault.md)); the program is asked to quit instead, as one without stop steps is. A method that runs beside the arrow is left to finish or fail. The repository tries the send up to five times on `ErrPipelineFailed`, then surfaces `ErrStateViolation`. The only conflict comes from a second process writing to the same store; any other pipeline failure is retried too. The running execution's own `AdvanceStep`/`RecordPID` never conflict with it, because Asynx runs the commands of an aggregate one at a time.
 
 ### `BeginUpdate` (`runtime.begun`)
 
-Starts the update lifecycle. Validation requires `State == outdated` or `State == ready` (an opportunistic update is allowed even before `MarkOutdated` fires). The emitted aggregate sets `State = updating`, seeds `Execution` with the `_update` method block, preserves `LastReturn`, and explicitly clears `PendingDepSync` because the update consumes the drift the marker recorded.
+Starts the update lifecycle. Validation requires `State == outdated` or `State == ready` (an opportunistic update is allowed even before `MarkOutdated` fires). The emitted aggregate sets `State = updating`, seeds `Execution` with the `_update` method block, preserves `LastReturn`, and moves every name in `PendingDepSync` but the kept ones to `RemovedDeps`: what had to be installed is, and all of them are looked at once the update is settled.
 
 ### `EndExecution` (`runtime.ended`)
 
-Terminates whatever execution is in progress and records its outcome (`success`, `failed`, `cancelled`, or `unknown` when Core couldn't see how the process ended). Validation requires `Execution != nil`. The emitted aggregate clears `Execution`, packs the just-finished method, outcome, steps, and variable snapshot into `LastReturn`, and chooses the next state via a method-and-outcome lookup: install success → `ready`, install non-success → `absent`, uninstall success → `absent`, uninstall non-success → `ready`, all other methods → `ready`. A `_stop` that didn't end the program carries what still runs in `Left`: the row is then `running` again with the run that was being stopped, and `LastReturn` is the failed stop.
+Terminates whatever execution is in progress and records its outcome (`success`, `failed`, `cancelled`, or `unknown` when Core couldn't see how the process ended). Validation requires `Execution != nil`. The emitted aggregate clears `Execution`, packs the just-finished method, outcome, steps, whether they were skipped, and variable snapshot into `LastReturn`, and chooses the next state via a method-and-outcome lookup: install success → `ready`, install non-success → `absent`, uninstall success → `absent`, uninstall non-success → `ready`, all other methods → `ready`. When an `_update` succeeded, every name in `PendingDepSync` moves to `KeptDeps` in the same event: the files on disk are the target's from then on. A `_stop` that didn't end the program carries what still runs in `Left`: the row is then `running` again with the run that was being stopped, and `LastReturn` is the failed stop.
 
 ### `AdvanceStep` (`runtime.step_advanced`)
 
@@ -226,7 +253,32 @@ Resets an arrow caught in a transient state at startup back to a stable state. M
 
 ### `MarkOutdated` (`runtime.outdated`)
 
-Records that a graph re-evaluation discovered dependency drift while the arrow was idle. The command carries the lists of added and removed dependency namespaces. Validation accepts either a fresh aggregate (no runtime yet) or `State == ready`; any other state means there is already work in progress and the marker would race. The emitted aggregate sets `State = outdated` and stores the drift in `PendingDepSync`. `BeginUpdate` later clears it.
+Records which dependencies an update changes, before it installs any. Validation accepts a fresh aggregate, `ready` and `outdated`: an arrow a version check already moved to `outdated` is installed and idle too. The emitted aggregate sets `State = outdated` and replaces `PendingDepSync` with the lists it was given, which the caller has joined with what an earlier update left. `KeptDeps` stay.
+
+### `badge.Clear` (`runtime.outdated_cleared`)
+
+Takes the badge away once nothing newer is ahead. It is refused while dependencies wait to be installed. Dependencies that only wait to be taken away hold nothing up, and stay in `PendingDepSync`.
+
+### `InheritState` (`runtime.inherited`)
+
+Writes the runtime of the name an arrow was switched to. `Runtime.Inherit(from, to)` sends it with the old runtime and then forgets that one. Everything is carried over: the last returns, the process on record, and which programs were left running. Only `Ref`, `State` (`ready`) and `PendingDepSync` are new. Of that only the `KeptDeps` stay, so they are still there when the switch has to be taken back; one that is done clears them with its last move. The heir has the last run of the old one, and that is how a repeated `Inherit` finds that only the forgetting is left. An heir that is installed and has another last run is another arrow: `ErrAlreadyExists`.
+
+### `needs.Settle` (`runtime.deps_settled`)
+
+Sent when an update or a switch is over and what it touched was looked at. Its `Pending` replaces `PendingDepSync`: empty, which clears it, or with what stays: `LeftDeps` that couldn't be taken away yet, and `KeptDeps` when no release was committed.
+
+### Carrying `PendingDepSync`
+
+It has four lists:
+
+| List | What is in it | When it goes |
+|---|---|---|
+| `AddedDeps` | What the target needs and isn't installed yet | When the update begins |
+| `RemovedDeps` | What to look at once the update is over | When it is settled |
+| `LeftDeps` | What nothing needs and couldn't be taken away yet, such as one that is running without Quiver | When it could be: at the next start of Core, or with the next update or uninstall |
+| `KeptDeps` | What the files on disk may need, because the steps of an update or a switch succeeded and no release was committed for them. Nothing takes one away while the arrow is installed, a person included ([usecases.md §2.4](usecases.md)) | When an update of the arrow commits, a switch of it is done, or it is installed again |
+
+Every other runtime command keeps `PendingDepSync` as it is, so a crash, a stop or a run in between can't lose it. `BeginInstall` moves all four lists to `RemovedDeps`. A test runs through all of them.
 
 ---
 
@@ -253,6 +305,9 @@ Triggered when the user follows a collection through the API. The use case layer
 | `Enqueue` | `download.enqueued.local` | yes | that arrow has a job that isn't finished |
 | `AdvanceStage` | `download.advanced.local` | yes | the change isn't one a job can make. `downloading` is also refused while another job downloads or the queue is paused, and `installing` while the job that downloads is paused |
 | `Replan` | `download.replanned.local` | yes | its steps started |
+| `RecordSteps` | `download.stepped.local` | yes | its steps don't run |
+| `RecordFailure` | `download.failing.local` | yes | its steps don't run |
+| `AwaitClosing` / `EndWait` | `download.waiting.local` / `download.continued.local` | yes | its steps don't run |
 | `Pause` / `Resume` | `download.paused.local` / `download.resumed.local` | yes | the job isn't at the front, or its steps started |
 | `Move` | `download.moved.local` | yes | its steps started |
 | `Cancel` | `download.cancelled.local` | yes | its steps started |

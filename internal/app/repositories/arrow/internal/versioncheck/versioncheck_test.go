@@ -18,6 +18,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/door"
 	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/versioncheck"
@@ -32,7 +33,7 @@ func newCheck(
 	setOutdated func(ctx context.Context, ns domain.Namespace, outdated bool) error,
 ) versioncheck.VersionCheck {
 	badge := versioncheck.NewBadge(axArrow, setOutdated)
-	advancer := advance.New(r, axArrow, nil, nil, badge.Sync)
+	advancer := advance.New(r, axArrow, nil, nil, badge.Sync, door.New())
 	return versioncheck.New(r, axArrow, advancer, badge)
 }
 

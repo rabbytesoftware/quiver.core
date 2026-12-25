@@ -3,14 +3,14 @@ package jobrunner
 import (
 	"context"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/conclusion"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
 type Queue interface {
-	Queue(
-		ctx context.Context,
-	) (downloadjob.Queue, error)
+	conclusion.Queue
+
 	Advance(
 		ctx context.Context,
 		id string,
@@ -21,11 +21,6 @@ type Queue interface {
 		id string,
 		target domain.Available,
 		retired []domain.Namespace,
-	) error
-	Finish(
-		ctx context.Context,
-		id string,
-		ending downloadjob.Ending,
 	) error
 	Report(
 		ctx context.Context,

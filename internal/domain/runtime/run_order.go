@@ -8,6 +8,7 @@ type RunOrder struct {
 	Variables map[string]string
 	Manifest  *domain.Arrow
 	TargetRef string
+	Recorded  *Execution
 	JobID     string
 	Holding   string
 }

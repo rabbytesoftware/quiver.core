@@ -16,6 +16,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/cataloguing"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/door"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/measuring"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/starcheck"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
@@ -30,6 +31,11 @@ import (
 )
 
 type Arrow interface {
+	advance.Versions
+	cataloguing.Renaming
+	door.Guarded
+	arrowstore.Rows
+
 	List(
 		ctx context.Context,
 		userInstalled *bool,
@@ -54,6 +60,10 @@ type Arrow interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Arrow, error)
+	ListRepository(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Arrow, error)
 	ResolveCatalogued(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -212,6 +222,7 @@ type arrowService struct {
 	versioncheck.Badge
 	starcheck.StarCheck
 	measuring.Measuring
+	door.Door
 	arrowinternal.Hooks
 
 	store        arrowstore.Store
@@ -258,13 +269,14 @@ func newService(
 		axArrow:      axArrow,
 		manifold:     m,
 		preinstalled: o.preinstalled,
+		Door:         door.New(),
 	}
 	s.Badge = versioncheck.NewBadge(axArrow, o.versionOutdatedSync)
-	s.Advancer = advance.New(r, axArrow, v, m, s.Sync)
+	s.Advancer = advance.New(r, axArrow, v, m, s.Sync, s.Door)
 	s.VersionCheck = versioncheck.New(r, axArrow, s.Advancer, s.Badge)
 	s.StarCheck = starcheck.New(r, axArrow, v, m, time.Now)
 	s.Measuring = measuring.New(r, axArrow, v)
-	s.Cataloguing = cataloguing.New(r, axArrow, s.markIfPreinstalled, s.KnownStars)
+	s.Cataloguing = cataloguing.New(r, axArrow, v, s.markIfPreinstalled, s.KnownStars, s.Door)
 	s.watch = watch.New(watch.Interval(o.versionCheckInterval), s.CheckInstalledVersions)
 	return s
 }
@@ -359,6 +371,19 @@ func (s *arrowService) ResolveManifest(
 	return s.store.ResolveManifest(ctx, ns)
 }
 
+func (s *arrowService) ListRows(
+	ctx context.Context,
+) ([]domain.Namespace, error) {
+	return s.store.ListRows(ctx)
+}
+
+func (s *arrowService) ListRepository(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domain.Arrow, error) {
+	return s.store.ListRepository(ctx, ns)
+}
+
 func (s *arrowService) ResolveCatalogued(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -445,29 +470,4 @@ func (s *arrowService) stopChecks(
 	defer cancel()
 	s.StopCheckingStars(half)
 	s.StopMeasuring(half)
-}
-
-func (s *arrowService) ListChannels(
-	ctx context.Context,
-	ns domain.Namespace,
-) ([]models.ChannelInfo, error) {
-	channels, held := s.store.HeldChannels(ctx, ns)
-	var err error
-	if !held {
-		channels, err = s.manifold.ListChannels(ctx, ns)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("list channels: %w", err)
-	}
-	out := make([]models.ChannelInfo, 0, len(channels))
-	for _, c := range channels {
-		out = append(out, models.ChannelInfo{
-			Name:    c.Name,
-			Kind:    c.Kind,
-			Latest:  c.Latest,
-			Count:   c.Count,
-			Members: c.Members,
-		})
-	}
-	return out, nil
 }

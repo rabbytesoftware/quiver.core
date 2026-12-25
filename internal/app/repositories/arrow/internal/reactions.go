@@ -34,6 +34,7 @@ func RegisterReactions(
 		project asynxModels.DurableHandler[domain.Arrow]
 	}{
 		{"arrow.added.*", r.projectAdded},
+		{"arrow.retargeted.*", r.projectRetargeted},
 		{"arrow.advanced.*", r.projectUpdated},
 		{"arrow.manifest_refreshed.*", r.projectUpdated},
 		{"arrow.installed.*", r.projectInstallStamp},
@@ -44,6 +45,7 @@ func RegisterReactions(
 		{"arrow.app_recorded.*", r.projectApp},
 		{"arrow.user_installed.*", r.projectUsage},
 		{"arrow.last_used.*", r.projectUsage},
+		{"arrow.switch_forgotten.*", r.projectUsage},
 	}
 
 	for _, t := range topics {
@@ -73,19 +75,33 @@ func subscribe(
 func (r *reactions) project(
 	ctx context.Context,
 	arrow domain.Arrow,
-	react func(ctx context.Context, arrow domain.Arrow),
+	react func(
+		ctx context.Context,
+		arrow domain.Arrow,
+	),
+) error {
+	return r.publish(ctx, apphub.ArrowEvent{Kind: apphub.CatalogUpserted, Arrow: arrow}, react)
+}
+
+func (r *reactions) publish(
+	ctx context.Context,
+	upserted apphub.ArrowEvent,
+	react func(
+		ctx context.Context,
+		arrow domain.Arrow,
+	),
 ) error {
 	if react != nil {
-		react(ctx, arrow)
+		react(ctx, upserted.Arrow)
 	}
 
-	if err := r.store.Project(ctx, arrow); err != nil {
+	if err := r.store.Project(ctx, upserted.Arrow); err != nil {
 		slog.ErrorContext(ctx, "catalog projection: write read model",
-			"ns", arrow.Namespace, "err", err)
-		return fmt.Errorf("catalog projection: write read model %s: %w", arrow.Namespace, err)
+			"ns", upserted.Namespace, "err", err)
+		return fmt.Errorf("catalog projection: write read model %s: %w", upserted.Namespace, err)
 	}
 
-	r.broadcast(apphub.ArrowEvent{Kind: apphub.CatalogUpserted, Arrow: arrow})
+	r.broadcast(upserted)
 	return nil
 }
 
@@ -94,6 +110,17 @@ func (r *reactions) projectAdded(
 	evt asynxModels.Event[domain.Arrow],
 ) error {
 	return r.project(ctx, evt.Aggregate, r.hooks.runAdded)
+}
+
+func (r *reactions) projectRetargeted(
+	ctx context.Context,
+	evt asynxModels.Event[domain.Arrow],
+) error {
+	return r.publish(ctx, apphub.ArrowEvent{
+		Kind:     apphub.CatalogUpserted,
+		Arrow:    evt.Aggregate,
+		Replaces: evt.Aggregate.SwitchedFrom,
+	}, r.hooks.runAdded)
 }
 
 func (r *reactions) projectUpdated(
@@ -179,7 +206,7 @@ func (r *reactions) deleteWorkDir(
 	if r.vault == nil {
 		return
 	}
-	if err := r.vault.DeleteWorkDir(ctx, ns); err != nil {
+	if err := r.vault.DeleteWorkDir(ctx, ns, r.store.ListRows); err != nil {
 		slog.WarnContext(ctx, "catalog: vault forget: delete work dir failed",
 			"ns", ns, "err", err)
 	}

@@ -3,6 +3,7 @@ package commands
 import (
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/internal/commands/internal/rule"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
@@ -28,7 +29,7 @@ func (c Cancel) ShouldSnapshot() bool {
 func (c Cancel) Validate(
 	current *downloadjob.Queue,
 ) error {
-	return requireWaiting(current, c.ID)
+	return rule.RequireWaiting(queueOf(current), c.ID)
 }
 
 func (c Cancel) EmitEvent(
@@ -38,5 +39,5 @@ func (c Cancel) EmitEvent(
 	job, _ := queue.Find(c.ID)
 	job.FinishedAt = c.At
 	job.Ending = &downloadjob.Ending{Outcome: downloadjob.StageCancelled}
-	return ended(current, measured(job, c.Progress), c.History)
+	return ended(current, job.Measured(c.Progress), c.History)
 }

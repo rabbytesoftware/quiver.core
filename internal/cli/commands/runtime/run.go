@@ -22,7 +22,8 @@ func (c *commands) streamRun(
 	cmd *cobra.Command,
 	ns string,
 	op string,
-	vars map[string]string,
+	method string,
+	ask ask,
 ) error {
 	r, err := c.rb.Build(cmd, c.sess.IsTTY())
 	if err != nil {
@@ -42,9 +43,11 @@ func (c *commands) streamRun(
 		return err
 	}
 
-	run := following{ns: ns, op: op, events: events, previous: before(ctx, cli, ns), read: cli.GetRuntime}
+	run := following{
+		ns: ns, op: op, method: method, events: events, previous: before(ctx, cli, ns), read: cli.GetRuntime,
+	}
 
-	jobID, started, err := cli.ExecuteMethod(ctx, ns, apiMethod(op), vars)
+	jobID, started, err := ask(ctx, cli)
 	if err != nil {
 		return err
 	}
@@ -99,19 +102,6 @@ func runFrom(res lifecycle.Result, ns, op string) output.Run {
 	}
 
 	return run
-}
-
-func stepState(status string) component.StepState {
-	switch status {
-	case "running":
-		return component.StepRunning
-	case "success", "succeeded", "done":
-		return component.StepDone
-	case "failed":
-		return component.StepFailed
-	}
-
-	return component.StepPending
 }
 
 // viewRun renders the steps while the method runs and the outcome once it

@@ -3,23 +3,37 @@ package lifecycle
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/commits"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/entrance"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/hold"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/holding"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/leftover"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/retarget"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/settle"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/verb"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type Lifecycle interface {
+	verb.Switching
+	verb.Cancelling
+	verb.Leaving
+	verb.Working
+	verb.Tidying
+	entrance.Naming
+
 	Install(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -30,14 +44,6 @@ type Lifecycle interface {
 		ns domain.Namespace,
 		vars map[string]string,
 	) (job downloadjob.Job, queued bool, err error)
-	Withdraw(
-		ctx context.Context,
-		ns domain.Namespace,
-	) error
-	CancelJob(
-		ctx context.Context,
-		id string,
-	) error
 	Uninstall(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -74,39 +80,17 @@ type Lifecycle interface {
 		ctx context.Context,
 	) error
 	Start() error
-	StartJobs(
-		ctx context.Context,
-		adopted domain.Namespace,
-	)
-	StopJobs(
-		ctx context.Context,
-	) error
-	Methods(
-		ctx context.Context,
-		arrow domain.Arrow,
-	) ([]domain.MethodEntry, error)
-	StopUnneededServices(
-		ctx context.Context,
-	)
-	OnEndedLate(
-		ctx context.Context,
-	)
-	OnTakenAway(
-		ctx context.Context,
-		ns domain.Namespace,
-	) error
-	ForgetInstalled(
-		ctx context.Context,
-		ns domain.Namespace,
-	)
 }
 
 type lifecycle struct {
-	*enqueuer
+	*ownSwitcher
 	*withdrawer
+	entrance.Entrance
 
+	arrow    Arrow
 	runtime  Runtime
 	queue    Queue
+	names    hold.Hold
 	targets  bracket.Targets
 	commits  commits.Commits
 	settler  settle.Settler
@@ -120,40 +104,154 @@ func New(
 	arrow Arrow,
 	runtime Runtime,
 	graph Graph,
+	folders Folders,
+	ports Ports,
 	queue Queue,
 	downloadsRoot string,
+	own OwnRow,
 ) Lifecycle {
 	turned := newTurnedRuntime(runtime)
 	targets := bracket.NewTargets()
 	inFlight := commits.New()
 	held := holding.New(downloadsRoot)
-	settler := settle.New(arrow, runtime, targets, inFlight, held)
-	withdrawing := &withdrawer{runtime: runtime, queue: queue, holding: held, restore: settler.RestoreInterrupted, inTurn: turned.inTurn}
-	services := service.New(arrow, runtime, graph)
-	dependencies := deps.New(arrow, turned, graph, targets, services, withdrawing.Withdraw, settler.OnUpdateEnded)
-	updater := bracket.NewUpdater(arrow, turned, graph, targets, settler, dependencies, services, held)
+	names, needs := hold.New(), hold.NewNeeds()
+	entered := entrance.New(names, graph)
+	guarded := &enteredRuntime{Runtime: turned, names: names}
+	withdrawing := &withdrawer{runtime: runtime, queue: queue, holding: held, needs: needs, inTurn: turned.inTurn}
+	targetDeps := deps.NewTargetDeps(arrow, guarded, graph, withdrawing.Withdraw)
+	settler := settle.New(arrow, runtime, targets, inFlight, targetDeps, held)
+	withdrawing.restore = settler.RestoreInterrupted
+	services := service.New(arrow, guarded, graph)
+	ends := &updateEnd{settler: settler}
+	dependencies := deps.New(arrow, guarded, graph, targets, entered, services, withdrawing.Withdraw, ends.OnUpdateEnded)
+	updater := bracket.NewUpdater(arrow, turned, graph, targets, settler, dependencies, services, held, queue, entered)
+	switching := retarget.New(
+		arrow, turned, folders, ports, dependencies, targetDeps, held, queue, queue, names, needs, entered, settler.Settling,
+	)
+	ends.switching = switching
 	performers := map[downloadjob.Verb]jobrunner.Performer{
 		downloadjob.VerbInstall: dependencies,
 		downloadjob.VerbUpdate:  updater,
+		downloadjob.VerbSwitch:  switching,
 	}
 	left := leftover.New(runtime, dependencies)
 	jobs := jobrunner.New(queue, runtime, performers, held, left.Lives, runtime.ResumeRecovery, afterwards)
-	withdrawing.abandon, withdrawing.running = jobs.Abandon, left.Running
+	withdrawing.abandon, withdrawing.running, withdrawing.letGo = jobs.Abandon, left.Running, switching.LetGo
+	enqueuing := &enqueuer{arrow: arrow, queue: queue, holding: held, deps: dependencies, updater: updater}
+	ordinary := &switcher{enqueuer: enqueuing, retarget: switching}
 	return &lifecycle{
-		enqueuer: &enqueuer{
-			arrow: arrow, runtime: runtime, queue: queue, holding: held, deps: dependencies, updater: updater,
-		},
-		withdrawer: withdrawing,
-		runtime:    runtime,
-		queue:      queue,
-		targets:    targets,
-		commits:    inFlight,
-		settler:    settler,
-		deps:       dependencies,
-		updater:    updater,
-		advancer:   bracket.NewAdvancer(arrow, runtime, graph, targets),
-		jobs:       jobs,
+		ownSwitcher: &ownSwitcher{switcher: ordinary, own: own, runtime: runtime, names: names},
+		withdrawer:  withdrawing,
+		Entrance:    entered,
+		arrow:       arrow,
+		runtime:     runtime,
+		queue:       queue,
+		names:       names,
+		targets:     targets,
+		commits:     inFlight,
+		settler:     settler,
+		deps:        dependencies,
+		updater:     updater,
+		advancer:    bracket.NewAdvancer(arrow, runtime, graph, targets),
+		jobs:        jobs,
 	}
+}
+
+func (l *lifecycle) enter(
+	ctx context.Context,
+	op string,
+	ns domain.Namespace,
+) (row domain.Namespace, leave func(), err error) {
+	return l.pass(ctx, op, ns, l.EnterName)
+}
+
+func (l *lifecycle) use(
+	ctx context.Context,
+	op string,
+	ns domain.Namespace,
+) (row domain.Namespace, leave func(), err error) {
+	return l.pass(ctx, op, ns, l.UseName)
+}
+
+func (l *lifecycle) passTo(
+	ctx context.Context,
+	method string,
+	ns domain.Namespace,
+) (row domain.Namespace, leave func(), err error) {
+	if changesTheArrow(method) {
+		return l.enter(ctx, strings.TrimPrefix(method, "_"), ns)
+	}
+	return l.use(ctx, "execute", ns)
+}
+
+func changesTheArrow(
+	method string,
+) bool {
+	return slices.Contains([]string{domain.MethodInstall, domain.MethodUpdate, domain.MethodUninstall}, method)
+}
+
+func (l *lifecycle) pass(
+	ctx context.Context,
+	op string,
+	ns domain.Namespace,
+	enter func(
+		op string,
+		ns domain.Namespace,
+	) (leave func(), err error),
+) (row domain.Namespace, leave func(), err error) {
+	row, err = l.arrow.ResolveCatalogued(ctx, ns)
+	if err != nil {
+		return "", nil, fmt.Errorf("%s: %w", op, err)
+	}
+	leave, err = enter(op, row)
+	if err != nil {
+		return "", nil, fmt.Errorf("%s: %w", op, err)
+	}
+	return row, leave, nil
+}
+
+func (l *lifecycle) Install(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+) (job downloadjob.Job, queued bool, err error) {
+	row, leave, err := l.enter(ctx, "install", ns)
+	if err != nil {
+		return downloadjob.Job{}, false, err
+	}
+	defer leave()
+	return l.enqueuer.Install(ctx, row, vars)
+}
+
+func (l *lifecycle) Switch(
+	ctx context.Context,
+	ns domain.Namespace,
+	selector string,
+	vars map[string]string,
+) (job downloadjob.Job, queued bool, err error) {
+	l.runtime.LookForApps(ctx)
+	job, queued, err = l.ownSwitcher.Switch(ctx, ns, selector, vars)
+	if queued {
+		l.jobs.Wake()
+	}
+	return job, queued, err
+}
+
+func (l *lifecycle) RefreshSwitch(
+	ctx context.Context,
+	ns domain.Namespace,
+) (version *domain.Arrow, isSwitching bool, err error) {
+	return l.retarget.RefreshVersion(ctx, ns)
+}
+
+func (l *lifecycle) CancelJob(
+	ctx context.Context,
+	id string,
+) error {
+	if l.jobs.Cancel(id) || l.retarget.Cancel(id) {
+		return nil
+	}
+	return l.withdrawer.CancelJob(ctx, id)
 }
 
 func (l *lifecycle) Uninstall(
@@ -161,8 +259,25 @@ func (l *lifecycle) Uninstall(
 	ns domain.Namespace,
 	vars map[string]string,
 ) error {
+	row, leave, err := l.enter(ctx, "uninstall", ns)
+	if err != nil {
+		return err
+	}
+	defer leave()
 	l.runtime.LookForApps(ctx)
-	return l.deps.Uninstall(ctx, ns, vars)
+	return l.deps.Uninstall(ctx, row, vars)
+}
+
+func (l *lifecycle) Remove(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	row, leave, err := l.enter(ctx, "remove", ns)
+	if err != nil {
+		return err
+	}
+	defer leave()
+	return l.deps.Remove(ctx, row)
 }
 
 func (l *lifecycle) Execute(
@@ -175,21 +290,50 @@ func (l *lifecycle) Execute(
 		_, _, err := l.Update(ctx, ns, vars)
 		return err
 	}
+	row, leave, err := l.passTo(ctx, method, ns)
+	if err != nil {
+		return err
+	}
+	defer leave()
 	l.runtime.LookForApps(ctx)
-	return l.updater.Execute(ctx, ns, method, vars)
+	return l.updater.Execute(ctx, row, method, vars)
+}
+
+func (l *lifecycle) Update(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+) (job downloadjob.Job, queued bool, err error) {
+	row, leave, err := l.enter(ctx, "update", ns)
+	if err != nil {
+		return downloadjob.Job{}, false, err
+	}
+	defer leave()
+	l.runtime.LookForApps(ctx)
+	return l.enqueuer.Update(ctx, row, vars)
 }
 
 func (l *lifecycle) Stop(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	return l.deps.Stop(ctx, ns)
+	row, leave, err := l.use(ctx, "stop", ns)
+	if err != nil {
+		return err
+	}
+	defer leave()
+	return l.deps.Stop(ctx, row)
 }
 
 func (l *lifecycle) Reset(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
+	leave, err := l.EnterName("reset", ns)
+	if err != nil {
+		return err
+	}
+	defer leave()
 	if err := l.updater.Reset(ctx, ns); err != nil {
 		return err
 	}
@@ -201,19 +345,31 @@ func (l *lifecycle) Recheck(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (models.UpdateResult, error) {
-	return l.advancer.Recheck(ctx, ns)
+	row, leave, err := l.enter(ctx, "update", ns)
+	if err != nil {
+		return models.UpdateResult{}, err
+	}
+	defer leave()
+	return l.advancer.Recheck(ctx, row)
+}
+
+func (l *lifecycle) Dependents(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domain.Namespace, error) {
+	return l.deps.Dependents(ctx, ns)
 }
 
 func (l *lifecycle) Settling(
 	ns domain.Namespace,
 ) bool {
-	return l.settler.Settling(ns)
+	return l.names.IsTaken(ns) || l.settler.Settling(ns)
 }
 
 func (l *lifecycle) HoldBadge(
 	ns domain.Namespace,
 ) bool {
-	return l.settler.HoldBadge(ns)
+	return l.names.IsTaken(ns) || l.settler.HoldBadge(ns)
 }
 
 func (l *lifecycle) UpdateTarget(
@@ -226,6 +382,12 @@ func (l *lifecycle) Drain(
 	ctx context.Context,
 ) error {
 	return l.commits.Drain(ctx)
+}
+
+func (l *lifecycle) RetireLeft(
+	ctx context.Context,
+) {
+	l.settler.RetireLeft(ctx)
 }
 
 func (l *lifecycle) Methods(
@@ -289,6 +451,24 @@ func (l *lifecycle) StartJobs(
 ) {
 	l.settler.Adopted(adopted)
 	l.jobs.Start(ctx)
+}
+
+func (l *lifecycle) GoOnWithJobs(
+	ctx context.Context,
+) {
+	l.finishRenames(ctx)
+	l.jobs.GoOn()
+}
+
+func (l *lifecycle) finishRenames(
+	ctx context.Context,
+) {
+	queue, err := l.queue.Queue(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "lifecycle: renames that were cut off wait for the next start", "err", err)
+		return
+	}
+	l.retarget.FinishRenames(ctx, queue.Jobs)
 }
 
 func (l *lifecycle) StopJobs(

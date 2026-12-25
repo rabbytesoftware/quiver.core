@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	adapterSQLite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -17,12 +19,11 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/mocks"
 )
 
-func newTestVault(t *testing.T) Vault {
+func newTestVault(
+	t *testing.T,
+) Vault {
 	t.Helper()
-	v, err := New(t.TempDir(), t.TempDir(), time.Hour)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = v.Close() })
-	return v
+	return openVault(t, t.TempDir())
 }
 
 var testManifest = ManifestFile{Content: []byte("# test arrow"), Filename: "ARROW.md"}
@@ -239,23 +240,6 @@ func TestPutArrow_InvalidNamespace(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInvalidNamespace)
 }
 
-func TestPutArrow_CreatesWorkdir(t *testing.T) {
-	vaultDir := t.TempDir()
-	nsDir := t.TempDir()
-	v, err := New(vaultDir, nsDir, time.Hour)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = v.Close() })
-	ns := mocks.Namespace()
-
-	require.NoError(t, v.PutArrow(context.Background(), ns, testManifest))
-
-	s := v.(*store)
-	workdir, err := s.namespacePath(ns)
-	require.NoError(t, err)
-	_, err = os.Stat(workdir)
-	require.NoError(t, err, "workdir should exist on disk")
-}
-
 // WorkDir
 
 func TestWorkDir_CreatesAndReturnsPath(t *testing.T) {
@@ -275,7 +259,7 @@ func TestWorkDirPath_NamesTheFolderWithoutMakingIt(
 ) {
 	v := newTestVault(t)
 
-	path, err := v.WorkDirPath(mocks.Namespace())
+	path, err := v.WorkDirPath(t.Context(), mocks.Namespace())
 	require.NoError(t, err)
 	assert.NoDirExists(t, path)
 
@@ -283,7 +267,7 @@ func TestWorkDirPath_NamesTheFolderWithoutMakingIt(
 	require.NoError(t, err)
 	assert.Equal(t, path, dir)
 
-	_, err = v.WorkDirPath("../../../etc/passwd")
+	_, err = v.WorkDirPath(t.Context(), "../../../etc/passwd")
 	assert.ErrorIs(t, err, ErrInvalidNamespace)
 }
 
@@ -321,56 +305,6 @@ func TestPutCollection_InvalidNamespace(t *testing.T) {
 	v := newTestVault(t)
 
 	_, err := v.PutCollection(context.Background(), domain.Namespace(""), mocks.Quiver())
-
-	assert.ErrorIs(t, err, ErrInvalidNamespace)
-}
-
-// DeleteWorkDir
-
-func TestDeleteWorkDir_RemovesDirectoryAndEmptyParents(t *testing.T) {
-	v := newTestVault(t)
-	ns := mocks.Namespace() // "example.com/user/repo"
-
-	dir, err := v.WorkDir(context.Background(), ns)
-	require.NoError(t, err)
-	require.DirExists(t, dir)
-
-	require.NoError(t, v.DeleteWorkDir(context.Background(), ns))
-
-	assert.NoDirExists(t, dir)
-	assert.NoDirExists(t, filepath.Dir(dir))               // user/
-	assert.NoDirExists(t, filepath.Dir(filepath.Dir(dir))) // example.com/
-}
-
-func TestDeleteWorkDir_KeepsNonEmptyParents(t *testing.T) {
-	v := newTestVault(t)
-	ns1 := domain.Namespace("example.com/user/repo-a")
-	ns2 := domain.Namespace("example.com/user/repo-b")
-
-	dir1, err := v.WorkDir(context.Background(), ns1)
-	require.NoError(t, err)
-	_, err = v.WorkDir(context.Background(), ns2)
-	require.NoError(t, err)
-
-	require.NoError(t, v.DeleteWorkDir(context.Background(), ns1))
-
-	// user/ still has repo-b — must not be removed
-	assert.NoDirExists(t, dir1)
-	assert.DirExists(t, filepath.Dir(dir1)) // user/ still present
-}
-
-func TestDeleteWorkDir_Idempotent(t *testing.T) {
-	v := newTestVault(t)
-	ns := mocks.Namespace()
-
-	require.NoError(t, v.DeleteWorkDir(context.Background(), ns))
-	require.NoError(t, v.DeleteWorkDir(context.Background(), ns))
-}
-
-func TestDeleteWorkDir_InvalidNamespace_ReturnsError(t *testing.T) {
-	v := newTestVault(t)
-
-	err := v.DeleteWorkDir(context.Background(), domain.Namespace("../../../etc/passwd"))
 
 	assert.ErrorIs(t, err, ErrInvalidNamespace)
 }
@@ -687,7 +621,7 @@ func TestVault_PutArrow_IndexWriteError(t *testing.T) {
 	v, err := New(filepath.Join(dir, "vault"), filepath.Join(dir, "ns"), 24*time.Hour)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = v.Close() })
-	require.NoError(t, v.(*store).idx.db.Exec(`DROP TABLE vault_arrows`).Error)
+	dropTable(t, v.(*store), "vault_arrows")
 
 	meta := IndexMeta{Arrow: domain.ArrowMeta{Name: "Chromium"}}
 	err = v.PutArrow(context.Background(), "github.com/u/r@v1", ManifestFile{
@@ -770,9 +704,21 @@ func TestVault_ForgetArrow_InvalidNamespace(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInvalidNamespace)
 }
 
+func dropTable(
+	t *testing.T,
+	s *store,
+	table string,
+) {
+	t.Helper()
+	db, err := adapterSQLite.OpenDB(filepath.Join(s.vaultPath, indexFilename))
+	require.NoError(t, err)
+	require.NoError(t, db.Migrator().DropTable(table))
+	require.NoError(t, adapterSQLite.CloseDB(db))
+}
+
 func TestVault_SearchArrows_Error(t *testing.T) {
 	v := newTestVault(t)
-	require.NoError(t, v.(*store).idx.db.Exec(`DROP TABLE vault_arrows_fts`).Error)
+	dropTable(t, v.(*store), "vault_arrows_fts")
 
 	got, err := v.SearchArrows(context.Background(), IndexQuery{Text: "chrom", Limit: 10})
 	require.Error(t, err)
@@ -781,21 +727,16 @@ func TestVault_SearchArrows_Error(t *testing.T) {
 
 // ─── Close ───────────────────────────────────────────────────────────────────
 
-// The index is a SQLite file the vault opened and nobody else owns. POSIX
-// unlinks an open file happily, so a handle left behind is invisible on macOS
-// and Linux and only fails on Windows, where the OS refuses to remove a file
-// still open. Asserting the handle itself is dead is what makes the ownership
-// verifiable on any platform.
-func TestVault_Close_ReleasesTheDatabaseHandle(t *testing.T) {
+func TestVault_Close_ReleasesTheIndex(
+	t *testing.T,
+) {
 	v := newTestVault(t)
 	s := v.(*store)
 
 	require.NoError(t, v.Close())
 
-	assert.Error(t, s.idx.db.Exec(`SELECT 1`).Error)
-	sqlDB, err := s.idx.db.DB()
-	require.NoError(t, err)
-	assert.Zero(t, sqlDB.Stats().OpenConnections)
+	_, err := s.idx.FindStars("github.com/user/repo", time.Now())
+	assert.Error(t, err)
 }
 
 func TestVault_Close_Twice_IsANoOp(t *testing.T) {

@@ -34,17 +34,12 @@ func (c RestartExecution) Validate(
 func (c RestartExecution) EmitEvent(
 	current *domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
+	restarted := *current.Execution
+	restarted.Steps = row.Pending(c.Steps)
+	restarted.Surface = nil
+	restarted.Family = domainRuntime.Family{}
+
 	next := *current
-	next.Execution = &domainRuntime.Execution{
-		ID:        current.Execution.ID,
-		Method:    current.Execution.Method,
-		Steps:     row.Pending(c.Steps),
-		Variables: current.Execution.Variables,
-		WorkDir:   current.Execution.WorkDir,
-		Ports:     current.Execution.Ports,
-		Service:   current.Execution.Service,
-		JobID:     current.Execution.JobID,
-		Holding:   current.Execution.Holding,
-	}
+	next.Execution = &restarted
 	return next
 }

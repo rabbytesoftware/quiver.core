@@ -23,7 +23,13 @@ func (c *Container) Register(
 	protected.Use(c.AuthGate.RequireBearer())
 
 	arrows.Register(protected, c.arrowSvc, c.wsHandler.Arrow.Handle)
-	runtime.Register(protected, c.runtimeSvc, c.outputSvc, c.wsHandler.Runtime.Handle, c.wsHandler.Output)
+	runtime.Register(
+		protected,
+		c.runtimeSvc,
+		c.outputSvc,
+		c.wsHandler.Runtime.Handle,
+		c.wsHandler.Output,
+	)
 	download.Register(protected, c.downloadSvc, c.wsHandler.Downloads.Handle)
 	ui.Register(protected, c.surfaceSvc)
 	quivers.Register(protected, c.collectionSvc, c.wsHandler.Collection.Handle)

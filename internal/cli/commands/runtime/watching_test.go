@@ -8,6 +8,7 @@ import (
 
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
+	"github.com/rabbytesoftware/quiver.core/internal/cli/commands/runtime/internal/progress"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/output"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/component"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/flow"
@@ -101,7 +102,7 @@ func TestWatching_FollowsTheJobsOfItsArrow(
 func oneByOne(
 	w *watching,
 	jobs []download.JobDTO,
-	show show,
+	show progress.Show,
 ) {
 	for _, job := range jobs {
 		w.onQueue([]download.JobDTO{job}, show)

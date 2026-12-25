@@ -16,6 +16,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	surfacecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/surface"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/later"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -355,7 +356,7 @@ func seedSurface(
 	t.Helper()
 	rt, err := ax.Get(context.Background(), ns.String())
 	require.NoError(t, err)
-	_, err = ax.Send(context.Background(), commands.SetSurface{
+	_, err = ax.Send(context.Background(), surfacecmds.Set{
 		Namespace:   ns,
 		ExecutionID: rt.Execution.ID,
 		Surface:     domainRuntime.Surface{Mode: domainRuntime.SurfaceModeListen, Path: "/"},

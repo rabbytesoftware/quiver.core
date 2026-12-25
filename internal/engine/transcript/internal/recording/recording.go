@@ -56,6 +56,15 @@ type recording struct {
 	name string
 	half int64
 
+	link func(
+		from string,
+		to string,
+	) error
+	rename func(
+		from string,
+		to string,
+	) error
+
 	work sync.Mutex
 
 	mu        sync.Mutex
@@ -127,6 +136,8 @@ func newRecording(
 		run:     run,
 		name:    filename.Filename(run),
 		half:    half,
+		link:    os.Link,
+		rename:  os.Rename,
 		folder:  folder,
 		changed: make(chan struct{}),
 	}

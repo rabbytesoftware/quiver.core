@@ -9,6 +9,8 @@ import (
 )
 
 type ArrowService struct {
+	ArrowSwitch
+
 	AddErr                 error
 	UpdateResult           models.UpdateResult
 	UpdateErr              error
@@ -24,8 +26,6 @@ type ArrowService struct {
 	GetManifestErr         error
 	GetReadmeResult        string
 	GetReadmeErr           error
-	HasDependentsResult    bool
-	HasDependentsErr       error
 	GetDependentsResult    []domain.Namespace
 	GetDependentsErr       error
 	GetDependenciesResult  models.Plan
@@ -105,14 +105,6 @@ func (m *ArrowService) GetReadme(
 	_ domain.Namespace,
 ) (string, error) {
 	return m.GetReadmeResult, m.GetReadmeErr
-}
-
-func (m *ArrowService) HasDependents(
-	_ context.Context,
-	_ domain.Namespace,
-	_ domain.Namespace,
-) (bool, error) {
-	return m.HasDependentsResult, m.HasDependentsErr
 }
 
 func (m *ArrowService) GetDependents(

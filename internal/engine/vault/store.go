@@ -2,7 +2,6 @@ package vault
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -12,10 +11,12 @@ import (
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
-	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	"github.com/rabbytesoftware/quiver.core/internal/core/metadata"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/folderrecord"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/index"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/pathsafe"
 )
 
 const (
@@ -31,11 +32,15 @@ type store struct {
 	indexTTL       time.Duration
 	sweepInterval  time.Duration
 	clock          func() time.Time
-	idx            *index
+	idx            *index.Index
 	idxMu          sync.Mutex
 	closed         bool
 	mu             sync.RWMutex
 	locks          map[string]*sync.Mutex
+	folders        folderrecord.FolderRecord
+	foldersMu      sync.Mutex
+	foldersAreKept bool
+	unsure         map[domain.Namespace]bool
 }
 
 func New(
@@ -78,12 +83,11 @@ func newStore(
 	sweepInterval time.Duration,
 	clock func() time.Time,
 ) (Vault, error) {
-	// The vault directory must exist before SQLite can create a file in it.
 	if err := os.MkdirAll(vaultPath, 0o700); err != nil {
 		return nil, fmt.Errorf("vault: create dir: %w", err)
 	}
 
-	idx, err := openIndex(filepath.Join(vaultPath, indexFilename))
+	idx, err := index.Open(filepath.Join(vaultPath, indexFilename))
 	if err != nil {
 		return nil, fmt.Errorf("vault: %w", err)
 	}
@@ -97,6 +101,8 @@ func newStore(
 		clock:          clock,
 		idx:            idx,
 		locks:          make(map[string]*sync.Mutex),
+		folders:        folderrecord.New(namespacesPath),
+		unsure:         make(map[domain.Namespace]bool),
 	}, nil
 }
 
@@ -123,13 +129,6 @@ func (s *store) Start(ctx context.Context) {
 	}()
 }
 
-// Close releases the index database. It is idempotent: the daemon closes the
-// vault once, but a constructor that failed downstream discards it too, and the
-// two must be able to overlap without double-closing a handle.
-//
-// The sweep goroutine is not stopped here — it exits with the context Start was
-// given, which the daemon cancels before shutting anything down. A sweep that
-// lands afterwards finds the index closed and leaves it alone.
 func (s *store) Close() error {
 	s.idxMu.Lock()
 	defer s.idxMu.Unlock()
@@ -138,14 +137,14 @@ func (s *store) Close() error {
 		return nil
 	}
 	s.closed = true
-	return s.idx.close()
+	return s.idx.Close()
 }
 
-// withIndex runs fn under the lifecycle lock, so Close can never land while a
-// connection is checked out and an in-flight query can never be handed a handle
-// that is already gone. A closed vault reports ErrClosed rather than driving a
-// dead database.
-func (s *store) withIndex(fn func(i *index) error) error {
+func (s *store) withIndex(
+	fn func(
+		i *index.Index,
+	) error,
+) error {
 	s.idxMu.Lock()
 	defer s.idxMu.Unlock()
 
@@ -176,29 +175,34 @@ func (s *store) namespaceLock(key string) *sync.Mutex {
 
 const metaSuffix = ".meta.json"
 
-func (s *store) metaFilePath(ns domain.Namespace) string {
-	return filepath.Join(s.vaultPath, encodeNS(ns)+metaSuffix)
+func (s *store) metaFilePath(
+	ns domain.Namespace,
+) string {
+	return filepath.Join(s.vaultPath, pathsafe.CacheName(ns)+metaSuffix)
 }
 
-func (s *store) manifestFilePath(ns domain.Namespace, filename string) string {
-	return filepath.Join(s.vaultPath, encodeNS(ns)+filepath.Ext(filename))
+func (s *store) manifestFilePath(
+	ns domain.Namespace,
+	filename string,
+) string {
+	return filepath.Join(s.vaultPath, pathsafe.CacheName(ns)+filepath.Ext(filename))
 }
 
-// cacheNames lists the names ns's manifest cache has had, current first: an
-// entry an earlier layout wrote is still read, and deleted with the rest.
-func cacheNames(ns domain.Namespace) []string {
-	current, legacy := encodeNS(ns), legacyEncodeNS(ns)
-	if current == legacy || len(legacy+metaSuffix) > maxComponentLen {
+func cacheNames(
+	ns domain.Namespace,
+) []string {
+	current, legacy := pathsafe.CacheName(ns), pathsafe.EarlierCacheName(ns)
+	if current == legacy || len(legacy+metaSuffix) > pathsafe.LongestName {
 		return []string{current}
 	}
 	return []string{current, legacy}
 }
 
-// cachedNamespace reads the namespace a cache entry belongs to from its
-// meta file name, or from the meta itself when the name was capped.
-func (s *store) cachedNamespace(metaName string) (domain.Namespace, bool) {
+func (s *store) cachedNamespace(
+	metaName string,
+) (domain.Namespace, bool) {
 	encoded := strings.TrimSuffix(metaName, metaSuffix)
-	if isHashed(encoded) {
+	if pathsafe.IsCut(encoded) {
 		meta, err := readMeta(filepath.Join(s.vaultPath, metaName))
 		return meta.Namespace, err == nil && meta.Namespace != ""
 	}
@@ -207,26 +211,23 @@ func (s *store) cachedNamespace(metaName string) (domain.Namespace, bool) {
 }
 
 func (s *store) WorkDirPath(
+	ctx context.Context,
 	ns domain.Namespace,
 ) (string, error) {
 	if err := ns.Validate(); err != nil {
 		return "", ErrInvalidNamespace
 	}
-	return s.namespacePath(ns)
+	return s.claimName(ctx, ns)
 }
 
 func (s *store) WorkDir(
-	_ context.Context,
+	ctx context.Context,
 	ns domain.Namespace,
 ) (string, error) {
-	dir, err := s.WorkDirPath(ns)
-	if err != nil {
-		return "", err
+	if err := ns.Validate(); err != nil {
+		return "", ErrInvalidNamespace
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("workdir %s: %w", ns, err)
-	}
-	return dir, nil
+	return s.claimFolder(ctx, ns)
 }
 
 func (s *store) FindWorkDir(
@@ -236,14 +237,14 @@ func (s *store) FindWorkDir(
 	if err := ns.Validate(); err != nil {
 		return "", ErrInvalidNamespace
 	}
-	dir, err := s.namespacePath(ns)
+	found, err := s.find(ns)
 	if err != nil {
 		return "", err
 	}
-	if _, err := os.Stat(dir); err != nil {
+	if _, err := os.Stat(found.path); err != nil {
 		return "", fmt.Errorf("workdir %s: %w", ns, err)
 	}
-	return dir, nil
+	return found.path, nil
 }
 
 func (s *store) Usage(
@@ -253,12 +254,12 @@ func (s *store) Usage(
 	if err := ns.Validate(); err != nil {
 		return diskusage.Usage{}, ErrInvalidNamespace
 	}
-	dir, err := s.namespacePath(ns)
+	found, err := s.find(ns)
 	if err != nil {
 		return diskusage.Usage{}, err
 	}
 	begun := s.clock().UTC()
-	bytes, files, err := fns.Footprint(ctx, dir)
+	bytes, files, err := found.footprint(ctx)
 	if err != nil {
 		return diskusage.Usage{}, fmt.Errorf("workdir usage %s: %w", ns, err)
 	}
@@ -315,11 +316,21 @@ func (s *store) PutCollection(
 	if err := ns.Validate(); err != nil {
 		return "", ErrInvalidNamespace
 	}
-	return putCollection(s, ns, quiver)
+	return putCollection(ctx, s, ns, quiver)
 }
 
-func (s *store) ListCachedCollections(_ context.Context) ([]domain.Namespace, error) {
-	return listCachedQuivers(s)
+func (s *store) ListCachedCollections(
+	_ context.Context,
+) ([]domain.Namespace, error) {
+	cached, err := s.cachedCollections(isNoFolder)
+	if err != nil {
+		return []domain.Namespace{}, err
+	}
+	names := make([]domain.Namespace, len(cached))
+	for i, collection := range cached {
+		names[i] = collection.ns
+	}
+	return names, nil
 }
 
 func (s *store) DeleteArrow(
@@ -330,39 +341,6 @@ func (s *store) DeleteArrow(
 		return ErrInvalidNamespace
 	}
 	return deleteArrow(s, ns)
-}
-
-func (s *store) DeleteWorkDir(
-	_ context.Context,
-	ns domain.Namespace,
-) error {
-	if err := ns.Validate(); err != nil {
-		return ErrInvalidNamespace
-	}
-	dir, err := s.namespacePath(ns)
-	if errors.Is(err, ErrWorkDirCollision) {
-		return nil // ns owns no directory; the one at its path is another identity's
-	}
-	if err != nil {
-		return err
-	}
-	if err := os.RemoveAll(dir); err != nil {
-		return fmt.Errorf("workdir delete %s: %w", ns, err)
-	}
-	// Prune empty parent directories up to (but not including) namespacesPath.
-	// macOS Finder metadata files (.DS_Store, ._*) are removed before the
-	// emptiness check so they don't block pruning on macOS.
-	for parent := filepath.Dir(dir); parent != s.namespacesPath; parent = filepath.Dir(parent) {
-		removeMacOSMetadata(parent)
-		entries, err := os.ReadDir(parent)
-		if err != nil || len(entries) > 0 {
-			break
-		}
-		if err := os.Remove(parent); err != nil {
-			break
-		}
-	}
-	return nil
 }
 
 func (s *store) DeleteCollection(
@@ -390,9 +368,9 @@ func (s *store) SearchArrows(
 	q IndexQuery,
 ) ([]IndexRow, error) {
 	var rows []IndexRow
-	err := s.withIndex(func(i *index) error {
+	err := s.withIndex(func(i *index.Index) error {
 		var searchErr error
-		rows, searchErr = i.search(q, s.clock())
+		rows, searchErr = i.Search(q, s.clock())
 		return searchErr
 	})
 	if err != nil {
@@ -405,8 +383,8 @@ func (s *store) FindStars(
 	_ context.Context,
 	ns domain.Namespace,
 ) (stars *int, err error) {
-	err = s.withIndex(func(i *index) error {
-		stars, err = i.findStars(ns, s.clock())
+	err = s.withIndex(func(i *index.Index) error {
+		stars, err = i.FindStars(ns, s.clock())
 		return err
 	})
 	return stars, err
@@ -419,20 +397,5 @@ func (s *store) ForgetArrow(
 	if err := ns.Validate(); err != nil {
 		return ErrInvalidNamespace
 	}
-	return s.withIndex(func(i *index) error { return i.forget(ns) })
-}
-
-// removeMacOSMetadata deletes Finder-created metadata files (.DS_Store, ._*)
-// from dir so they don't block empty-directory detection during pruning.
-func removeMacOSMetadata(dir string) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		name := e.Name()
-		if name == ".DS_Store" || (len(name) > 2 && name[:2] == "._") {
-			_ = os.Remove(filepath.Join(dir, name))
-		}
-	}
+	return s.withIndex(func(i *index.Index) error { return i.Forget(ns) })
 }

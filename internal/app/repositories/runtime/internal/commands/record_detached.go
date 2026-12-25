@@ -48,6 +48,5 @@ func (c RecordDetached) EmitEvent(
 		process.Own = []string{run.WorkDir}
 	}
 	next := row.Detached(current, *process)
-	next.PendingDepSync = nil
 	return next
 }

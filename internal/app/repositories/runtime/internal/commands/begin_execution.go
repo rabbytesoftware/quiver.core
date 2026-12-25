@@ -64,13 +64,10 @@ func (c BeginExecution) availableFrom(
 	return slices.Contains(c.AvailableIn, state) || slices.Contains(c.AvailableIn, current.State)
 }
 
-// isVersionDriftOutdated reports Outdated caused only by a passive version
-// check, not by a PendingDepSync: the arrow itself is unchanged and still
-// runnable, so this must not gate execution. A PendingDepSync does gate it —
-// the lifecycle's dependency sync needs the aggregate to still be Outdated to consume
-// it, so starting from there would strand the sync at Ready.
-func isVersionDriftOutdated(current *domainRuntime.ArrowRuntime) bool {
-	return current.State == domain.ArrowStateOutdated && current.PendingDepSync == nil
+func isVersionDriftOutdated(
+	current *domainRuntime.ArrowRuntime,
+) bool {
+	return current.State == domain.ArrowStateOutdated && !current.NeedsDependencies()
 }
 
 func (c BeginExecution) EmitEvent(
@@ -88,7 +85,6 @@ func (c BeginExecution) EmitEvent(
 		Ports:     c.Ports,
 		Service:   c.Service,
 	}
-	next.PendingDepSync = nil
 	next.Process = nil
 	return next
 }

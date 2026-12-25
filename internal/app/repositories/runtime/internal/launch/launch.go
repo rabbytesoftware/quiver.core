@@ -15,7 +15,6 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/side"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
 	"github.com/rabbytesoftware/quiver.core/internal/core/turn"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -67,6 +66,7 @@ type Launch interface {
 		ns domain.Namespace,
 		method string,
 		vars map[string]string,
+		manifest *domain.Arrow,
 	) ([]domainStep.Step, error)
 }
 
@@ -287,40 +287,6 @@ func (l *launch) execution(
 	}, nil
 }
 
-func (l *launch) BeginStop(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	return l.inTurn(ctx, ns, "begin stop", func() error { return l.stop(ctx, ns) })
-}
-
-func (l *launch) stop(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	resolved, err := l.assembler.Assemble(ctx, domainRuntime.RunOrder{Namespace: ns, Method: domain.MethodStop})
-	if errors.Is(err, apperrors.ErrMethodNotFound) {
-		resolved, err = domainRuntime.ResolvedExecution{}, nil
-	}
-	if err != nil {
-		return fmt.Errorf("begin stop: %w", err)
-	}
-	err = l.sendAgain(ctx, stop.Begin{
-		Namespace:   ns,
-		ExecutionID: uuid.NewString(),
-		Steps:       resolved.Steps,
-		Variables:   resolved.Variables,
-		WorkDir:     resolved.WorkDir,
-	})
-	if errors.Is(err, asynxModels.ErrValidation) {
-		return l.stateViolation(ctx, "stop", ns)
-	}
-	if errors.Is(err, asynxModels.ErrPipelineFailed) {
-		return apperrors.ErrStateViolation
-	}
-	return err
-}
-
 func (l *launch) sendAgain(
 	ctx context.Context,
 	cmd asynxModels.Command[domainRuntime.ArrowRuntime],
@@ -400,8 +366,9 @@ func (l *launch) Reassemble(
 	ns domain.Namespace,
 	method string,
 	vars map[string]string,
+	manifest *domain.Arrow,
 ) ([]domainStep.Step, error) {
-	order := domainRuntime.RunOrder{Namespace: ns, Method: method, Variables: answersOf(vars)}
+	order := domainRuntime.RunOrder{Namespace: ns, Method: method, Variables: answersOf(vars), Manifest: manifest}
 	if method == domain.MethodUpdate {
 		order.TargetRef = vars[domain.VarRef]
 	}

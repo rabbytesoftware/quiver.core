@@ -48,7 +48,8 @@ domain.tld/user/repo[/auid][@ref]
 The bare portion (left of `@`) names the software; the optional suffix names
 what to follow. For a catalog row the suffix is a **selector** — a channel
 (`stable`), a constraint (`v1.*`), a pinned tag or branch (`v1.2.3`, `main`), or a
-commit — and it never changes for the life of the row. The same namespace
+commit — and an update never changes it; a switch, which only the user starts, writes
+the row under the new name. The same namespace
 without a suffix refers to the software in the abstract; no catalog row is keyed
 by one. Which version a row has installed is state inside it (`Resolved`), not
 part of the key. See [manifests/v0/versioning.md](manifests/v0/versioning.md).
@@ -97,7 +98,7 @@ manifold contexts) — in those uses the installation fields stay zero.
 
 | Field                  | Type                                | Purpose                                                               |
 |------------------------|-------------------------------------|-----------------------------------------------------------------------|
-| `Namespace`            | `Namespace`                         | Aggregate key, `namespace@selector`. Never changes for the life of the row. |
+| `Namespace`            | `Namespace`                         | Aggregate key, `namespace@selector`. Never changes for the life of the aggregate: a switch writes another one and forgets this one. |
 | `ArrowMeta`            | embedded                            | Display metadata — see below.                                         |
 | `Variables`            | `[]Variable`                        | User-configurable parameters declared by the manifest.                |
 | `Netbridge`            | `[]netbridge.PortDef`               | Required network ports.                                               |
@@ -112,6 +113,7 @@ manifold contexts) — in those uses the installation fields stay zero.
 | `Stars`                | `*int`                              | The repository's stars; `nil` when they were never learned, which is not 0. |
 | `StarsCheckedAt`       | `time.Time`                         | When the host was last asked for them, also when it didn't answer; zero if never. |
 | `AppPlaced`            | `*bool`                             | Whether the install or update placed an app that can be started; `nil` when that isn't known (a row from before it was recorded, nothing installed). An uninstall clears it. |
+| `SwitchedFrom`         | `Namespace`                         | The row this one took over from when the arrow was switched to another version; empty otherwise. It lets a repeated switch find that it is done. |
 
 `ArrowMeta` carries: `Name`, `Description`, `License`, `URL`,
 `Maintainers []Credit`, `Credits []Credit`, `Tags []string`, `Media`, and `Generator *ArrowGenerator`
@@ -137,7 +139,9 @@ single Arrow that owns a list of versions. `pkg@v1.*` and `pkg@v2.*` are two
 separate aggregates with two separate event streams; deduplication, dependency
 resolution, and uninstall walk them independently. An update never creates a
 new aggregate: it advances `Resolved` on the same one (`arrow.advanced`).
-Switching what a row follows is uninstall + install.
+Switching what an arrow follows writes the aggregate of the new name
+(`arrow.retargeted`), with what is carried over from the old one, and then forgets
+the old one ([versioning.md §1.1](manifests/v0/versioning.md)).
 
 When a user runs `quiver remove`, only arrows with `UserInstalled = true` are
 candidates; dependency-only arrows are removed by orphan detection on uninstall.
@@ -221,11 +225,10 @@ reaches `running` directly, and `BeginExecution` accepts it anywhere it accepts
 `ready`. Applying an update is always an explicit trigger — never a precondition
 the user has to satisfy before the arrow can be used again.
 
-The one exception is an `outdated` carrying a `PendingDepSync`. That one was
-written by `MarkOutdated` to record that the arrow's *dependency graph* changed
-and has not been re-synced, which is a genuine reason not to run it; the drift
-flavour written by `MarkVersionOutdated` never carries one. `BeginExecution`
-tells the two apart on exactly that field.
+The one exception is an `outdated` whose `PendingDepSync` has `AddedDeps`: an
+update recorded that the arrow needs more than is installed, which is a genuine
+reason not to run it. `ArrowRuntime.NeedsDependencies` tells the two apart.
+`RemovedDeps` alone are only waiting to be taken away and hold nothing up.
 
 ### Update preserves the prior install
 
@@ -425,10 +428,13 @@ recovered on process restart.
 | `NeedsLeft`      | `bool`          | The arrow was uninstalled, and what only it needed is still to be taken away. |
 | `LastSideReturn` | `*Return`       | How the last run beside the arrow ended.                        |
 | `Process`        | `*Process`      | The arrow's own process, kept until it has ended.               |
-| `PendingDepSync` | `*DepSyncInfo`  | Signals a post-update reconciliation owed by the runtime.       |
+| `PendingDepSync` | `*DepSyncInfo`  | The dependencies an update touches, until it is settled.        |
 
-`DepSyncInfo` carries `AddedDeps []Namespace` and `RemovedDeps []Namespace` so
-the dep-sync reaction knows what changed.
+`DepSyncInfo` carries four lists of namespaces: `AddedDeps`, still to be
+installed; `RemovedDeps`, to be taken away if nothing needs them once the update
+is over; `LeftDeps`, which couldn't be taken away yet; and `KeptDeps`, which the
+files on disk may need although no release was committed for them. See
+[commands.md](commands.md#carrying-pendingdepsync).
 
 `Process` is a `Family` and `HasInterface`, and a `Family` is a `ProcessID` with the program it belongs to. A number alone
 doesn't name a process, because the system uses numbers again, so a `ProcessID`
@@ -459,6 +465,7 @@ assignment, and the saved shape is the one older versions wrote.
 | `Method`    | `string`             | Method name (`_install`, `_execute`, `backup`, …).              |
 | `ID`        | `string`             | Names this run. Its output and its return carry the same one.   |
 | `Steps`     | `[]StepProgress`     | One entry per step in the resolved list.                        |
+| `StepsSkipped` | `bool`            | A stop whose steps couldn't be run ([vault.md §7](vault.md)).   |
 | `Variables` | `map[string]string`  | Values resolved at execution start.                             |
 | `Family` | as in `Process` | The process of the step that runs now, and nothing between two steps. Without a birth in rows saved before it was recorded. |
 | `Stops`     | `*Execution`         | On a `_stop`: the run it ends. It comes back when the stop fails. |
@@ -474,10 +481,12 @@ assignment, and the saved shape is the one older versions wrote.
 
 | Field       | Type                | Notes                                                  |
 |-------------|---------------------|--------------------------------------------------------|
+| `ExecutionID` | `string`          | The `ID` of the run it ended; empty for one recorded before returns had it. |
 | `Method`    | `string`            | Same as `Execution.Method` of the finished run.        |
 | `ExecutionID` | `string`          | The run this return ended.                             |
 | `Outcome`   | `ExecutionOutcome`  | `success` / `failed` / `cancelled` / `unknown`.        |
 | `Steps`     | `[]StepProgress`    | Final per-step status.                                 |
+| `StepsSkipped` | `bool`           | As in the run it ended.                                |
 | `Variables` | `map[string]string` | Snapshot of resolved variables.                        |
 
 ### `StepProgress` & `StepStatus`

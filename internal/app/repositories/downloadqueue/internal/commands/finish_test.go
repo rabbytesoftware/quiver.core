@@ -38,5 +38,10 @@ func TestFinish_Leaves(
 		Finish{ID: "i", Ending: failure(), Progress: progressOf(100), At: finishedAt(), History: 1},
 		fullQueue(false),
 		*queueOfJobs(frontJob(), middleJob(), lastJob(), endedJob("i", failure(), progressOf(100))),
+	}, {
+		"nothing it still waits for",
+		Finish{ID: "i", Ending: failure(), Progress: progressOf(100), At: finishedAt(), History: 1},
+		queueOfJobs(waitingForItsApp()),
+		*queueOfJobs(endedJob("i", failure(), progressOf(100))),
 	}})
 }

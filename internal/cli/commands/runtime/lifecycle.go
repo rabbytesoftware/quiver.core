@@ -71,53 +71,66 @@ func apiMethod(op string) string {
 	return op
 }
 
-// runMethod drives one method invocation.
-func (c *commands) runMethod(cmd *cobra.Command, ns, op string, opts methodOpts) error {
+func (c *commands) runMethod(
+	cmd *cobra.Command,
+	ns string,
+	op string,
+	opts methodOpts,
+) error {
 	if err := clierr.ValidNS(ns); err != nil {
 		return err
 	}
-
 	vars, err := clierr.ParseData(opts.data)
 	if err != nil {
 		return err
 	}
+	return c.invoke(cmd, ns, op, op, opts.detach, toRun(ns, apiMethod(op), vars))
+}
 
-	if opts.detach {
-		return c.fireAndForget(cmd, ns, op, vars)
+func (c *commands) invoke(
+	cmd *cobra.Command,
+	ns string,
+	op string,
+	method string,
+	detach bool,
+	ask ask,
+) error {
+	if detach {
+		return c.fireAndForget(cmd, ns, op, ask)
 	}
-
-	return c.streamRun(cmd, ns, op, vars)
+	return c.streamRun(cmd, ns, op, method, ask)
 }
 
 func (c *commands) fireAndForget(
 	cmd *cobra.Command,
 	ns string,
 	op string,
-	vars map[string]string,
+	ask ask,
 ) error {
 	cli, err := c.sess.Client(cmd.Context(), cmd)
 	if err != nil {
 		return err
 	}
-
-	_, started, err := cli.ExecuteMethod(cmd.Context(), ns, apiMethod(op), vars)
+	_, started, err := ask(cmd.Context(), cli)
 	if err != nil {
 		return err
 	}
 	if !started {
 		return c.renderNoOp(cmd, ns, op)
 	}
-
 	return c.renderDetached(cmd, ns, op)
 }
 
-// noOpDetail describes why a method had nothing to do.
-func noOpDetail(op string) string {
+func noOpDetail(
+	op string,
+) string {
 	switch op {
 	case "install":
 		return "already installed, nothing to do"
 	case "update":
 		return "already up to date, nothing to do"
+	case "switch":
+		return "switched, nothing of it is installed"
 	default:
 		return "nothing to do"
 	}

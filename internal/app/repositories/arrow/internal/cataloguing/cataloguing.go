@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
+
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 
@@ -17,6 +19,8 @@ import (
 )
 
 type Cataloguing interface {
+	Renaming
+
 	Add(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -34,21 +38,41 @@ type Cataloguing interface {
 type cataloguing struct {
 	store              arrowstore.Store
 	axArrow            asynx.Asynx[domain.Arrow]
-	markIfPreinstalled func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error
-	knownStars         func(ctx context.Context, ns domain.Namespace) (*int, time.Time)
+	folders            Folders
+	markIfPreinstalled func(
+		ctx context.Context,
+		ns domain.Namespace,
+		arrow *domain.Arrow,
+	) error
+	knownStars func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*int, time.Time)
+	door Door
 }
 
 func New(
 	store arrowstore.Store,
 	axArrow asynx.Asynx[domain.Arrow],
-	markIfPreinstalled func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error,
-	knownStars func(ctx context.Context, ns domain.Namespace) (*int, time.Time),
+	folders Folders,
+	markIfPreinstalled func(
+		ctx context.Context,
+		ns domain.Namespace,
+		arrow *domain.Arrow,
+	) error,
+	knownStars func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*int, time.Time),
+	door Door,
 ) Cataloguing {
 	return &cataloguing{
 		store:              store,
 		axArrow:            axArrow,
+		folders:            folders,
 		markIfPreinstalled: markIfPreinstalled,
 		knownStars:         knownStars,
+		door:               door,
 	}
 }
 
@@ -60,6 +84,11 @@ func (c *cataloguing) Add(
 	if err != nil {
 		return fmt.Errorf("add: %w", advance.MapResolveErr(err))
 	}
+	leave, err := c.door.EnterRow("add", identity, arrow)
+	if err != nil {
+		return fmt.Errorf("add: %w", err)
+	}
+	defer leave()
 	arrow.UserInstalled = true
 	if err := c.markIfPreinstalled(ctx, identity, arrow); err != nil {
 		return err
@@ -79,6 +108,9 @@ func (c *cataloguing) addArrowCommand(
 	ns domain.Namespace,
 	arrow *domain.Arrow,
 ) error {
+	if err := c.ReleaseName(ctx, ns); err != nil {
+		return fmt.Errorf("add arrow: %w", err)
+	}
 	existing, err := c.axArrow.Get(ctx, ns.String())
 	if errors.Is(err, asynxModels.ErrNotFound) {
 		return c.create(ctx, ns, arrow)
@@ -116,8 +148,7 @@ func (c *cataloguing) create(
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, asynxModels.ErrValidation) ||
-		errors.Is(err, asynxModels.ErrPipelineFailed) {
+	if isRefused(err) {
 		return fmt.Errorf("add arrow: %w", apperrors.ErrAlreadyExists)
 	}
 	return fmt.Errorf("add arrow: %w", err)
@@ -134,8 +165,32 @@ func (c *cataloguing) Remove(
 	if !exists {
 		return fmt.Errorf("remove: %w", apperrors.ErrNotFound)
 	}
-
+	if err := c.orderRemoval(ctx, ns); err != nil {
+		return fmt.Errorf("remove: %w", err)
+	}
 	return apperrors.FromForget(c.axArrow.Forget(ctx, ns.String()))
+}
+
+func (c *cataloguing) orderRemoval(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if c.folders == nil {
+		return nil
+	}
+	err := c.folders.OrderRemoval(ctx, ns)
+	hasNoFolder := errors.Is(err, vault.ErrInvalidNamespace)
+	if err == nil || hasNoFolder {
+		return nil
+	}
+	return fmt.Errorf("order the removal of its folder: %w: %w", apperrors.ErrWorkDirUnavailable, err)
+}
+
+func (c *cataloguing) ReleaseName(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	return advance.ReleaseName(ctx, c.store.ListRepository, c.axArrow, ns)
 }
 
 func (c *cataloguing) MarkUserInstalled(
@@ -146,6 +201,9 @@ func (c *cataloguing) MarkUserInstalled(
 	if err != nil {
 		return fmt.Errorf("mark user installed %s: %w", ns, advance.MapGetErr(err))
 	}
+	if err := c.ReleaseName(ctx, ns); err != nil {
+		return fmt.Errorf("mark user installed %s: %w", ns, err)
+	}
 	if current.UserInstalled {
 		return nil
 	}
@@ -153,9 +211,14 @@ func (c *cataloguing) MarkUserInstalled(
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, asynxModels.ErrValidation) ||
-		errors.Is(err, asynxModels.ErrPipelineFailed) {
+	if isRefused(err) {
 		return fmt.Errorf("mark user installed %s: %w", ns, apperrors.ErrStateViolation)
 	}
 	return fmt.Errorf("mark user installed %s: %w", ns, err)
+}
+
+func isRefused(
+	err error,
+) bool {
+	return errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed)
 }

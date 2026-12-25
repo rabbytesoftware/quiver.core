@@ -45,7 +45,11 @@ func (s *arrowState) runtime(
 ) *domainRuntime.ArrowRuntime {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return &domainRuntime.ArrowRuntime{Ref: ns, State: s.state, LastReturn: s.last}
+	rt := &domainRuntime.ArrowRuntime{Ref: ns, State: s.state, LastReturn: s.last}
+	if s.last != nil && s.last.JobID != "" {
+		rt.LastJobReturn = s.last
+	}
+	return rt
 }
 
 func cataloguedArrow() *mocks.MockArrow {
@@ -263,7 +267,7 @@ func TestEnqueue_AQueueThatCannotBeWritten(
 	t *testing.T,
 ) {
 	rt := runtimeIn(&arrowState{state: domain.ArrowStateAbsent})
-	lc := lifecycle.New(cataloguedArrow(), rt, &mocks.MockGraph{}, brokenQueue{jobQueue: openQueue(t)}, t.TempDir())
+	lc := lifecycle.New(cataloguedArrow(), rt, &mocks.MockGraph{}, nil, nil, brokenQueue{jobQueue: openQueue(t)}, t.TempDir(), &mocks.MockOwnRow{})
 
 	job, queued, err := lc.Install(t.Context(), row, nil)
 

@@ -6,28 +6,20 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
-type ExecutionOutcome string
-
-const (
-	ExecutionOutcomeSuccess   ExecutionOutcome = "success"
-	ExecutionOutcomeFailed    ExecutionOutcome = "failed"
-	ExecutionOutcomeCancelled ExecutionOutcome = "cancelled"
-	ExecutionOutcomeUnknown   ExecutionOutcome = "unknown"
-)
-
 type Execution struct {
-	ID        string            `json:"id"`
-	Method    string            `json:"method"`
-	Steps     []StepProgress    `json:"steps"`
-	Variables map[string]string `json:"variables"`
-	WorkDir   string            `json:"workDir,omitempty"`
-	Surface   *Surface          `json:"surface,omitempty"`
-	JobID     string            `json:"jobId,omitempty"`
-	Holding   string            `json:"holding,omitempty"`
-	Ports     []string          `json:"ports,omitempty"`
-	Service   bool              `json:"service,omitempty"`
-	Stops     *Execution        `json:"stops,omitempty"`
-	IsOver    bool              `json:"isOver,omitempty"`
+	ID           string            `json:"id"`
+	Method       string            `json:"method"`
+	Steps        []StepProgress    `json:"steps"`
+	StepsSkipped bool              `json:"stepsSkipped,omitempty"`
+	Variables    map[string]string `json:"variables"`
+	WorkDir      string            `json:"workDir,omitempty"`
+	Surface      *Surface          `json:"surface,omitempty"`
+	JobID        string            `json:"jobId,omitempty"`
+	Holding      string            `json:"holding,omitempty"`
+	Ports        []string          `json:"ports,omitempty"`
+	Service      bool              `json:"service,omitempty"`
+	Stops        *Execution        `json:"stops,omitempty"`
+	IsOver       bool              `json:"isOver,omitempty"`
 	Family
 }
 

@@ -46,7 +46,7 @@ func TestShutdown_NilWizard(
 	cat := &runtimeMocks.MockArrow{}
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
 	err = lc.Shutdown(context.Background())
@@ -63,7 +63,7 @@ func TestShutdown_WizardError(
 	}}
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
 	err = lc.Shutdown(context.Background())
@@ -79,7 +79,7 @@ func TestShutdown_WizardError_StillDrainsAggregate(
 	w := &mocks.Wizard{ShutdownFn: func(_ context.Context) error { return wizardErr }}
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
 	require.NoError(t, lc.BeginInstall(context.Background(), installOrder(testNs())),
@@ -115,7 +115,7 @@ func checkSlowWizardHandsTheAggregateALiveContext(
 	cat := &runtimeMocks.MockArrow{}
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, slowWizard(), successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, slowWizard(), successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithTimeout(context.Background(), patience)
@@ -142,7 +142,7 @@ func checkSlowWizardStillDrainsAggregate(
 	cat := &runtimeMocks.MockArrow{}
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, slowWizard(), successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, slowWizard(), successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
 	require.NoError(t, lc.BeginInstall(context.Background(), installOrder(testNs())),
@@ -194,7 +194,7 @@ func checkStuckDrainReturnsWhenContextExpires(
 	}
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(
+	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(
 		context.Context,
 	) ([]domain.Namespace, error) {
 		return nil, nil
@@ -244,7 +244,7 @@ func checkSurvivingExecutionDoesNotWaitForDrain(
 	}
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(
+	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(
 		context.Context,
 	) ([]domain.Namespace, error) {
 		return nil, nil
@@ -278,7 +278,7 @@ func TestShutdown_WizardAndDrainFail_ReturnsBothErrors(
 	cat := &runtimeMocks.MockArrow{}
 
 	f := catToFuncs(cat)
-	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	lc, err := runtime.NewTestable(axRuntime, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
 	err = lc.Shutdown(context.Background())

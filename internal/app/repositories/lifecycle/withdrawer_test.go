@@ -91,7 +91,7 @@ func TestWithdraw_FilesThatCannotBeDeleted_StopNothing(
 ) {
 	root := filepath.Join(t.TempDir(), "file")
 	require.NoError(t, os.WriteFile(root, nil, 0o600))
-	lc := lifecycle.New(&mocks.MockArrow{}, &mocks.MockRuntime{}, &mocks.MockGraph{}, openQueue(t), root)
+	lc := lifecycle.New(&mocks.MockArrow{}, &mocks.MockRuntime{}, &mocks.MockGraph{}, nil, nil, openQueue(t), root, &mocks.MockOwnRow{})
 
 	assert.NoError(t, lc.Withdraw(t.Context(), row))
 }
@@ -111,7 +111,7 @@ func TestWithdraw_AQueueThatCannotBeRead(
 	t *testing.T,
 ) {
 	queue := unreadableQueue{jobQueue: openQueue(t)}
-	lc := lifecycle.New(&mocks.MockArrow{}, &mocks.MockRuntime{}, &mocks.MockGraph{}, queue, t.TempDir())
+	lc := lifecycle.New(&mocks.MockArrow{}, &mocks.MockRuntime{}, &mocks.MockGraph{}, nil, nil, queue, t.TempDir(), &mocks.MockOwnRow{})
 
 	assert.ErrorIs(t, lc.Withdraw(t.Context(), row), assert.AnError)
 }

@@ -155,11 +155,43 @@ func TestUninstall_DependentsExist(t *testing.T) {
 	assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
 }
 
-func TestStop_Accepted(t *testing.T) {
-	_, r := setup(nil)
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, encodedNS+"/stop", nil))
-	assert.Equal(t, http.StatusAccepted, w.Code)
+func TestStop_Accepted_SaysWhetherStepsWereSkipped(
+	t *testing.T,
+) {
+	stopping := domainRuntime.ArrowRuntime{Execution: &domainRuntime.Execution{Method: domain.MethodStop}}
+	stopped := domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{Method: domain.MethodStop, StepsSkipped: true}}
+	tests := []struct {
+		name    string
+		service mocks.RuntimeService
+		want    string
+	}{
+		{
+			name:    "its steps run",
+			service: mocks.RuntimeService{GetRuntimeResult: &stopping},
+			want:    `{"success": true, "error": null, "namespace": "github.com/user/repo", "data": {"steps_skipped": false}}`,
+		},
+		{
+			name:    "its steps were skipped",
+			service: mocks.RuntimeService{GetRuntimeResult: &stopped},
+			want:    `{"success": true, "error": null, "namespace": "github.com/user/repo", "data": {"steps_skipped": true}}`,
+		},
+		{
+			name:    "what became of them can't be read",
+			service: mocks.RuntimeService{GetRuntimeErr: assert.AnError},
+			want:    `{"success": true, "error": null, "namespace": "github.com/user/repo"}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, r := setup(&tt.service)
+			w := httptest.NewRecorder()
+
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, encodedNS+"/stop", nil))
+
+			assert.Equal(t, http.StatusAccepted, w.Code)
+			assert.JSONEq(t, tt.want, w.Body.String())
+		})
+	}
 }
 
 func TestStop_StateViolation(t *testing.T) {
@@ -205,7 +237,7 @@ func TestInstall_MethodNotFound_Returns404(t *testing.T) {
 
 func setupWithRealUsecase() *gin.Engine {
 	a, rt := &ucmocks.MockArrow{}, &ucmocks.MockRuntime{}
-	uc := usecases.NewRuntimeUsecase(a, rt, lifecycle.New(a, rt, &ucmocks.MockGraph{}, &ucmocks.MockDownloadQueue{}, ""))
+	uc := usecases.NewRuntimeUsecase(a, rt, lifecycle.New(a, rt, &ucmocks.MockGraph{}, nil, nil, &ucmocks.MockDownloadQueue{}, "", nil))
 	r := gin.New()
 	r.UseRawPath = true
 	r.UnescapePathValues = true

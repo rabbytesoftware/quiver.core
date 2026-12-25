@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/pathsafe"
 )
 
 func TestFolderName(
@@ -31,9 +32,9 @@ func TestFolderName(
 func TestFolderName_LongSelector_IsCut(
 	t *testing.T,
 ) {
-	name := FolderName(domain.Namespace("github.com/acme/tool@" + strings.Repeat("a", maxComponentLen)))
+	name := FolderName(domain.Namespace("github.com/acme/tool@" + strings.Repeat("a", pathsafe.LongestName)))
 
-	assert.Len(t, name, maxNameLen)
+	assert.Len(t, name, pathsafe.LongestWritten)
 }
 
 func TestIsFolderName(
@@ -47,7 +48,7 @@ func TestIsFolderName(
 		{"a release", FolderName("github.com/acme/tool@v1.2.0"), true},
 		{"a branch with a slash", FolderName("github.com/acme/tool@feat/X"), true},
 		{"an owner with a tilde", FolderName("git.sr.ht/~acme/tool@v1"), true},
-		{"a long selector", FolderName(domain.Namespace("github.com/acme/tool@" + strings.Repeat("a", maxComponentLen))), true},
+		{"a long selector", FolderName(domain.Namespace("github.com/acme/tool@" + strings.Repeat("a", pathsafe.LongestName))), true},
 		{"a folder of somebody else", "photos", false},
 		{"a hidden file", ".DS_Store", false},
 		{"a namespace nobody escaped", "github.com/acme/tool@v1", false},
@@ -57,6 +58,30 @@ func TestIsFolderName(
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, IsFolderName(tc.made))
+		})
+	}
+}
+
+func TestFolderNames(
+	t *testing.T,
+) {
+	tests := []struct {
+		name string
+		ns   domain.Namespace
+		want []string
+	}{
+		{name: "one name", ns: stableRow, want: []string{"github.com/u/r@stable"}},
+		{name: "an earlier name", ns: innerRow, want: []string{"github.com/u/r@release%2F1", "github.com/u/r@release/1"}},
+		{
+			name: "a name that climbs is none",
+			ns:   "github.com/u/r@x/../y",
+			want: []string{"github.com/u/r@x%2F..%2Fy", "github.com/u/r@x/.%2E/y"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, folderNames(tt.ns))
+			assert.Equal(t, tt.want[1:], earlierFolderNames(tt.ns))
 		})
 	}
 }

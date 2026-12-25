@@ -19,15 +19,15 @@ const (
 )
 
 type Settler interface {
+	Concluding
+	Retiring
+
 	Settling(
 		ns domain.Namespace,
 	) bool
 	HoldBadge(
 		ns domain.Namespace,
 	) bool
-	Outcome(
-		ns domain.Namespace,
-	) (<-chan error, func())
 	OnUpdateEnded(
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
@@ -36,15 +36,6 @@ type Settler interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	)
-	RestoreInterrupted(
-		ctx context.Context,
-		ns domain.Namespace,
-	) error
-	Record(
-		ctx context.Context,
-		ns domain.Namespace,
-		target domain.Available,
-	) error
 	Adopted(
 		arrow domain.Namespace,
 	)
@@ -52,16 +43,17 @@ type Settler interface {
 }
 
 type settler struct {
-	arrow   Arrow
-	runtime Runtime
-	targets Targets
-	commits Commits
-	holds   *badgeHolds
-	results *outcomes
-
-	manifests Manifests
-	adopted   atomic.Pointer[domain.Namespace]
-	isLeaving atomic.Bool
+	arrow         Arrow
+	runtime       Runtime
+	targets       Targets
+	commits       Commits
+	deps          TargetDeps
+	manifests     Manifests
+	holds         *badgeHolds
+	results       *outcomes
+	commitTimeout time.Duration
+	adopted       atomic.Pointer[domain.Namespace]
+	isLeaving     atomic.Bool
 }
 
 func New(
@@ -69,18 +61,25 @@ func New(
 	runtime Runtime,
 	targets Targets,
 	commits Commits,
+	deps TargetDeps,
 	manifests Manifests,
+	opts ...Option,
 ) Settler {
-	return &settler{
-		arrow:   arrow,
-		runtime: runtime,
-		targets: targets,
-		commits: commits,
-		holds:   &badgeHolds{dirty: map[domain.Namespace]bool{}},
-		results: &outcomes{listeners: map[domain.Namespace]chan error{}},
-
-		manifests: manifests,
+	s := &settler{
+		arrow:         arrow,
+		runtime:       runtime,
+		targets:       targets,
+		commits:       commits,
+		deps:          deps,
+		manifests:     manifests,
+		holds:         &badgeHolds{dirty: map[domain.Namespace]bool{}},
+		results:       &outcomes{listeners: map[domain.Namespace]chan error{}},
+		commitTimeout: commitTimeout,
 	}
+	for _, o := range opts {
+		o(s)
+	}
+	return s
 }
 
 func (s *settler) Settling(
@@ -111,15 +110,20 @@ func (s *settler) RestoreAbandoned(
 	restoreCtx, cancel := s.commits.Bound(context.WithoutCancel(ctx), restoreTimeout)
 	defer cancel()
 	defer s.releaseSettled(restoreCtx, ns)
-	s.restoreInstalled(restoreCtx, ns)
+	s.restoreAndRetire(restoreCtx, ns)
 }
 
 func (s *settler) RestoreInterrupted(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	if err := s.stageInstalled(ctx, ns); err != nil {
+	isRestored, err := s.stageInstalled(ctx, ns)
+	if err != nil {
 		return err
+	}
+	if isRestored {
+		s.retireAfterRestore(ctx, ns)
+		s.forgetInstalled(ctx, ns)
 	}
 	return s.reconciled(ctx, ns)
 }
@@ -150,7 +154,7 @@ func (s *settler) settle(
 	target domain.Available,
 	recorded bool,
 ) {
-	settleCtx, cancel := s.commits.Bound(ctx, commitTimeout)
+	settleCtx, cancel := s.commits.Bound(ctx, s.commitTimeout)
 	defer cancel()
 	outcome := s.settleUpdate(settleCtx, rt, target, recorded)
 	s.releaseSettled(settleCtx, rt.Ref)
@@ -200,20 +204,38 @@ func (s *settler) settleUpdate(
 	if failure == nil {
 		failure = s.commitUpdate(ctx, rt.Ref, target)
 	}
-	if failure == nil {
-		s.forgetInstalled(ctx, rt.Ref)
-		return nil
-	}
 	if errors.Is(failure, apperrors.ErrInterrupted) {
 		return failure
 	}
-	restoreCtx, cancel, ok := s.afterSettle(ctx)
+	if failure == nil {
+		s.forgetInstalled(ctx, rt.Ref)
+	}
+	closingCtx, cancel, ok := s.afterSettle(ctx)
 	if !ok {
 		return failure
 	}
 	defer cancel()
-	s.restoreInstalled(restoreCtx, rt.Ref)
-	return failure
+	if failure != nil {
+		s.restoreAndRetire(closingCtx, rt.Ref)
+		return failure
+	}
+	s.retireAfterCommit(closingCtx, rt.Ref)
+	return nil
+}
+
+func (s *settler) restoreAndRetire(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	isRestored, err := s.stageInstalled(ctx, ns)
+	if err != nil {
+		slog.WarnContext(ctx, "update: restore the installed manifest", "ns", ns, "err", err)
+	}
+	if !isRestored {
+		return
+	}
+	s.retireAfterRestore(ctx, ns)
+	s.forgetInstalled(ctx, ns)
 }
 
 func runFailure(
@@ -299,11 +321,15 @@ func (s *settler) Record(
 	if err != nil {
 		return fmt.Errorf("update: advance %s: %w", ns, err)
 	}
+	hasTaken := isThere || !s.isAdopted(ns)
+	if hasTaken {
+		s.retireAfterCommit(ctx, ns)
+	}
 	s.forgetInstalled(ctx, ns)
 	if err := s.reconciled(ctx, ns); err != nil {
 		return err
 	}
-	if !isThere && s.isAdopted(ns) {
+	if !hasTaken {
 		return fmt.Errorf("update of %s: it runs %s and not %s: %w", ns, row.Resolved.Ref, target.Ref, apperrors.ErrInterrupted)
 	}
 	return nil
@@ -355,35 +381,25 @@ func (s *settler) reconcileBadge(
 	}
 }
 
-func (s *settler) restoreInstalled(
-	ctx context.Context,
-	ns domain.Namespace,
-) {
-	if err := s.stageInstalled(ctx, ns); err != nil {
-		slog.WarnContext(ctx, "update: restore the installed manifest", "ns", ns, "err", err)
-	}
-}
-
 func (s *settler) stageInstalled(
 	ctx context.Context,
 	ns domain.Namespace,
-) error {
+) (isRestored bool, err error) {
 	row, err := s.arrow.Get(ctx, ns)
 	if errors.Is(err, apperrors.ErrNotFound) {
 		s.forgetInstalled(ctx, ns)
 	}
 	if err != nil {
-		return fmt.Errorf("read %s to restore its installed manifest: %w", ns, err)
+		return false, fmt.Errorf("read %s to restore its installed manifest: %w", ns, err)
 	}
 	installed := s.manifests.Installed(ns, domain.Available{Ref: row.Resolved.Ref, Commit: row.Resolved.Commit})
 	if installed == nil {
-		return nil
+		return false, nil
 	}
 	if _, err := s.arrow.StageTarget(ctx, ns, *installed); err != nil {
-		return fmt.Errorf("restore the installed manifest of %s: %w", ns, err)
+		return false, fmt.Errorf("restore the installed manifest of %s: %w", ns, err)
 	}
-	s.forgetInstalled(ctx, ns)
-	return nil
+	return true, nil
 }
 
 func (s *settler) forgetInstalled(

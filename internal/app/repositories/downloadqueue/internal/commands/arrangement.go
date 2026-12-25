@@ -24,6 +24,7 @@ func ended(
 	queue := queueOf(current)
 	job.Stage = job.Ending.Outcome
 	job.Variables = nil
+	job.WaitingFor = ""
 	jobs := slices.DeleteFunc(queue.Jobs, func(other downloadjob.Job) bool { return other.ID == job.ID })
 	queue.Jobs = append([]downloadjob.Job{job}, jobs...)
 	queue = arranged(queue)

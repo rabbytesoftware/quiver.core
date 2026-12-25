@@ -3,7 +3,8 @@ package runtime
 import (
 	"context"
 
-	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/needs"
+
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
@@ -40,5 +41,5 @@ func (s *runtimeRepository) TakeNeeds(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	return runtimeinternal.SendRetryingConflicts(ctx, s.axRuntime, runtimecmds.TakeNeeds{Namespace: ns})
+	return runtimeinternal.SendRetryingConflicts(ctx, s.axRuntime, needs.Take{Namespace: ns})
 }

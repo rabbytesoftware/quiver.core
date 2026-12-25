@@ -178,8 +178,9 @@ func TestRuntimeExecute_Update_TargetGainsADependency_InstallsItFirst(
 	f := newBracketFixture(domain.ArrowStateReady, &target)
 	var pending *domainRuntime.DepSyncInfo
 	f.graph.DiffDepsFn = func(_, _ *domain.Arrow) models.DepDiff {
-		return models.DepDiff{Added: []domain.DependencyEdge{{Namespace: dep, Constraint: "v1.*"}}}
+		return models.DepDiff{Added: []domain.Namespace{dep}}
 	}
+	f.graph.DeclaredFn = func(*domain.Arrow) []domain.Namespace { return []domain.Namespace{dep} }
 	f.runtime.MarkOutdatedFn = func(_ context.Context, _ domain.Namespace, added, removed []domain.Namespace) error {
 		f.log.add("mark outdated")
 		pending = &domainRuntime.DepSyncInfo{AddedDeps: added, RemovedDeps: removed}
@@ -236,6 +237,7 @@ func TestRuntimeExecute_Update_Retry_SyncsWhatIsStillPending(
 			PendingDepSync: &domainRuntime.DepSyncInfo{AddedDeps: []domain.Namespace{dep}},
 		}, nil
 	}
+	f.graph.DeclaredFn = func(*domain.Arrow) []domain.Namespace { return []domain.Namespace{dep} }
 	var ensured []domain.Namespace
 	f.arrow.ExistsFn = func(_ context.Context, ns domain.Namespace) (bool, error) {
 		ensured = append(ensured, ns)
@@ -254,11 +256,10 @@ func failingAfter[T any](
 	answer T,
 	failure error,
 ) func() (T, error) {
-	return func() (T, error) {
+	return func() (found T, err error) {
 		good--
 		if good < 0 {
-			var none T
-			return none, failure
+			return found, failure
 		}
 		return answer, nil
 	}
@@ -343,7 +344,7 @@ func TestRuntimeExecute_Update_Failures(
 			name: "dependency change cannot be recorded",
 			arrange: func(f *bracketFixture) {
 				f.graph.DiffDepsFn = func(_, _ *domain.Arrow) models.DepDiff {
-					return models.DepDiff{Removed: []domain.DependencyEdge{{Namespace: "github.com/user/old@v1"}}}
+					return models.DepDiff{Removed: []domain.Namespace{"github.com/user/old@v1"}}
 				}
 				f.runtime.MarkOutdatedFn = func(context.Context, domain.Namespace, []domain.Namespace, []domain.Namespace) error {
 					return boom
@@ -352,10 +353,9 @@ func TestRuntimeExecute_Update_Failures(
 			wantLog: []string{"check available", "settle ports", "stage c2"},
 		},
 		{
-			name: "state after staging cannot be read",
+			name: "what an earlier update left cannot be read",
 			arrange: func(f *bracketFixture) {
-				state := failingAfter(3, domain.ArrowStateReady, boom)
-				f.runtime.GetStateFn = func(context.Context, domain.Namespace) (domain.ArrowState, error) { return state() }
+				f.runtime.GetRuntimeFn = failsAfterReads(readsBeforeTheSync, boom)
 			},
 			wantLog: []string{"check available", "settle ports", "stage c2"},
 		},
@@ -363,7 +363,7 @@ func TestRuntimeExecute_Update_Failures(
 			name: "pending dependencies cannot be synced",
 			arrange: func(f *bracketFixture) {
 				f.setState(domain.ArrowStateOutdated)
-				f.runtime.GetRuntimeFn = failsAfterTheChecks(boom)
+				f.runtime.GetRuntimeFn = failsAfterReads(readsBeforeTheSync, boom)
 			},
 			wantLog: []string{"check available", "settle ports", "stage c2"},
 		},
@@ -439,7 +439,10 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 			name: "a dependency change cannot be recorded",
 			arrange: func(f *bracketFixture, _ context.CancelFunc) {
 				f.graph.DiffDepsFn = func(_, _ *domain.Arrow) models.DepDiff {
-					return models.DepDiff{Added: []domain.DependencyEdge{{Namespace: "github.com/user/new@v1"}}}
+					return models.DepDiff{Added: []domain.Namespace{"github.com/user/new@v1"}}
+				}
+				f.graph.DeclaredFn = func(*domain.Arrow) []domain.Namespace {
+					return []domain.Namespace{"github.com/user/new@v1"}
 				}
 				f.runtime.MarkOutdatedFn = func(context.Context, domain.Namespace, []domain.Namespace, []domain.Namespace) error {
 					return boom
@@ -452,7 +455,7 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 			name: "a gained dependency fails to sync",
 			arrange: func(f *bracketFixture, _ context.CancelFunc) {
 				f.setState(domain.ArrowStateOutdated)
-				f.runtime.GetRuntimeFn = failsAfterTheChecks(boom)
+				f.runtime.GetRuntimeFn = failsAfterReads(readsBeforeTheSync, boom)
 			},
 			wantErr:  boom,
 			restored: underALiveContext,
@@ -905,7 +908,10 @@ func depArrows(
 	}
 	g := &mocks.MockGraph{
 		DiffDepsFn: func(_, next *domain.Arrow) models.DepDiff {
-			return models.DepDiff{Added: []domain.DependencyEdge{{Namespace: adds[next.Namespace]}}}
+			return models.DepDiff{Added: []domain.Namespace{adds[next.Namespace]}}
+		},
+		DeclaredFn: func(arrow *domain.Arrow) []domain.Namespace {
+			return []domain.Namespace{adds[arrow.Namespace]}
 		},
 	}
 	return a, g
@@ -1275,7 +1281,9 @@ func TestUpdater_CarryOut_WhatIsInstalledIsKeptBeforeTheAppIsStopped(
 		return nil
 	}
 
-	require.NoError(t, uc.updater.(*updater).begin(t.Context(), updateJob(rollingRow, rollingTarget(), nil)))
+	leave, err := uc.updater.(*updater).begin(t.Context(), updateJob(rollingRow, rollingTarget(), nil))
+	require.NoError(t, err)
+	leave()
 
 	assert.Equal(t, []string{"keep installed", "stop", "settle ports", "stage c2", "begin update"}, f.log.all())
 }
@@ -1324,9 +1332,10 @@ func TestRestore_PutsBackWhatTheJobReplaced(
 	assert.Equal(t, []string{"restore c1"}, f.log.all())
 }
 
-const checksOfAnUpdate = 2
+const readsBeforeTheSync = 2
 
-func failsAfterTheChecks(
+func failsAfterReads(
+	allowed int32,
 	err error,
 ) func(
 	ctx context.Context,
@@ -1337,7 +1346,7 @@ func failsAfterTheChecks(
 		_ context.Context,
 		ns domain.Namespace,
 	) (*domainRuntime.ArrowRuntime, error) {
-		if reads.Add(1) > checksOfAnUpdate {
+		if reads.Add(1) > allowed {
 			return nil, err
 		}
 		return &domainRuntime.ArrowRuntime{Ref: ns, State: domain.ArrowStateOutdated}, nil

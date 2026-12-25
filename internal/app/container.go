@@ -61,8 +61,11 @@ type Container struct {
 func (c *Container) Start(
 	ctx context.Context,
 ) {
+	c.repos.KeepFolder(ctx)
 	c.repos.RecoverForgetCascade(ctx)
+	c.repos.KeepEdge(ctx)
 	c.Runtime.Start(ctx)
+	c.repos.Lifecycle.RetireLeft(ctx)
 	c.promoteRunningBinary(ctx)
 	channel := selfarrow.Channel(config.GetArrows().SelfUpdateChannel, c.channel)
 	if err := selfarrow.EnsureRegistered(ctx, c.repos.Arrow, c.repos.Runtime, c.version, c.commit, channel); err != nil {
@@ -71,6 +74,12 @@ func (c *Container) Start(
 	c.repos.Lifecycle.StartJobs(ctx, selfarrow.Adopted(c.version))
 	c.repos.Arrow.WatchVersions(ctx)
 	c.repos.Runtime.WatchApps(ctx)
+}
+
+func (c *Container) GoOnWithJobs(
+	ctx context.Context,
+) {
+	c.repos.Lifecycle.GoOnWithJobs(ctx)
 }
 
 // StartRecommendation launches the home refresh loop: it refreshes once at once

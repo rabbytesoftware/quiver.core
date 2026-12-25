@@ -74,14 +74,25 @@ quiver install github.com/new/tool -m ./arrow.yaml  # install from a local manif
 
 ### Downloads
 
-Every install and every update waits in one queue. One of them downloads at a time, and `quiver install` and `quiver update` show the download before the steps.
+`quiver switch` makes an installed arrow follow something else: another channel, another version, or a branch. It keeps its folder, its data, its ports and its settings, and gets a new name, since an arrow is named after what it follows:
+
+```bash
+quiver switch github.com/rabbyte/chat@stable nightly   # chat@stable becomes chat@nightly
+quiver switch github.com/rabbyte/chat@nightly stable   # and back
+```
+
+The arrow must not be running, and no other arrow may need the version you leave. If the new version's steps fail, or you cancel the switch while they run, the arrow stays the version it was.
+
+Quiver itself can be switched too, to one of its channels: `quiver switch github.com/rabbytesoftware/quiver.core nightly-latest`. It updates to that channel at once and follows it from then on.
+
+Every install, every update and every switch waits in one queue. One of them downloads at a time, and `quiver install` and `quiver update` show the download before the steps.
 
 ```bash
 quiver download list            # what waits, downloads and installs, and the last finished ones
 quiver download pause <job>     # pause the queue at the job in front
 quiver download resume <job>    # let it go on
 quiver download now <job>       # move a job to the front
-quiver download cancel <job>    # drop a job whose steps haven't started
+quiver download cancel <job>    # drop a job that waits or downloads, or end a running switch
 ```
 
 `quiver download list` shows each job's id. The daemon stays up until the queue is empty or paused. A download that stopped half way continues from there: after a pause, after a lost connection when you ask again, and after the daemon restarts.

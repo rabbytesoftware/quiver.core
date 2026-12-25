@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	gormdb "gorm.io/gorm"
@@ -11,6 +12,8 @@ import (
 )
 
 type Store interface {
+	Listing
+
 	Save(
 		ctx context.Context,
 		vm ViewModel,
@@ -139,12 +142,19 @@ func (s *storageService) FindAll(
 		return nil, fmt.Errorf("storage: find all: %w", err)
 	}
 
-	versions, err := loadVersions(s.db.WithContext(ctx), nil)
+	rows, err := loadVersionRows(s.db.WithContext(ctx), nil)
 	if err != nil {
 		return nil, err
 	}
+	versions := readableVersions(ctx, rows)
+	isUnreadable := func(parent arrowRow) bool { return len(versions[parent.Namespace]) == 0 }
+	return assemble(slices.DeleteFunc(parents, isUnreadable), versions), nil
+}
 
-	return assemble(parents, versions), nil
+func (s *storageService) FindRows(
+	ctx context.Context,
+) ([]domain.Namespace, error) {
+	return loadRowNames(s.db.WithContext(ctx))
 }
 
 func (s *storageService) FindRepository(

@@ -11,6 +11,7 @@ import (
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	downloadqueueinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/internal/lookout"
@@ -27,6 +28,9 @@ const (
 )
 
 type DownloadQueue interface {
+	Recording
+	Waiting
+
 	Enqueue(
 		ctx context.Context,
 		job downloadjob.Job,
@@ -158,6 +162,24 @@ func (d *downloadQueue) Replan(
 	retired []domain.Namespace,
 ) error {
 	return d.send(ctx, "replan", commands.Replan{ID: id, Target: target, Retired: retired})
+}
+
+func (d *downloadQueue) RecordSteps(
+	ctx context.Context,
+	id string,
+) error {
+	return d.send(ctx, "record steps", commands.RecordSteps{ID: id})
+}
+
+func (d *downloadQueue) RecordFailure(
+	ctx context.Context,
+	id string,
+	reason error,
+) error {
+	code, sentence, detail := apperrors.Describe(reason)
+	return d.send(ctx, "record failure", commands.RecordFailure{ID: id, Reason: downloadjob.Ending{
+		Outcome: downloadjob.StageFailed, Code: code, Message: sentence, Detail: detail,
+	}})
 }
 
 func (d *downloadQueue) Finish(

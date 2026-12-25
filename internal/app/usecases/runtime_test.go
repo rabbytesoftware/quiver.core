@@ -9,7 +9,6 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -22,7 +21,7 @@ func newUC(
 	rt *ucmocks.MockRuntime,
 	g *ucmocks.MockGraph,
 ) RuntimeUsecase {
-	return NewRuntimeUsecase(a, rt, lifecycle.New(a, rt, g, &ucmocks.MockDownloadQueue{}, ""))
+	return NewRuntimeUsecase(a, rt, lifecycle.New(a, rt, g, nil, nil, &ucmocks.MockDownloadQueue{}, "", nil))
 }
 
 func TestRuntimeNewUsecase_DoesNotPanic(t *testing.T) {
@@ -188,10 +187,9 @@ func TestRuntimeUsecase_NonReservedVariable_ReachesTheRepository(
 		GetFn:    func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) { return &domain.Arrow{}, nil },
 	}
 	g := &ucmocks.MockGraph{
-		ResolveFn: func(_ context.Context, _ domain.Namespace) (graph.Plan, error) {
+		ResolveFn: func(_ context.Context, _ domain.Namespace) (models.Plan, error) {
 			return nil, nil
 		},
-		HasDependentsFn: func(_ context.Context, _, _ domain.Namespace) (bool, error) { return false, nil },
 	}
 	uc := newUC(a, rt, g)
 
@@ -219,10 +217,10 @@ func TestRuntimeUsecase_NonReservedVariable_ReachesTheRepository(
 	}
 }
 
-func TestRuntimeUsecase_NoVariables_IsNotRejected(t *testing.T) {
-	uc := newUC(&ucmocks.MockArrow{}, &ucmocks.MockRuntime{}, &ucmocks.MockGraph{
-		HasDependentsFn: func(_ context.Context, _, _ domain.Namespace) (bool, error) { return false, nil },
-	})
+func TestRuntimeUsecase_NoVariables_IsNotRejected(
+	t *testing.T,
+) {
+	uc := newUC(&ucmocks.MockArrow{}, &ucmocks.MockRuntime{}, &ucmocks.MockGraph{})
 
 	if err := uc.Uninstall(context.Background(), "github.com/user/repo@v1", nil); err != nil {
 		t.Fatalf("expected nil vars to pass, got %v", err)

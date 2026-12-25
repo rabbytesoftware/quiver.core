@@ -24,11 +24,12 @@ func Return(
 	outcome domainRuntime.ExecutionOutcome,
 ) *domainRuntime.Return {
 	return &domainRuntime.Return{
-		ExecutionID: run.ID,
-		Method:      run.Method,
-		Outcome:     outcome,
-		Steps:       run.Steps,
-		Variables:   run.Variables,
-		JobID:       run.JobID,
+		ExecutionID:  run.ID,
+		Method:       run.Method,
+		Outcome:      outcome,
+		Steps:        run.Steps,
+		StepsSkipped: run.StepsSkipped,
+		Variables:    run.Variables,
+		JobID:        run.JobID,
 	}
 }

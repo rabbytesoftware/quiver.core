@@ -131,6 +131,8 @@ func TestDownloadQueue_AJobFromTheLineToItsEnd(
 	require.NoError(t, queue.Replan(t.Context(), "a", domain.Available{Ref: "v2", Commit: "c2"}, nil))
 	queue.Report(t.Context(), "a", downloadjob.Progress{Files: 1, Received: 10, Total: &total})
 	require.NoError(t, queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+	require.NoError(t, queue.RecordSteps(t.Context(), "a"))
+	require.NoError(t, queue.RecordFailure(t.Context(), "a", apperrors.ErrStepFailed))
 	require.NoError(t, queue.Finish(t.Context(), "a", downloadjob.Ending{Outcome: downloadjob.StageDone}))
 
 	_, ok, err = queue.Find(t.Context(), job("a").Namespace)
@@ -138,8 +140,9 @@ func TestDownloadQueue_AJobFromTheLineToItsEnd(
 	assert.False(t, ok)
 	ended, err := queue.Queue(t.Context())
 	require.NoError(t, err)
-	want.Stage, want.Received, want.Variables = downloadjob.StageDone, 10, nil
+	want.Stage, want.Received, want.Variables, want.Stepped = downloadjob.StageDone, 10, nil, true
 	want.Target = domain.Available{Ref: "v2", Commit: "c2"}
+	want.Reason = &downloadjob.Ending{Outcome: downloadjob.StageFailed, Code: "step_failed", Message: "a step of the arrow failed"}
 	want.Ending = &downloadjob.Ending{Outcome: downloadjob.StageDone}
 	want.FinishedAt = ended.Jobs[0].FinishedAt
 	assert.False(t, want.FinishedAt.IsZero())

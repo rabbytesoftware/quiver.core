@@ -72,6 +72,7 @@ func New(
 		lost:      make(map[Slot]*LostError),
 	}
 	a.sweep()
+	a.dropHalfMoved()
 	return a
 }
 

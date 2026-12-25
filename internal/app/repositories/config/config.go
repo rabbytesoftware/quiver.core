@@ -17,24 +17,18 @@ type (
 	FieldError = coreconfig.FieldError
 )
 
-// Config is the daemon configuration as the app layer sees it.
 type Config interface {
-	// Running returns the configuration this process booted with.
+	Editing
+
 	Running() Data
 
-	// Configured returns what the next start will use, read fresh from disk,
-	// together with the fields it had to replace with their defaults because
-	// the file held a value the daemon cannot use.
 	Configured() (Data, []FieldError, error)
 
-	// Defaults returns the configuration compiled into the binary.
 	Defaults() Data
 
-	// Validate reports every field the daemon cannot use.
-	Validate(data Data) []FieldError
-
-	// Save persists the configuration for the next start.
-	Save(data Data) error
+	Validate(
+		data Data,
+	) []FieldError
 }
 
 // Differing lists the dotted keys on which two configurations disagree.
@@ -64,36 +58,4 @@ func SetField(
 	raw json.RawMessage,
 ) error {
 	return coreconfig.SetField(dst, def, key, raw)
-}
-
-type repository struct{}
-
-// New returns the Config repository backed by the real configuration file and
-// the running process singleton.
-func New() Config {
-	return repository{}
-}
-
-func (repository) Running() Data {
-	return coreconfig.Get().Config
-}
-
-func (repository) Configured() (Data, []FieldError, error) {
-	return coreconfig.Configured()
-}
-
-func (repository) Defaults() Data {
-	return coreconfig.Defaults()
-}
-
-func (repository) Validate(
-	data Data,
-) []FieldError {
-	return coreconfig.Validate(data)
-}
-
-func (repository) Save(
-	data Data,
-) error {
-	return coreconfig.Save(data)
 }

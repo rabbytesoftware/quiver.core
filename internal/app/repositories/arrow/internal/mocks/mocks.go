@@ -12,6 +12,9 @@ import (
 )
 
 type MockCQRS struct {
+	ListRowsFn func(
+		ctx context.Context,
+	) ([]domain.Namespace, error)
 	ListFn              func(ctx context.Context, userInstalled *bool) ([]models.ArrowView, error)
 	ListRepositoryFn    func(ctx context.Context, ns domain.Namespace) ([]domain.Arrow, error)
 	GetFn               func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
@@ -27,9 +30,14 @@ type MockCQRS struct {
 	ResolveInstallFn    func(ctx context.Context, ns domain.Namespace) (domain.Namespace, *domain.Arrow, error)
 	ResolveAdoptionFn   func(ctx context.Context, ns domain.Namespace, resolvedRef string) (arrowstore.Adoption, error)
 	CheckDriftFn        func(ctx context.Context, arrow domain.Arrow) (*domain.Available, bool)
-	CachedAtCommitFn    func(ctx context.Context, identity domain.Namespace, target domain.Available) (*domain.Arrow, vault.ManifestFile, bool)
-	RecordAbsentCalls   []domain.Available
-	KnownAbsentFn       func(ctx context.Context, identity domain.Namespace, target domain.Available) bool
+	ResolveReleaseFn    func(
+		ctx context.Context,
+		identity domain.Namespace,
+		release models.Release,
+	) (*domain.Arrow, error)
+	CachedAtCommitFn  func(ctx context.Context, identity domain.Namespace, target domain.Available) (*domain.Arrow, vault.ManifestFile, bool)
+	RecordAbsentCalls []domain.Available
+	KnownAbsentFn     func(ctx context.Context, identity domain.Namespace, target domain.Available) bool
 }
 
 func (m *MockCQRS) List(
@@ -187,6 +195,17 @@ func (m *MockCQRS) CheckDrift(
 		return m.CheckDriftFn(ctx, arrow)
 	}
 	return nil, false
+}
+
+func (m *MockCQRS) ResolveRelease(
+	ctx context.Context,
+	identity domain.Namespace,
+	release models.Release,
+) (*domain.Arrow, error) {
+	if m.ResolveReleaseFn != nil {
+		return m.ResolveReleaseFn(ctx, identity, release)
+	}
+	return &domain.Arrow{Namespace: identity}, nil
 }
 
 func (m *MockCQRS) CachedAtCommit(

@@ -14,95 +14,197 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
 )
 
-type syncCase struct {
-	name       string
-	diff       models.DepDiff
-	markErr    error
-	state      domain.ArrowState
-	stateErr   error
-	wantMarked *domainRuntime.DepSyncInfo
-	wantSynced bool
-	wantErr    error
+type syncing struct {
+	pending     *domainRuntime.DepSyncInfo
+	diff        models.DepDiff
+	declared    []domain.Namespace
+	plans       map[domain.Namespace]models.Plan
+	installed   []domain.Namespace
+	runtimeErr  error
+	markErr     error
+	addErr      error
+	resolveErr  error
+	stateErr    error
+	installErr  error
+	resolvedErr error
+
+	marked []domainRuntime.DepSyncInfo
+	log    []string
 }
 
-func TestSyncTargetDeps_LandsTheDiffThenSyncsWhatIsPending(
+func (s *syncing) deps() *deps {
+	arrow := &mocks.MockArrow{
+		AddDependencyFn: func(_ context.Context, declared domain.Namespace) (domain.Namespace, error) {
+			if declared.Ref() != "" {
+				return declared, s.addErr
+			}
+			return declared.WithRef(rollingRow.Ref()), s.addErr
+		},
+	}
+	runtime := &mocks.MockRuntime{
+		GetRuntimeFn: func(_ context.Context, ns domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+			return &domainRuntime.ArrowRuntime{Ref: ns, PendingDepSync: s.pending}, s.runtimeErr
+		},
+		MarkOutdatedFn: func(_ context.Context, _ domain.Namespace, added, removed []domain.Namespace) error {
+			s.marked = append(s.marked, domainRuntime.DepSyncInfo{AddedDeps: added, RemovedDeps: removed})
+			return s.markErr
+		},
+		GetStateFn: func(_ context.Context, ns domain.Namespace) (domain.ArrowState, error) {
+			for _, installed := range s.installed {
+				if installed == ns {
+					return domain.ArrowStateReady, s.stateErr
+				}
+			}
+			return domain.ArrowStateAbsent, s.stateErr
+		},
+		ListenEndedFn: func(context.Context, domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+			ended := make(chan domainRuntime.ArrowRuntime, 1)
+			ended <- domainRuntime.ArrowRuntime{}
+			return ended, func() {}, nil
+		},
+		BeginInstallFn: func(_ context.Context, order domainRuntime.RunOrder) error {
+			s.log = append(s.log, "install "+order.Namespace.String())
+			s.installed = append(s.installed, order.Namespace)
+			return s.installErr
+		},
+		BeginUninstallFn: func(_ context.Context, ns domain.Namespace, _ map[string]string) error {
+			s.log = append(s.log, "uninstall "+ns.String())
+			return nil
+		},
+	}
+	graph := &mocks.MockGraph{
+		DiffDepsFn: func(_, _ *domain.Arrow) models.DepDiff { return s.diff },
+		DeclaredFn: func(*domain.Arrow) []domain.Namespace { return s.declared },
+		ResolveFn: func(_ context.Context, ns domain.Namespace) (models.Plan, error) {
+			if ns == rollingRow {
+				return s.plans[ns], s.resolveErr
+			}
+			return s.plans[ns], s.resolvedErr
+		},
+	}
+	return newUC(arrow, runtime, graph).deps
+}
+
+func TestSyncTargetDeps(
 	t *testing.T,
 ) {
-	boom := errors.New("boom")
-	added := domain.Namespace("github.com/user/new@v1")
-	removed := domain.Namespace("github.com/user/old@v1")
-
-	testCases := []syncCase{
-		{name: "no change on a ready row syncs nothing", state: domain.ArrowStateReady},
+	tests := []struct {
+		name   string
+		given  syncing
+		marked []domainRuntime.DepSyncInfo
+		log    []string
+	}{
+		{name: "nothing changes"},
 		{
-			name:       "a changed target lands pending and syncs it",
-			diff:       models.DepDiff{Added: []domain.DependencyEdge{{Namespace: added}}, Removed: []domain.DependencyEdge{{Namespace: removed}}},
-			state:      domain.ArrowStateOutdated,
-			wantMarked: &domainRuntime.DepSyncInfo{AddedDeps: []domain.Namespace{added}, RemovedDeps: []domain.Namespace{removed}},
-			wantSynced: true,
+			name:  "nothing changes, and an earlier update left nothing",
+			given: syncing{pending: &domainRuntime.DepSyncInfo{}},
 		},
-		{name: "an outdated row syncs what an earlier attempt left", state: domain.ArrowStateOutdated, wantSynced: true},
 		{
-			name:       "a change that cannot be recorded fails",
-			diff:       models.DepDiff{Added: []domain.DependencyEdge{{Namespace: added}}},
-			markErr:    boom,
-			wantMarked: &domainRuntime.DepSyncInfo{AddedDeps: []domain.Namespace{added}, RemovedDeps: []domain.Namespace{}},
-			wantErr:    boom,
+			name: "one more, one less: the dropped one stays until the update is done",
+			given: syncing{
+				diff:     models.DepDiff{Added: []domain.Namespace{redis}, Removed: []domain.Namespace{javaOld}},
+				declared: []domain.Namespace{redis},
+			},
+			marked: []domainRuntime.DepSyncInfo{{AddedDeps: []domain.Namespace{redis}, RemovedDeps: []domain.Namespace{javaOld}}},
+			log:    []string{"install " + redis.String()},
 		},
-		{name: "a state that cannot be read fails", stateErr: boom, wantErr: boom},
+		{
+			name: "a service is only installed",
+			given: syncing{
+				diff:     models.DepDiff{Added: []domain.Namespace{redis, javaNew}},
+				declared: []domain.Namespace{redis, javaNew, steam},
+				plans: map[domain.Namespace]models.Plan{rollingRow: {
+					{Namespace: steam, Type: domain.ServiceDep},
+					{Namespace: redis, Type: domain.ServiceDep},
+					{Namespace: javaNew, Type: domain.ToolDep},
+				}},
+			},
+			marked: []domainRuntime.DepSyncInfo{{AddedDeps: []domain.Namespace{javaNew, redis}}},
+			log:    []string{"install " + javaNew.String(), "install " + redis.String()},
+		},
+		{
+			name: "what the added one needs goes first",
+			given: syncing{
+				diff:     models.DepDiff{Added: []domain.Namespace{redis}},
+				declared: []domain.Namespace{redis},
+				plans:    map[domain.Namespace]models.Plan{redis: {{Namespace: steam, Type: domain.ToolDep}}},
+			},
+			marked: []domainRuntime.DepSyncInfo{{AddedDeps: []domain.Namespace{redis}}},
+			log:    []string{"install " + steam.String(), "install " + redis.String()},
+		},
+		{
+			name: "an added one that is there already",
+			given: syncing{
+				diff:      models.DepDiff{Added: []domain.Namespace{redis}},
+				declared:  []domain.Namespace{redis},
+				installed: []domain.Namespace{redis},
+			},
+			marked: []domainRuntime.DepSyncInfo{{AddedDeps: []domain.Namespace{redis}}},
+		},
+		{
+			name: "what an earlier update left is judged by this target",
+			given: syncing{
+				pending: &domainRuntime.DepSyncInfo{
+					AddedDeps:   []domain.Namespace{redis, javaNew},
+					RemovedDeps: []domain.Namespace{steam},
+					LeftDeps:    []domain.Namespace{javaOld},
+				},
+				declared: []domain.Namespace{redis, steam},
+			},
+			marked: []domainRuntime.DepSyncInfo{{
+				AddedDeps:   []domain.Namespace{redis},
+				RemovedDeps: []domain.Namespace{javaOld, javaNew},
+			}},
+			log: []string{"install " + redis.String()},
+		},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.given.deps().SyncTargetDeps(context.Background(), downloadjob.Job{Namespace: rollingRow}, &domain.Arrow{}, &domain.Arrow{})
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) { checkSync(t, tc) })
+			require.NoError(t, err)
+			assert.Equal(t, tt.marked, tt.given.marked)
+			assert.Equal(t, tt.log, tt.given.log)
+		})
 	}
 }
 
-func checkSync(
+func TestSyncTargetDeps_Failures(
 	t *testing.T,
-	tc syncCase,
 ) {
-	var marked *domainRuntime.DepSyncInfo
-	synced := false
-	rt := &mocks.MockRuntime{
-		MarkOutdatedFn: func(_ context.Context, _ domain.Namespace, a, r []domain.Namespace) error {
-			marked = &domainRuntime.DepSyncInfo{AddedDeps: a, RemovedDeps: r}
-			return tc.markErr
+	broken := errors.New("disk full")
+	tests := []struct {
+		name    string
+		given   syncing
+		added   domain.Namespace
+		wantErr error
+	}{
+		{name: "what an earlier update left can't be read", given: syncing{runtimeErr: broken}, added: redis, wantErr: broken},
+		{name: "the change can't be recorded", given: syncing{markErr: broken}, added: redis, wantErr: broken},
+		{name: "one can't be added", given: syncing{addErr: broken}, added: redis, wantErr: broken},
+		{name: "the arrow itself", added: rollingRow.BareNamespace(), wantErr: apperrors.ErrInvalidManifest},
+		{
+			name:    "a circle",
+			given:   syncing{resolveErr: &deptree.CycleError{Path: []domain.Namespace{rollingRow, redis, rollingRow}}},
+			added:   redis,
+			wantErr: apperrors.ErrInvalidManifest,
 		},
-		GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) {
-			return tc.state, tc.stateErr
-		},
-		GetRuntimeFn: func(_ context.Context, ns domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
-			synced = true
-			return &domainRuntime.ArrowRuntime{Ref: ns, State: domain.ArrowStateOutdated}, nil
-		},
+		{name: "a plan that can't be made", given: syncing{resolveErr: broken}, added: redis, wantErr: broken},
+		{name: "what the added one needs can't be read", given: syncing{resolvedErr: broken}, added: redis, wantErr: broken},
+		{name: "a state that can't be read", given: syncing{stateErr: broken}, added: redis, wantErr: broken},
+		{name: "one can't be installed", given: syncing{installErr: broken}, added: redis, wantErr: broken},
 	}
-	g := &mocks.MockGraph{DiffDepsFn: func(_, _ *domain.Arrow) models.DepDiff { return tc.diff }}
-	uc := newUC(&mocks.MockArrow{}, rt, g)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.given.diff.Added = []domain.Namespace{tt.added}
+			tt.given.declared = []domain.Namespace{tt.added}
 
-	err := uc.deps.SyncTargetDeps(context.Background(), downloadjob.Job{Namespace: rollingRow}, &domain.Arrow{}, &domain.Arrow{})
+			err := tt.given.deps().SyncTargetDeps(context.Background(), downloadjob.Job{Namespace: rollingRow}, &domain.Arrow{}, &domain.Arrow{})
 
-	require.ErrorIs(t, err, tc.wantErr)
-	assert.Equal(t, tc.wantMarked, marked)
-	assert.Equal(t, tc.wantSynced, synced)
-}
-
-func TestRuntimeSyncDeps_AddedDepIsItsOwnRow_IsRefused(t *testing.T) {
-	rt := &mocks.MockRuntime{
-		GetRuntimeFn: func(_ context.Context, ns domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
-			return &domainRuntime.ArrowRuntime{
-				Ref:            ns,
-				State:          domain.ArrowStateOutdated,
-				PendingDepSync: &domainRuntime.DepSyncInfo{AddedDeps: []domain.Namespace{rollingRow.BareNamespace()}},
-			}, nil
-		},
+			require.ErrorIs(t, err, tt.wantErr)
+		})
 	}
-	a := &mocks.MockArrow{
-		AddDependencyFn: func(context.Context, domain.Namespace) (domain.Namespace, error) { return rollingRow, nil },
-	}
-
-	err := newUC(a, rt, &mocks.MockGraph{}).syncDeps(context.Background(), rollingRow)
-
-	require.ErrorIs(t, err, apperrors.ErrInvalidManifest)
 }

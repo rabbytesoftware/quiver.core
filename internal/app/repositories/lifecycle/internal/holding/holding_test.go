@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/holding"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -17,7 +18,19 @@ import (
 const (
 	app   = domain.Namespace("github.com/acme/app@stable")
 	other = domain.Namespace("github.com/acme/other@stable")
+
+	writers = 16
 )
+
+func queueWith(
+	queue downloadjob.Queue,
+) func() (downloadjob.Queue, error) {
+	return func() (downloadjob.Queue, error) { return queue, nil }
+}
+
+func emptyQueue() (downloadjob.Queue, error) {
+	return downloadjob.Queue{}, nil
+}
 
 func namesIn(
 	t *testing.T,
@@ -76,7 +89,7 @@ func TestSweep_LeavesWhatItCannotHaveMade(
 	require.NoError(t, os.Symlink(outside, filepath.Join(root, vault.FolderName(app))))
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "holiday pictures"), 0o750))
 
-	require.NoError(t, holding.New(root).Sweep(downloadjob.Queue{}))
+	require.NoError(t, holding.New(root).Sweep(emptyQueue))
 
 	assert.ElementsMatch(t, []string{vault.FolderName(app), "holiday pictures"}, namesIn(t, root))
 	assert.Equal(t, []string{"owner"}, namesIn(t, outside))
@@ -107,7 +120,7 @@ func TestSweep_KeepsWhatAJobStillNeeds(
 			held := holding.New(root)
 			require.NoError(t, held.Claim(downloadjob.Job{ID: "a", Holding: held.Folder(app)}))
 
-			require.NoError(t, held.Sweep(jobsAt(held.Folder(app), tc.stages)))
+			require.NoError(t, held.Sweep(queueWith(jobsAt(held.Folder(app), tc.stages))))
 
 			assert.Equal(t, tc.want, namesIn(t, root))
 		})
@@ -127,7 +140,7 @@ func jobsAt(
 func TestSweep_WithoutADownloadsFolder_HasNothingToDo(
 	t *testing.T,
 ) {
-	assert.NoError(t, holding.New(filepath.Join(t.TempDir(), "missing")).Sweep(downloadjob.Queue{}))
+	assert.NoError(t, holding.New(filepath.Join(t.TempDir(), "missing")).Sweep(emptyQueue))
 }
 
 func TestSweep_AFileWhereTheFolderShouldBe_IsReported(
@@ -136,5 +149,55 @@ func TestSweep_AFileWhereTheFolderShouldBe_IsReported(
 	root := filepath.Join(t.TempDir(), "file")
 	require.NoError(t, os.WriteFile(root, nil, 0o600))
 
-	assert.ErrorContains(t, holding.New(root).Sweep(downloadjob.Queue{}), "read the downloads folder")
+	assert.ErrorContains(t, holding.New(root).Sweep(emptyQueue), "read the downloads folder")
+}
+
+func TestSweep_WhileARequestFillsAFolder_TouchesNone(
+	t *testing.T,
+) {
+	root := t.TempDir()
+	held := holding.New(root)
+	done := held.Prepare()
+	require.NoError(t, held.KeepTarget(app, manifest.Fetched{}))
+
+	require.NoError(t, held.Sweep(emptyQueue))
+	kept := namesIn(t, root)
+	done()
+	done()
+	require.NoError(t, held.Sweep(emptyQueue))
+
+	assert.Equal(t, []string{vault.FolderName(app)}, kept)
+	assert.Empty(t, namesIn(t, root))
+}
+
+func TestSweep_AQueueThatCannotBeRead_TouchesNone(
+	t *testing.T,
+) {
+	root := t.TempDir()
+	held := holding.New(root)
+	require.NoError(t, held.KeepTarget(app, manifest.Fetched{}))
+
+	err := held.Sweep(func() (downloadjob.Queue, error) { return downloadjob.Queue{}, assert.AnError })
+
+	require.ErrorIs(t, err, assert.AnError)
+	assert.Equal(t, []string{vault.FolderName(app)}, namesIn(t, root))
+}
+
+func TestKeepTarget_AskedTwiceAtTheSameTime_KeepsOne(
+	t *testing.T,
+) {
+	held := holding.New(t.TempDir())
+	release := domain.Available{Ref: "v1", Commit: "c1"}
+	failures := make(chan error, writers)
+	for range writers {
+		go func() {
+			failures <- held.KeepTarget(app, manifest.Fetched{Arrow: &domain.Arrow{Namespace: app}, Release: release})
+		}()
+	}
+
+	for range writers {
+		require.NoError(t, <-failures)
+	}
+
+	assert.NotNil(t, held.Target(app, release))
 }

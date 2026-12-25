@@ -51,6 +51,99 @@ func TestMove_CannotBeDone_StaysWhereItWas(
 	assert.DirExists(t, filepath.Join(to, "one.old", "inside"), "what was there before stays there")
 }
 
+func contentOf(
+	t *testing.T,
+	folder string,
+) map[string]string {
+	t.Helper()
+	entries, err := os.ReadDir(folder)
+	require.NoError(t, err)
+	files := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		content, err := os.ReadFile(filepath.Join(folder, entry.Name()))
+		require.NoError(t, err)
+		files[entry.Name()] = string(content)
+	}
+	return files
+}
+
+func TestMove_WhereNothingCanBeLinked_OneFolderIsWholeAtEveryMoment(
+	t *testing.T,
+) {
+	from, to := t.TempDir(), t.TempDir()
+	rec, file := create(t, from, "one")
+	write(t, file, "0123456789a")
+	_, err := rec.Tick()
+	require.NoError(t, err)
+	write(t, file, "bc")
+	require.NoError(t, rec.NoteWriters([]domainRuntime.ProcessID{{PID: 1, Birth: "1"}}, nobodyRuns))
+	whole := contentOf(t, from)
+	require.Len(t, whole, 3)
+	recording.WithoutLinks(rec, func(
+		old string,
+		next string,
+	) error {
+		assert.Equal(t, whole, contentOf(t, from), "Core ends before the current file moves")
+		assert.NoFileExists(t, next)
+		require.NoError(t, os.Rename(old, next))
+		assert.Equal(t, whole, contentOf(t, to), "Core ends after it")
+		return nil
+	})
+
+	require.NoError(t, rec.Move(to))
+	write(t, file, "d")
+	require.NoError(t, file.Close())
+
+	assert.Empty(t, contentOf(t, from))
+	assert.Equal(t, recording.Kept{Text: []byte("123456789abcd"), Next: 14, Truncated: true}, last(t, rec, everything))
+}
+
+func TestMove_NeitherLinkedNorRenamed_StaysWhereItWas(
+	t *testing.T,
+) {
+	from, to := t.TempDir(), t.TempDir()
+	rec, file := create(t, from, "one")
+	write(t, file, "0123456789a")
+	_, err := rec.Tick()
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+	whole := contentOf(t, from)
+	recording.WithoutLinks(rec, func(
+		string,
+		string,
+	) error {
+		return assert.AnError
+	})
+
+	require.ErrorIs(t, rec.Move(to), assert.AnError)
+
+	assert.Equal(t, from, rec.Folder())
+	assert.Equal(t, whole, contentOf(t, from))
+	assert.Empty(t, contentOf(t, to))
+}
+
+func TestMove_ACopyThatBreaksOff_LeavesNothingBehind(
+	t *testing.T,
+) {
+	from, to := t.TempDir(), t.TempDir()
+	rec, file := create(t, from, "one")
+	write(t, file, "0123456789a")
+	_, err := rec.Tick()
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+	recording.WithoutLinks(rec, os.Rename)
+	label := filepath.Join(from, "one.json")
+	require.NoError(t, os.RemoveAll(label))
+	require.NoError(t, os.Mkdir(label, 0o700), "a folder opens like a file and can't be read like one")
+
+	require.Error(t, rec.Move(to))
+
+	left, err := os.ReadDir(to)
+	require.NoError(t, err)
+	assert.Empty(t, left)
+	assert.Equal(t, from, rec.Folder())
+}
+
 func TestRemove_TakesEveryFile(
 	t *testing.T,
 ) {

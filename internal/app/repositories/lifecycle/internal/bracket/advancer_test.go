@@ -63,16 +63,24 @@ func (f *patchFixture) update(ns domain.Namespace) (models.UpdateResult, error) 
 	return NewAdvancer(f.arrow, f.runtime, f.graph, NewTargets()).Recheck(context.Background(), ns)
 }
 
-func TestArrowUpdate_NotInstalled_AdvancesTheCatalogRow(t *testing.T) {
+func addsDependency(
+	added domain.Namespace,
+) func(current, next *domain.Arrow) models.DepDiff {
+	return func(_, _ *domain.Arrow) models.DepDiff {
+		return models.DepDiff{Added: []domain.Namespace{added}}
+	}
+}
+
+func TestArrowUpdate_NotInstalled_AdvancesTheCatalogRow(
+	t *testing.T,
+) {
 	states := []domain.ArrowState{"", domain.ArrowStateAbsent, domain.ArrowStateRemoved}
 	for _, state := range states {
 		t.Run(string(state), func(t *testing.T) {
 			target := rollingTarget()
 			added := domain.Namespace("github.com/user/tool@stable")
 			f := newPatchFixture(state, &target)
-			f.graph.DiffDepsFn = func(_, _ *domain.Arrow) models.DepDiff {
-				return models.DepDiff{Added: []domain.DependencyEdge{{Namespace: added}}}
-			}
+			f.graph.DiffDepsFn = addsDependency(added)
 
 			result, err := f.update(rollingRow)
 
@@ -344,7 +352,7 @@ func TestArrowUpdate_InstallDuringAdvance_WaitsForTheAdvance(
 
 	require.NoError(t, <-patchErr)
 	require.NoError(t, <-installErr)
-	assert.Equal(t, []string{"advance", "plan", "plan", "begin install"}, f.log.all())
+	assert.Equal(t, []string{"advance", "plan", "plan", "plan", "begin install"}, f.log.all())
 }
 
 func TestArrowUpdate_AdvanceDuringInstall_AdvancesNothing(
@@ -380,7 +388,7 @@ func TestArrowUpdate_AdvanceDuringInstall_AdvancesNothing(
 
 	require.NoError(t, <-installErr)
 	require.NoError(t, <-patchErr)
-	assert.Equal(t, []string{"plan", "plan", "begin install"}, f.log.all())
+	assert.Equal(t, []string{"plan", "plan", "plan", "begin install"}, f.log.all())
 }
 
 // A PATCH whose caller gives up while an install holds the row advances
@@ -444,7 +452,7 @@ func TestRuntimeInstall_RowInstalledWhileWaiting_BeginsNothing(t *testing.T) {
 
 	assert.False(t, <-began)
 	require.NoError(t, <-installErr)
-	assert.Equal(t, []string{"plan"}, f.log.all())
+	assert.Equal(t, []string{"plan", "plan"}, f.log.all())
 }
 
 func TestRuntimeInstall_StateReadFailsUnderTheBracket(
@@ -464,7 +472,7 @@ func TestRuntimeInstall_StateReadFailsUnderTheBracket(
 	_, err := f.install.Install(context.Background(), rollingRow, nil)
 
 	require.ErrorIs(t, err, assert.AnError)
-	assert.Equal(t, []string{"plan", "plan"}, f.log.all())
+	assert.Equal(t, []string{"plan", "plan", "plan"}, f.log.all())
 }
 
 // A dependency install whose caller gives up while another holds the

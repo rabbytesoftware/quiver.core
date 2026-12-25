@@ -3,6 +3,7 @@ package appwatch
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"sync"
 
 	"github.com/char2cs/asynx"
@@ -15,6 +16,8 @@ import (
 )
 
 type AppWatch interface {
+	Leaving
+
 	WatchApps(
 		ctx context.Context,
 	)
@@ -38,7 +41,8 @@ type appWatch struct {
 	watching shutdown.Group
 	once     sync.Once
 
-	mu sync.Mutex
+	mu   sync.Mutex
+	left map[domain.Namespace]int
 }
 
 func New(
@@ -59,6 +63,7 @@ func New(
 		os:        os,
 		ticks:     ticks,
 		watching:  shutdown.NewGroup(),
+		left:      map[domain.Namespace]int{},
 	}
 }
 
@@ -82,12 +87,41 @@ func (w *appWatch) StopWatchingApps(
 func (w *appWatch) LookForApps(
 	ctx context.Context,
 ) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.look(ctx)
+}
+
+func (w *appWatch) LeaveApps(
+	ctx context.Context,
+	names ...domain.Namespace,
+) (letBack func()) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.look(ctx)
+	for _, ns := range names {
+		w.left[ns]++
+	}
+	return sync.OnceFunc(func() { w.letBack(names) })
+}
+
+func (w *appWatch) letBack(
+	names []domain.Namespace,
+) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, ns := range names {
+		w.left[ns]--
+	}
+	maps.DeleteFunc(w.left, func(_ domain.Namespace, times int) bool { return times == 0 })
+}
+
+func (w *appWatch) look(
+	ctx context.Context,
+) {
 	if w.ticks == nil {
 		return
 	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-
 	views, err := w.arrows(ctx)
 	if err != nil {
 		slog.WarnContext(ctx, "app watch: list arrows", "err", err)

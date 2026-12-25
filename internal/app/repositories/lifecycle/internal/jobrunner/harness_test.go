@@ -34,6 +34,8 @@ type fakeCore struct {
 	mu       sync.Mutex
 	recorded []string
 	recErr   error
+	open     chan struct{}
+	waits    chan string
 	runtimes map[domain.Namespace]*domainRuntime.ArrowRuntime
 	sizes    map[domain.Namespace]downloadjob.Size
 	sizeErr  map[domain.Namespace]error
@@ -48,12 +50,37 @@ type fakeCore struct {
 	listErr  error
 	rowErr   error
 	settled  int
+	onRead   func()
 	verdicts []verdict
 	refresh  []string
 	works    chan work
 	stopped  chan string
 	holdSize bool
 	stuck    chan struct{}
+}
+
+type switchCore struct {
+	*fakeCore
+
+	held      []string
+	holdErr   error
+	retired   []domain.Namespace
+	retireErr error
+}
+
+func (s *switchCore) Hold(
+	_ context.Context,
+	job downloadjob.Job,
+) error {
+	s.held = append(s.held, job.ID)
+	return s.holdErr
+}
+
+func (s *switchCore) Retired(
+	context.Context,
+	downloadjob.Job,
+) ([]domain.Namespace, error) {
+	return s.retired, s.retireErr
 }
 
 type verdict struct {
@@ -98,23 +125,49 @@ func (f *fakeCore) Refresh(
 }
 
 func (f *fakeCore) Record(
-	_ context.Context,
+	ctx context.Context,
 	job downloadjob.Job,
 ) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.recorded = append(f.recorded, job.ID)
+	f.mu.Unlock()
+	if err := f.whileOpen(ctx, job.ID); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	return f.recErr
 }
 
 func (f *fakeCore) Restore(
-	_ context.Context,
+	ctx context.Context,
 	job downloadjob.Job,
 ) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.restored = append(f.restored, job.Namespace)
+	f.mu.Unlock()
+	if err := f.whileOpen(ctx, job.ID); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	return f.restErr
+}
+
+func (f *fakeCore) whileOpen(
+	ctx context.Context,
+	jobID string,
+) error {
+	if f.open == nil {
+		return ctx.Err()
+	}
+	f.waits <- jobID
+	select {
+	case <-f.open:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (f *fakeCore) CarryOut(
@@ -168,8 +221,12 @@ func (f *fakeCore) GetRuntime(
 	ns domain.Namespace,
 ) (*domainRuntime.ArrowRuntime, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.runtimes[ns], f.readErr
+	rt, err := f.runtimes[ns], f.readErr
+	f.mu.Unlock()
+	if f.onRead != nil {
+		f.onRead()
+	}
+	return rt, err
 }
 
 func (f *fakeCore) Lives(
@@ -249,6 +306,26 @@ type brittleQueue struct {
 	unwritable atomic.Bool
 	unreadable atomic.Bool
 	refused    chan string
+	slow       atomic.Pointer[slowRead]
+}
+
+type slowRead struct {
+	taken chan struct{}
+	letOn chan struct{}
+}
+
+func (r *slowRead) wait() {
+	if r == nil {
+		return
+	}
+	close(r.taken)
+	<-r.letOn
+}
+
+func (q *brittleQueue) slowDown() *slowRead {
+	next := &slowRead{taken: make(chan struct{}), letOn: make(chan struct{})}
+	q.slow.Store(next)
+	return next
 }
 
 func (q *brittleQueue) Queue(
@@ -258,7 +335,9 @@ func (q *brittleQueue) Queue(
 		q.refused <- "read"
 		return downloadjob.Queue{}, assert.AnError
 	}
-	return q.DownloadQueue.Queue(ctx)
+	queue, err := q.DownloadQueue.Queue(ctx)
+	q.slow.Swap(nil).wait()
+	return queue, err
 }
 
 func (q *brittleQueue) Finish(
@@ -285,6 +364,17 @@ func (q *brittleQueue) Advance(
 	return q.DownloadQueue.Advance(ctx, id, stage)
 }
 
+func (q *brittleQueue) RecordSteps(
+	ctx context.Context,
+	id string,
+) error {
+	if q.unwritable.Load() {
+		q.refused <- "steps " + id
+		return assert.AnError
+	}
+	return q.DownloadQueue.RecordSteps(ctx, id)
+}
+
 func (q *brittleQueue) heal() {
 	q.unwritable.Store(false)
 	q.unreadable.Store(false)
@@ -301,13 +391,15 @@ func openQueue(
 }
 
 type harness struct {
-	t       *testing.T
-	core    *fakeCore
-	queue   *brittleQueue
-	runner  jobrunner.JobRunner
-	held    holding.Holding
-	changes chan downloadjob.Queue
-	pauses  chan func()
+	t        *testing.T
+	core     *fakeCore
+	switches *switchCore
+	queue    *brittleQueue
+	runner   jobrunner.JobRunner
+	held     holding.Holding
+	changes  chan downloadjob.Queue
+	pauses   chan func()
+	lasting  chan time.Duration
 }
 
 func newHarness(
@@ -322,7 +414,7 @@ func newHarness(
 		queue:   queue,
 		held:    holding.New(filepath.Join(folder, "downloads")),
 		changes: make(chan downloadjob.Queue, 1000),
-		pauses:  make(chan func(), 1000),
+		pauses:  make(chan func(), 1000), lasting: make(chan time.Duration, 1000),
 		core: &fakeCore{
 			runtimes: map[domain.Namespace]*domainRuntime.ArrowRuntime{},
 			sizes:    map[domain.Namespace]downloadjob.Size{},
@@ -331,9 +423,13 @@ func newHarness(
 			stopped:  make(chan string, 100),
 			listened: make(chan domain.Namespace, 100),
 			ended:    make(chan domainRuntime.ArrowRuntime, 1),
+			waits:    make(chan string, 100),
 		},
 	}
-	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core, downloadjob.VerbUpdate: h.core}
+	h.switches = &switchCore{fakeCore: h.core}
+	performers := map[downloadjob.Verb]jobrunner.Performer{
+		downloadjob.VerbInstall: h.core, downloadjob.VerbUpdate: h.core, downloadjob.VerbSwitch: h.switches,
+	}
 	h.runner = jobrunner.New(queue, h.core, performers, h.held, h.core.Lives, h.core.SettleRows, h.after)
 	require.NoError(t, queue.OnChanged(h.changed))
 	stored.Ready()
@@ -350,9 +446,10 @@ func (h *harness) changed(
 }
 
 func (h *harness) after(
-	_ time.Duration,
+	pause time.Duration,
 	then func(),
 ) {
+	h.lasting <- pause
 	h.pauses <- then
 }
 
@@ -412,6 +509,22 @@ func (h *harness) keepInstalled(
 		installed := manifest.Fetched{Arrow: &domain.Arrow{Namespace: nsOf(id)}}
 		require.NoError(h.t, h.held.KeepInstalled(nsOf(id), installed))
 	}
+}
+
+func (h *harness) enqueueSwitch(
+	id string,
+) {
+	h.t.Helper()
+	require.NoError(h.t, h.queue.Enqueue(h.t.Context(), downloadjob.Job{
+		ID: id, Namespace: nsOf(id), SwitchTo: nextOf(id), Verb: downloadjob.VerbSwitch,
+		Target: domain.Available{Ref: "v2", Commit: "c2"}, Holding: h.held.Folder(nsOf(id)),
+	}))
+}
+
+func nextOf(
+	id string,
+) domain.Namespace {
+	return nsOf(id).WithRef("v2")
 }
 
 func (h *harness) next(

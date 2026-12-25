@@ -65,13 +65,13 @@ func TestRemove_CannotBeForgotten_StaysReadable(
 	assert.Equal(t, "serving", text)
 }
 
-func TestRename_TakesTheRunsAlongAndReplacesWhatWasThere(
+func TestRename_TakesTheRunsAlongAndReplacesWhatWasInTheirPlace(
 	t *testing.T,
 ) {
 	folder := t.TempDir()
 	a := archive.New(folder, half, nobodyRuns)
 	begin(t, a, serve, "one", "serving")
-	begin(t, a, archive.NewSlot("next", "backup"), "stale", "stale")
+	begin(t, a, archive.NewSlot("next", "_execute"), "stale", "stale")
 	run, release, err := a.Hold(serve)
 	require.NoError(t, err)
 	defer release()
@@ -87,6 +87,102 @@ func TestRename_TakesTheRunsAlongAndReplacesWhatWasThere(
 	still, _, err := run.Read(0, 100)
 	require.NoError(t, err)
 	assert.Equal(t, "serving", string(still))
+}
+
+func opened(
+	folder string,
+) archive.Archive {
+	return archive.New(folder, half, nobodyRuns)
+}
+
+func TestRename_AgainAfterAHalfDoneOne_LosesNothing(
+	t *testing.T,
+) {
+	tests := map[string]func(
+		folder string,
+		a archive.Archive,
+	) archive.Archive{
+		"at once":         func(_ string, a archive.Archive) archive.Archive { return a },
+		"after a restart": func(folder string, _ archive.Archive) archive.Archive { return opened(folder) },
+	}
+	for name, again := range tests {
+		t.Run(name, func(t *testing.T) {
+			folder := t.TempDir()
+			a := opened(folder)
+			begin(t, a, serve, "one", "serving")
+			begin(t, a, archive.NewSlot(owner, "backup"), "two", "saving")
+			blocked := filepath.Join(folder, "next", "backup", "two.log")
+			require.NoError(t, os.MkdirAll(filepath.Join(blocked, "inside"), 0o700))
+			require.Error(t, a.Rename(owner, "next"))
+			require.NoError(t, os.RemoveAll(blocked))
+
+			a = again(folder, a)
+			require.NoError(t, a.Rename(owner, "next"))
+			require.NoError(t, a.Rename(owner, "next"))
+
+			_, serving := read(t, a, archive.NewSlot("next", "_execute"))
+			_, saving := read(t, a, archive.NewSlot("next", "backup"))
+			assert.Equal(t, []string{"serving", "saving"}, []string{serving, saving})
+			assert.Equal(t, []string{"next"}, names(t, folder))
+		})
+	}
+}
+
+func TestRename_CoreEndedBetweenTheFilesOfOneMethod_LosesNothing(
+	t *testing.T,
+) {
+	const latest = `{"run":"one"}`
+	tests := map[string]struct {
+		before map[string]string
+		after  map[string]string
+	}{
+		"only named in the new place": {
+			before: map[string]string{"one.log": "new", "one.old": "older ", "latest.json": latest},
+			after:  map[string]string{"latest.json": latest},
+		},
+		"the older half was copied only": {
+			before: map[string]string{"one.log": "new", "one.old": "older ", "latest.json": latest},
+			after:  map[string]string{"one.old": "older ", "latest.json": latest},
+		},
+		"one file is there too": {
+			before: map[string]string{"one.log": "new", "one.old": "older ", "latest.json": latest},
+			after:  map[string]string{"one.log": "new", "latest.json": latest},
+		},
+		"every file is there and the old names go": {
+			before: map[string]string{"one.old": "older ", "latest.json": latest},
+			after:  map[string]string{"one.log": "new", "one.old": "older ", "latest.json": latest},
+		},
+		"only the old place is still named": {
+			before: map[string]string{"latest.json": latest},
+			after:  map[string]string{"one.log": "new", "one.old": "older ", "latest.json": latest},
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			folder := t.TempDir()
+			writeAll(t, filepath.Join(folder, owner, "_execute"), tt.before)
+			writeAll(t, filepath.Join(folder, "next", "_execute"), tt.after)
+
+			a := opened(folder)
+			require.NoError(t, a.Rename(owner, "next"))
+
+			id, text := read(t, a, archive.NewSlot("next", "_execute"))
+			assert.Equal(t, []string{"one", "older new"}, []string{id, text})
+			assert.Equal(t, []string{"next"}, names(t, folder))
+		})
+	}
+}
+
+func writeAll(
+	t *testing.T,
+	folder string,
+	files map[string]string,
+) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(folder, 0o700))
+	for name, text := range files {
+		require.NoError(t, os.WriteFile(filepath.Join(folder, name), []byte(text), 0o600))
+	}
 }
 
 func TestRename_CannotBeDone_KeepsItUnderTheOldName(

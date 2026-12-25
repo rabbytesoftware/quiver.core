@@ -3,6 +3,9 @@ package deps
 import (
 	"context"
 	"fmt"
+	"sync"
+
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/installation"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -11,36 +14,10 @@ import (
 )
 
 type Deps interface {
-	MarkWanted(
-		ctx context.Context,
-		ns domain.Namespace,
-	) error
-	PlanInstall(
-		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
-	) (target domain.Available, needed bool, err error)
-	PrepareOrders(
-		ctx context.Context,
-		job downloadjob.Job,
-	) ([]domainRuntime.RunOrder, error)
-	OrdersOf(
-		ctx context.Context,
-		job downloadjob.Job,
-		declared []domain.Namespace,
-	) ([]domainRuntime.RunOrder, error)
-	Judge(
-		ctx context.Context,
-		job downloadjob.Job,
-	) (target domain.Available, moved bool, err error)
-	Refresh(
-		ctx context.Context,
-		job downloadjob.Job,
-	) error
-	CarryOut(
-		ctx context.Context,
-		job downloadjob.Job,
-	) error
+	installation.Installation
+	Needing
+	Leaving
+
 	Uninstall(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -76,10 +53,6 @@ type Deps interface {
 	StopUnneeded(
 		ctx context.Context,
 	)
-	Needs(
-		ctx context.Context,
-		ns domain.Namespace,
-	) ([]domain.Namespace, error)
 	RetireNeedsOf(
 		ctx context.Context,
 		gone domain.Namespace,
@@ -87,77 +60,42 @@ type Deps interface {
 }
 
 type deps struct {
-	*installPlanner
-	*installAwaiter
+	installation.Installation
 	Services
 
 	arrow       Arrow
 	runtime     Runtime
 	graph       Graph
-	withdraw    func(ctx context.Context, ns domain.Namespace) error
-	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime)
+	withdraw    WithdrawFn
+	updateEnded func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	)
+	leaving sync.Mutex
 }
 
 func New(
 	arrow Arrow,
 	runtime Runtime,
 	graph Graph,
-	brackets Brackets,
+	brackets installation.Brackets,
+	entrance installation.Entrance,
 	services Services,
-	withdraw func(ctx context.Context, ns domain.Namespace) error,
-	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	withdraw WithdrawFn,
+	updateEnded func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) Deps {
 	return &deps{
-		installPlanner: &installPlanner{
-			installOrders: &installOrders{arrow: arrow, runtime: runtime, graph: graph},
-			brackets:      brackets,
-		},
-		installAwaiter: &installAwaiter{runtime: runtime},
-		Services:       services,
-		arrow:          arrow,
-		runtime:        runtime,
-		graph:          graph,
-		withdraw:       withdraw,
-		updateEnded:    updateEnded,
+		Installation: installation.New(arrow, runtime, graph, brackets, entrance),
+		Services:     services,
+		arrow:        arrow,
+		runtime:      runtime,
+		graph:        graph,
+		withdraw:     withdraw,
+		updateEnded:  updateEnded,
 	}
-}
-
-func (d *deps) Uninstall(
-	ctx context.Context,
-	ns domain.Namespace,
-	vars map[string]string,
-) error {
-	ns, err := d.arrow.ResolveCatalogued(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("uninstall: %w", err)
-	}
-
-	hasDeps, err := d.graph.HasDependents(ctx, ns, "")
-	if err != nil {
-		return err
-	}
-	if hasDeps {
-		return d.refuseUninstall(ctx, ns)
-	}
-	order := domainRuntime.RunOrder{Namespace: ns, Method: domain.MethodUninstall, Variables: vars}
-	if err := d.runtime.Prepare(ctx, order); err != nil {
-		return fmt.Errorf("uninstall: %w", err)
-	}
-	if err := d.withdraw(ctx, ns); err != nil {
-		return fmt.Errorf("uninstall: %w", err)
-	}
-	return d.runtime.BeginUninstall(ctx, ns, vars)
-}
-
-func (d *deps) refuseUninstall(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	dependents, err := d.graph.GetDependents(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("uninstall: name dependents: %w", err)
-	}
-	return fmt.Errorf("uninstall: %w", apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, dependents))
 }
 
 func (d *deps) Stop(

@@ -16,16 +16,22 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/folderrecord"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/pathsafe"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/mocks"
 )
 
-func newTestStore(t *testing.T) *store {
+func newTestStore(
+	t *testing.T,
+) *store {
+	namespacesPath := t.TempDir()
 	return &store{
 		vaultPath:      t.TempDir(),
-		namespacesPath: t.TempDir(),
+		namespacesPath: namespacesPath,
 		ttl:            time.Hour,
 		clock:          time.Now,
 		locks:          make(map[string]*sync.Mutex),
+		folders:        folderrecord.New(namespacesPath),
 	}
 }
 
@@ -229,18 +235,6 @@ func TestHelperPutArrow_CreatesFiles(t *testing.T) {
 	assert.NoError(t, statErr)
 	_, statErr = os.Stat(s.metaFilePath(ns))
 	assert.NoError(t, statErr)
-}
-
-func TestHelperPutArrow_CreatesWorkdir(t *testing.T) {
-	s := newTestStore(t)
-	ns := mocks.Namespace()
-
-	require.NoError(t, putArrow(s, ns, testFile))
-
-	workdir, err := s.namespacePath(ns)
-	require.NoError(t, err)
-	_, err = os.Stat(workdir)
-	assert.NoError(t, err)
 }
 
 func TestHelperPutArrow_OverwritesExisting(t *testing.T) {
@@ -459,7 +453,7 @@ func TestHelperGetCollection_Fresh(t *testing.T) {
 	ns := mocks.Namespace()
 	manifest := &domain.Collection{Meta: domain.CollectionMeta{Name: "test-quiver"}}
 
-	_, err := putCollection(s, ns, manifest)
+	_, err := putCollection(t.Context(), s, ns, manifest)
 	require.NoError(t, err)
 
 	got, path, err := getCollection(s, ns)
@@ -523,7 +517,7 @@ func TestHelperPutCollection_CreatesFile(t *testing.T) {
 	ns := mocks.Namespace()
 	manifest := &domain.Collection{Meta: domain.CollectionMeta{Name: "test-quiver"}}
 
-	path, err := putCollection(s, ns, manifest)
+	path, err := putCollection(t.Context(), s, ns, manifest)
 
 	require.NoError(t, err)
 	assert.NotEmpty(t, path)
@@ -535,10 +529,10 @@ func TestHelperPutCollection_OverwritesExisting(t *testing.T) {
 	s := newTestStore(t)
 	ns := mocks.Namespace()
 
-	_, err := putCollection(s, ns, &domain.Collection{Meta: domain.CollectionMeta{Name: "first"}})
+	_, err := putCollection(t.Context(), s, ns, &domain.Collection{Meta: domain.CollectionMeta{Name: "first"}})
 	require.NoError(t, err)
 
-	_, err = putCollection(s, ns, &domain.Collection{Meta: domain.CollectionMeta{Name: "second"}})
+	_, err = putCollection(t.Context(), s, ns, &domain.Collection{Meta: domain.CollectionMeta{Name: "second"}})
 	require.NoError(t, err)
 
 	got, _, err := getCollection(s, ns)
@@ -551,7 +545,7 @@ func TestHelperPutCollection_SetsMetadata(t *testing.T) {
 	ns := mocks.Namespace()
 	manifest := &domain.Collection{Meta: domain.CollectionMeta{Name: "meta-quiver"}}
 
-	path, err := putCollection(s, ns, manifest)
+	path, err := putCollection(t.Context(), s, ns, manifest)
 	require.NoError(t, err)
 
 	data, err := os.ReadFile(path)
@@ -574,7 +568,7 @@ func TestHelperPutCollection_MkdirError(t *testing.T) {
 	firstComponent := strings.SplitN(ns.String(), "/", 2)[0]
 	require.NoError(t, os.WriteFile(filepath.Join(s.namespacesPath, firstComponent), []byte("block"), 0o644))
 
-	_, err := putCollection(s, ns, &domain.Collection{})
+	_, err := putCollection(t.Context(), s, ns, &domain.Collection{})
 
 	assert.Error(t, err)
 }
@@ -591,7 +585,7 @@ func TestHelperPutCollection_WriteError(t *testing.T) {
 	require.NoError(t, os.Chmod(nsDir, 0o555))
 	defer os.Chmod(nsDir, 0o700)
 
-	_, err := putCollection(s, ns, &domain.Collection{})
+	_, err := putCollection(t.Context(), s, ns, &domain.Collection{})
 
 	assert.Error(t, err)
 }
@@ -608,7 +602,7 @@ func TestHelperPutCollection_CreateTempError(t *testing.T) {
 	require.NoError(t, os.Chmod(nsDir, 0o555))
 	defer os.Chmod(nsDir, 0o700)
 
-	_, err := putCollection(s, ns, &domain.Collection{})
+	_, err := putCollection(t.Context(), s, ns, &domain.Collection{})
 
 	assert.Error(t, err)
 }
@@ -620,7 +614,7 @@ func TestHelperPutCollection_RenameError(t *testing.T) {
 
 	require.NoError(t, os.MkdirAll(filepath.Join(nsDir, quiverFilename), 0o700))
 
-	_, err := putCollection(s, ns, &domain.Collection{})
+	_, err := putCollection(t.Context(), s, ns, &domain.Collection{})
 
 	assert.Error(t, err)
 }
@@ -631,7 +625,7 @@ func TestHelperPutCollection_MultipleOverwrites(t *testing.T) {
 
 	for i := 0; i < 5; i++ {
 		manifest := &domain.Collection{Meta: domain.CollectionMeta{Name: fmt.Sprintf("version-%d", i)}}
-		_, err := putCollection(s, ns, manifest)
+		_, err := putCollection(t.Context(), s, ns, manifest)
 		require.NoError(t, err)
 	}
 
@@ -646,7 +640,7 @@ func TestHelperDeleteCollection_RemovesFile(t *testing.T) {
 	s := newTestStore(t)
 	ns := mocks.Namespace()
 
-	_, err := putCollection(s, ns, &domain.Collection{Meta: domain.CollectionMeta{Name: "to-delete"}})
+	_, err := putCollection(t.Context(), s, ns, &domain.Collection{Meta: domain.CollectionMeta{Name: "to-delete"}})
 	require.NoError(t, err)
 
 	err = deleteCollection(s, ns)
@@ -746,7 +740,7 @@ func TestHelperPutCollection_AcquireNamespaceError(t *testing.T) {
 	s := newTestStore(t)
 
 	ns := domain.Namespace("../../../etc/passwd")
-	_, err := putCollection(s, ns, mocks.Quiver())
+	_, err := putCollection(t.Context(), s, ns, mocks.Quiver())
 	assert.ErrorIs(t, err, ErrInvalidNamespace)
 }
 
@@ -882,7 +876,7 @@ func TestHelperGetCollection_JustBeforeStale(t *testing.T) {
 	base := time.Now()
 	s.clock = func() time.Time { return base }
 
-	_, err := putCollection(s, ns, manifest)
+	_, err := putCollection(t.Context(), s, ns, manifest)
 	require.NoError(t, err)
 
 	s.clock = func() time.Time { return base.Add(50 * time.Millisecond) }
@@ -914,7 +908,7 @@ func TestHelperGetCollection_MetadataTimestampPrecision(t *testing.T) {
 	manifest := &domain.Collection{Meta: domain.CollectionMeta{Name: "precise"}}
 
 	beforePut := time.Now()
-	_, err := putCollection(s, ns, manifest)
+	_, err := putCollection(t.Context(), s, ns, manifest)
 	afterPut := time.Now()
 	require.NoError(t, err)
 
@@ -966,7 +960,7 @@ func TestHelperPutCollection_MultipleWritesWithoutCloseErrors(t *testing.T) {
 			Meta: domain.CollectionMeta{Name: fmt.Sprintf("quiver-%d", i)},
 		}
 
-		path, err := putCollection(s, ns, quiver)
+		path, err := putCollection(t.Context(), s, ns, quiver)
 		require.NoError(t, err)
 		assert.NotEmpty(t, path)
 
@@ -981,7 +975,7 @@ func TestHelperGetCollection_MetadataPreservation(t *testing.T) {
 	ns := mocks.Namespace()
 	manifest := &domain.Collection{Meta: domain.CollectionMeta{Name: "special"}}
 
-	_, err := putCollection(s, ns, manifest)
+	_, err := putCollection(t.Context(), s, ns, manifest)
 	require.NoError(t, err)
 
 	got, _, err := getCollection(s, ns)
@@ -1102,7 +1096,7 @@ func TestHelperPutCollection_AtomicWriteRenameError(t *testing.T) {
 
 	require.NoError(t, os.MkdirAll(filepath.Join(nsDir, quiverFilename), 0o700))
 
-	_, err := putCollection(s, ns, &domain.Collection{Meta: domain.CollectionMeta{Name: "x"}})
+	_, err := putCollection(t.Context(), s, ns, &domain.Collection{Meta: domain.CollectionMeta{Name: "x"}})
 	assert.Error(t, err)
 }
 
@@ -1122,53 +1116,6 @@ func TestHelperListVersions_SkipsMalformedEncoding(t *testing.T) {
 	versions, err := listVersions(s, bare)
 	require.NoError(t, err)
 	assert.Empty(t, versions)
-}
-
-// listCachedQuivers
-
-func TestListCachedCollections_ReturnsAllQuivers(t *testing.T) {
-	s := newTestStore(t)
-	ns1 := domain.Namespace("example.com/org/repo-a")
-	ns2 := domain.Namespace("example.com/org/repo-b")
-
-	_, err := putCollection(s, ns1, &domain.Collection{Meta: domain.CollectionMeta{Name: "a"}})
-	require.NoError(t, err)
-	_, err = putCollection(s, ns2, &domain.Collection{Meta: domain.CollectionMeta{Name: "b"}})
-	require.NoError(t, err)
-
-	got, err := listCachedQuivers(s)
-	require.NoError(t, err)
-	assert.ElementsMatch(t, []domain.Namespace{ns1, ns2}, got)
-}
-
-func TestListCachedCollections_Empty(t *testing.T) {
-	s := newTestStore(t)
-
-	got, err := listCachedQuivers(s)
-	require.NoError(t, err)
-	assert.Empty(t, got)
-}
-
-func TestListCachedCollections_NonexistentDir_ReturnsEmpty(t *testing.T) {
-	s := newTestStore(t)
-	s.namespacesPath = filepath.Join(t.TempDir(), "nonexistent")
-
-	got, err := listCachedQuivers(s)
-	require.NoError(t, err)
-	assert.Empty(t, got)
-}
-
-func TestListCachedCollections_IgnoresDirsWithoutQuiverJSON(t *testing.T) {
-	s := newTestStore(t)
-	ns := mocks.Namespace()
-
-	// Create a namespace dir without quiver.json (arrow only)
-	require.NoError(t, putArrow(s, ns, testFile))
-	// No putQuiver call — dir exists but has no quiver.json
-
-	got, err := listCachedQuivers(s)
-	require.NoError(t, err)
-	assert.Empty(t, got)
 }
 
 // namespaceLock double-check path (key inserted between RUnlock and Lock)
@@ -1199,52 +1146,6 @@ func TestNamespaceLock_DoubleCheckPath(t *testing.T) {
 	// All goroutines must have gotten the same lock instance
 	assert.Equal(t, 1, len(s.locks))
 	assert.NotNil(t, s.locks[key])
-}
-
-func TestListCachedCollections_ViaVault(t *testing.T) {
-	v := newTestVault(t)
-	ns := domain.Namespace("github.com/org/quiver@v1")
-	_, err := v.PutCollection(context.Background(), ns, mocks.Quiver())
-	require.NoError(t, err)
-
-	got, err := v.ListCachedCollections(context.Background())
-
-	require.NoError(t, err)
-	assert.Len(t, got, 1)
-}
-
-func TestListCachedQuivers_NamespacesPathIsFile_Error(t *testing.T) {
-	s := newTestStore(t)
-	blocker := filepath.Join(t.TempDir(), "blocker")
-	require.NoError(t, os.WriteFile(blocker, []byte("x"), 0o600))
-	s.namespacesPath = blocker
-
-	got, err := listCachedQuivers(s)
-
-	require.Error(t, err)
-	assert.Empty(t, got)
-}
-
-func TestListCachedQuivers_SkipsTopLevelFiles(t *testing.T) {
-	s := newTestStore(t)
-	require.NoError(t, os.WriteFile(filepath.Join(s.namespacesPath, "stray.txt"), []byte("x"), 0o600))
-
-	got, err := listCachedQuivers(s)
-
-	require.NoError(t, err)
-	assert.Empty(t, got)
-}
-
-func TestFindQuiversUnder_SkipsFilesAndWorkdirs(t *testing.T) {
-	s := newTestStore(t)
-	base := filepath.Join(s.namespacesPath, "github.com")
-	require.NoError(t, os.MkdirAll(filepath.Join(base, "workdir"), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(base, "notes.txt"), []byte("x"), 0o600))
-
-	got, err := findQuiversUnder(base, "github.com")
-
-	require.NoError(t, err)
-	assert.Empty(t, got)
 }
 
 func TestPutArrow_DefaultFlag_SurvivesAnOverwriteThatDoesNotSetIt(t *testing.T) {
@@ -1318,4 +1219,27 @@ func TestPutArrow_DefaultFlag_RoundTrips(t *testing.T) {
 			assert.Equal(t, tc.isDefault, got.Default)
 		})
 	}
+}
+
+func TestVault_LegacyCacheEntry_ReadAndDeleted(
+	t *testing.T,
+) {
+	vaultDir := t.TempDir()
+	v, err := New(vaultDir, t.TempDir(), time.Hour)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = v.Close() })
+	ns := domain.Namespace("github.com/u/r@Nightly")
+	legacy := pathsafe.EarlierCacheName(ns)
+	require.NotEqual(t, pathsafe.CacheName(ns), legacy)
+	meta := []byte(`{"cached_at":"` + time.Now().UTC().Format(time.RFC3339) + `","filename":"ARROW.md"}`)
+	require.NoError(t, os.WriteFile(filepath.Join(vaultDir, legacy+metaSuffix), meta, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(vaultDir, legacy+".md"), []byte("# legacy"), 0o600))
+
+	got, err := v.GetArrow(context.Background(), ns)
+	require.NoError(t, err)
+	assert.Equal(t, []byte("# legacy"), got.Content)
+
+	require.NoError(t, v.DeleteArrow(context.Background(), ns))
+	assert.NoFileExists(t, filepath.Join(vaultDir, legacy+metaSuffix))
+	assert.NoFileExists(t, filepath.Join(vaultDir, legacy+".md"))
 }

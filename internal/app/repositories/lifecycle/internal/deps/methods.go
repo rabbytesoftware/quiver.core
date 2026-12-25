@@ -23,7 +23,7 @@ func (d *deps) Methods(
 	if err != nil {
 		return nil, fmt.Errorf("methods: get state: %w", err)
 	}
-	if needsInstall(state) {
+	if !state.IsInstalled() {
 		return entries, nil
 	}
 	opened, err := d.openedByServices(ctx, arrow.Namespace)

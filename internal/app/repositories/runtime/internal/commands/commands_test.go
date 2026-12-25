@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 
+	badgecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/badge"
+
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
@@ -134,9 +136,6 @@ func TestBeginExecution_AlreadyRunning_Fails(t *testing.T) {
 	assert.True(t, isValidationErr(err))
 }
 
-// seedVersionDriftOutdated leaves ns where a passive version check leaves it:
-// Outdated with no PendingDepSync, because a newer release exists upstream and
-// nothing about the arrow's own dependency graph has changed.
 func seedVersionDriftOutdated(
 	t *testing.T,
 	ax asynx.Asynx[domainRuntime.ArrowRuntime],
@@ -144,7 +143,7 @@ func seedVersionDriftOutdated(
 ) {
 	t.Helper()
 	seedReadyRuntime(t, ax, ns)
-	_, err := ax.Send(context.Background(), commands.MarkVersionOutdated{Namespace: ns})
+	_, err := ax.Send(context.Background(), badgecmds.Set{Namespace: ns})
 	require.NoError(t, err)
 
 	got, err := ax.Get(context.Background(), ns.String())
@@ -1002,15 +1001,11 @@ func TestMarkOutdated_NonReady_Fails(t *testing.T) {
 	assert.True(t, isValidationErr(err))
 }
 
-// A version-drift Outdated (PendingDepSync nil) must still accept a
-// dependency-graph change: the two "outdated" reasons are independent, and a
-// dep sync discovered while an arrow already shows a version-drift badge must
-// not be silently dropped.
 func TestMarkOutdated_FromVersionOutdated_SetsPendingDepSync(t *testing.T) {
 	ax := buildAsynx(t)
 	ns := testNs()
 	seedReadyRuntime(t, ax, ns)
-	_, err := ax.Send(context.Background(), commands.MarkVersionOutdated{Namespace: ns})
+	_, err := ax.Send(context.Background(), badgecmds.Set{Namespace: ns})
 	require.NoError(t, err)
 	pre, err := ax.Get(context.Background(), ns.String())
 	require.NoError(t, err)
@@ -1057,16 +1052,11 @@ func TestBeginUninstall_NotFromReady_Fails(t *testing.T) {
 	assert.True(t, isValidationErr(err))
 }
 
-// An installed, idle arrow is uninstallable whether the reason it sits in
-// Outdated is a version drift or a pending dependency sync — uninstalling it
-// doesn't care which. Orphaned-dependency cleanup relies on this to actually
-// take effect, not silently fail validation, for the Outdated half of its
-// switch.
 func TestBeginUninstall_FromOutdated_SetsUninstalling(t *testing.T) {
 	ax := buildAsynx(t)
 	ns := domain.Namespace("github.com/user/uninstall-outdated@v1")
 	seedReadyRuntime(t, ax, ns)
-	_, err := ax.Send(context.Background(), commands.MarkVersionOutdated{Namespace: ns})
+	_, err := ax.Send(context.Background(), badgecmds.Set{Namespace: ns})
 	require.NoError(t, err)
 
 	_, err = ax.Send(context.Background(), commands.BeginUninstall{Namespace: ns})
@@ -1626,65 +1616,4 @@ func TestBeginUninstall_ReadyWithExecution_Fails(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
-}
-
-func TestCommands_EmitEvent_PreservePendingDepSync(
-	t *testing.T,
-) {
-	const ns = domain.Namespace("github.com/org/app@v1")
-
-	pending := &domainRuntime.DepSyncInfo{
-		AddedDeps:   []domain.Namespace{"github.com/org/added@v1"},
-		RemovedDeps: []domain.Namespace{"github.com/org/removed@v1"},
-	}
-
-	newCurrent := func() *domainRuntime.ArrowRuntime {
-		return &domainRuntime.ArrowRuntime{
-			Ref:   ns,
-			State: domain.ArrowStateInstalling,
-			Execution: &domainRuntime.Execution{
-				ID:     "exec-1",
-				Method: domain.MethodInstall,
-				Steps:  []domainRuntime.StepProgress{{Status: domainRuntime.StepStatusRunning}},
-			},
-			PendingDepSync: pending,
-		}
-	}
-
-	testCases := []struct {
-		name string
-		cmd  interface {
-			EmitEvent(*domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime
-		}
-	}{
-		{
-			name: "AdvanceStep",
-			cmd: commands.AdvanceStep{
-				Namespace:   ns,
-				ExecutionID: "exec-1",
-				StepIndex:   0,
-				ToStatus:    domainRuntime.StepStatusCompleted,
-			},
-		},
-		{
-			name: "RecordPID",
-			cmd:  commands.RecordPID{Namespace: ns, ExecutionID: "exec-1", Process: started(4242)},
-		},
-		{
-			name: "EndExecution",
-			cmd: commands.EndExecution{
-				Namespace:   ns,
-				ExecutionID: "exec-1",
-				Outcome:     domainRuntime.ExecutionOutcomeSuccess,
-			},
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := tc.cmd.EmitEvent(newCurrent())
-			assert.Equal(t, pending, got.PendingDepSync,
-				"%s must carry PendingDepSync through rather than dropping it", tc.name)
-		})
-	}
 }

@@ -42,7 +42,7 @@ func TestAdoptProcess_Refused(
 	busy := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
 	absent := busyRow(domain.ArrowStateAbsent, "")
 	incomplete := busyRow(domain.ArrowStateOutdated, "")
-	incomplete.PendingDepSync = &domainRuntime.DepSyncInfo{}
+	incomplete.PendingDepSync = &domainRuntime.DepSyncInfo{AddedDeps: []domain.Namespace{"github.com/user/java@v21"}}
 	tests := map[string]struct {
 		row     *domainRuntime.ArrowRuntime
 		process domainRuntime.ProcessID

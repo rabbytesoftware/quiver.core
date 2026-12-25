@@ -2,12 +2,15 @@ package jobrunner
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"sync"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/conclusion"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -19,6 +22,7 @@ type carrier struct {
 	queue      Queue
 	runtime    Runtime
 	performers map[downloadjob.Verb]Performer
+	conclusion conclusion.Conclusion
 
 	mu        sync.Mutex
 	carried   map[string]*task
@@ -31,6 +35,7 @@ func newCarrier(
 	queue Queue,
 	runtime Runtime,
 	performers map[downloadjob.Verb]Performer,
+	ending conclusion.Conclusion,
 ) *carrier {
 	return &carrier{
 		crew:       crew,
@@ -38,6 +43,7 @@ func newCarrier(
 		queue:      queue,
 		runtime:    runtime,
 		performers: performers,
+		conclusion: ending,
 		carried:    map[string]*task{},
 		replanned:  map[string]bool{},
 	}
@@ -90,13 +96,29 @@ func (c *carrier) replan(
 	job downloadjob.Job,
 	target domain.Available,
 ) error {
-	if err := c.queue.Replan(context.WithoutCancel(ctx), job.ID, target, job.Retired); err != nil {
+	job.Target = target
+	retired, err := c.retiredBy(ctx, job)
+	if err != nil {
+		return err
+	}
+	if err := c.queue.Replan(context.WithoutCancel(ctx), job.ID, target, retired); err != nil {
 		return err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.replanned[job.ID] = true
 	return nil
+}
+
+func (c *carrier) retiredBy(
+	ctx context.Context,
+	job downloadjob.Job,
+) ([]domain.Namespace, error) {
+	switcher, switches := c.performers[job.Verb].(Switcher)
+	if !switches {
+		return job.Retired, nil
+	}
+	return switcher.Retired(ctx, job)
 }
 
 func (c *carrier) install(
@@ -162,10 +184,13 @@ func (c *carrier) carryOut(
 	defer c.ended(job.ID)
 	err := c.awaitOthers(carrying, awaited)
 	if err == nil {
+		err = c.begin(carrying, job.ID)
+	}
+	if err == nil {
 		err = c.performers[job.Verb].CarryOut(carrying, job)
 	}
 	if err == nil {
-		c.ledger.finish(ctx, job, downloadjob.Ending{Outcome: downloadjob.StageDone})
+		c.over(ctx, job)
 		return
 	}
 	if ctx.Err() != nil {
@@ -174,7 +199,92 @@ func (c *carrier) carryOut(
 	if carrying.Err() != nil {
 		err = context.Cause(carrying)
 	}
+	if c.goesOn(ctx, job, err) {
+		c.goOnWith(ctx, job, err)
+		return
+	}
 	c.ledger.fail(ctx, job, err)
+}
+
+func (c *carrier) over(
+	ctx context.Context,
+	job downloadjob.Job,
+) {
+	if job.SwitchTo == "" {
+		c.ledger.finish(ctx, job, downloadjob.Ending{Outcome: downloadjob.StageDone})
+		return
+	}
+	c.apart(ctx, job.ID, func(ctx context.Context) error {
+		if err := c.conclusion.RecordSteps(ctx, job); err != nil {
+			return err
+		}
+		return c.conclusion.Conclude(ctx, job, apperrors.ErrInterrupted)
+	})
+}
+
+func (c *carrier) goOnWith(
+	ctx context.Context,
+	job downloadjob.Job,
+	reason error,
+) {
+	slog.WarnContext(ctx, "job runner: a job isn't finished, going on with it", "job", job.ID, "ns", job.Namespace, "err", reason)
+	c.apart(ctx, job.ID, func(ctx context.Context) error { return c.conclusion.Conclude(ctx, job, reason) })
+}
+
+func (c *carrier) apart(
+	ctx context.Context,
+	jobID string,
+	entry func(
+		ctx context.Context,
+	) error,
+) {
+	err := entry(ctx)
+	if err == nil || isRefusal(err) {
+		c.ledger.startOver(jobID)
+	}
+	if err == nil || ctx.Err() != nil {
+		return
+	}
+	c.ledger.postpone(ctx, jobID, c.spawning(jobID, entry), err)
+}
+
+func (c *carrier) spawning(
+	jobID string,
+	entry func(
+		ctx context.Context,
+	) error,
+) func(
+	ctx context.Context,
+) error {
+	return func(ctx context.Context) error {
+		c.spawnApart(ctx, jobID, entry)
+		return errApart
+	}
+}
+
+func (c *carrier) spawnApart(
+	ctx context.Context,
+	jobID string,
+	entry func(
+		ctx context.Context,
+	) error,
+) {
+	c.crew.spawn(ctx, func() { c.apart(ctx, jobID, entry) })
+}
+
+func (c *carrier) goesOn(
+	ctx context.Context,
+	job downloadjob.Job,
+	reason error,
+) bool {
+	if errors.Is(reason, downloadjob.ErrCancelled) {
+		return true
+	}
+	if job.SwitchTo == "" || conclusion.IsLasting(reason) {
+		return false
+	}
+	isOver, err := c.conclusion.EndedWell(ctx, job)
+	return isOver || err != nil
 }
 
 func (c *carrier) awaitOthers(
@@ -223,6 +333,29 @@ func (c *carrier) ended(
 	defer c.mu.Unlock()
 	c.carried[jobID].stop(nil)
 	delete(c.carried, jobID)
+}
+
+func (c *carrier) begin(
+	carrying context.Context,
+	jobID string,
+) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.carried[jobID].mayCancel = false
+	return context.Cause(carrying)
+}
+
+func (c *carrier) cancel(
+	jobID string,
+) (isCancelled bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	steps := c.carried[jobID]
+	if steps == nil || !steps.mayCancel {
+		return false
+	}
+	steps.stop(downloadjob.ErrCancelled)
+	return true
 }
 
 func (c *carrier) carries(

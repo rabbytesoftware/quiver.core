@@ -25,14 +25,14 @@ func (r *turnedRuntime) BeginInstall(
 	ctx context.Context,
 	order domainRuntime.RunOrder,
 ) error {
-	return r.inTurn(ctx, order.JobID, func() error { return r.Runtime.BeginInstall(ctx, order) })
+	return r.inTurn(ctx, order.JobID, func() error { return r.Runtime.BeginInstall(context.WithoutCancel(ctx), order) })
 }
 
 func (r *turnedRuntime) BeginUpdate(
 	ctx context.Context,
 	order domainRuntime.RunOrder,
 ) error {
-	return r.inTurn(ctx, order.JobID, func() error { return r.Runtime.BeginUpdate(ctx, order) })
+	return r.inTurn(ctx, order.JobID, func() error { return r.Runtime.BeginUpdate(context.WithoutCancel(ctx), order) })
 }
 
 func (r *turnedRuntime) inTurn(

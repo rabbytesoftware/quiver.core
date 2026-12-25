@@ -3,6 +3,7 @@ package commands
 import (
 	"slices"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/internal/commands/internal/rule"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
@@ -26,7 +27,7 @@ func (c Move) ShouldSnapshot() bool {
 func (c Move) Validate(
 	current *downloadjob.Queue,
 ) error {
-	return requireWaiting(current, c.ID)
+	return rule.RequireWaiting(queueOf(current), c.ID)
 }
 
 func (c Move) EmitEvent(

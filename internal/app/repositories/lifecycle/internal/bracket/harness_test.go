@@ -4,6 +4,8 @@ import (
 	"context"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/entrance"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/hold"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/settle"
@@ -13,12 +15,13 @@ import (
 )
 
 type harness struct {
-	targets *targets
-	commits *mocks.Commits
-	settler settle.Settler
-	deps    deps.Deps
-	updater Updater
-	kept    *mocks.Manifests
+	targets  *targets
+	commits  *mocks.Commits
+	settler  settle.Settler
+	deps     deps.Deps
+	updater  Updater
+	kept     *mocks.Manifests
+	failures *mocks.Failures
 }
 
 func newUC(
@@ -26,10 +29,10 @@ func newUC(
 	rt *mocks.MockRuntime,
 	g *mocks.MockGraph,
 ) *harness {
-	h := &harness{targets: NewTargets().(*targets), commits: mocks.NewCommits(), kept: &mocks.Manifests{}}
-	h.settler = settle.New(a, rt, h.targets, h.commits, h.kept)
-	h.deps = deps.New(a, rt, g, h.targets, service.New(a, rt, g), withdrawNothing, h.onUpdateEnded)
-	h.updater = NewUpdater(a, rt, g, h.targets, h.settler, h.deps, h.deps, h.kept)
+	h := &harness{targets: NewTargets().(*targets), commits: mocks.NewCommits(), kept: &mocks.Manifests{}, failures: &mocks.Failures{}}
+	h.settler = settle.New(a, rt, h.targets, h.commits, deps.NewTargetDeps(a, rt, g, withdrawNothing), h.kept)
+	h.deps = deps.New(a, rt, g, h.targets, entrance.New(hold.New(), g), service.New(a, rt, g), withdrawNothing, h.onUpdateEnded)
+	h.updater = NewUpdater(a, rt, g, h.targets, h.settler, h.deps, h.deps, h.kept, h.failures, entrance.New(hold.New(), g))
 	return h
 }
 
@@ -89,17 +92,24 @@ func (h *harness) Update(
 	if err != nil || !ahead {
 		return false, err
 	}
-	if err := h.updater.(*updater).begin(ctx, updateJob(ns, target, vars)); err != nil {
+	leave, err := h.updater.(*updater).begin(ctx, updateJob(ns, target, vars))
+	if err != nil {
 		return false, err
 	}
+	leave()
 	return true, nil
 }
 
-func (h *harness) Reset(ctx context.Context, ns domain.Namespace) error {
+func (h *harness) Reset(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
 	return h.updater.Reset(ctx, ns)
 }
 
-func (h *harness) Settling(ns domain.Namespace) bool {
+func (h *harness) Settling(
+	ns domain.Namespace,
+) bool {
 	return h.settler.Settling(ns)
 }
 

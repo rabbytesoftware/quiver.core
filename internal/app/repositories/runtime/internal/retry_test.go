@@ -56,6 +56,8 @@ func freshSteps() []domainStep.Step {
 }
 
 type retryFixture struct {
+	version   *domain.Arrow
+	assembled *domain.Arrow
 	ns        domain.Namespace
 	ax        asynx.Asynx[domainRuntime.ArrowRuntime]
 	hooks     runtimeinternal.CatalogHooks
@@ -77,10 +79,8 @@ func newRetryFixture(t *testing.T) *retryFixture {
 		MarkInstalled:   func(context.Context, domain.Namespace, time.Time) error { f.installs.Add(1); return nil },
 		MarkUninstalled: noopMarkUninstalled,
 		MarkLastUsed:    noopMarkLastUsed,
-		RefreshManifest: func(context.Context, domain.Namespace, string) error { f.refreshes.Add(1); return nil },
-		Reassemble: func(context.Context, domain.Namespace, string, map[string]string) ([]domainStep.Step, error) {
-			return freshSteps(), nil
-		},
+		RefreshManifest: f.refresh(nil),
+		Reassemble:      f.reassemble,
 	}
 	f.wizard = &mocks.Wizard{StartFn: func(_ context.Context, req wizard.RunRequest) wizard.Execution {
 		idx := int(f.starts.Add(1)) - 1
@@ -88,6 +88,34 @@ func newRetryFixture(t *testing.T) *retryFixture {
 		return f.next[idx]
 	}}
 	return f
+}
+
+func (f *retryFixture) refresh(
+	err error,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+) (*domain.Arrow, error) {
+	return func(
+		context.Context,
+		domain.Namespace,
+		string,
+	) (*domain.Arrow, error) {
+		f.refreshes.Add(1)
+		return f.version, err
+	}
+}
+
+func (f *retryFixture) reassemble(
+	_ context.Context,
+	_ domain.Namespace,
+	_ string,
+	_ map[string]string,
+	manifest *domain.Arrow,
+) ([]domainStep.Step, error) {
+	f.assembled = manifest
+	return freshSteps(), nil
 }
 
 func (f *retryFixture) supervise(
@@ -136,6 +164,19 @@ func TestSuperviseExecution_InstallChecksumMismatch_RefreshesAndRetriesOnce(t *t
 	require.Len(t, got.LastReturn.Steps, 1)
 	assert.Equal(t, freshSteps()[0], got.LastReturn.Steps[0].Step)
 	assert.Equal(t, domainRuntime.StepStatusCompleted, got.LastReturn.Steps[0].Status)
+}
+
+func TestSuperviseExecution_ASwitch_IsAssembledFromTheVersionItGoesTo(
+	t *testing.T,
+) {
+	f := newRetryFixture(t)
+	f.version = &domain.Arrow{Namespace: "github.com/user/repo@nightly"}
+	seedInstallingRuntimeForHooks(t, f.ax, f.ns)
+	f.next = []wizard.Execution{succeedingExecution()}
+
+	f.supervise(t.Context(), mismatchExecution(), domain.MethodInstall)
+
+	assert.Equal(t, f.version, f.assembled)
 }
 
 func TestSuperviseExecution_UpdateChecksumMismatch_RefreshesAndRetriesOnce(t *testing.T) {
@@ -210,7 +251,7 @@ func TestSuperviseExecution_NoRetry(t *testing.T) {
 			method: domain.MethodInstall,
 			first:  mismatchExecution,
 			tweak: func(f *retryFixture) {
-				f.hooks.Reassemble = func(context.Context, domain.Namespace, string, map[string]string) ([]domainStep.Step, error) {
+				f.hooks.Reassemble = func(context.Context, domain.Namespace, string, map[string]string, *domain.Arrow) ([]domainStep.Step, error) {
 					return []domainStep.Step{testStep()}, nil
 				}
 			},
@@ -220,7 +261,7 @@ func TestSuperviseExecution_NoRetry(t *testing.T) {
 			method: domain.MethodInstall,
 			first:  mismatchExecution,
 			tweak: func(f *retryFixture) {
-				f.hooks.RefreshManifest = func(context.Context, domain.Namespace, string) error { f.refreshes.Add(1); return errBoom }
+				f.hooks.RefreshManifest = f.refresh(errBoom)
 			},
 		},
 		{
@@ -228,7 +269,7 @@ func TestSuperviseExecution_NoRetry(t *testing.T) {
 			method: domain.MethodInstall,
 			first:  mismatchExecution,
 			tweak: func(f *retryFixture) {
-				f.hooks.Reassemble = func(context.Context, domain.Namespace, string, map[string]string) ([]domainStep.Step, error) {
+				f.hooks.Reassemble = func(context.Context, domain.Namespace, string, map[string]string, *domain.Arrow) ([]domainStep.Step, error) {
 					return nil, errBoom
 				}
 			},
@@ -256,12 +297,12 @@ func TestSuperviseExecution_NoRetry(t *testing.T) {
 			method: domain.MethodInstall,
 			first:  mismatchExecution,
 			tweak: func(f *retryFixture) {
-				f.hooks.RefreshManifest = func(ctx context.Context, ns domain.Namespace, _ string) error {
+				f.hooks.RefreshManifest = func(ctx context.Context, ns domain.Namespace, _ string) (*domain.Arrow, error) {
 					f.refreshes.Add(1)
 					_, err := f.ax.Send(ctx, commands.EndExecution{
 						Namespace: ns, ExecutionID: testExecutionID, Outcome: domainRuntime.ExecutionOutcomeCancelled,
 					})
-					return err
+					return nil, err
 				}
 			},
 		},

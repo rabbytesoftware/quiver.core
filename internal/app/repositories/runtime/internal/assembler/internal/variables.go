@@ -304,13 +304,3 @@ func requireReferenced(
 	}
 	return fmt.Errorf("%w: %q", apperrors.ErrMissingVariable, declared[missing].Name)
 }
-
-func WorkDirError(
-	ns domain.Namespace,
-	err error,
-) error {
-	if errors.Is(err, vault.ErrWorkDirCollision) {
-		return fmt.Errorf("workdir %s: another identity's workdir occupies its path, remove that identity first: %w: %w", ns, apperrors.ErrAlreadyExists, err)
-	}
-	return fmt.Errorf("workdir %s: %w", ns, err)
-}

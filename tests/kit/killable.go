@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/cli/client"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
@@ -31,12 +32,13 @@ type Killable struct {
 
 func ServeKillable(
 	s *IntegrationSuite,
+	opts ...EnvOption,
 ) {
 	home := os.Getenv(killableHomeEnv)
 	if home == "" {
 		s.T().Skip("only runs as the daemon another test kills")
 	}
-	env := s.NewEnvWithHome(home, WithNetbridge(&mocks.Netbridge{}))
+	env := s.NewEnvWithHome(home, append(opts, WithNetbridge(&mocks.Netbridge{}))...)
 	fmt.Println(killableReady + env.socketPath)
 	_, _ = io.Copy(io.Discard, os.Stdin)
 }
@@ -114,4 +116,13 @@ func (k *Killable) WaitForState(
 ) {
 	t.Helper()
 	k.states.WaitFor(t, ns, want, timeout)
+}
+
+func (k *Killable) CLIClient(
+	t *testing.T,
+) *client.Client {
+	t.Helper()
+	connected, err := client.New("unix://" + k.socketPath)
+	require.NoError(t, err)
+	return connected
 }

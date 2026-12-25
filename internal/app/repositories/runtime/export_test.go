@@ -1,6 +1,10 @@
 package runtime
 
 import (
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/heritage"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/jobend"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/rest"
+
 	"context"
 	"fmt"
 
@@ -9,6 +13,7 @@ import (
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/exposure"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/jobrun"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/openport"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/printout"
@@ -28,7 +33,6 @@ func NewTestable(
 	markInstalled MarkInstalledFn,
 	markUninstalled MarkUninstalledFn,
 	markLastUsed MarkLastUsedFn,
-	hasDependents HasDependentsFn,
 	listArrows ListArrowsFn,
 	listRuntimeAggregates ListRuntimeAggregatesFn,
 	reconcileVersionBadge ...func(ctx context.Context, ns domain.Namespace) error,
@@ -37,7 +41,6 @@ func NewTestable(
 		Hooks:                 runtimeinternal.NewHooks(axRuntime),
 		axRuntime:             axRuntime,
 		wizard:                w,
-		hasDependents:         hasDependents,
 		listArrows:            listArrows,
 		listRuntimeAggregates: listRuntimeAggregates,
 		drains:                shutdown.NewGroup(),
@@ -47,6 +50,9 @@ func NewTestable(
 	}
 	repo.exposure = exposure.New(repo.nb, repo.GetRuntime)
 	repo.stopping = stopping.New(repo.GetState)
+	repo.JobEnd = jobend.New(jobrun.New().End, listRuntimeAggregates, repo.GetRuntime, repo.stopping.Until)
+	repo.Rest = rest.New(repo.GetRuntime, repo.stopping.Until)
+	repo.Heritage = heritage.New(axRuntime, repo.GetRuntime, repo.Forget)
 	repo.Launch = launch.New(axRuntime, asm, repo.GetRuntime)
 	repo.printout = printout.New(&mocks.Transcript{})
 	repo.Output = repo.printout

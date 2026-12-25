@@ -36,6 +36,7 @@ type Arrow struct {
 	StarsCheckedAt time.Time           `json:"stars_checked_at" yaml:"-"`
 	Usage          *diskusage.Usage    `json:"usage,omitempty" yaml:"-"`
 	AppPlaced      *bool               `json:"app_placed,omitempty" yaml:"-"`
+	SwitchedFrom   Namespace           `json:"switched_from,omitempty" yaml:"-"`
 }
 
 // ArrowMeta carries gorm tags so read models can embed it instead of restating

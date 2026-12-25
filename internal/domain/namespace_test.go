@@ -463,6 +463,27 @@ func TestNamespace_WithRef(t *testing.T) {
 	}
 }
 
+func TestNamespace_Names(
+	t *testing.T,
+) {
+	row := Namespace("github.com/user/app@Stable")
+	testCases := []struct {
+		name     string
+		declared Namespace
+		want     bool
+	}{
+		{name: "without a version it names every one", declared: "github.com/user/app", want: true},
+		{name: "the version, in any case", declared: "github.com/user/app@stable", want: true},
+		{name: "another version", declared: "github.com/user/app@nightly"},
+		{name: "another arrow", declared: "github.com/user/other"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, tc.declared.Names(row))
+		})
+	}
+}
+
 func TestNamespace_IsSelectedBy(
 	t *testing.T,
 ) {

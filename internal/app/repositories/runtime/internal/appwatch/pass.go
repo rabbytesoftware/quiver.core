@@ -56,10 +56,10 @@ func (p *pass) version(
 	version models.VersionView,
 ) {
 	desktop := version.Metadata.Targets[p.watch.os].Expose.Desktop
-	if len(desktop) == 0 {
+	ns := version.Namespace
+	if len(desktop) == 0 || p.watch.left[ns] > 0 {
 		return
 	}
-	ns := version.Namespace
 	rt, err := p.watch.axRuntime.Get(ctx, ns.String())
 	if err != nil {
 		return

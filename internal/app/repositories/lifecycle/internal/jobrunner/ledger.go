@@ -9,6 +9,7 @@ import (
 	"time"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/conclusion"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
@@ -17,6 +18,8 @@ const (
 	longestPause = time.Minute
 	theQueue     = ""
 )
+
+var errApart = errors.New("goes on apart")
 
 type ledger struct {
 	queue Queue
@@ -55,12 +58,23 @@ func (l *ledger) write(
 ) {
 	l.forget(jobID)
 	err := entry(ctx)
+	if errors.Is(err, errApart) {
+		return
+	}
 	if err == nil || isRefusal(err) {
 		l.startOver(jobID)
 	}
-	if err == nil {
-		return
+	if err != nil {
+		l.postpone(ctx, jobID, entry, err)
 	}
+}
+
+func (l *ledger) postpone(
+	ctx context.Context,
+	jobID string,
+	entry func(ctx context.Context) error,
+	err error,
+) {
 	if isRefusal(err) {
 		slog.InfoContext(ctx, "job runner: a job went on without this", "job", jobID, "err", err)
 		return
@@ -217,13 +231,6 @@ func (l *ledger) fail(
 	job downloadjob.Job,
 	reason error,
 ) {
-	slog.WarnContext(ctx, "job runner: a job failed", "job", job.ID, "ns", job.Namespace, "err", reason)
-	l.finish(ctx, job, failureOf(reason))
-}
-
-func failureOf(
-	reason error,
-) downloadjob.Ending {
-	code, sentence, detail := apperrors.Describe(reason)
-	return downloadjob.Ending{Outcome: downloadjob.StageFailed, Code: code, Message: sentence, Detail: detail}
+	slog.WarnContext(ctx, "job runner: a job ended early", "job", job.ID, "ns", job.Namespace, "err", reason)
+	l.finish(ctx, job, conclusion.EndingOf(reason))
 }

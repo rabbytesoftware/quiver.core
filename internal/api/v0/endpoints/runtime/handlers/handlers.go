@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -10,6 +11,7 @@ import (
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
 	outputdto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/output"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/stopping"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -37,7 +39,7 @@ func New(
 // @Param        method  path  string                          true   "Method name (install | uninstall | execute | stop | update | <custom>)"
 // @Param        body    body  apidto.ExecuteMethodRequestDTO  false  "Optional variables"
 // @Success      200     {object}  libs.MutationResponse             "No-op: already installed, or nothing newer to update to"
-// @Success      202     {object}  libs.MutationResultResponse{data=download.AcceptedJobDTO}  "Method accepted; data is there for an install and an update"
+// @Success      202     {object}  libs.MutationResultResponse{data=download.AcceptedJobDTO}  "Method accepted. An install and an update answer with their job. A stop answers with data.steps_skipped instead: whether its stop steps were skipped, because neither the arrow's folder nor what the run recorded of it could be used"
 // @Failure      400     {object}  libs.ErrResponse                  "Invalid request, or a reserved variable was set"
 // @Failure      404     {object}  libs.ErrResponse                  "Arrow not found"
 // @Failure      409     {object}  libs.ErrResponse                  "Arrow already running, a cyclic dependency, or another identity's workdir occupies this identity's path (no step runs)"
@@ -60,6 +62,8 @@ func (h *Handlers) Execute(
 		h.enqueue(c, ns, req.Variables, h.svc.Install)
 	case "_update", "update":
 		h.enqueue(c, ns, req.Variables, h.svc.Update)
+	case "stop":
+		h.stop(c, ns)
 	default:
 		h.begin(c, ns, method, req.Variables)
 	}
@@ -111,10 +115,26 @@ func (h *Handlers) run(
 		return h.svc.Uninstall(ctx, ns, variables)
 	case "execute":
 		return h.svc.Execute(ctx, ns, domain.MethodExecute, variables)
-	case "stop":
-		return h.svc.Stop(ctx, ns)
 	}
 	return h.svc.Execute(ctx, ns, method, variables)
+}
+
+func (h *Handlers) stop(
+	c *gin.Context,
+	ns domain.Namespace,
+) {
+	ctx := c.Request.Context()
+	if err := h.svc.Stop(ctx, ns); err != nil {
+		libs.WriteFailure(c, err, string(ns))
+		return
+	}
+	rt, err := h.svc.GetRuntime(ctx, ns)
+	if err != nil || rt == nil {
+		slog.WarnContext(ctx, "stop: read what became of its steps", "ns", ns, "err", err)
+		libs.WriteMutationOK(c, http.StatusAccepted, string(ns))
+		return
+	}
+	libs.WriteMutationResult(c, http.StatusAccepted, string(ns), stopping.Result{StepsSkipped: rt.HasSkippedSteps()})
 }
 
 // @Summary      Get runtime

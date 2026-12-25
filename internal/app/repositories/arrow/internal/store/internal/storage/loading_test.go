@@ -41,19 +41,53 @@ func TestFindByKey_CorruptData_Error(
 	require.ErrorContains(t, err, "unmarshal")
 }
 
-func TestFindAll_CorruptData_Error(
+func TestFindAll_RowThatCannotBeDecoded_IsLeftOut(
 	t *testing.T,
 ) {
+	const (
+		whole        = domain.Namespace("github.com/user/whole@v1.0.0")
+		damaged      = domain.Namespace("github.com/user/damaged@v1.0.0")
+		halfReadable = domain.Namespace("github.com/user/half@v1.0.0")
+		halfDamaged  = domain.Namespace("github.com/user/half@v2.0.0")
+	)
+	ctx := context.Background()
 	db, s := newTestStoreWithDB(t)
-	ns := domain.Namespace("github.com/user/corrupt2@v1.0.0")
+	for _, ns := range []domain.Namespace{whole, damaged, halfReadable, halfDamaged} {
+		require.NoError(t, s.SaveVersion(ctx, ns, domain.Arrow{Namespace: ns}))
+	}
+	corruptManifest(t, db, damaged)
+	require.NoError(t, db.Exec(`UPDATE catalog_arrow_versions SET manifest = '{' WHERE namespace = ? AND ref = ?`,
+		halfDamaged.BareNamespace().String(), halfDamaged.Ref()).Error)
 
-	err := s.Save(context.Background(), testViewModel(ns))
+	views, err := s.FindAll(ctx)
+	require.NoError(t, err)
+	rows, err := s.FindRows(ctx)
 	require.NoError(t, err)
 
-	corruptManifest(t, db, ns)
+	readable := []domain.Namespace{}
+	for _, view := range views {
+		require.Len(t, view.Versions, 1)
+		readable = append(readable, view.Versions[0].Namespace)
+	}
+	assert.Equal(t, []domain.Namespace{halfReadable, whole}, readable)
+	assert.ElementsMatch(t, []domain.Namespace{whole, damaged, halfReadable, halfDamaged}, rows)
+}
 
-	_, err = s.FindAll(context.Background())
-	require.ErrorContains(t, err, "unmarshal")
+func TestFindRows(
+	t *testing.T,
+) {
+	ctx := context.Background()
+	db, s := newTestStoreWithDB(t)
+	bare := domain.Namespace("github.com/user/bare")
+	require.NoError(t, s.SaveVersion(ctx, bare, domain.Arrow{Namespace: bare}))
+
+	rows, err := s.FindRows(ctx)
+	require.NoError(t, err)
+	require.NoError(t, db.Exec(`DROP TABLE catalog_arrow_versions`).Error)
+	_, lostErr := s.FindRows(ctx)
+
+	assert.Equal(t, []domain.Namespace{bare}, rows)
+	assert.ErrorContains(t, lostErr, "names of the rows")
 }
 
 func TestStorage_FindByKey_PrefersUserInstalledThenNewest(

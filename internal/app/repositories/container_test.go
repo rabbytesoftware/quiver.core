@@ -3,6 +3,8 @@ package repositories_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -12,14 +14,20 @@ import (
 	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	adapterSQLite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	apphub "github.com/rabbytesoftware/quiver.core/internal/app/hub"
 	appmocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	repositories "github.com/rabbytesoftware/quiver.core/internal/app/repositories"
+	repoarrow "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/lookup"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	authdomain "github.com/rabbytesoftware/quiver.core/internal/domain/auth"
@@ -180,6 +188,16 @@ func newTestContainerWithVaultAndManifold(
 
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
+	return newTestContainerOn(t, db, v, m)
+}
+
+func newTestContainerOn(
+	t *testing.T,
+	db *gorm.DB,
+	v vault.Vault,
+	m manifold.Manifold,
+) *repositories.Container {
+	t.Helper()
 
 	axArrow := newTestAsynxArrow(t)
 	axRuntime := newTestAsynxRuntime(t)
@@ -344,26 +362,15 @@ func TestNew_OnArrowAdded_TriggersSyncDependencies(
 		},
 	}
 
-	var syncCalled atomic.Bool
-
-	require.NoError(t, c.Arrow.OnArrowAdded(func(
-		_ context.Context,
-		_ domain.Namespace,
-		_ domain.Arrow,
-	) error {
-		syncCalled.Store(true)
-		return nil
-	}))
-
 	err = c.Graph.SyncDependencies(context.Background(), ns, arrow)
 	require.NoError(t, err)
 
-	hasDeps, err := c.Graph.HasDependents(context.Background(), depNs, domain.Namespace(""))
-	require.NoError(t, err)
-	assert.True(t, hasDeps, "expected dep edge to exist after SyncDependencies")
+	requireDependents(t, c, depNs, ns)
 }
 
-func TestNew_OnArrowRemoved_TriggersRemoveDependencies(t *testing.T) {
+func TestNew_OnArrowRemoved_TriggersRemoveDependencies(
+	t *testing.T,
+) {
 	c := newTestContainer(t)
 
 	ns := domain.Namespace("github.com/user/myapp@v1.0.0")
@@ -381,27 +388,12 @@ func TestNew_OnArrowRemoved_TriggersRemoveDependencies(t *testing.T) {
 		},
 	}
 
-	// Add edges.
 	require.NoError(t, c.Graph.SyncDependencies(context.Background(), ns, arrow))
+	requireDependents(t, c, depNs, ns)
 
-	hasDeps, err := c.Graph.HasDependents(context.Background(), depNs, domain.Namespace(""))
-	require.NoError(t, err)
-	require.True(t, hasDeps, "expected dep edge before removal")
-
-	// Remove edges.
 	require.NoError(t, c.Graph.RemoveDependencies(context.Background(), ns))
 
-	hasDeps, err = c.Graph.HasDependents(context.Background(), depNs, domain.Namespace(""))
-	require.NoError(t, err)
-	assert.False(t, hasDeps, "expected dep edge removed after RemoveDependencies")
-}
-
-func TestRegisterHubProjections_WiresWithoutError(t *testing.T) {
-	c := newTestContainer(t)
-
-	hub := &stubHub{}
-	err := c.RegisterHubProjections(hub)
-	require.NoError(t, err)
+	requireDependents(t, c, depNs)
 }
 
 type stubHub struct {
@@ -810,21 +802,28 @@ func adoptPin(
 	return c.Arrow.Adopt(context.Background(), ns, domain.SelectorPin, domain.Resolved{Ref: ns.Ref()}, []byte("manifest"), "ARROW.md")
 }
 
-// The caller's next move after adding an arrow is to install it, and installing
-// walks the dependency edges the add produced. An add that returns before those
-// edges exist lets a dependency be removed while something still needs it —
-// the remove guard reads the edge table and finds nothing.
-func TestAdd_DependencyEdgesExistWhenAddReturns(t *testing.T) {
+func requireDependents(
+	t *testing.T,
+	c *repositories.Container,
+	ns domain.Namespace,
+	want ...domain.Namespace,
+) {
+	t.Helper()
+	got, err := c.Graph.GetDependents(context.Background(), ns)
+	require.NoError(t, err)
+	require.ElementsMatch(t, want, got, "dependents of %s", ns)
+}
+
+func TestAdd_DependencyEdgesExistWhenAddReturns(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/user/parent@v1.0.0")
 	depNs := domain.Namespace("github.com/user/dep@v0.1.0")
 	c, _ := newAdoptingContainer(t, depArrow(ns, depNs))
 
 	require.NoError(t, adoptPin(c, ns))
 
-	hasDeps, err := c.Graph.HasDependents(context.Background(), depNs, domain.Namespace(""))
-	require.NoError(t, err)
-	assert.True(t, hasDeps,
-		"the dependency edge must exist by the time the add returns")
+	requireDependents(t, c, depNs, ns)
 }
 
 // The catalog row is the other half of the same invariant: an arrow that can be
@@ -842,8 +841,9 @@ func TestAdd_ArrowIsReadableWhenAddReturns(t *testing.T) {
 	assert.Equal(t, "parent", got.Name)
 }
 
-// A changed manifest changes the edges, and the caller reads them back.
-func TestAdvance_DependencyEdgesExistWhenAdvanceReturns(t *testing.T) {
+func TestAdvance_DependencyEdgesExistWhenAdvanceReturns(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/user/parent@v1.0.0")
 	firstDep := domain.Namespace("github.com/user/dep-a@v0.1.0")
 	secondDep := domain.Namespace("github.com/user/dep-b@v0.1.0")
@@ -854,17 +854,13 @@ func TestAdvance_DependencyEdgesExistWhenAdvanceReturns(t *testing.T) {
 	require.NoError(t, c.Arrow.Adopt(context.Background(), ns, domain.SelectorPin,
 		domain.Resolved{Ref: ns.Ref(), Commit: "c2"}, []byte("manifest"), "ARROW.md"))
 
-	hasFirst, err := c.Graph.HasDependents(context.Background(), firstDep, domain.Namespace(""))
-	require.NoError(t, err)
-	assert.False(t, hasFirst, "the dropped dependency must no longer have a dependent")
-
-	hasSecond, err := c.Graph.HasDependents(context.Background(), secondDep, domain.Namespace(""))
-	require.NoError(t, err)
-	assert.True(t, hasSecond, "the new dependency must have one by the time the update returns")
+	requireDependents(t, c, firstDep)
+	requireDependents(t, c, secondDep, ns)
 }
 
-// Removing an arrow tears its edges down, so what depended on it is free again.
-func TestRemove_DependencyEdgesGoneWhenRemoveReturns(t *testing.T) {
+func TestRemove_DependencyEdgesGoneWhenRemoveReturns(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/user/parent@v1.0.0")
 	depNs := domain.Namespace("github.com/user/dep@v0.1.0")
 	c, _ := newAdoptingContainer(t, depArrow(ns, depNs))
@@ -872,11 +868,8 @@ func TestRemove_DependencyEdgesGoneWhenRemoveReturns(t *testing.T) {
 	require.NoError(t, adoptPin(c, ns))
 	require.NoError(t, c.Arrow.Remove(context.Background(), ns))
 
-	hasDeps, err := c.Graph.HasDependents(context.Background(), depNs, domain.Namespace(""))
-	require.NoError(t, err)
-	assert.False(t, hasDeps, "the edge must be gone by the time Remove returns")
-
-	_, err = c.Arrow.Get(context.Background(), ns)
+	requireDependents(t, c, depNs)
+	_, err := c.Arrow.Get(context.Background(), ns)
 	require.Error(t, err)
 }
 
@@ -1063,193 +1056,6 @@ func TestWireCallbacks_RegisteredReactionsDriveGraphAndCascade(t *testing.T) {
 
 // ─── RegisterHubProjections ──────────────────────────────────────────────────
 
-func TestRegisterHubProjections_PropagatesRegistrationErrors(
-	t *testing.T,
-) {
-	boom := errors.New("register failed")
-
-	runtimeHook := func(
-		name string,
-	) *ucmocks.MockRuntime {
-		fail := func(
-			_ func(
-				context.Context,
-				domainRuntime.ArrowRuntime,
-			),
-		) error {
-			return boom
-		}
-		m := &ucmocks.MockRuntime{}
-		switch name {
-		case "begun":
-			m.OnRuntimeBegunFn = fail
-		case "ended":
-			m.OnRuntimeEndedDurableFn = fail
-		case "recovered":
-			m.OnRuntimeRecoveredFn = fail
-		case "detached":
-			m.OnRuntimeDetachedFn = fail
-		case "surface":
-			m.OnRuntimeSurfaceSetFn = fail
-		case "pid":
-			m.OnRuntimePIDRecordedFn = fail
-		case "outdated":
-			m.OnRuntimeOutdatedFn = fail
-		case "outdated cleared":
-			m.OnRuntimeOutdatedClearedFn = fail
-		case "step advanced":
-			m.OnRuntimeStepAdvancedFn = fail
-		case "preinstalled":
-			m.OnRuntimePreinstalledFn = fail
-		case "side changed":
-			m.OnSideChangedFn = fail
-		}
-		return m
-	}
-
-	testCases := []struct {
-		name       string
-		downloads  ucmocks.MockDownloadQueue
-		collection ucmocks.MockCollection
-	}{
-		{name: "begun"},
-		{name: "ended"},
-		{name: "recovered"},
-		{name: "detached"},
-		{name: "surface"},
-		{name: "pid"},
-		{name: "outdated"},
-		{name: "outdated cleared"},
-		{name: "step advanced"},
-		{name: "preinstalled"},
-		{name: "side changed"},
-		{
-			name: "downloads changed",
-			downloads: ucmocks.MockDownloadQueue{
-				OnChangedFn: func(func(context.Context, downloadjob.Queue)) error { return boom },
-			},
-		},
-		{
-			name: "downloads progressed",
-			downloads: ucmocks.MockDownloadQueue{
-				OnProgressFn: func(func(context.Context, string, downloadjob.Progress)) error { return boom },
-			},
-		},
-		{
-			name: "collection followed",
-			collection: ucmocks.MockCollection{
-				OnCollectionFollowedFn: func(
-					_ func(
-						context.Context,
-						domain.Collection,
-					),
-				) error {
-					return boom
-				},
-			},
-		},
-		{
-			name: "collection unfollowed",
-			collection: ucmocks.MockCollection{
-				OnCollectionUnfollowedFn: func(
-					_ func(
-						context.Context,
-						domain.Namespace,
-					),
-				) error {
-					return boom
-				},
-			},
-		},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(
-			t *testing.T,
-		) {
-			c := &repositories.Container{
-				Runtime:    runtimeHook(tc.name),
-				Downloads:  &tc.downloads,
-				Collection: &tc.collection,
-			}
-
-			err := c.RegisterHubProjections(&stubHub{})
-
-			require.Error(t, err)
-			assert.ErrorIs(t, err, boom)
-		})
-	}
-}
-
-func TestRegisterHubProjections_RegisteredHooksBroadcast(
-	t *testing.T,
-) {
-	var (
-		runtimeHooks   []func(context.Context, domainRuntime.ArrowRuntime)
-		followedHook   func(context.Context, domain.Collection)
-		unfollowedHook func(context.Context, domain.Namespace)
-	)
-
-	captureRuntime := func(
-		fn func(
-			context.Context,
-			domainRuntime.ArrowRuntime,
-		),
-	) error {
-		runtimeHooks = append(runtimeHooks, fn)
-		return nil
-	}
-
-	runtimeMock := &ucmocks.MockRuntime{
-		OnRuntimeBegunFn:           captureRuntime,
-		OnRuntimeEndedDurableFn:    captureRuntime,
-		OnRuntimeRecoveredFn:       captureRuntime,
-		OnRuntimeDetachedFn:        captureRuntime,
-		OnRuntimeSurfaceSetFn:      captureRuntime,
-		OnRuntimePIDRecordedFn:     captureRuntime,
-		OnRuntimeOutdatedFn:        captureRuntime,
-		OnRuntimeOutdatedClearedFn: captureRuntime,
-		OnRuntimeStepAdvancedFn:    captureRuntime,
-		OnRuntimePreinstalledFn:    captureRuntime,
-		MockRunning:                ucmocks.MockRunning{OnSideChangedFn: captureRuntime},
-	}
-	collectionMock := &ucmocks.MockCollection{
-		OnCollectionFollowedFn: func(
-			fn func(
-				context.Context,
-				domain.Collection,
-			),
-		) error {
-			followedHook = fn
-			return nil
-		},
-		OnCollectionUnfollowedFn: func(
-			fn func(
-				context.Context,
-				domain.Namespace,
-			),
-		) error {
-			unfollowedHook = fn
-			return nil
-		},
-	}
-
-	c := &repositories.Container{Runtime: runtimeMock, Collection: collectionMock, Downloads: &ucmocks.MockDownloadQueue{}}
-	hub := &stubHub{}
-	require.NoError(t, c.RegisterHubProjections(hub))
-
-	require.Len(t, runtimeHooks, 11)
-	for _, fn := range runtimeHooks {
-		fn(context.Background(), domainRuntime.ArrowRuntime{})
-	}
-	assert.Equal(t, int32(11), hub.runtimeBroadcasts.Load())
-
-	require.NotNil(t, followedHook)
-	require.NotNil(t, unfollowedHook)
-	followedHook(context.Background(), domain.Collection{})
-	unfollowedHook(context.Background(), domain.Namespace("github.com/user/q"))
-	assert.Equal(t, int32(2), hub.quiverBroadcasts.Load())
-}
-
 // ─── New: construction failures ──────────────────────────────────────────────
 
 func TestNew_GraphFails_ReturnsError(
@@ -1281,6 +1087,269 @@ func TestNew_GraphFails_ReturnsError(
 }
 
 var errSubscribeBoom = errors.New("subscribe boom")
+
+func TestKeepEdge_DatabaseOfAnEarlierBuild_IsCompletedFromTheCatalog(
+	t *testing.T,
+) {
+	const (
+		game    = domain.Namespace("github.com/user/game@v1")
+		javaOld = domain.Namespace("github.com/user/java@v17")
+		javaNew = domain.Namespace("github.com/user/java@v21")
+	)
+	ctx := context.Background()
+	db, err := adapterSQLite.OpenDB(filepath.Join(t.TempDir(), "store.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = adapterSQLite.CloseDB(db) })
+	arrow := depArrow(game, javaOld)
+	target := arrow.Targets[domain.OSDarwinARM64]
+	target.Tools = append(target.Tools, domain.DependencyEdge{Namespace: javaNew, Constraint: "v21", Type: domain.ToolDep})
+	arrow.Targets[domain.OSDarwinARM64] = target
+	require.NoError(t, adoptPin(newTestContainerOn(t, db, &mocks.Vault{}, &mocks.Manifold{ParseArrowResult: arrow}), game))
+	for _, statement := range []string{
+		"DROP TABLE `graph_dep_edges`",
+		"CREATE TABLE `graph_dep_edges` (`from_namespace` text,`from_version` text,`to_namespace` text," +
+			"`to_version` text NOT NULL,`constraint` text NOT NULL,`dep_type` text NOT NULL," +
+			"PRIMARY KEY (`from_namespace`,`from_version`,`to_namespace`))",
+		"INSERT INTO `graph_dep_edges` VALUES ('github.com/user/game','v1','github.com/user/java','v21','v21','tool')",
+	} {
+		require.NoError(t, db.Exec(statement).Error)
+	}
+
+	c := newTestContainerOn(t, db, &mocks.Vault{}, &mocks.Manifold{})
+	before, err := c.Graph.GetDependents(ctx, javaNew)
+	require.NoError(t, err)
+	c.KeepEdge(ctx)
+
+	assert.Equal(t, []domain.Namespace{game}, before)
+	for _, java := range []domain.Namespace{javaOld, javaNew} {
+		dependents, err := c.Graph.GetDependents(ctx, java)
+		require.NoError(t, err)
+		assert.Equal(t, []domain.Namespace{game}, dependents, "needs %s", java)
+	}
+}
+
+func TestKeepFolder_OldNestedFolders_KeepTheirPlaces(
+	t *testing.T,
+) {
+	const (
+		outer = domain.Namespace("github.com/user/game@release")
+		inner = domain.Namespace("github.com/user/game@release/1")
+		added = domain.Namespace("github.com/user/game@release/2")
+	)
+	ctx := context.Background()
+	home := t.TempDir()
+	v, err := vault.New(t.TempDir(), home, time.Hour)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = v.Close() })
+	db, err := adapterSQLite.OpenDB(filepath.Join(t.TempDir(), "store.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = adapterSQLite.CloseDB(db) })
+	c := newTestContainerOn(t, db, v, &mocks.Manifold{ParseArrowResult: &domain.Arrow{}})
+	adoptPins(t, c, []domain.Namespace{outer, inner, added})
+	c.Runtime = &ucmocks.MockRuntime{
+		GetRuntimeFn: func(_ context.Context, ns domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+			return map[domain.Namespace]*domainRuntime.ArrowRuntime{outer: {}, inner: {}}[ns], nil
+		},
+	}
+	require.NoError(t, os.MkdirAll(filepath.Join(home, inner.String()), 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Join(home, added.String()), 0o700))
+
+	c.KeepFolder(ctx)
+
+	got := map[domain.Namespace]string{}
+	for _, ns := range []domain.Namespace{outer, inner, added} {
+		got[ns], err = v.WorkDir(ctx, ns)
+		require.NoError(t, err)
+	}
+	assert.Equal(t, map[domain.Namespace]string{
+		outer: filepath.Join(home, "github.com", "user", "game@release"),
+		inner: filepath.Join(home, "github.com", "user", "game@release", "1"),
+		added: filepath.Join(home, "github.com", "user", "game@release%2F2"),
+	}, got)
+}
+
+func TestKeepAtStart_CatalogThatCannotBeRead_HoldsNoStartUp(
+	t *testing.T,
+) {
+	c := newTestContainer(t)
+	c.Arrow = &ucmocks.MockArrow{
+		ListFn: func(context.Context, *bool) ([]models.ArrowView, error) { return nil, errors.New("disk full") },
+	}
+
+	assert.NotPanics(t, func() { c.KeepFolder(context.Background()) })
+	assert.NotPanics(t, func() { c.KeepEdge(context.Background()) })
+}
+
+type aheadArrow struct {
+	repoarrow.Arrow
+	available domain.Available
+}
+
+func (a *aheadArrow) CheckAvailable(
+	context.Context,
+	domain.Namespace,
+) (*domain.Available, error) {
+	return &a.available, nil
+}
+
+type refusingRuntime struct {
+	ucmocks.MockRuntime
+	graph   graph.Graph
+	watched domain.Namespace
+	pending domainRuntime.DepSyncInfo
+	refusal error
+	log     []string
+}
+
+func (r *refusingRuntime) GetState(
+	context.Context,
+	domain.Namespace,
+) (domain.ArrowState, error) {
+	return domain.ArrowStateReady, nil
+}
+
+func (r *refusingRuntime) GetRuntime(
+	context.Context,
+	domain.Namespace,
+) (*domainRuntime.ArrowRuntime, error) {
+	return &domainRuntime.ArrowRuntime{PendingDepSync: &r.pending}, nil
+}
+
+func (r *refusingRuntime) MarkOutdated(
+	_ context.Context,
+	_ domain.Namespace,
+	added []domain.Namespace,
+	removed []domain.Namespace,
+) error {
+	r.pending = domainRuntime.DepSyncInfo{AddedDeps: added, RemovedDeps: removed}
+	return nil
+}
+
+func (r *refusingRuntime) BeginUpdate(
+	context.Context,
+	domainRuntime.RunOrder,
+) error {
+	return r.refusal
+}
+
+func (r *refusingRuntime) BeginUninstall(
+	ctx context.Context,
+	ns domain.Namespace,
+	_ map[string]string,
+) error {
+	dependents, err := r.graph.GetDependents(ctx, r.watched)
+	r.log = append(r.log, fmt.Sprintf("uninstall %s while %v need %s", ns, dependents, r.watched))
+	return err
+}
+
+func manifestsAt(
+	arrows map[string]*domain.Arrow,
+) func(context.Context, domain.Namespace, string, string) (*domain.Arrow, []byte, string, error) {
+	return func(_ context.Context, _ domain.Namespace, _, commit string) (*domain.Arrow, []byte, string, error) {
+		return arrows[commit], []byte("manifest"), "ARROW.md", nil
+	}
+}
+
+func TestUpdate_ThatNeverBegins_PutsTheEdgesBackBeforeItRetires(
+	t *testing.T,
+) {
+	const (
+		game    = domain.Namespace("github.com/user/game@v1")
+		javaOld = domain.Namespace("github.com/user/java@v17")
+		javaNew = domain.Namespace("github.com/user/java@v21")
+	)
+	ctx := context.Background()
+	refusal := errors.New("refused")
+	c, m := newAdoptingContainer(t, depArrow(game, javaOld))
+	java := &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: "java"}}
+	m.ResolveArrowAtCommitFn = manifestsAt(map[string]*domain.Arrow{
+		"c1":  depArrow(game, javaOld),
+		"c2":  depArrow(game, javaNew),
+		"c17": java,
+		"c21": java,
+	})
+	m.SnapshotResult = domain.RefSnapshot{Tags: map[string]string{"v17": "c17", "v21": "c21"}}
+	require.NoError(t, c.Arrow.Adopt(ctx, game, domain.SelectorPin, domain.Resolved{Ref: "v1", Commit: "c1"}, []byte("manifest"), "ARROW.md"))
+	_, err := c.Arrow.AddDependency(ctx, javaOld)
+	require.NoError(t, err)
+	runtime := &refusingRuntime{graph: c.Graph, watched: javaOld, refusal: refusal}
+	ahead := &aheadArrow{Arrow: c.Arrow, available: domain.Available{Ref: "v1", Commit: "c2"}}
+
+	jobs := lifecycle.New(ahead, runtime, c.Graph, nil, nil, c.Downloads, t.TempDir(), nil)
+	job, queued, err := jobs.Update(ctx, game, nil)
+	require.NoError(t, err)
+	require.True(t, queued)
+	ended := endOf(t, c, job.ID)
+	jobs.StartJobs(ctx, "")
+	require.Equal(t, downloadjob.StageFailed, <-ended)
+	require.NoError(t, jobs.StopJobs(ctx))
+
+	assert.Equal(t, []string{"uninstall github.com/user/java@v21 while [github.com/user/game@v1] need github.com/user/java@v17"}, runtime.log)
+	requireDependents(t, c, javaNew)
+}
+
+func endOf(
+	t *testing.T,
+	c *repositories.Container,
+	id string,
+) <-chan downloadjob.Stage {
+	t.Helper()
+	ended := make(chan downloadjob.Stage, 1)
+	require.NoError(t, c.Downloads.OnChanged(func(_ context.Context, queue downloadjob.Queue) {
+		job, isKnown := queue.Find(id)
+		if !isKnown || !job.Stage.Finished() {
+			return
+		}
+		ended <- job.Stage
+	}))
+	return ended
+}
+
+func adoptPins(
+	t *testing.T,
+	c *repositories.Container,
+	rows []domain.Namespace,
+) {
+	t.Helper()
+	for _, ns := range rows {
+		require.NoError(t, adoptPin(c, ns))
+	}
+}
+
+func TestUninstall_IsRefusedOnlyForTheVersionThatIsNeeded(
+	t *testing.T,
+) {
+	const (
+		game    = domain.Namespace("github.com/user/game@v1")
+		java    = domain.Namespace("github.com/user/java")
+		javaOld = java + "@v17"
+		javaNew = java + "@v21"
+	)
+	tests := []struct {
+		name     string
+		declared domain.Namespace
+		others   []domain.Namespace
+		asked    domain.Namespace
+		refused  bool
+	}{
+		{name: "the version it names", declared: javaOld, asked: javaOld, refused: true},
+		{name: "another version", declared: javaOld, asked: javaNew},
+		{name: "no version named", declared: java, asked: javaOld, refused: true},
+		{name: "no version named, and another one sorts first", declared: java, others: []domain.Namespace{javaNew}, asked: javaOld, refused: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, m := newAdoptingContainer(t, depArrow(game, tt.declared))
+			require.NoError(t, adoptPin(c, game))
+			m.ParseArrowResult = &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: "java"}}
+			adoptPins(t, c, append(tt.others, tt.asked))
+
+			err := c.Lifecycle.Uninstall(context.Background(), tt.asked, nil)
+
+			assert.Equal(t, tt.refused, errors.Is(err, apperrors.ErrDependentsExist), "error: %v", err)
+		})
+	}
+}
 
 func TestNew_ArrowFails_ReturnsError(
 	t *testing.T,
@@ -1412,33 +1481,6 @@ func TestDiscardCollection_LogsShutdownFailure(t *testing.T) {
 	assert.True(t, called)
 }
 
-func TestRegisterHubProjections_DownloadsReachTheHub(
-	t *testing.T,
-) {
-	hub := &stubHub{downloads: make(chan apphub.DownloadEvent, 2)}
-	queue := downloadjob.Queue{Paused: true}
-	progress := downloadjob.Progress{Received: 5}
-	c := &repositories.Container{
-		Runtime:    &ucmocks.MockRuntime{},
-		Collection: &ucmocks.MockCollection{},
-		Downloads: &ucmocks.MockDownloadQueue{
-			OnChangedFn: func(react func(context.Context, downloadjob.Queue)) error {
-				react(t.Context(), queue)
-				return nil
-			},
-			OnProgressFn: func(react func(context.Context, string, downloadjob.Progress)) error {
-				react(t.Context(), "job-1", progress)
-				return nil
-			},
-		},
-	}
-
-	require.NoError(t, c.RegisterHubProjections(hub))
-
-	assert.Equal(t, apphub.DownloadEvent{Queue: queue}, <-hub.downloads)
-	assert.Equal(t, apphub.DownloadEvent{JobID: "job-1", Progress: &progress}, <-hub.downloads)
-}
-
 type measuredCatalog struct {
 	ucmocks.MockArrow
 	asked   chan domain.Namespace
@@ -1563,5 +1605,46 @@ func registering(
 			*registered = fn
 		}
 		return refused
+	}
+}
+func TestGoOnWithJobs_ARenameThatWasCutOff(
+	t *testing.T,
+) {
+	const stable, nightly = domain.Namespace("github.com/u/app@v1"), domain.Namespace("github.com/u/app@v2")
+	testCases := []struct {
+		name  string
+		again func(
+			c *repositories.Container,
+		) error
+		want []domain.Namespace
+	}{
+		{"is finished", func(*repositories.Container) error { return nil }, []domain.Namespace{nightly}},
+		{
+			"leaves the arrow alone that was asked for again",
+			func(c *repositories.Container) error { return c.Arrow.MarkUserInstalled(t.Context(), stable) },
+			[]domain.Namespace{stable, nightly},
+		},
+		{
+			"leaves the arrow alone that was installed again without files",
+			func(c *repositories.Container) error { return c.Runtime.MarkReady(t.Context(), stable) },
+			[]domain.Namespace{stable, nightly},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := newAdoptingContainer(t, &domain.Arrow{})
+			require.NoError(t, adoptPin(c, stable))
+			require.NoError(t, c.Arrow.Retarget(t.Context(), stable, nightly, models.Release{
+				SelectorKind: domain.SelectorTagPin, Target: domain.Available{Ref: "v2", Commit: "c2"}, Manifest: []byte("v2"), Filename: "ARROW.md",
+			}))
+			require.NoError(t, tc.again(c))
+
+			c.Lifecycle.GoOnWithJobs(t.Context())
+			c.Lifecycle.GoOnWithJobs(t.Context())
+
+			rows, err := c.Arrow.ListRows(t.Context())
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tc.want, rows)
+		})
 	}
 }

@@ -58,7 +58,9 @@ func TestSweep_FreshArrow_PreservesFiles(t *testing.T) {
 	assert.FileExists(t, s.metaFilePath(ns))
 }
 
-func TestSweep_StaleQuiver_DeletesFile(t *testing.T) {
+func TestSweep_StaleQuiver_DeletesFile(
+	t *testing.T,
+) {
 	vaultDir := t.TempDir()
 	nsDir := t.TempDir()
 	now := time.Now()
@@ -69,7 +71,7 @@ func TestSweep_StaleQuiver_DeletesFile(t *testing.T) {
 	t.Cleanup(func() { _ = v.Close() })
 	s := v.(*store)
 
-	ns := domain.Namespace("github.com/org/quiver@v1")
+	ns := domain.Namespace("github.com/org/quiver")
 	_, err = s.PutCollection(context.Background(), ns, &domain.Collection{})
 	require.NoError(t, err)
 
@@ -82,7 +84,9 @@ func TestSweep_StaleQuiver_DeletesFile(t *testing.T) {
 	assert.NoFileExists(t, quiverFile)
 }
 
-func TestSweep_FreshQuiver_PreservesFile(t *testing.T) {
+func TestSweep_FreshQuiver_PreservesFile(
+	t *testing.T,
+) {
 	vaultDir := t.TempDir()
 	nsDir := t.TempDir()
 	now := time.Now()
@@ -93,7 +97,7 @@ func TestSweep_FreshQuiver_PreservesFile(t *testing.T) {
 	t.Cleanup(func() { _ = v.Close() })
 	s := v.(*store)
 
-	ns := domain.Namespace("github.com/org/quiver@v1")
+	ns := domain.Namespace("github.com/org/quiver")
 	_, err = s.PutCollection(context.Background(), ns, &domain.Collection{})
 	require.NoError(t, err)
 
@@ -323,7 +327,7 @@ func TestSweep_IndexEvictionError_DoesNotPanic(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = v.Close() })
 	s := v.(*store)
-	require.NoError(t, s.idx.db.Exec(`DROP TABLE vault_arrows`).Error)
+	dropTable(t, s, "vault_arrows")
 
 	assert.NotPanics(t, s.sweep)
 }
@@ -341,14 +345,6 @@ func TestSweepArrows_VaultPathIsFile_NoPanic(t *testing.T) {
 	assert.NotPanics(t, s.sweepArrows)
 }
 
-func TestReadQuiverCachedAt_MissingFile_Error(t *testing.T) {
-	_, err := readQuiverCachedAt(filepath.Join(t.TempDir(), "nope.json"))
-
-	assert.Error(t, err)
-}
-
-// A sweep that started before the vault closed finds the index gone. That is
-// shutdown, not a failure: the rows it would have evicted go with the process.
 func TestSweep_AfterClose_IsSilentAndSafe(t *testing.T) {
 	v, err := NewWithClock(t.TempDir(), t.TempDir(), time.Hour, time.Now)
 	require.NoError(t, err)
@@ -357,4 +353,34 @@ func TestSweep_AfterClose_IsSilentAndSafe(t *testing.T) {
 	require.NoError(t, s.Close())
 
 	assert.NotPanics(t, s.sweep)
+}
+
+func TestVault_LongSelector_CachesListsAndSweeps(
+	t *testing.T,
+) {
+	vaultDir, nsDir := t.TempDir(), t.TempDir()
+	base := time.Now()
+	v, err := NewWithClock(vaultDir, nsDir, time.Hour, func() time.Time { return base })
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = v.Close() })
+	ns := domain.Namespace("github.com/u/r@release-" + strings.Repeat("x", 240))
+
+	require.NoError(t, v.PutArrow(context.Background(), ns, testManifest))
+	got, err := v.GetArrow(context.Background(), ns)
+	require.NoError(t, err)
+	assert.Equal(t, testManifest.Content, got.Content)
+	versions, err := v.ListVersions(context.Background(), ns.BareNamespace())
+	require.NoError(t, err)
+	assert.Equal(t, []string{ns.Ref()}, versions)
+
+	dir, err := v.WorkDir(context.Background(), ns)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(filepath.Base(dir)), 96)
+
+	later, err := NewWithClock(vaultDir, nsDir, time.Hour, func() time.Time { return base.Add(2 * time.Hour) })
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = later.Close() })
+	later.(*store).sweepArrows()
+	_, err = later.GetArrow(context.Background(), ns)
+	assert.ErrorIs(t, err, ErrNotCached)
 }

@@ -68,3 +68,13 @@ func TestReturnDTO_NamesTheJobItBelongsTo(
 		})
 	}
 }
+
+func TestStepsSkipped_IsPassedOn(
+	t *testing.T,
+) {
+	run := dto.RunRecordDTOFrom(&domainRuntime.Execution{Method: domain.MethodStop, StepsSkipped: true})
+	ended := dto.ReturnDTOFrom(&domainRuntime.Return{Method: domain.MethodStop, StepsSkipped: true})
+
+	assert.Equal(t, &dto.RunRecordDTO{Method: "_stop", Steps: []dto.StepProgressDTO{}, StepsSkipped: true}, run)
+	assert.Equal(t, &dto.ReturnDTO{Method: "_stop", Steps: []dto.StepProgressDTO{}, StepsSkipped: true}, ended)
+}

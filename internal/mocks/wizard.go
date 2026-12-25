@@ -50,7 +50,9 @@ type Wizard struct {
 	FetchFn func(
 		ctx context.Context,
 		req wizard.RunRequest,
-		report func(progress downloadjob.Progress),
+		report func(
+			progress downloadjob.Progress,
+		),
 	) error
 	FetchSizeFn func(
 		ctx context.Context,

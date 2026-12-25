@@ -10,6 +10,9 @@ import (
 const quiverFilename = "collection.json"
 
 type Vault interface {
+	Moving
+	Keeping
+
 	GetArrow(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -26,6 +29,7 @@ type Vault interface {
 	) (string, error)
 
 	WorkDirPath(
+		ctx context.Context,
 		ns domain.Namespace,
 	) (string, error)
 
@@ -69,6 +73,9 @@ type Vault interface {
 	DeleteWorkDir(
 		ctx context.Context,
 		ns domain.Namespace,
+		catalog func(
+			ctx context.Context,
+		) ([]domain.Namespace, error),
 	) error
 
 	DeleteCollection(

@@ -4,10 +4,11 @@ import (
 	"context"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/entrance"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/hold"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -29,35 +30,23 @@ func (h *harness) withdraw(
 	return h.withdrawErr
 }
 
+func withdrawNothing(
+	context.Context,
+	domain.Namespace,
+) error {
+	return nil
+}
+
 func newUC(
 	a *mocks.MockArrow,
 	rt *mocks.MockRuntime,
 	g *mocks.MockGraph,
 ) *harness {
 	h := &harness{arrow: a}
-	h.deps = New(a, rt, g, bracket.NewTargets(), service.New(a, rt, g), h.withdraw, func(_ context.Context, rt domainRuntime.ArrowRuntime) {
+	h.deps = New(a, rt, g, bracket.NewTargets(), entrance.New(hold.New(), g), service.New(a, rt, g), h.withdraw, func(_ context.Context, rt domainRuntime.ArrowRuntime) {
 		h.updatesEnded = append(h.updatesEnded, rt)
 	}).(*deps)
 	return h
-}
-
-func (h *harness) Install(
-	ctx context.Context,
-	ns domain.Namespace,
-	vars map[string]string,
-) (bool, error) {
-	if err := h.deps.MarkWanted(ctx, ns); err != nil {
-		return false, err
-	}
-	target, needed, err := h.deps.PlanInstall(ctx, ns, vars)
-	if err != nil || !needed {
-		return false, err
-	}
-	job := downloadjob.Job{Namespace: ns, Verb: downloadjob.VerbInstall, Target: target, Variables: vars}
-	if err := h.deps.CarryOut(ctx, job); err != nil {
-		return false, err
-	}
-	return true, nil
 }
 
 func (h *harness) Uninstall(
@@ -89,23 +78,24 @@ func (h *harness) onUninstallEnded(
 	h.deps.onUninstallEnded(ctx, rt)
 }
 
-func (h *harness) installOneDep(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	return h.deps.installOneDep(ctx, downloadjob.Job{}, ns)
+type library struct {
+	arrow   *mocks.MockArrow
+	runtime *mocks.MockRuntime
+	graph   *mocks.MockGraph
+	states  map[domain.Namespace]domain.ArrowState
 }
 
-func (h *harness) syncDeps(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	return h.deps.syncDeps(ctx, downloadjob.Job{Namespace: ns})
+func newLibrary() *library {
+	l := &library{arrow: &mocks.MockArrow{}, graph: &mocks.MockGraph{}, states: map[domain.Namespace]domain.ArrowState{}}
+	l.runtime = &mocks.MockRuntime{GetStateFn: func(
+		_ context.Context,
+		ns domain.Namespace,
+	) (domain.ArrowState, error) {
+		return l.states[ns], nil
+	}}
+	return l
 }
 
-func (h *harness) maybeAutoUninstallStopped(
-	ctx context.Context,
-	ns domain.Namespace,
-) {
-	h.deps.maybeAutoUninstallStopped(ctx, ns)
+func (l *library) deps() *deps {
+	return newUC(l.arrow, l.runtime, l.graph).deps
 }

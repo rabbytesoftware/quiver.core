@@ -50,6 +50,7 @@ func setup(
 	r.GET("/v0/arrow/:ns/usage", h.MeasureUsage)
 	r.POST("/v0/arrow/:ns/manifest", h.Seed)
 	r.POST("/v0/arrow/:ns/adopt", h.AdoptInstalled)
+	r.POST("/v0/arrow/:ns/switch", h.Switch)
 	r.POST("/v0/arrow/:ns/manifest/validate", h.Validate)
 	return h, r
 }

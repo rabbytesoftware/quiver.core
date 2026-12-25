@@ -57,6 +57,7 @@ func ArrowEventDTOFrom(
 		Event:     "upserted",
 		ArrowDTO:  ArrowDTOFrom(evt.Arrow),
 		Startable: new(evt.Startable(domain.CurrentOS())),
+		Replaces:  evt.Replaces.String(),
 	}
 }
 

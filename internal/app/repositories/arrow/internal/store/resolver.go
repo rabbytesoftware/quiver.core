@@ -133,7 +133,7 @@ func fetchAndCache(
 	}
 
 	if putErr := v.PutArrow(ctx, ns, Cacheable(fresh, rawBytes, filename)); putErr != nil {
-		return nil, fmt.Errorf("resolver: store manifest: %w", CacheError(putErr))
+		return nil, fmt.Errorf("resolver: store manifest: %w", putErr)
 	}
 	return fresh, nil
 }

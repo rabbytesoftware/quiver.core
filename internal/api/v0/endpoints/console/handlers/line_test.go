@@ -130,7 +130,7 @@ func TestAllowed_RealTree_ExposesExactlyTheApprovedCommands(
 		"collection", "collection list", "collection show",
 		"download", "download cancel", "download list", "download now", "download pause", "download resume",
 		"health", "version", "info", "list", "methods", "search",
-		"install", "run", "stop", "uninstall", "update", "ps", "status", "output",
+		"install", "run", "stop", "uninstall", "update", "switch", "ps", "status", "output",
 	}, reachable(root, root, nil), "a new command must be opted in on purpose")
 }
 

@@ -18,6 +18,7 @@ import (
 	arrowMocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/cataloguing"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/door"
 	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -33,8 +34,10 @@ func newCataloguing(
 	return cataloguing.New(
 		r,
 		axArrow,
+		&mocks.Vault{},
 		func(context.Context, domain.Namespace, *domain.Arrow) error { return nil },
 		func(context.Context, domain.Namespace) (*int, time.Time) { return nil, time.Time{} },
+		door.New(),
 	)
 }
 
@@ -154,11 +157,13 @@ func TestAdd_ANewRowStartsWithTheStarsKnown(
 	cat := cataloguing.New(
 		r,
 		axArrow,
+		&mocks.Vault{},
 		func(context.Context, domain.Namespace, *domain.Arrow) error { return nil },
 		func(_ context.Context, ns domain.Namespace) (*int, time.Time) {
 			asked <- ns
 			return new(120), checkedAt
 		},
+		door.New(),
 	)
 
 	require.NoError(t, cat.Add(context.Background(), ns))
@@ -551,8 +556,10 @@ func TestAdd_DetectionFails_AddsNothing(
 	cat := cataloguing.New(
 		r,
 		axArrow,
+		&mocks.Vault{},
 		func(context.Context, domain.Namespace, *domain.Arrow) error { return broken },
 		func(context.Context, domain.Namespace) (*int, time.Time) { return nil, time.Time{} },
+		door.New(),
 	)
 
 	require.ErrorIs(t, cat.Add(context.Background(), ns), broken)
@@ -594,4 +601,36 @@ func writesFailing(
 			return asynxModels.Event[domain.Arrow]{}, err
 		},
 	}
+}
+
+func TestAdd_ANameThatIsHeld_IsNotAdded(
+	t *testing.T,
+) {
+	ns := testNs()
+	axArrow := newTestAsynxArrow(t)
+	r := &arrowStoreMocks.MockCQRS{ResolveInstallFn: func(context.Context, domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
+		return ns, testArrow(), nil
+	}}
+	held := &heldName{}
+	cat := cataloguing.New(r, axArrow, &mocks.Vault{}, nil, nil, held)
+
+	require.ErrorIs(t, cat.Add(t.Context(), ns.BareNamespace()), apperrors.ErrStateViolation)
+	assert.Equal(t, []string{"add " + ns.String()}, held.asked)
+
+	exists, err := axArrow.Exists(t.Context(), ns.String())
+	require.NoError(t, err)
+	assert.False(t, exists)
+}
+
+type heldName struct {
+	asked []string
+}
+
+func (h *heldName) EnterRow(
+	op string,
+	ns domain.Namespace,
+	_ *domain.Arrow,
+) (leave func(), err error) {
+	h.asked = append(h.asked, op+" "+ns.String())
+	return nil, apperrors.ErrStateViolation
 }

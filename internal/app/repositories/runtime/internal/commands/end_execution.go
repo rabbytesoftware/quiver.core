@@ -42,6 +42,7 @@ func (c EndExecution) EmitEvent(
 	if c.Left != nil {
 		next = goingOn(current, *c.Left)
 	}
+	next.PendingDepSync = row.PendingAfterRun(current, c.Outcome)
 	next.NeedsLeft = next.State == domain.ArrowStateAbsent && run.Method == domain.MethodUninstall
 	next.LastReturn = row.Return(run, c.Outcome)
 	if run.JobID != "" {

@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	surfacecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/surface"
+
 	"github.com/char2cs/asynx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -33,12 +35,10 @@ func newTestRuntime(t *testing.T) asynx.Asynx[domainRuntime.ArrowRuntime] {
 
 var testSurface = domainRuntime.Surface{Mode: domainRuntime.SurfaceModeListen, Path: "/"}
 
-// newTestRuntimeWithSurface is newTestRuntime with testSurface open on the
-// running execution, as the drain leaves it before it starts the probe.
 func newTestRuntimeWithSurface(t *testing.T) asynx.Asynx[domainRuntime.ArrowRuntime] {
 	t.Helper()
 	ax := newTestRuntime(t)
-	_, err := ax.Send(t.Context(), commands.SetSurface{
+	_, err := ax.Send(t.Context(), surfacecmds.Set{
 		Namespace:   probeNs,
 		ExecutionID: testExecutionID,
 		Surface:     testSurface,
@@ -186,7 +186,7 @@ func TestProbeSurface_StopsWhenTheSurfaceIsCleared(
 	hooks := runtimeinternal.CatalogHooks{
 		SurfaceReady: func(ctx context.Context, _ domain.Namespace, _ domainRuntime.Surface) bool {
 			if calls.Add(1) == 3 {
-				_, err := ax.Send(ctx, commands.ClearSurface{Namespace: probeNs, ExecutionID: testExecutionID})
+				_, err := ax.Send(ctx, surfacecmds.Clear{Namespace: probeNs, ExecutionID: testExecutionID})
 				assert.NoError(t, err)
 			}
 			return false
@@ -211,7 +211,7 @@ func TestProbeSurface_LeavesALaterRunsSurfaceAlone(
 	hooks := runtimeinternal.CatalogHooks{
 		SurfaceReady: func(ctx context.Context, _ domain.Namespace, _ domainRuntime.Surface) bool {
 			if calls.Add(1) == 2 {
-				_, err := ax.Send(ctx, commands.SetSurface{Namespace: probeNs, ExecutionID: testExecutionID, Surface: later})
+				_, err := ax.Send(ctx, surfacecmds.Set{Namespace: probeNs, ExecutionID: testExecutionID, Surface: later})
 				assert.NoError(t, err)
 			}
 			return false

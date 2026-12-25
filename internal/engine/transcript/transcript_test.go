@@ -359,7 +359,7 @@ func TestRename_Version_TakesItsOutputAlong(
 	t *testing.T,
 ) {
 	b := newBench(t, t.TempDir(), 20)
-	stale := transcript.Key{Owner: renamed, Method: "_install", Run: "stale"}
+	stale := transcript.Key{Owner: renamed, Method: "_execute", Run: "stale"}
 	for _, k := range []transcript.Key{key, stale} {
 		file := b.open(t, k)
 		write(t, file, k.Run)

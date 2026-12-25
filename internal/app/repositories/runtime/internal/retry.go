@@ -20,7 +20,10 @@ func superviseExecution(
 	req wizardPkg.RunRequest,
 	executionID string,
 	hooks CatalogHooks,
-	w wizardPkg.Wizard,
+	w attacher,
+	start func(
+		request wizardPkg.RunRequest,
+	) wizardPkg.Execution,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	release func(),
 ) {
@@ -35,7 +38,7 @@ func superviseExecution(
 		release:     release,
 	}
 	d.events(ctx, exec)
-	if retried, ok := retryOnChecksumMismatch(ctx, exec, d.report, req, executionID, hooks, w, axRuntime); ok {
+	if retried, ok := retryOnChecksumMismatch(ctx, exec, d.report, req, executionID, hooks, start, axRuntime); ok {
 		exec = retried
 		d.events(ctx, exec)
 	}
@@ -49,7 +52,9 @@ func retryOnChecksumMismatch(
 	req wizardPkg.RunRequest,
 	executionID string,
 	hooks CatalogHooks,
-	w wizardPkg.Wizard,
+	start func(
+		request wizardPkg.RunRequest,
+	) wizardPkg.Execution,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 ) (wizardPkg.Execution, bool) {
 	if !worthRetrying(ctx, exec, report, req.Method, hooks) {
@@ -64,7 +69,7 @@ func retryOnChecksumMismatch(
 	}
 	slog.InfoContext(ctx, "runtime: checksum mismatch, retrying once with a refreshed manifest", "ns", req.Namespace, "method", req.Method)
 	req.Steps = steps
-	return w.Start(ctx, req), true
+	return start(req), true
 }
 
 func worthRetrying(
@@ -91,11 +96,12 @@ func refreshedSteps(
 	req wizardPkg.RunRequest,
 	hooks CatalogHooks,
 ) ([]domainStep.Step, bool) {
-	if err := hooks.RefreshManifest(ctx, req.Namespace, req.Method); err != nil {
+	manifest, err := hooks.RefreshManifest(ctx, req.Namespace, req.Method)
+	if err != nil {
 		slog.WarnContext(ctx, "runtime: refresh manifest after checksum mismatch", "ns", req.Namespace, "err", err)
 		return nil, false
 	}
-	steps, err := hooks.Reassemble(ctx, req.Namespace, req.Method, req.Variables)
+	steps, err := hooks.Reassemble(ctx, req.Namespace, req.Method, req.Variables, manifest)
 	if err != nil {
 		slog.WarnContext(ctx, "runtime: reassemble after checksum mismatch", "ns", req.Namespace, "err", err)
 		return nil, false

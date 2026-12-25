@@ -11,17 +11,33 @@ import (
 
 func ManifestRefresh(
 	cat Catalog,
-	updateTarget func(domain.Namespace) (domain.Available, bool),
+	updateTarget func(
+		ns domain.Namespace,
+	) (domain.Available, bool),
+	switches Switches,
 ) runtime.RefreshManifestFn {
-	return func(ctx context.Context, ns domain.Namespace, method string) error {
-		return refresh(ctx, cat, updateTarget, ns, method)
+	return func(
+		ctx context.Context,
+		ns domain.Namespace,
+		method string,
+	) (*domain.Arrow, error) {
+		version, isSwitching, err := switches.Refresh(ctx, ns)
+		if err != nil {
+			return nil, fmt.Errorf("refresh manifest %s: %w", ns, err)
+		}
+		if isSwitching {
+			return version, nil
+		}
+		return nil, refresh(ctx, cat, updateTarget, ns, method)
 	}
 }
 
 func refresh(
 	ctx context.Context,
 	cat Catalog,
-	updateTarget func(domain.Namespace) (domain.Available, bool),
+	updateTarget func(
+		ns domain.Namespace,
+	) (domain.Available, bool),
 	ns domain.Namespace,
 	method string,
 ) error {

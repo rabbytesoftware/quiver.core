@@ -1,6 +1,10 @@
 package repositories
 
-import "time"
+import (
+	"time"
+
+	"github.com/rabbytesoftware/quiver.core/internal/app/selfarrow"
+)
 
 type Option func(*repoOpts)
 
@@ -17,5 +21,15 @@ func WithAppWatchInterval(
 		o *repoOpts,
 	) {
 		o.appWatchInterval = &d
+	}
+}
+
+func WithBuild(
+	build selfarrow.Build,
+) Option {
+	return func(
+		o *repoOpts,
+	) {
+		o.build = build
 	}
 }

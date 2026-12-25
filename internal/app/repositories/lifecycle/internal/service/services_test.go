@@ -75,6 +75,20 @@ func TestRunWithServices_StartedByThePersonAtTheSameMoment(
 	assert.Equal(t, []string{"start database", "start shop"}, w.happened())
 }
 
+func TestRunWithServices_ArrowThatStillKeepsWhatAnUpdateDropped_Starts(
+	t *testing.T,
+) {
+	w := newServicesWorld(names{shop: {database}})
+	w.rows[shop] = domainRuntime.ArrowRuntime{
+		State:          domain.ArrowStateOutdated,
+		PendingDepSync: &domainRuntime.DepSyncInfo{KeptDeps: []domain.Namespace{disk}, LeftDeps: []domain.Namespace{cache}},
+	}
+
+	require.NoError(t, w.run(t, shop))
+
+	assert.Equal(t, []string{"service database", "start shop"}, w.happened())
+}
+
 func TestRunWithServices_RefusedStartStartsNothing(
 	t *testing.T,
 ) {
@@ -85,7 +99,7 @@ func TestRunWithServices_RefusedStartStartsNothing(
 		{name: "absent", row: domainRuntime.ArrowRuntime{State: domain.ArrowStateAbsent}},
 		{name: "running", row: domainRuntime.ArrowRuntime{State: domain.ArrowStateRunning}},
 		{name: "stopping", row: domainRuntime.ArrowRuntime{State: domain.ArrowStateStopping}},
-		{name: "outdated", row: domainRuntime.ArrowRuntime{State: domain.ArrowStateOutdated, PendingDepSync: &domainRuntime.DepSyncInfo{}}},
+		{name: "outdated", row: domainRuntime.ArrowRuntime{State: domain.ArrowStateOutdated, PendingDepSync: &domainRuntime.DepSyncInfo{AddedDeps: []domain.Namespace{disk}}}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

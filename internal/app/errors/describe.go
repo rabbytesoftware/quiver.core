@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
 func Describe(
@@ -51,6 +52,9 @@ func namedErrors() []namedError {
 		{ErrSearchWordsRequired, CodeSearchWordsRequired, nil},
 		{ErrNotFound, CodeNotFound, nil},
 		{ErrAlreadyExists, CodeAlreadyExists, nil},
+		{vault.ErrFoldersUnreadable, CodeFoldersUnreadable, nil},
+		{ErrWorkDirUnavailable, CodeWorkDirUnavailable, nil},
+		{vault.ErrWorkDirTaken, CodeWorkDirTaken, constantSentence("that version already has a folder with files of its own")},
 		{ErrStateViolation, CodeStateViolation, stateViolationSentence},
 		{ErrMethodNotFound, CodeMethodNotFound, nil},
 		{ErrFetchFailed, CodeFetchFailed, nil},

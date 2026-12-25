@@ -15,6 +15,160 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
+const (
+	declaredCommitDep   = domain.Namespace("github.com/user/dep@ABCDEF1")
+	cataloguedCommitDep = domain.Namespace("github.com/user/dep@abcdef1")
+)
+
+type orphans struct {
+	catalogued  map[domain.Namespace]domain.Namespace
+	state       domain.ArrowState
+	dependents  map[domain.Namespace][]domain.Namespace
+	uninstalled []domain.Namespace
+}
+
+func (o *orphans) deps(
+	plan models.Plan,
+) *harness {
+	arrow := &mocks.MockArrow{
+		ResolveCataloguedFn: func(_ context.Context, declared domain.Namespace) (domain.Namespace, error) {
+			row, isKnown := o.catalogued[declared]
+			if !isKnown {
+				return "", apperrors.ErrNotFound
+			}
+			return row, nil
+		},
+		GetFn: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
+			return &domain.Arrow{Namespace: ns}, nil
+		},
+	}
+	runtime := &mocks.MockRuntime{
+		GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) { return o.state, nil },
+		BeginUninstallFn: func(_ context.Context, ns domain.Namespace, _ map[string]string) error {
+			o.uninstalled = append(o.uninstalled, ns)
+			return nil
+		},
+	}
+	graph := &mocks.MockGraph{
+		ResolveFn: func(context.Context, domain.Namespace) (models.Plan, error) { return plan, nil },
+		GetDependentsFn: func(_ context.Context, ns domain.Namespace) ([]domain.Namespace, error) {
+			return o.dependents[ns], nil
+		},
+	}
+	return newUC(arrow, runtime, graph)
+}
+
+func TestRuntimeOnUninstallEnded_JudgesTheRowTheNameMeans(
+	t *testing.T,
+) {
+	tests := []struct {
+		name     string
+		given    orphans
+		declared domain.Namespace
+		want     []domain.Namespace
+	}{
+		{
+			name: "a commit in another case",
+			given: orphans{
+				catalogued: map[domain.Namespace]domain.Namespace{declaredCommitDep: cataloguedCommitDep},
+				dependents: map[domain.Namespace][]domain.Namespace{cataloguedCommitDep: {rollingRow}},
+			},
+			declared: declaredCommitDep,
+			want:     []domain.Namespace{cataloguedCommitDep},
+		},
+		{
+			name: "another version is needed",
+			given: orphans{
+				catalogued: map[domain.Namespace]domain.Namespace{javaOld: javaOld},
+				dependents: map[domain.Namespace][]domain.Namespace{javaNew: {redis}},
+			},
+			declared: javaOld,
+			want:     []domain.Namespace{javaOld},
+		},
+		{
+			name: "this version is needed",
+			given: orphans{
+				catalogued: map[domain.Namespace]domain.Namespace{javaOld: javaOld},
+				dependents: map[domain.Namespace][]domain.Namespace{javaOld: {rollingRow, redis}},
+			},
+			declared: javaOld,
+		},
+		{
+			name: "named without a version, another arrow uses the same one",
+			given: orphans{
+				catalogued: map[domain.Namespace]domain.Namespace{javaOld.BareNamespace(): javaNew},
+				dependents: map[domain.Namespace][]domain.Namespace{javaNew: {redis}},
+			},
+			declared: javaOld.BareNamespace(),
+		},
+		{name: "no row", declared: javaOld},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.given.state = domain.ArrowStateReady
+			uc := tt.given.deps(models.Plan{{Namespace: tt.declared, Type: domain.ToolDep}})
+
+			uc.onUninstallEnded(context.Background(), domainRuntime.ArrowRuntime{Ref: rollingRow, LastReturn: uninstallEnded(domainRuntime.ExecutionOutcomeSuccess).LastReturn})
+
+			assert.Equal(t, tt.want, tt.given.uninstalled)
+		})
+	}
+}
+
+func TestRuntimeOnStopEnded_UninstallsADependencyNobodyNeeds(
+	t *testing.T,
+) {
+	catalogued := map[domain.Namespace]domain.Namespace{javaOld: javaOld}
+	tests := []struct {
+		name       string
+		dependents map[domain.Namespace][]domain.Namespace
+		want       []domain.Namespace
+	}{
+		{name: "nobody needs it", want: []domain.Namespace{javaOld}},
+		{
+			name:       "another version is needed",
+			dependents: map[domain.Namespace][]domain.Namespace{javaNew: {redis}},
+			want:       []domain.Namespace{javaOld},
+		},
+		{name: "this version is needed", dependents: map[domain.Namespace][]domain.Namespace{javaOld: {redis}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			given := orphans{catalogued: catalogued, dependents: tt.dependents, state: domain.ArrowStateReady}
+
+			given.deps(nil).onRuntimeEnded(context.Background(), domainRuntime.ArrowRuntime{
+				Ref:        javaOld,
+				LastReturn: &domainRuntime.Return{Method: domain.MethodStop},
+			})
+
+			assert.Equal(t, tt.want, given.uninstalled)
+		})
+	}
+}
+
+func TestRuntimeOnUninstallEnded_TakesWhatAnUpdateLeftToo(
+	t *testing.T,
+) {
+	given := orphans{
+		catalogued: map[domain.Namespace]domain.Namespace{javaOld: javaOld, javaNew: javaNew, redis: redis, steam: steam},
+		dependents: map[domain.Namespace][]domain.Namespace{steam: {stableRow}},
+		state:      domain.ArrowStateReady,
+	}
+	uc := given.deps(models.Plan{{Namespace: redis, Type: domain.ToolDep}})
+
+	uc.onUninstallEnded(context.Background(), domainRuntime.ArrowRuntime{
+		Ref:        rollingRow,
+		LastReturn: uninstallEnded(domainRuntime.ExecutionOutcomeSuccess).LastReturn,
+		PendingDepSync: &domainRuntime.DepSyncInfo{
+			RemovedDeps: []domain.Namespace{redis, steam},
+			LeftDeps:    []domain.Namespace{javaOld},
+			KeptDeps:    []domain.Namespace{javaNew},
+		},
+	})
+
+	assert.Equal(t, []domain.Namespace{javaOld, javaNew, redis}, given.uninstalled)
+}
+
 const neededNoMore = domain.Namespace("test/dep@v1")
 
 type unneededCase struct {
@@ -61,41 +215,10 @@ func TestUninstallUnneeded_WithdrawsTheJobFirst(
 			var begun []domain.Namespace
 			uc := unneededDependency(&begun, tc)
 
-			uc.onUninstallEnded(t.Context(), uninstallEnded(domainRuntime.ExecutionOutcomeSuccess))
+			uc.onUninstallEnded(t.Context(), domainRuntime.ArrowRuntime{Ref: "test/app@v1", LastReturn: uninstallEnded(domainRuntime.ExecutionOutcomeSuccess).LastReturn})
 
 			assert.Equal(t, []domain.Namespace{neededNoMore}, uc.withdrawn)
 			assert.Equal(t, tc.want, begun)
-		})
-	}
-}
-
-func uninstallEnded(
-	outcome domainRuntime.ExecutionOutcome,
-) domainRuntime.ArrowRuntime {
-	return domainRuntime.ArrowRuntime{
-		Ref:        "test/app@v1",
-		State:      domain.ArrowStateReady,
-		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall, Outcome: outcome},
-	}
-}
-
-func TestOnRuntimeEnded_AnUninstallThatFailed_KeepsWhatTheArrowNeeds(
-	t *testing.T,
-) {
-	for _, outcome := range []domainRuntime.ExecutionOutcome{
-		domainRuntime.ExecutionOutcomeFailed,
-		domainRuntime.ExecutionOutcomeCancelled,
-	} {
-		t.Run(string(outcome), func(
-			t *testing.T,
-		) {
-			var begun []domain.Namespace
-			uc := unneededDependency(&begun, unneededCase{})
-
-			uc.onRuntimeEnded(t.Context(), uninstallEnded(outcome))
-
-			assert.Empty(t, uc.withdrawn)
-			assert.Empty(t, begun)
 		})
 	}
 }
@@ -166,27 +289,90 @@ func TestOnRuntimeEnded_StopsTheServicesNothingNeeds(
 	assert.Equal(t, []domain.Namespace{neededNoMore}, stopped)
 }
 
-func TestOnRuntimeEnded_AStopThatFailedIsNotAskedAgain(
+func TestOnRuntimeEnded_AStopThatFailedStopsNothingMore(
 	t *testing.T,
 ) {
-	stopped := []domain.Namespace{}
 	rt := &mocks.MockRuntime{
-		ServiceRunsFn: func(context.Context) ([]domain.Namespace, error) { return []domain.Namespace{neededNoMore}, nil },
+		ServiceRunsFn: func(context.Context) ([]domain.Namespace, error) {
+			return []domain.Namespace{neededNoMore}, nil
+		},
 		BeginStopFn: func(
-			_ context.Context,
-			ns domain.Namespace,
+			context.Context,
+			domain.Namespace,
 		) error {
-			stopped = append(stopped, ns)
+			assert.Fail(t, "a service was stopped")
 			return nil
 		},
 	}
 
 	newUC(&mocks.MockArrow{}, rt, &mocks.MockGraph{}).onRuntimeEnded(t.Context(), domainRuntime.ArrowRuntime{
-		Ref: neededNoMore, State: domain.ArrowStateRunning,
+		Ref:        neededNoMore,
+		State:      domain.ArrowStateRunning,
 		LastReturn: &domainRuntime.Return{Method: domain.MethodStop, Outcome: domainRuntime.ExecutionOutcomeFailed},
 	})
+}
 
-	assert.Empty(t, stopped)
+func TestTakeUnneeded(
+	t *testing.T,
+) {
+	const user = domain.Namespace("test/app@v1")
+	for name, tt := range map[string]struct {
+		state      domain.ArrowState
+		dependents []domain.Namespace
+		isNeeded   bool
+		want       []domain.Namespace
+	}{
+		"nothing needs it":           {domain.ArrowStateReady, nil, false, []domain.Namespace{neededNoMore}},
+		"something installed needs":  {domain.ArrowStateReady, []domain.Namespace{user}, true, nil},
+		"what needs it is not there": {domain.ArrowStateAbsent, []domain.Namespace{user}, false, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := &orphans{
+				catalogued: map[domain.Namespace]domain.Namespace{neededNoMore: neededNoMore},
+				state:      tt.state,
+				dependents: map[domain.Namespace][]domain.Namespace{neededNoMore: tt.dependents},
+			}
+			uc := o.deps(models.Plan{})
+
+			isNeeded, err := uc.deps.HasInstalledDependent(t.Context(), neededNoMore)
+			uc.deps.TakeUnneeded(t.Context(), neededNoMore)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.isNeeded, isNeeded)
+			assert.Equal(t, tt.want, o.uninstalled)
+		})
+	}
+}
+
+func uninstallEnded(
+	outcome domainRuntime.ExecutionOutcome,
+) domainRuntime.ArrowRuntime {
+	return domainRuntime.ArrowRuntime{
+		Ref:        "test/app@v1",
+		State:      domain.ArrowStateReady,
+		LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall, Outcome: outcome},
+	}
+}
+
+func TestOnRuntimeEnded_AnUninstallThatFailed_KeepsWhatTheArrowNeeds(
+	t *testing.T,
+) {
+	for _, outcome := range []domainRuntime.ExecutionOutcome{
+		domainRuntime.ExecutionOutcomeFailed,
+		domainRuntime.ExecutionOutcomeCancelled,
+	} {
+		t.Run(string(outcome), func(
+			t *testing.T,
+		) {
+			var begun []domain.Namespace
+			uc := unneededDependency(&begun, unneededCase{})
+
+			uc.onRuntimeEnded(t.Context(), uninstallEnded(outcome))
+
+			assert.Empty(t, uc.withdrawn)
+			assert.Empty(t, begun)
+		})
+	}
 }
 
 func TestOnRuntimeEnded_AParentWhoseStateCannotBeRead_StillNeedsItsDependency(
@@ -329,5 +515,20 @@ func listing(
 	) error {
 		*seen = append(*seen, ns)
 		return assert.AnError
+	}
+}
+
+func planning(
+	plan models.Plan,
+	err error,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) (models.Plan, error) {
+	return func(
+		context.Context,
+		domain.Namespace,
+	) (models.Plan, error) {
+		return plan, err
 	}
 }

@@ -5,6 +5,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	badgecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/badge"
+
 	"github.com/char2cs/asynx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,10 +20,6 @@ import (
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
-// seedDriftedRunningRuntime brings a runtime to ready, marks it outdated the
-// way a version check does, and then starts an execute on it. That is exactly
-// the state a user puts a drifted arrow into by running it: BeginExecution
-// admits the version-drift flavour of Outdated wherever it admits Ready.
 func seedDriftedRunningRuntime(
 	t *testing.T,
 	ax asynx.Asynx[domainRuntime.ArrowRuntime],
@@ -35,7 +33,7 @@ func seedDriftedRunningRuntime(
 		Outcome:   domainRuntime.ExecutionOutcomeSuccess,
 	})
 	require.NoError(t, err)
-	_, err = ax.Send(context.Background(), commands.MarkVersionOutdated{Namespace: ns})
+	_, err = ax.Send(context.Background(), badgecmds.Set{Namespace: ns})
 	require.NoError(t, err)
 
 	current, err := ax.Get(context.Background(), ns.String())

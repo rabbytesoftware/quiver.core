@@ -54,13 +54,15 @@ Each repository owns exactly one Asynx aggregate (or in `Graph`'s case, a derive
 
 ### 2.1 Arrow repository
 
-Public methods (selected): `Add`, `AddDependency`, `Adopt`, `AdoptInstalled`, `Remove`, `Forget`, `Get`, `Exists`, `List`, `GetDetail`, `GetManifest`, `ResolveManifest`, `ResolveCatalogued`, `Search`, `CheckAvailable`, `CheckVersionNow`, `TargetUnmoved`, `FetchTarget`, `InstalledManifest`, `StageTarget`, `RefreshToTarget`, `Advance`, `ValidateManifest`, `MarkInstalled`, `MarkUninstalled`, `MarkLastUsed`, `RecordApp`, `MeasureUsage`, `RecordUsage`, `ListChannels`, `Shutdown`, plus the `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks.
+Public methods (selected): `Add`, `Retarget`, `AddDependency`, `Adopt`, `AdoptInstalled`, `Remove`, `Forget`, `Get`, `Exists`, `List`, `GetDetail`, `GetManifest`, `ResolveManifest`, `ResolveCatalogued`, `ListRepository`, `Search`, `CheckAvailable`, `CheckVersionNow`, `TargetUnmoved`, `FetchTarget`, `FetchVersion`, `GuardNames`, `InstalledManifest`, `StageTarget`, `RefreshToTarget`, `Advance`, `ValidateManifest`, `MarkInstalled`, `MarkUninstalled`, `MarkLastUsed`, `RecordApp`, `MeasureUsage`, `RecordUsage`, `ListChannels`, `Shutdown`, plus the `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks.
 
 Commands sent (one file each in `internal/commands/`; see [commands.md](commands.md)):
 
 | Command | Event | Notes |
 |---------|-------|-------|
 | `AddArrow` | `arrow.added.<ns>` | Carries the full manifest plus `DirectInstall` (UserInstalled), `SelectorKind` and the initial `Resolved`. Validation rejects if the aggregate already exists. |
+| `Retarget` | `arrow.retargeted.<ns>` | Writes the row of another version, with what is carried over from the old one. |
+| `ForgetSwitch` | `arrow.switch_forgotten.<ns>` | Clears `SwitchedFrom` when the old name is given to another arrow. |
 | `SetUserInstalled` | `arrow.user_installed.<ns>` | Promotes an existing dep-installed arrow to user-installed when the user explicitly adds or adopts it. |
 | `MarkInstalled` / `MarkUninstalled` | `arrow.installed.<ns>` / `arrow.uninstalled.<ns>` | Stamp / clear `InstalledAt`, sent from the runtime projection after `_install` / `_uninstall` succeeds. |
 | `MarkLastUsed` | `arrow.last_used.<ns>` | Stamps `LastUsedAt` after a successful `_execute`. |
@@ -73,11 +75,29 @@ Commands sent (one file each in `internal/commands/`; see [commands.md](commands
 
 `Add` resolves the request through `ResolveInstall`: a refless namespace gets its repository's default channel as its selector; any other keeps its ref as the selector, classified once against a ref snapshot and stored as `SelectorKind`. The manifest is fetched at the target commit and cached under the identity, `UserInstalled` is set, and then either `AddArrow` or — if the row already exists — `SetUserInstalled` is sent. `AddDependency` resolves a dependency declaration the same way without setting `UserInstalled`, and leaves an existing row untouched.
 
+`FetchVersion` is for a switch: it asks the host for the refs, because a list that is held can still name the previous release, and settles the name of another version as `Add` does and returns its manifest and release, and writes nothing. `RefetchVersion` reads the manifest of a release that is known already once more, past every copy. `GuardNames` registers who is asked before `Add`, `AddDependency`, `Adopt` and `AdoptInstalled` write a row. A name that a switch holds is refused with `ErrStateViolation` (`internal/door`).
+
 `Remove` calls `axArrow.Forget(ns)` — the `OnForget` projection deletes the work-dir from Vault.
 
 `CheckAvailable` re-resolves a row against a fresh snapshot (`manifold.Drift`), records the answer with `RecordAvailable` and reconciles the runtime's version badge from the row. `Advance` takes the manifest that is cached for the target commit, or else the one its caller knows, and `RefreshToTarget` always fetches it (`manifold.ResolveArrowAtCommit`), as `Advance` does when there is neither. Both replace the vault cache before sending `AdvanceArrow` / `RefreshManifest`. `RefreshToTarget` is `FetchTarget`, which only reads, followed by `StageTarget`: an update calls the two apart, one before it stops the arrow and one after (`models/manifest.Fetched` goes from one to the other). `FetchTarget` asks the host first and takes the manifest that is known (the one the update kept, or the cached one) when the host doesn't answer within 10 seconds. `InstalledManifest` is the manifest on the row with the file that is cached for it, for an update to keep. `TargetUnmoved` reports whether a target ref still stands at its commit on the remote, and also gives the host 10 seconds. `Adopt` registers manifest bytes the caller holds as already-installed state, offline (see [manifests/v0/versioning.md §10](manifests/v0/versioning.md)). `AdoptInstalled` is its networked front: the store's `ResolveAdoption` settles the identity (sharing `ResolveInstall`'s classification), admits the declared ref against a fresh snapshot (`manifold.Admit`) and fetches the manifest at its commit, then `Adopt` writes it.
 
 `ResolveManifest` answers a catalogued identity (or a refless namespace with a catalogued row) from the row itself: the manifest that row installed, never one refetched at wherever its selector points now. Only an uncatalogued namespace is resolved live, layered: Vault first, then Manifold on `ErrNotCached` / `ErrStale`. Stale entries return cached content if Manifold is unreachable. A selector identity no host serves as a ref (`pkg@stable`, `pkg@v1.*`) falls back to reading the manifest at the selector's current target commit. `ResolveCatalogued` maps a refless namespace onto the catalogued row it names, so every runtime verb accepts a bare namespace.
+
+What the arrow store (`internal/store/`) promises beyond its method names:
+
+| Method | Promise |
+|---|---|
+| `ResolveInstall` | A refless namespace follows its repository's default channel; any other keeps its ref as the selector. The manifest is cached only for an identity without a row. |
+| `ResolveRelease` | The row of a release from bytes the caller holds. The bytes become the vault's copy. No request. |
+| `ListRepository` | Every row of the repository, of every arrow in it. |
+| `CachedAtCommit` | A copy the vault holds for that exact ref and commit, under the identity or under the ref. No request. |
+| `KnownAbsent`, `RecordAbsent` | Whether a fetch already found no manifest at that commit, and recording it, so a version check stops offering a release nothing can be installed from. |
+| Every method that caches | The manifest is filed under the row's identity, not the ref it resolved to, because every later lookup asks for the identity. The cache of an installed identity belongs to the commit its row records, and only an update moves it. |
+| `CheckDrift` | Reads the remote live, since its callers are limited to one check per TTL already. When the remote can't answer, nothing may be recorded. |
+| `NeedsVersionCheck` | Claims the TTL slot in one step. Staleness is judged in memory first, so most calls never touch the database. An unknown or recently checked row is false, not an error. |
+| `HeldChannels` | The channels filed with the default manifest, at any age, while the host is asked behind the answer. |
+| `Project`, `ProjectForget` | Make an arrow readable, and take it out again. The caller decides when, because the order against the callbacks keeps the read model honest. |
+| `Wait`, `Stop` | Wait for the background rechecks; cancel them and wait. A shutdown leaves none writing to the vault. |
 
 Callers that ask for the same uncatalogued namespace at once share one resolution: a page opens its detail, manifest, readme and dependencies together. It keeps running when the caller that started it leaves, a caller that leaves doesn't wait for it, and each caller gets its own copy. `GetDetail` previews an uncatalogued namespace the same way and names the selector kind an add would record; when the remote's refs cannot be listed, the preview keeps the kind it was resolved with.
 
@@ -96,9 +116,9 @@ Four methods watch the versions of installed rows:
 
 ### 2.2 Runtime repository
 
-Public methods: `Prepare`, `Fetch`, `FetchSize`, `BeginInstall`, `BeginExecution`, `BeginStop`, `BeginUninstall`, `BeginUpdate`, `RuntimeExists`, `GetState`, `GetRuntime`, `ListenEnded`, `MarkOutdated`, `Forget`, `Start`, `Shutdown`, plus `WatchApps`, `StopWatchingApps`, `LookForApps`, `ReadOutput`, `FollowOutput`, `RenameOutput`, `OnSideChanged` and the `OnRuntime*` callbacks (`Begun`, `Ended`, `Recovered`, `Detached`, `PIDRecorded`, `Outdated`, `OutdatedCleared`, `StepAdvanced`).
+Public methods: `Prepare`, `Fetch`, `FetchSize`, `BeginInstall`, `BeginExecution`, `BeginStop`, `BeginUninstall`, `BeginUpdate`, `RuntimeExists`, `GetState`, `GetRuntime`, `ListenEnded`, `MarkOutdated`, `SettleDepSync`, `Inherit`, `EndRuns`, `Forget`, `Start`, `Shutdown`, plus `WatchApps`, `StopWatchingApps`, `LookForApps`, `ReadOutput`, `FollowOutput`, `RenameOutput`, `OnSideChanged` and the `OnRuntime*` callbacks (`Begun`, `Ended`, `Inherited`, `Recovered`, `Detached`, `PIDRecorded`, `Outdated`, `OutdatedCleared`, `StepAdvanced`).
 
-Commands (one file each in `internal/commands/`; what stops a run is in `commands/stop`, what runs beside an arrow in `commands/side`, and what they share about a row in `commands/internal/row`):
+Commands (one file each in `internal/commands/`; what stops a run is in `commands/stop`, what runs beside an arrow in `commands/side`, what is known about a newer version and pending dependencies in `commands/badge`, the interface it serves in `commands/surface`, and what they share about a row in `commands/internal/row`):
 
 | Command | Event | Emits state | Validate guard |
 |---------|-------|-------------|----------------|
@@ -106,8 +126,10 @@ Commands (one file each in `internal/commands/`; what stops a run is in `command
 | `BeginExecution` | `runtime.begun.<ns>` | `running` | Honours `AvailableIn` from manifest; defaults to requiring `ready`. Rejects if execution already active. A custom method on a running arrow is sent as `side.Begin` instead. |
 | `stop.Begin` | `runtime.begun.<ns>` | `stopping` | Allowed from `running` or `detached`. Tried up to 5× on `ErrPipelineFailed`. The only conflict comes from a second process writing to the same store; any other pipeline failure is retried too. |
 | `BeginUninstall` | `runtime.begun.<ns>` | `uninstalling` | Only from `ready` or `outdated` with no active execution and no method beside the arrow. |
-| `BeginUpdate` | `runtime.begun.<ns>` | `updating` | Allowed from `ready` or `outdated`; clears `PendingDepSync`. |
-| `MarkOutdated` | `runtime.outdated.<ns>` | `outdated` | Only from `ready`; sets `PendingDepSync` for the deferred sync flow. |
+| `BeginUpdate` | `runtime.begun.<ns>` | `updating` | Allowed from `ready` or `outdated`; keeps the names in `PendingDepSync` to look at afterwards. |
+| `MarkOutdated` | `runtime.outdated.<ns>` | `outdated` | Only from `ready` or `outdated`; sets `PendingDepSync`. |
+| `SettleDepSync` | `runtime.deps_settled.<ns>` | unchanged | Clears `PendingDepSync` once an update or a switch is settled, but for what couldn't be taken away. |
+| `InheritState` | `runtime.inherited.<new ns>` | `ready` | Only from a row that is installed and at rest, to a name with nothing installed. |
 | `AdvanceStep` | `runtime.step_advanced.<ns>` | unchanged | Sent by the drain goroutine for each wizard step event. |
 | `RecordPID` | `runtime.pid_recorded.<ns>` | unchanged | Sent on `EventKindPID` from the wizard, with the identity of the process. |
 | `side.Begin` | `runtime.side_begun.<ns>` | unchanged | Only from `running`, one at a time (`ErrMethodRunning`). |
@@ -119,6 +141,19 @@ Commands (one file each in `internal/commands/`; what stops a run is in `command
 | `EndExecution` | `runtime.ended.<ns>` | per-method state machine (`stateAfterEnd`), or `running` again after a stop that failed (`detached` when nobody knows whose the number is) | Sent after the wizard execution finishes. |
 | `RecordDetached` | `runtime.detached.<ns>` | `detached` | Sent during recovery for a row that was saved without a birth and whose number is in use by a program that isn't recognised as the arrow's. |
 | `RecoverInterrupted` | `runtime.recovered.<ns>` | `absent` or `ready` (see [commands.md](commands.md)) | Resets transient states after a crash. |
+
+What the runtime repository promises beyond its method names:
+
+| Method | Promise |
+|---|---|
+| `BeginUpdate` | The steps run with `${REF}` set to the ref the update began toward. Without one, `${REF}` stays at the installed ref. |
+| `OnRuntimeEndedDurable` | `OnRuntimeEnded`, delivered durably, for observers that only pass the event on. |
+| `ClearVersionBadge` | Takes the version badge away once an advance landed. An arrow that waits for dependencies, or in any other state, is left alone. |
+| `ReconcileVersionBadge` | Derives the badge from the catalog row as it stands: `outdated` with something available, `ready` without. |
+| `MarkReady` | `ready` without an install having run, as for an arrow found already installed. |
+| `SettleDepSync` | Does nothing when there is nothing to clear and nothing to remember. |
+| `Inherit` | The runtime of `from` becomes the one of `to`, and `from` is forgotten. Asked again, it does what is left of it. |
+| `EndRuns` | Every run of a job is ended and waited for. A run of that job that begins later ends at once. An arrow whose runtime can't be read is skipped with a line in the log. |
 
 Every Begin* method follows the same pattern: call `Assemble(ctx, order)` to produce `ResolvedExecution` (steps, vars, AvailableIn, work dir), then `axRuntime.Send` the corresponding command. They live in `internal/launch`. The assembler they use is wrapped by `internal/assembler/planned.go`, which adds the steps the wizard plans. Validation errors are mapped to `apperrors.ErrStateViolation`, naming the operation and the state the arrow is in.
 
@@ -203,11 +238,11 @@ A projection on `collection.followed` mirrors the aggregate into a Bolt store (`
 
 ### 2.4 Graph repository
 
-Public methods: `Resolve`, `Unplan`, `HasDependents`, `Orphans`, `GetDependents`, `Services`, `ServiceDependents`, `SyncDependencies`, `RemoveDependencies`, `DiffDeps`.
+Public methods: `Resolve`, `GetDependents`, `GetVersionDependents`, `Services`, `ServiceDependents`, `SyncDependencies`, `RemoveDependencies`, `DiffDeps`, `Declared`.
 
 `Services` gives the services an arrow names, in the order of its manifest. `ServiceDependents` gives the arrows that name this one as a service, with this version or with none.
 
-Owns a `dep_edges` table keyed by (from\_namespace, from\_version, to\_namespace, to\_version, constraint, dep\_type); both versions are selectors. `SyncDependencies` upserts an arrow's edges and `RemoveDependencies` deletes them; the repositories container calls them from the arrow repository's `OnArrowAdded` / `OnArrowUpdated` (added and advanced or refreshed rows) and `OnArrowRemoved` callbacks.
+Owns the `graph_dep_edges` table, keyed by (from\_namespace, from\_version, to\_namespace, to\_version), with the constraint and the type beside it; both versions are selectors. An arrow may need several versions of one repository, and has an edge to each. An edge without a version is a need for every version of the repository. `SyncDependencies` upserts an arrow's edges and `RemoveDependencies` deletes them; the repositories container calls them from the arrow repository's `OnArrowAdded` / `OnArrowUpdated` (added and advanced or refreshed rows) and `OnArrowRemoved` callbacks.
 
 `Resolve` walks the `deptree.DepTree` engine using a resolver callback that:
 1. Calls the injected `resolveManifest` (Asynx-first, Manifold fallback) to get the dependency manifest.
@@ -216,7 +251,21 @@ Owns a `dep_edges` table keyed by (from\_namespace, from\_version, to\_namespace
 
 The result is a `Plan = []PlanEntry{Namespace, Type}` in topological order with the root excluded.
 
-`HasDependents` performs a single SQL query against `dep_edges`, optionally excluding one namespace. `Orphans` re-runs `Resolve` and filters to entries with no other dependents. `DiffDeps` compares two manifests' edge sets and returns added / removed / constraint-changed lists.
+**Whether a version is needed.** `GetDependents` lists who needs a version: an arrow that names it, or that names the repository without a version. Such a name stands for every version, because nothing says which one the arrow uses. `GetVersionDependents` lists only who names this one. Asked about a bare name, `GetDependents` answers for every version.
+
+| Who asks | What counts |
+|---|---|
+| A person who uninstalls or removes a version (`lifecycle.Dependents`) | Who names it, and whose `KeptDeps` ([commands.md](commands.md)) name it while that arrow is installed. A name without a version counts only when no other version of the arrow is installed, so all but the last one can go. |
+| The cascades after a stop or an uninstall | Who names it, with or without a version, and is installed. Every version stays: an unused one costs space and no data. |
+| Taking away what an update or a switch dropped (`Retire`) | Who names it, with or without a version, and what the manifest and the `KeptDeps` of the arrow itself still name. |
+
+`GET /arrow/{ns}/dependents` answers `lifecycle.Dependents` for the row `{ns}` names, so a client that asks first is told what an uninstall or a removal would answer.
+
+**What a cascade and `Retire` may take** is decided in one place for both, `unneeded.go` in `repositories/lifecycle/internal/deps`. They take only a dependency that nothing above needs and that isn't in the `KeptDeps` of another installed arrow. Services are stopped elsewhere ([Services](#services)). `Retire` and the cascade after an uninstall leave what a person asked for (`UserInstalled`) as it is, running or not. A running one they may take is stopped first, and the end of that stop uninstalls it.
+
+`DiffDeps` compares what two manifests declare by full name, so another version of the same dependency is one added and one removed.
+
+**The table of an earlier build** has a key without `to_version`, and so one version for each repository. `keyByVersion` finds such a key when the store opens, and in one transaction reads the rows, makes the table again and writes them back. Stopped in the middle, the old table is still whole. The second version an arrow needs was never written there, so the container's `KeepEdge` then writes the edges of every row from the manifests in the catalog, which needs no network. It does so at every start and writes only what differs: a database an older Core used in the meantime is completed too, and there is no mark that could be wrong.
 
 ### 2.5 Recommendation repository
 
@@ -244,14 +293,14 @@ Read/write surface over the catalog. Composes `arrow` + `graph` + `runtime` repo
 |--------|-------|-----------|--------|
 | `Add(ctx, ns)` | `arrow.Add` | Resolves the selector (a refless namespace gets the repository's default channel), fetches the manifest at the target commit, writes the row as `UserInstalled = true`. | `ErrInvalidNamespace`, `ErrNotFound`, `ErrAlreadyExists`, `ErrFetchFailed`. |
 | `AdoptInstalled(ctx, ns, resolvedRef)` | `arrow.AdoptInstalled` | Settles `ns`'s identity as `Add` does, admits `resolvedRef` against a fresh snapshot as a ref the selector could resolve to, fetches the manifest at its commit and hands it to `arrow.Adopt`: a new user-installed row, an in-place advance, or nothing. The runtime is not touched. | `ErrInvalidNamespace`, `ErrNotFound`, `ErrInvalidManifest`, `ErrFetchFailed`, `ErrStateViolation`. |
-| `Remove(ctx, ns)` | `runtime.GetState` → `graph.HasDependents` → `arrow.Remove` | Refuses if state is active (`ArrowState.IsActive()`) or any other arrow depends on this one. | `ErrStateViolation`, `ErrDependentsExist`, `ErrNotFound`. |
+| `Remove(ctx, ns)` | `lifecycle.Remove` → `runtime.GetState`, `lifecycle.Dependents`, `arrow.Remove` | Refuses if state is active (`ArrowState.IsActive()`), any other arrow needs this version or keeps it for its files (§2.4), or the removal of its folder can't be written down ([vault.md](vault.md) §7.4). | `ErrStateViolation`, `ErrDependentsExist`, `ErrNotFound`, `ErrWorkDirUnavailable`, `vault.ErrFoldersUnreadable`. |
+| `Switch(ctx, ns, selector, userVars)` | `lifecycle.Switch` | Rejects reserved variables. Puts the switch in the queue and answers with the job, or renames a row nothing is installed from (§8.2). | `ErrInvalidNamespace`, `ErrNotFound`, `ErrAlreadyExists`, `ErrArrowRunning`, `ErrMethodRunning`, `ErrStateViolation`, `ErrVersionNeeded`, `ErrFetchFailed`, and those of an update. |
 | `Update(ctx, ns)` | `lifecycle.Recheck` → `arrow.ResolveCatalogued`, `arrow.Get`, `arrow.CheckAvailable`, `runtime.GetState`, `arrow.Advance`, `graph.DiffDeps` | Re-resolves the selector and records `Available`. Nothing ahead: empty result. An installed row stays where it is and the result carries `Available` — only the runtime update runs update steps. A row nothing is installed from is advanced at once and the result is the dep diff `UpdateResult{AddedDeps, RemovedFromManifest, ConstrainedDeps}`. | `ErrNotFound`, `ErrFetchFailed`, `ErrStateViolation`. |
 | `List(ctx, userInstalled)` | `arrow.List` → `runtime.GetState` per version | Hydrates each version's `State` from the runtime aggregate. Each entry also says which platforms its targets cover, sorted, and the stars its row holds. | — |
 | `Get(ctx, ns)` | `arrow.Get` | Bare metadata fetch of the row `ns` names: exactly that identity when it carries a ref (another row of the same repository is never substituted), the preferred row when it has none. | `ErrNotFound`. |
 | `GetDetail(ctx, ns)` | `arrow.GetDetail` → `runtime.GetRuntime` → `lifecycle.Methods` | Merges runtime state, active execution, last return and what the arrow can do into the detail view. The runtime is read with the namespace of the row that was found, never with the caller's: a caller may leave out the ref, and a runtime is only known by its full name. | `ErrNotFound`. |
 | `MeasureUsage(ctx, ns)` | `arrow.MeasureUsage` | Counts the arrow's folder now. Stores nothing. | `ErrNotFound`, `ErrStateViolation` when nothing is installed. |
 | `GetManifest(ctx, ns)` | `arrow.ResolveManifest` | Returns the manifest as its author wrote it; a refless namespace resolves to the catalogued row, or the way an add would when uncatalogued. | `ErrNotFound`, `ErrFetchFailed`. |
-| `HasDependents(ctx, ns, excludeNs)` | `graph.HasDependents` | Direct passthrough. | — |
 | `Seed(ctx, ns, data)` | `arrow.Adopt` | Adopts the posted manifest as a pin of `ns`'s own ref (`Resolved{Ref: ns.Ref()}`, no commit). Seeding the same identity again replaces its manifest. | `ErrInvalidNamespace`, `ErrInvalidManifest`. |
 | `ValidateManifest(ctx, data)` | `arrow.ValidateManifest` | Returns `ValidationResult` with supported/unsupported platforms. | — |
 
@@ -263,9 +312,9 @@ The execution lifecycle surface. Each verb rejects reserved variables and hands 
 |--------|------------------------|-----------|--------|
 | `Install(ctx, ns, userVars)` | `arrow.ResolveCatalogued`, `lifecycle.Install`, `downloadqueue.Enqueue` | Marks the arrow as wanted, plans the install and puts a job in the queue. Answers with the job. An arrow with an unfinished job gets that job again, and an installed one gets none. The carrying out is in §8. | `ErrNotFound`, `ErrFetchFailed`, `ErrStateViolation`, `ErrPortTaken`, `ErrMissingVariable`. A later failure is on the job. |
 | `Update(ctx, ns, userVars)` | `lifecycle.Update`, `arrow.CheckAvailable`, `arrow.FetchTarget`, `runtime.Prepare`, `downloadqueue.Enqueue` | The same for an update: re-resolve and record `Available`; nothing ahead means no job. The app keeps running until the job's steps start. An update is refused before anything is read while a method runs beside the arrow, and its job fails when the arrow's program doesn't end. | `ErrNotFound`, `ErrFetchFailed`, `ErrStateViolation`, `ErrMethodRunning`, `ErrPortTaken`, `ErrMissingVariable`, `ErrPlatformNotSupported`. |
-| `Uninstall(ctx, ns, userVars)` | `graph.HasDependents`, `runtime.BeginUninstall` | Refuses if any other installed arrow depends on `ns`. Cancels a job that is still waiting or downloading; one whose steps run refuses it. The `runtime.ended.<ns>` reaction (`onUninstallEnded`) handles cascading orphan cleanup of non-user-installed deps. | `ErrDependentsExist`, `ErrStateViolation`. |
-| `Execute(ctx, ns, method, userVars)` | `runtime.BeginExecution` | Runs `execute` or a custom method. `_update` goes to `Update`. `_execute` starts the arrow's services first (see [Services](#services)). On a running arrow a custom method runs beside it (§2.2). | `ErrStateViolation`, `ErrMethodRunning`, `ErrServiceFailed`, `ErrPortTaken`, `ErrMissingVariable`. |
-| `Stop(ctx, ns)` | `arrow.ResolveCatalogued`, `runtime.BeginStop` | Accepted when the stop is recorded. How it ended is in `last_return` of the event that follows. | `ErrStateViolation`. |
+| `Uninstall(ctx, ns, userVars)` | `lifecycle.Dependents`, `runtime.Prepare`, `runtime.BeginUninstall` | Refuses if any other arrow needs this version of it or keeps it for its files (§2.4). Cancels a job that is still waiting or downloading; one whose steps run refuses it. The `runtime.ended.<ns>` reaction (`onUninstallEnded`) handles cascading orphan cleanup of non-user-installed deps. | `ErrDependentsExist`, `ErrStateViolation`. |
+| `Execute(ctx, ns, method, userVars)` | `runtime.BeginExecution` | Runs `execute` or a custom method; a custom one on a running arrow runs beside it (§2.2). `_update` goes to `Update`. `_execute` starts the arrow's services first (see [Services](#services)). | `ErrStateViolation`, `ErrMethodRunning`, `ErrServiceFailed`, `ErrPortTaken`, `ErrMissingVariable`. |
+| `Stop(ctx, ns)` | `arrow.ResolveCatalogued`, `runtime.BeginStop` | Accepted when the stop is recorded. How it ended is in `last_return` of the event that follows. When the arrow's folder can't be had, the stop steps run with what the run recorded; when it recorded nothing they are skipped and the program is asked to quit ([vault.md §7](vault.md)). | `ErrStateViolation`. |
 | `RuntimeExists(ctx, ns)` | `runtime.RuntimeExists` | — | — |
 | `Reset(ctx, ns)` | `runtime.GetRuntime`, `runtime.Forget` | Forgets the runtime with its output, which clears one that is stuck, releases its ports, and stops the services only it needed. No run ends here, so nothing else would stop them. The catalog row stays. Refused while a method runs beside the arrow, because that method would go on without a row. | `ErrMethodRunning`. |
 | `Start(ctx)` | `runtime.Start`, `lifecycle.StopUnneededServices` | Triggers `RecoverTransients`, then stops the services whose arrow ended with the last Core. Each process that recovery ends later is told to `lifecycle.OnEndedLate`, which wakes the job runner and looks at the services again. A dependency whose uninstall was cut off and that is `absent` now is told to `lifecycle.OnTakenAway` once every row was looked at: it takes away what only that arrow needed, as the end of an uninstall does, and the manifest kept for it. That it is still to be done is on the row (`NeedsLeft`). `TakeNeeds` takes it off once every one of them is gone, is being uninstalled or stays for a reason; while one still has to stop first, or refused, it stays on the row and the next start looks again. A row that couldn't be read for a moment, or an end that couldn't be written, is kept with what failed, and only that is done again: whenever the job runner wakes (`runtime.ResumeRecovery`), and before any order for that arrow, which waits while it is under way. A stamp the catalog refuses, because the arrow isn't in it, doesn't keep the end from being written. The same store (`later.Unsettled`, owned by the recovery) takes what a run can't write while Core works: its end, the word that a stopped run is over, a program that couldn't be ended, the end of a method beside it, and the stamp in the catalog. It wakes the job runner, which tries again with its growing pause. A reset and a removal settle the row first as well, and a kept end whose run has left the row stamps nothing. When the arrow is forgotten, what was kept for it is dropped. Called by `app.Container.Start`. | — |
@@ -273,13 +322,22 @@ The execution lifecycle surface. Each verb rejects reserved variables and hands 
 | `Drain(ctx)` | `lifecycle.Drain` | Refuses every later update commit and waits for the ones in flight. When `ctx` ends first it aborts them and returns the context error: those rows stay outdated and their next update runs again. Called by `app.Container.Shutdown` (and `DrainUpdates`) before any aggregate drains. | context error on timeout. |
 | `Shutdown(ctx)` | `runtime.Shutdown` | Drains in-flight executions, then shuts down Asynx. Called by `app.Container.Shutdown`. | — |
 
+What else the lifecycle answers:
+
+- **`Reset`** forgets the runtime aggregate, for one that is stuck in a transient state. The catalog row stays, so the arrow can be installed again.
+- **`HoldBadge`** tells a version check to leave the badge of a row alone while it settles, because the row still names the target that is about to be stamped. The check is remembered, and the settling derives the badge again for it.
+- **`UpdateTarget`** is the target the update in flight began toward: the release its run builds, whatever a check records since.
+- **`Dependents`** is who keeps a person from uninstalling or removing a version (§2.4). `Uninstall` and `Remove` hold one lock from that question until the uninstall has begun or the row is gone, so of the last two versions one stays.
+- **`EnterName`**, **`UseName`** and **`EnterNeeds`** let a request work on a row, use it, or write a row that names it, and refuse it while a switch holds the name (§8.2). Every verb goes through one of them, and so does the arrow repository (`GuardNames`). `Settling` and `HoldBadge` are true for a held name too.
+- **`Recheck`** resolves again what is ahead of a row. One that isn't installed is advanced in the catalog. An installed one stays, since only an update runs the steps that move it.
+
 #### Reactive callbacks subscribed by the lifecycle
 
 `repositories.New` starts them through `wireLifecycle` (`lifecycle.Start`); no usecase subscribes to anything.
 
 | Source event | Handler | Behaviour |
 |--------------|---------|-----------|
-| `runtime.ended.*` | `lifecycle/internal/deps` `OnRuntimeEnded` | Stops the services nothing needs any more, then dispatches on `LastReturn.Method`: `_stop` uninstalls the arrow if it was a dependency nothing installed needs; `_uninstall`, when it succeeded, runs orphan cleanup of non-user-installed deps; `_update` closes the update bracket (`lifecycle/internal/settle` `OnUpdateEnded`): on success, and only if the target ref still stands at the target commit, `arrow.Advance` then `runtime.ReconcileVersionBadge`, detached from the handler but tracked so a graceful shutdown waits for it (`Drain`); otherwise nothing is stamped. quiver.core's own row is skipped — its relaunched build adopts its new state on boot. |
+| `runtime.ended.*` | `lifecycle/internal/deps` `OnRuntimeEnded` | Stops the services nothing needs any more, then dispatches on `LastReturn.Method` (the end of a run that a switch began goes to the switch and not to the settling, `update_end.go`): `_stop` uninstalls the arrow if it was a dependency nothing installed needs; `_uninstall`, when it succeeded, runs orphan cleanup of non-user-installed deps; `_update` closes the update bracket (`lifecycle/internal/settle` `OnUpdateEnded`): on success, and only if the target ref still stands at the target commit, `arrow.Advance` then `runtime.ReconcileVersionBadge`, detached from the handler but tracked so a graceful shutdown waits for it (`Drain`); otherwise nothing is stamped. quiver.core's own row is skipped — its relaunched build adopts its new state on boot. |
 
 #### Services
 
@@ -348,7 +406,7 @@ What an arrow's methods printed. It finds the row an address reaches, as `GetRun
 
 ### 3.5 DownloadUsecase — `usecases/download.go`
 
-One call for each route of `/v0/download`: `Queue`, `Pause`, `Resume`, `Move`, `Cancel`, `ClearFinished`. Each goes straight to the `downloadqueue` repository. The job runner sees the change and acts on it.
+One call for each route of `/v0/download`: `Queue`, `Pause`, `Resume`, `Move`, `Cancel`, `ClearFinished`. Each goes straight to the `downloadqueue` repository, and the job runner sees the change and acts on it. Only `Cancel` goes through `lifecycle.CancelJob`, which ends the steps of a switch that is running (§8.2).
 
 ---
 
@@ -366,6 +424,8 @@ The assembler builds the variable map in six priority layers (later layers win):
 | 4 | Stored vars | `runtime.LastReturn.Variables` from the previous execution, without what is computed for each run and without a variable that has no default. |
 | 5 | User overrides | `userVars` passed by the API caller, without the built-ins and without the declared ports. |
 | 6 | Ports | `netbridge.Reserve` for the ports this method uses and for those the caller gave a number, then the number of every port the arrow holds, under its name. A required port without a number stops the assembly; an optional one is left out and logged. |
+
+A stop whose folder can't be used takes none of the layers. It has the variables and the folder that the run it stops recorded (`assembler.WithRecorded`, `recorded_variables.go`), under the rule below.
 
 After all layers merge, the assembler refuses an execution that misses a declared variable **its own steps use** (`ErrMissingVariable`). It asks only for those: demanding every variable of the arrow would block an uninstall for a value only the install reads.
 
@@ -389,7 +449,7 @@ A number the caller gives under a port's name isn't a variable but a wish to the
 
 An install and an update are checked when they are asked for (`runtime.Prepare`): the platform, the numbers given for the ports, and the values the steps need. An update is checked against the target's manifest, and once more after its download, before the running arrow is stopped. So a mistyped number or a forgotten value doesn't leave a server down, and nothing is downloaded for a run that can't begin. The check reserves no port and makes no folder. The platform and the steps come from the same code that assembles the run. A value counts only when this request gives it: one from an earlier run isn't carried forward to a variable without a default, and the stop in between would replace that run as the last one anyway. Quiver's own variables and the ports are never missing.
 
-A workdir the vault can't give is fatal: the steps would run in the daemon's own directory.
+A workdir the vault can't give is fatal, except for the stop above: the steps would run in the daemon's own directory.
 
 The resolved map is attached to the `Begin*` command and flows through to the wizard via the runtime aggregate's `Execution.Variables`.
 
@@ -406,15 +466,16 @@ The download queue recovers after it (`lifecycle.StartJobs`, `jobrunner/recovery
 | `queued` | still queued, in the same place |
 | `downloading` | queued at the front, and continues from its partial file |
 | `installing` | If the arrow's `LastJobReturn` has the job's id and succeeded, an update first records the job's target on the row, with the manifest that was cached for it or kept in the job's folder, without asking the git host, and the job is `done`. Otherwise the manifest of the installed version, which an update keeps in its folder, is put back on the row without asking the git host, the badge is re-derived, and the job is `failed` with `interrupted`. For the row that this start adopted nothing is recorded: the job is `done` when the row has its target's commit, and `interrupted` when it hasn't ([versioning.md §8.2](manifests/v0/versioning.md)) |
+| `installing`, of a switch | Both names are held at once, and that its steps ended well is written on the job (`Stepped`) if they did. The job goes on after the server listens (`GoOnWithJobs`), because a folder is never moved while Core starts, or when the same switch is asked again. Before that, renames of rows with nothing installed that were cut off are finished (§8.2). Steps that ended well: the moves of §8.2 are done again from the first. Any other end: what was installed only for the switch is taken away again, the names are let go, and the job is `failed` with `interrupted`. No move had begun |
 | of a verb or a stage this version doesn't know | `failed` |
 
 The runner always starts. What can't be written here is logged for that job, and the others go on.
 
 A damaged `downloads.db` doesn't stop Core. `adapter.New` checks the file, and a file that isn't sound, or that holds facts nobody can decode, is renamed to `downloads.db.damaged-<time>` with a line in the log, so a second one never replaces the first. The queue starts empty. The arrows and what is installed aren't in that file. A file that can't be read for another reason (it is locked, or the disk doesn't answer) isn't damaged: Core says so and doesn't start, and the file stays.
 
-A job is concluded, and a manifest is put back, only once no arrow has a run of that job on its row any more (`runtime.JobRuns`): neither the job's own arrow nor a dependency it was installing. A step that outlived Core is ended in the background after the start ([runtime.md § After a restart](runtime.md#after-a-restart)), and until then its row stays `updating`, `installing` or `uninstalling` and the job `installing`. The end of that process wakes the runner (`Lifecycle.OnEndedLate`), which then concludes the job. A job that waits meanwhile for an arrow whose install was cut off that way installs it itself. If the step can't be ended, its install has failed, and so has the job that waits for it (`dependency_failed`). The row remembers that program (`ArrowRuntime.Unended`), and until that very process is gone nothing begins on the arrow and it can't be reset or removed: every order for it, an order to install an arrow that needs it, and a job that comes to install it are refused with `program_left`, which names a process of the program that lives (`wizard.Living` asks for the whole program, not for its first process alone). An update of an arrow that needs it is accepted, and its job fails with `program_left` if it comes to install it. A step whose program outlives its kill while Core runs, after its timeout or a cancel, is remembered in the same way (the wizard's `unended` event). So nothing installs over a program that still writes into the folder. What runs for a job is asked of every row (`runtime.JobRuns`), and a row that can't be read counts only when it is the job's own arrow or one it needs (`lifecycle/internal/leftover`); any other is logged. A job whose own row can be read, holds no run of this job and says that its last run of a job succeeded for it (`LastJobReturn`, which a later start leaves alone) is recorded as done, whatever else can't be read. For the others the job's own arrow is asked first. When what it needs can't be known, any row that can't be read may be one of them: a row nobody can decode then ends the job with `state_unreadable`, which names it, and with no such row left the job is concluded. So no job waits for a manifest. An entry of the ledger that failed keeps its own pause, which doubles up to a minute: a wake for another reason doesn't try it earlier. An entry that waits for a step to end is asked at every wake. A cancel or a removal by a person asks for more: every row must be readable or beyond reading, and no step of the job may run (`leftover.Running`), or it is refused and names whose step runs. The look and the end happen in one turn, in which no install or update of that job begins (`lifecycle/turned_runtime.go`); other jobs go on, and whoever gives up waits no longer.
+A job is concluded, and a manifest is put back, only once no arrow has a run of that job on its row any more (`runtime.JobRuns`): neither the job's own arrow nor a dependency it was installing. A step that outlived Core is ended in the background after the start ([runtime.md § After a restart](runtime.md#after-a-restart)), and until then its row stays `updating`, `installing` or `uninstalling` and the job `installing`. The end of that process wakes the runner (`Lifecycle.OnEndedLate`), which then concludes the job. A job that waits meanwhile for an arrow whose install was cut off that way installs it itself. If the step can't be ended, its install has failed, and so has the job that waits for it (`dependency_failed`). The row remembers that program (`ArrowRuntime.Unended`), and until that very process is gone nothing begins on the arrow and it can't be reset or removed: every order for it, an order to install an arrow that needs it, and a job that comes to install it are refused with `program_left`, which names a process of the program that lives (`wizard.Living` asks for the whole program, not for its first process alone). An update of an arrow that needs it is accepted, and its job fails with `program_left` if it comes to install it. A step whose program outlives its kill while Core runs, after its timeout or a cancel, is remembered in the same way (the wizard's `unended` event). So nothing installs over a program that still writes into the folder. What runs for a job is asked of every row (`runtime.JobRuns`), and a row that can't be read counts only when it is the job's own arrow or one it needs (`lifecycle/internal/leftover`); any other is logged. A job whose own row can be read, holds no run of this job and says that its last run of a job succeeded for it (`LastJobReturn`, which a later start leaves alone) is recorded as done, whatever else can't be read. A switch is looked at in the same way under both its names (`Job.Names`), by the runner's own loop; what concludes it runs beside the loop and is begun only when no step of it lives any more. For the others the job's own arrow is asked first. When what it needs can't be known, any row that can't be read may be one of them: a row nobody can decode then ends the job with `state_unreadable`, which names it, and with no such row left the job is concluded. So no job waits for a manifest. An entry of the ledger that failed keeps its own pause, which doubles up to a minute: a wake for another reason doesn't try it earlier. An entry that waits for a step to end is asked at every wake. A cancel or a removal by a person asks for more: every row must be readable or beyond reading, and no step of the job may run (`leftover.Running`), or it is refused and names whose step runs. The look and the end happen in one turn, in which no install or update of that job begins (`lifecycle/turned_runtime.go`); other jobs go on, and whoever gives up waits no longer.
 
-Such a row is one of two things. The store couldn't be read just now: the job stays open and is asked again. Or nobody can decode what is stored: then the installed manifest is put back, and the job ends as `failed` with `state_unreadable` and the arrow's namespace in `detail`. Quiver doesn't know the program of a step such a row stood for, so it can't end it. The person removes the arrow and adds it again: `DELETE /v0/arrow/{ns}` doesn't ask a row it can't read whether the arrow is at rest, nor whether others need it (they get it back with their next install), and `runtime.Forget` erases the row's events (`bind.Erase`), which asynx can't forget because it would have to read them first.
+Such a row is one of two things. The store couldn't be read just now: the job stays open and is asked again. Or nobody can decode what is stored: then the installed manifest is put back, and the job ends as `failed` with `state_unreadable` and the arrow's namespace in `detail`. A switch is undone first, and is asked again as long as that fails; whoever cancels it meanwhile gets its names free (`Retarget.LetGo`). Quiver doesn't know the program of a step such a row stood for, so it can't end it. The person removes the arrow and adds it again: `DELETE /v0/arrow/{ns}` doesn't ask a row it can't read whether the arrow is at rest, nor whether others need it (they get it back with their next install), and `runtime.Forget` erases the row's events (`bind.Erase`), which asynx can't forget because it would have to read them first.
 
 Recovery emits regular events on `Asynx[ArrowRuntime]`, so any subscriber, the WebSocket hub included, sees the rows it changed. A running arrow that is followed again changes nothing and emits nothing.
 
@@ -430,6 +491,7 @@ Recovery emits regular events on `Asynx[ArrowRuntime]`, so any subscriber, the W
 |-------------|---------|----------|
 | `runtime.begun.*` | `OnRuntimeBegun` | `BroadcastArrowRuntime(rt)` |
 | `runtime.ended.*` | `OnRuntimeEnded` | `BroadcastArrowRuntime(rt)` |
+| `runtime.inherited.*` | `OnRuntimeInherited` | `BroadcastArrowRuntime(rt)` |
 | `runtime.recovered.*` | `OnRuntimeRecovered` | `BroadcastArrowRuntime(rt)` |
 | `runtime.detached.*` | `OnRuntimeDetached` | `BroadcastArrowRuntime(rt)` |
 | `runtime.pid_recorded.*` | `OnRuntimePIDRecorded` | `BroadcastArrowRuntime(rt)` |
@@ -442,7 +504,7 @@ Recovery emits regular events on `Asynx[ArrowRuntime]`, so any subscriber, the W
 | `download.*.local` | `OnChanged` | `BroadcastDownloads({Queue})` |
 | — (progress is no event) | `OnProgress` | `BroadcastDownloads({JobID, Progress})` |
 
-Arrow broadcasts are wired separately: the arrow repository registers one subscriber per arrow topic when `arrow.New(... hub)` is constructed (`RegisterReactions` in `repositories/arrow/internal/reactions.go`), which runs the `OnArrow*` callbacks, writes the read model, and then broadcasts. After persisting each `arrow.added.*`, `arrow.advanced.*`, `arrow.manifest_refreshed.*`, `arrow.installed.*`, `arrow.uninstalled.*`, `arrow.available_checked.*`, `arrow.user_installed.*`, `arrow.last_used.*` event — and after the `OnForget` cleanup — it calls `hub.BroadcastArrow`.
+Arrow broadcasts are wired separately: the arrow repository registers one subscriber per arrow topic when `arrow.New(... hub)` is constructed (`RegisterReactions` in `repositories/arrow/internal/reactions.go`), which runs the `OnArrow*` callbacks, writes the read model, and then broadcasts. After persisting each `arrow.added.*`, `arrow.retargeted.*`, `arrow.advanced.*`, `arrow.manifest_refreshed.*`, `arrow.installed.*`, `arrow.uninstalled.*`, `arrow.available_checked.*`, `arrow.user_installed.*`, `arrow.last_used.*` event — and after the `OnForget` cleanup — it calls `hub.BroadcastArrow`.
 
 See [subscriptions.md](subscriptions.md) for the broader coordinator/subscription picture and [websocket.md](websocket.md) for DTO shapes.
 
@@ -512,7 +574,18 @@ flowchart TB
 - **Collection** after usage and before arrow. It writes to neither of them.
 - **Pairing codes** and **devices** last.
 
+`Container.GoOnWithJobs(ctx)` is called once the server listens. It lets the job runner finish the switches an earlier run left (§5).
+
 The lifecycle hooks `Container.Start(ctx)` and `Container.Shutdown(ctx)` delegate to the runtime use case so the host process only owns one start / shutdown path.
+
+`Container.Start(ctx)` works in this order, and a failure in it is logged, never fatal, because it must not hold up a self-update that already succeeded:
+
+1. Record the folders an earlier layout put inside one another, then finish the removals an earlier run couldn't (`KeepFolder`, [vault.md §7.3 and §7.4](vault.md)), before anything else can delete a folder.
+2. Finish the removals a crash left (`RecoverForgetCascade`).
+3. Write the dependency edges of every row from the catalog (`KeepEdge`, §2.4), before anything can ask whether a version is needed.
+4. Start the runtime use case, which recovers interrupted runs.
+5. Try once more to take away the dependencies an update left (`lifecycle.RetireLeft`). It comes after the recovery, since one that was running or installing couldn't go, and after the edges, which say what is needed.
+6. Copy the running binary to its stable place, and only then register this build in the catalog. After a self-update the process may run out of the folder of a `quiver.core` row, and registering removes the rows of earlier builds with their folders: the other way round there could be nothing left to copy, and the next cold start would be the old version again.
 
 ---
 
@@ -558,12 +631,74 @@ sequenceDiagram
 - **A wrong checksum:** first the version is checked. If it moved, the job is planned for the new one. If not, the manifest is read again and the job is planned once more. A second failure is `checksum_mismatch`.
 - **The git host doesn't answer after the download:** the version and the manifest that were read before count, for an install and for an update. Each question waits 10 seconds at most. The log says so.
 - **A dependency another job installs**, now or later in its steps, is neither fetched nor counted by this job. It waits until that dependency is installed or the other job is over, and only then begins its own steps. If the other job didn't install it, the install step fetches the file itself.
-- **A dependency that fails** ends the job with `dependency_failed`. The ones before it stay installed, and become orphans when the arrow is uninstalled.
+- **A dependency that fails** ends the job of an install, an update or a switch with `dependency_failed`, and `detail.namespaces` names the one whose own steps failed, also when it is a dependency of a dependency. An update and a switch write the reason on the job (`Reason`) before they undo anything, so a job that Core's end cut off in between ends with it and not with `interrupted`. The ones before it stay installed, and become orphans when the arrow is uninstalled.
 - **The network or the disk fails:** `download_failed`. The files stay, so asking again continues from there.
 
 ### 8.1 Update flow
 
 An update never creates a new aggregate. `PATCH /v0/arrow/{ns}` (`ArrowUsecase.Update`) only re-resolves and records `Available`, advancing the row in place when nothing is installed from it, because there are no update steps to run for it. It holds the row's bracket and reads the state again inside, so an install that began meanwhile never gets the manifest the row is leaving. `POST /v0/runtime/{ns}/update` (`RuntimeUsecase.Update`, which answers with the job; `Execute` with `_update` reaches the same one) is the only path that runs update steps. The target's manifest is read without touching the row, its files are downloaded while the app keeps running, and then the job opens a per-row bracket, stops the app, stages the target manifest, runs its `update:` steps, and on success re-resolves the target once more before `arrow.Advance` stamps it. The full sequence, and why a target that moved mid-update is never stamped, is in [manifests/v0/versioning.md §8](manifests/v0/versioning.md).
+
+### 8.2 Switch flow
+
+`POST /v0/arrow/{ns}/switch` (`ArrowUsecase.Switch` → `lifecycle.Switch`) makes an installed arrow another version of itself. It is a job like an update, carried out by `lifecycle/internal/retarget`.
+
+**What refuses it** (`retarget/internal/admission`): the arrow runs or is busy, a method runs beside it, another arrow names this version or keeps it for its files, or the new name is in the library. An arrow that names the repository without a version doesn't refuse it, since the new version satisfies it too. A missing value, a port that is taken and a platform the new version doesn't cover refuse it as they do an update. All of it is asked at the request, and again when the job's turn comes. The job then fails with the code of that rule, and nothing was touched.
+
+**What runs.** The files are downloaded while the arrow stays as it is. Then the job:
+
+1. holds both names (`lifecycle/internal/hold`): it waits for the requests that are inside and refuses every later one for either name. That counts for Core's own steps too: a service isn't started or stopped, an install of another arrow doesn't install one, and a cascade takes nothing away under a held name (`entered_runtime.go`). When the arrow was installed as a dependency and nothing installed needs it any more at the end, because the cascade had to leave it for that reason, it is taken away then;
+2. writes what the new version adds as dependencies on the arrow's runtime (`AddedDeps`, [commands.md](commands.md)) and installs them, each with its own first. Until the steps ended these can't be uninstalled;
+3. runs the `update:` steps of the new version, or its `install:` steps when it has none, with the new release as `${REF}`, in the arrow's folder and still under the old name;
+4. writes on the job that the steps ended well (`Stepped`). From then on the switch only goes forward, whatever the arrow's last return says later. As long as that can't be written it is remembered, and nothing else is done with the job first;
+5. waits until the arrow is at rest (`IsAtRest`): nothing of it runs, no method beside it either. An app that was opened outside Quiver counts, so it looks for one first. While something runs, nothing is moved, the old name is lent so the person can start, stop and use the app, and the switch goes on when it has ended (`AwaitRest`, told by the runtime's events and not by a timer). Everything else about either name stays refused, see below. The job says whose app it waits for (`WaitingFor`, `waiting_for` for a client). That is stored, so it is there right after a restart, and it goes when the switch goes on or the job ends. The log says once that it waits and once that it goes on. This waiting has a goroutine of its own, so no other job waits for it;
+6. holds the old name again and leaves both names out of the search for opened apps until the last move (`LeaveApps`), so none is taken over in between. Then it reads the manifest of the new version, which the job kept, does the moves, and lets the names go. When it can't be read, nothing is moved yet.
+
+When anything before the moves fails, the row was never touched. What was installed only for the switch is taken away with `Retire`, and the names are let go. Which ones that are stands on the runtime, so it is known after a restart too, also when the new version can't be read any more.
+
+**Who may do what with a name** (`lifecycle/internal/entrance`, over `lifecycle/internal/hold`). One place answers, for the requests of a person, for Core's own steps and for the arrow repository, which asks before it writes a row (`GuardNames`):
+
+| | The steps or the moves run | The switch waits for the app |
+|---|---|---|
+| Use it (`UseName`): run a method that changes nothing of the arrow, stop it, run it as a service, or need a row that is there without naming its version | refused | free |
+| Enter it (`EnterName`): add, install, update, uninstall, remove, reset, or switch from or to it. `_install`, `_update` and `_uninstall` asked for as a method count too | refused | refused |
+| Need it (`EnterNeeds`): write a row whose manifest names it, or run an update or a switch to a version that names it | refused | refused |
+
+The new name stays in the first column until the last move. A refusal is `state_violation`. An install, an update and a switch are refused at the request when something they would install needs a held name, also as a dependency of a dependency (`RefuseHeld`). The other way round, an update and a switch are inside the names they need while their steps run, and an install until the rows it needs are written. A switch that wants such a name waits until nobody is inside. Until then a request for the name itself is refused already and a new need still comes in, and only when nobody is inside is the name shut for needs too. So whoever is inside can finish or put back what it changed. Then the switch looks again who needs it. A refusal during the wait says that the app has to be closed, for the new name too. After a restart the names are held again before the server listens. A name counts as the same in capitals.
+
+**Cancelling it** (`lifecycle.CancelJob`, `retarget/internal/stepping`). A switch can be ended from its start until its steps ended well, also while it waits for the install of another job or for the names. `Runtime.EndRuns` ends every run of the job, the install of a dependency too, and waits for them. Once the steps have ended well it is refused, also while the switch waits for the app: the files are the new version's already. Otherwise the arrow's last return decides: steps that ended well in the same moment are followed by the moves, and anything else is undone as after a failure, with the job `cancelled`. As long as it can't be read how the steps ended, nothing is undone and the names stay held; the job runner asks again later.
+
+**The moves** (`retarget/internal/moving`), in this order. Each one does nothing when it is done already:
+
+| | Move | What it is |
+|---|---|---|
+| 1 | Folder | `vault.Rehome`. The folder keeps its place and its name ([vault.md §7.2](vault.md)) |
+| 2 | Ports | `netbridge.Reassign` |
+| 3 | Output | `Runtime.RenameOutput`, one method after the other. Under the new name only the output of a method that is about to move there is replaced, so what an earlier try moved stays |
+| 4 | State | `Runtime.Inherit`, then the old runtime is forgotten |
+| 5 | Row | `Arrow.Retarget` with the release of the job, then `Arrow.Remove` of the old one ([commands.md](commands.md)). The removal orders the folder of the old name and not the one that was moved |
+| 6 | Dependencies | `Retire` of what only the old version needed. The names are kept in the job. One that something else needs stays, and one that can't go now is kept in `PendingDepSync` for the next start |
+
+A move that fails is judged (`moving/lasting.go`). When the state can't go because the arrow isn't at rest after all, the moves before it are taken back and all of it is tried again later. Otherwise:
+
+- **It can pass later**, such as a file that is in use or a disk that doesn't answer. It is logged and the moves are tried again from the first, later or when the same switch is asked again. Until then the job stays `installing` and the names stay held. When no state is left under either name, nothing says that the app is closed or what is installed. Then nothing is moved, the job fails with `not_found`, and what the new version added is worked out from the two manifests and taken away.
+- **It never can**, such as a new name that keeps files of its own (`work_dir_taken`) or that another arrow took. The moves that are done are undone, the job ends as `failed` with that error, and the names are let go. The arrow is usable under its old name, which holds its files again. What the steps wrote into the folder stays there, and so do the dependencies they were installed with: from the moment the steps ended well those are `KeptDeps` of the arrow, until an update or another switch of it is done. They are undone from the last to the first. When a move can't be undone yet, nothing is given up: all of it is tried again later. A version that can't be read any more after a restart counts here too, unless the new row is written: that one needs nothing from the host.
+
+Once the new row is written the switch always goes on. The folder is measured again after the last move.
+
+A file whose checksum is wrong gets the one retry an update gets, while it downloads and in the middle of the steps. The manifest of the new version is read again from the host. It replaces the one the job kept and not the one on the row, which still belongs to the old version (`manifestrefresh.Switches`, `lifecycle.RefreshSwitch`).
+
+**Where Core can end:**
+
+| Core ends | On the next start |
+|---|---|
+| While the job waits or downloads | The job is queued again (§5). Nothing was held |
+| After it began, before the steps ended well | The job failed with `interrupted`. No move was made, and what was installed only for it goes |
+| After the steps ended well, while the app is open | The job still says whose app it waits for and the old name is lent from the start, so the app can be stopped at once. It is waited for again once the server listens |
+| After the steps ended well, at any move | The moves are done again from the first, once the server listens |
+
+**Nothing is installed.** There is nothing to run, so there is no job. Once the names are held the queue is asked again: an install that came in between refuses the rename. An uninstall keeps the files in the arrow's folder, so the folder goes to the new name first, and then the row is written under it and the old one is removed. When the row can't be written, the old name gets its folder back. A caller that leaves doesn't stop it half way. If Core ends in the middle, the next start finishes it once the server listens (`FinishRenames`), and so does asking again: with the new row written, the folder goes to it and the old row is removed; without it, the folder goes back to the old name. The first is known by a row whose `SwitchedFrom` is in the library too ([commands.md](commands.md)), the second by a folder whose row isn't in the library while the row it came from is. Names of a job that isn't finished are left to that job. An old arrow that was added or installed again belongs to the person: the mark goes then (`ReleaseName`), and the runtime of the old name is looked at before its row is removed.
+
+**Core's own row** isn't switched this way: `own_switcher.go` writes the channel to the settings, has the row moved and updates it ([versioning.md §10.2](manifests/v0/versioning.md)).
 
 ---
 
@@ -579,7 +714,7 @@ sequenceDiagram
     participant AxR as Asynx[ArrowRuntime]
 
     API->>UC: Uninstall(ns, userVars)
-    UC->>Graph: HasDependents(ns, "")
+    UC->>Graph: who needs ns (§2.4)
     alt dependents exist
         UC-->>API: ErrDependentsExist
     else no dependents

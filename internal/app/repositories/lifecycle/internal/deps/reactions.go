@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -25,7 +24,7 @@ func (d *deps) OnRuntimeEnded(
 	}
 	switch rt.LastReturn.Method {
 	case domain.MethodStop:
-		d.maybeAutoUninstallStopped(ctx, rt.Ref)
+		d.onStopEnded(ctx, rt)
 	case domain.MethodUninstall:
 		d.onUninstallEnded(ctx, rt)
 	case domain.MethodUpdate:
@@ -33,20 +32,12 @@ func (d *deps) OnRuntimeEnded(
 	}
 }
 
-func (d *deps) maybeAutoUninstallStopped(
+func (d *deps) onStopEnded(
 	ctx context.Context,
-	ns domain.Namespace,
+	rt domainRuntime.ArrowRuntime,
 ) {
-	arrow, err := d.arrow.Get(ctx, ns)
-	if err != nil || arrow == nil || arrow.UserInstalled {
-		return
-	}
-	parents, err := d.graph.GetDependents(ctx, ns)
-	if err != nil || countRunning(ctx, parents, d.runtime.GetState) > 0 {
-		return
-	}
-	if err := d.uninstallUnneeded(ctx, ns); err != nil {
-		slog.WarnContext(ctx, "retire a dependency that has stopped", "ns", ns, "err", err)
+	if err := d.take(ctx, rt.Ref, d.cascadeBesides(rt.Ref).uninstall); err != nil {
+		slog.WarnContext(ctx, "retire a dependency that has stopped", "ns", rt.Ref, "err", err)
 	}
 }
 
@@ -57,7 +48,7 @@ func (d *deps) onUninstallEnded(
 	if !rt.LastReturn.Succeeded() {
 		return
 	}
-	if err := d.RetireNeedsOf(ctx, rt.Ref); err != nil {
+	if err := d.retireNeeds(ctx, rt); err != nil {
 		slog.InfoContext(ctx, "retire what an arrow needed: looked at again at the next start", "ns", rt.Ref, "err", err)
 		return
 	}
@@ -70,113 +61,111 @@ func (d *deps) RetireNeedsOf(
 	ctx context.Context,
 	gone domain.Namespace,
 ) error {
-	plan, err := d.graph.Resolve(ctx, gone)
+	rt, err := d.runtime.GetRuntime(ctx, gone)
 	if err != nil {
-		return fmt.Errorf("what %s needed: %w", gone, err)
+		return fmt.Errorf("what %s left: %w", gone, err)
 	}
-	left := []error{}
+	return d.retireNeeds(ctx, domainRuntime.ArrowRuntime{Ref: gone, PendingDepSync: new(rt.PendingDeps())})
+}
+
+func (d *deps) retireNeeds(
+	ctx context.Context,
+	gone domainRuntime.ArrowRuntime,
+) error {
+	plan, err := d.graph.Resolve(ctx, gone.Ref)
+	if err != nil {
+		return fmt.Errorf("what %s needed: %w", gone.Ref, err)
+	}
+	dependencies := gone.PendingDeps().All()
 	for _, entry := range plan {
-		left = append(left, d.retireWithout(ctx, entry.Namespace, gone))
+		dependencies = append(dependencies, entry.Namespace)
+	}
+	cascade := d.cascadeBesides(gone.Ref)
+	left := make([]error, 0, len(dependencies))
+	for _, name := range joined(dependencies) {
+		left = append(left, d.take(ctx, name, cascade.removeForGood))
 	}
 	return errors.Join(left...)
 }
 
-func (d *deps) retireWithout(
+func (d *deps) take(
 	ctx context.Context,
 	declared domain.Namespace,
-	gone domain.Namespace,
+	step func(
+		ctx context.Context,
+		row domain.Namespace,
+	) error,
 ) error {
-	depNs, err := d.arrow.ResolveCatalogued(ctx, declared)
+	row, err := d.arrow.ResolveCatalogued(ctx, declared)
 	if errors.Is(err, apperrors.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("find %s in the catalog: %w", declared, err)
 	}
-	state, err := d.runtime.GetState(ctx, depNs)
-	if err != nil {
-		return fmt.Errorf("state of %s: %w", depNs, err)
-	}
-	if needsInstall(state) {
-		return nil
-	}
-	stays, err := d.staysWithout(ctx, depNs, gone)
-	if err != nil || stays {
-		return err
-	}
-	return d.retire(ctx, depNs, state)
-}
-
-func (d *deps) staysWithout(
-	ctx context.Context,
-	ns domain.Namespace,
-	gone domain.Namespace,
-) (bool, error) {
-	parents, err := d.graph.GetDependents(ctx, ns)
-	if err != nil {
-		return false, fmt.Errorf("who needs %s: %w", ns, err)
-	}
-	others := slices.DeleteFunc(slices.Clone(parents), func(parent domain.Namespace) bool { return parent == gone })
-	if countRunning(ctx, others, d.runtime.GetState) > 0 {
-		return true, nil
-	}
-	arrow, err := d.arrow.Get(ctx, ns)
-	if errors.Is(err, apperrors.ErrNotFound) {
-		return true, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("read %s: %w", ns, err)
-	}
-	return arrow == nil || arrow.UserInstalled, nil
-}
-
-func (d *deps) retire(
-	ctx context.Context,
-	ns domain.Namespace,
-	state domain.ArrowState,
-) error {
-	if state == domain.ArrowStateUninstalling {
-		return nil
-	}
-	if state.CanBegin(domain.MethodUninstall) {
-		return d.uninstallUnneeded(ctx, ns)
-	}
-	if state == domain.ArrowStateRunning {
-		if err := d.runtime.BeginStop(ctx, ns); err != nil {
-			return fmt.Errorf("stop %s: %w", ns, err)
-		}
-	}
-	return fmt.Errorf("%s is %s and goes once it has ended: %w", ns, state, apperrors.ErrArrowRunning)
-}
-
-func (d *deps) uninstallUnneeded(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	if err := d.withdraw(ctx, ns); err != nil {
-		return fmt.Errorf("withdraw the job of %s: %w", ns, err)
-	}
-	if err := d.runtime.BeginUninstall(ctx, ns, nil); err != nil {
-		return fmt.Errorf("uninstall %s: %w", ns, err)
+	if err := step(ctx, row); err != nil {
+		return fmt.Errorf("take %s away: %w", row, err)
 	}
 	return nil
 }
 
-func countRunning(
+func (d *deps) cascadeBesides(
+	ended domain.Namespace,
+) *unneeded {
+	return &unneeded{
+		arrow:    d.arrow,
+		runtime:  d.runtime,
+		keepers:  &keepers{arrow: d.arrow, runtime: d.runtime},
+		withdraw: d.withdraw,
+		besides:  ended,
+		isNeeded: func(ctx context.Context, row domain.Namespace) (bool, error) {
+			return d.hasInstalledDependent(ctx, ended, row)
+		},
+	}
+}
+
+func (d *deps) HasInstalledDependent(
 	ctx context.Context,
-	nss []domain.Namespace,
-	getState func(
-		context.Context,
-		domain.Namespace,
-	) (domain.ArrowState, error),
-) int {
-	n := 0
-	for _, ns := range nss {
-		s, err := getState(ctx, ns)
-		if err == nil && needsFiles(s) {
+	ns domain.Namespace,
+) (bool, error) {
+	return d.hasInstalledDependent(ctx, ns, ns)
+}
+
+func (d *deps) TakeUnneeded(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	if err := d.take(ctx, ns, d.cascadeBesides(ns).remove); err != nil {
+		slog.WarnContext(ctx, "cascade: a dependency stays as it is", "ns", ns, "err", err)
+	}
+}
+
+func (d *deps) hasInstalledDependent(
+	ctx context.Context,
+	ended domain.Namespace,
+	row domain.Namespace,
+) (bool, error) {
+	dependents, err := d.graph.GetDependents(ctx, row)
+	if err != nil {
+		return false, fmt.Errorf("read dependents: %w", err)
+	}
+	for _, dependent := range dependents {
+		if dependent == ended {
 			continue
 		}
-		n++
+		state, err := d.runtime.GetState(ctx, dependent)
+		if err != nil {
+			return false, fmt.Errorf("get state of %s: %w", dependent, err)
+		}
+		if isPresent(state) {
+			return true, nil
+		}
 	}
-	return n
+	return false, nil
+}
+
+func isPresent(
+	state domain.ArrowState,
+) bool {
+	return state != "" && state != domain.ArrowStateAbsent && state != domain.ArrowStateRemoved
 }

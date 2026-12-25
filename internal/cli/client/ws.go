@@ -14,6 +14,8 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/gateway"
 )
 
+const handshakeTimeout = 10 * time.Second
+
 func (c *Client) SubscribeRuntime(
 	ctx context.Context,
 	ns string,
@@ -59,7 +61,7 @@ func (c *Client) dialOnce(
 	ctx context.Context,
 	path string,
 ) (*websocket.Conn, int, error) {
-	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
+	dialer := websocket.Dialer{HandshakeTimeout: handshakeTimeout}
 	if c.socket != "" {
 		dialer.NetDialContext = c.dialSocket
 	}

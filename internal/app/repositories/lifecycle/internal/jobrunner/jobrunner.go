@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/conclusion"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/steering"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -15,6 +17,8 @@ import (
 const stopShare = 2
 
 type JobRunner interface {
+	steering.Steering
+
 	Start(
 		ctx context.Context,
 	)
@@ -61,20 +65,35 @@ func New(
 ) JobRunner {
 	crew := newCrew()
 	ledger := newLedger(queue, crew.wake, after)
-	carrier := newCarrier(crew, ledger, queue, runtime, performers)
+	ending := conclusion.New(queue, runtime, concludersOf(performers))
+	carrier := newCarrier(crew, ledger, queue, runtime, performers, ending)
 	sizer := newSizer(crew, ledger, queue, runtime, performers, holding, carrier)
 	return &jobRunner{
 		queue:    queue,
 		holding:  holding,
 		crew:     crew,
 		ledger:   ledger,
-		recovery: newRecovery(ledger, queue, runtime, performers, holding, lives),
+		recovery: newRecovery(ledger, queue, runtime, performers, holding, lives, ending, carrier),
 		sizer:    sizer,
 		fetcher:  newFetcher(crew, ledger, queue, runtime, performers, holding, sizer, carrier),
 		carrier:  carrier,
 
 		settleRows: settleRows,
 	}
+}
+
+func concludersOf(
+	performers map[downloadjob.Verb]Performer,
+) map[downloadjob.Verb]conclusion.Concluder {
+	concluders := make(map[downloadjob.Verb]conclusion.Concluder, len(performers))
+	for verb, performer := range performers {
+		concluder, concludes := performer.(conclusion.Concluder)
+		if !concludes {
+			continue
+		}
+		concluders[verb] = concluder
+	}
+	return concluders
 }
 
 func (r *jobRunner) Start(
@@ -85,6 +104,11 @@ func (r *jobRunner) Start(
 		r.recovery.recover(ctx, queue)
 	}
 	r.crew.running.Go(ctx, r.run)
+}
+
+func (r *jobRunner) GoOn() {
+	r.recovery.listen()
+	r.Wake()
 }
 
 func (r *jobRunner) Stop(
@@ -101,6 +125,12 @@ func (r *jobRunner) Stop(
 
 func (r *jobRunner) Wake() {
 	r.crew.wake()
+}
+
+func (r *jobRunner) Cancel(
+	jobID string,
+) (isCancelled bool) {
+	return r.carrier.cancel(jobID)
 }
 
 func (r *jobRunner) Abandon(
@@ -144,6 +174,7 @@ func (r *jobRunner) step(
 ) error {
 	r.ledger.retry(ctx)
 	r.recovery.restoreWaiting(ctx)
+	r.recovery.goOn(ctx)
 	queue, err := r.queue.Queue(context.WithoutCancel(ctx))
 	if err != nil {
 		return err
@@ -157,7 +188,8 @@ func (r *jobRunner) step(
 	if r.fetcher.stopReplaced(queue) {
 		return nil
 	}
-	if err := r.holding.Sweep(queue); err != nil {
+	err = r.holding.Sweep(func() (downloadjob.Queue, error) { return r.queue.Queue(context.WithoutCancel(ctx)) })
+	if err != nil {
 		slog.WarnContext(ctx, "job runner: delete the folders no job needs", "err", err)
 	}
 	if err := r.fetcher.requeueReplaced(ctx, queue); err != nil {

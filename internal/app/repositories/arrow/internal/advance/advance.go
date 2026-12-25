@@ -21,6 +21,8 @@ import (
 )
 
 type Advancer interface {
+	Versions
+
 	Advance(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -86,7 +88,11 @@ type advancer struct {
 	vault    vault.Vault
 	manifold manifold.Manifold
 
-	syncBadge func(ctx context.Context, ns domain.Namespace)
+	syncBadge func(
+		ctx context.Context,
+		ns domain.Namespace,
+	)
+	door Door
 }
 
 func New(
@@ -94,7 +100,11 @@ func New(
 	axArrow asynx.Asynx[domain.Arrow],
 	v vault.Vault,
 	m manifold.Manifold,
-	syncBadge func(ctx context.Context, ns domain.Namespace),
+	syncBadge func(
+		ctx context.Context,
+		ns domain.Namespace,
+	),
+	door Door,
 ) Advancer {
 	return &advancer{
 		store:     store,
@@ -102,6 +112,7 @@ func New(
 		vault:     v,
 		manifold:  m,
 		syncBadge: syncBadge,
+		door:      door,
 	}
 }
 
@@ -134,6 +145,11 @@ func (a *advancer) Advance(
 	if err != nil {
 		return fmt.Errorf("advance %s: %w", ns, err)
 	}
+	leave, err := a.door.EnterNeeds("advance", read.Arrow)
+	if err != nil {
+		return fmt.Errorf("advance %s: %w", ns, err)
+	}
+	defer leave()
 
 	if err := a.replaceCachedManifest(ctx, ns, cacheableAt(read.Arrow, read.Raw, read.Filename, target)); err != nil {
 		return fmt.Errorf("advance %s: %w", ns, err)
@@ -164,6 +180,14 @@ func (a *advancer) Adopt(
 	m, err := a.manifold.ParseArrow(raw)
 	if err != nil {
 		return fmt.Errorf("adopt %s: %w: %w", ns, apperrors.ErrInvalidManifest, err)
+	}
+	leave, err := a.door.EnterRow("adopt", ns, m)
+	if err != nil {
+		return fmt.Errorf("adopt %s: %w", ns, err)
+	}
+	defer leave()
+	if err := ReleaseName(ctx, a.store.ListRepository, a.axArrow, ns); err != nil {
+		return fmt.Errorf("adopt %s: %w", ns, err)
 	}
 	cache := cacheableAt(m, raw, filename, domain.Available{Ref: resolved.Ref, Commit: resolved.Commit})
 
@@ -278,7 +302,7 @@ func (a *advancer) replaceCachedManifest(
 		return nil
 	}
 	if err := a.vault.PutArrow(ctx, ns, file); err != nil {
-		return arrowstore.CacheError(err)
+		return fmt.Errorf("cache manifest: %w", err)
 	}
 	return nil
 }

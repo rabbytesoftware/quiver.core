@@ -5,6 +5,8 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/entrance"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/hold"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -32,7 +34,7 @@ type harness struct {
 	targets bracket.Targets
 	commits *mocks.Commits
 	kept    *mocks.Manifests
-	settler Settler
+	settler *settler
 	deps    deps.Deps
 	updater bracket.Updater
 	runtime *beginning
@@ -50,9 +52,10 @@ func newDetachedUC(
 		kept:    &mocks.Manifests{},
 		runtime: &beginning{MockRuntime: rt, begun: make(chan struct{}, 1)},
 	}
-	h.settler = New(a, rt, h.targets, h.commits, h.kept)
-	h.deps = deps.New(a, rt, g, h.targets, service.New(a, rt, g), withdrawNothing, h.onUpdateEnded)
-	h.updater = bracket.NewUpdater(a, h.runtime, g, h.targets, h.settler, h.deps, h.deps, h.kept)
+	entered := entrance.New(hold.New(), g)
+	h.settler = New(a, rt, h.targets, h.commits, deps.NewTargetDeps(a, rt, g, withdrawNothing), h.kept).(*settler)
+	h.deps = deps.New(a, rt, g, h.targets, entered, service.New(a, rt, g), withdrawNothing, h.onUpdateEnded)
+	h.updater = bracket.NewUpdater(a, h.runtime, g, h.targets, h.settler, h.deps, h.deps, h.kept, &mocks.Failures{}, entered)
 	return h
 }
 
@@ -113,23 +116,35 @@ func (h *harness) Update(
 	}
 }
 
-func (h *harness) Reset(ctx context.Context, ns domain.Namespace) error {
+func (h *harness) Reset(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
 	return h.updater.Reset(ctx, ns)
 }
 
-func (h *harness) Settling(ns domain.Namespace) bool {
+func (h *harness) Settling(
+	ns domain.Namespace,
+) bool {
 	return h.settler.Settling(ns)
 }
 
-func (h *harness) HoldBadge(ns domain.Namespace) bool {
+func (h *harness) HoldBadge(
+	ns domain.Namespace,
+) bool {
 	return h.settler.HoldBadge(ns)
 }
 
-func (h *harness) Drain(ctx context.Context) error {
+func (h *harness) Drain(
+	ctx context.Context,
+) error {
 	return h.commits.Drain(ctx)
 }
 
-func (h *harness) onRuntimeEnded(ctx context.Context, rt domainRuntime.ArrowRuntime) {
+func (h *harness) onRuntimeEnded(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) {
 	h.deps.OnRuntimeEnded(ctx, rt)
 }
 

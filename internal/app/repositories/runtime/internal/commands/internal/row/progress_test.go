@@ -28,7 +28,7 @@ func TestReturn_SaysHowTheRunEnded(
 		Method:    "backup",
 		Steps:     row.Pending([]domainStep.Step{runs}),
 		Variables: map[string]string{"A": "b"},
-		JobID:     "job",
+		JobID:     "job-1",
 	}
 
 	assert.Equal(t, &domainRuntime.Return{
@@ -37,6 +37,6 @@ func TestReturn_SaysHowTheRunEnded(
 		Outcome:     domainRuntime.ExecutionOutcomeFailed,
 		Steps:       run.Steps,
 		Variables:   run.Variables,
-		JobID:       "job",
+		JobID:       "job-1",
 	}, row.Return(run, domainRuntime.ExecutionOutcomeFailed))
 }

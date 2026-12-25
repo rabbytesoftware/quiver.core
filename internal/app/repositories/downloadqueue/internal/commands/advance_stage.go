@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue/internal/commands/internal/rule"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
@@ -31,17 +32,17 @@ func (c AdvanceStage) Validate(
 	queue := queueOf(current)
 	job, found := queue.Find(c.ID)
 	if !found {
-		return refused(apperrors.ErrDownloadNotFound)
+		return rule.Refused(apperrors.ErrDownloadNotFound)
 	}
 	if !job.Stage.CanAdvanceTo(c.Stage) {
-		return refused(apperrors.ErrStateViolation)
+		return rule.Refused(apperrors.ErrStateViolation)
 	}
 	if c.Stage == downloadjob.StageDownloading && !freeToDownload(queue) {
-		return refused(apperrors.ErrStateViolation)
+		return rule.Refused(apperrors.ErrStateViolation)
 	}
 	pausedDownload := queue.Paused && job.Stage == downloadjob.StageDownloading
 	if c.Stage == downloadjob.StageInstalling && pausedDownload {
-		return refused(apperrors.ErrStateViolation)
+		return rule.Refused(apperrors.ErrStateViolation)
 	}
 	return nil
 }
@@ -52,7 +53,7 @@ func (c AdvanceStage) EmitEvent(
 	queue := queueOf(current)
 	job, _ := queue.Find(c.ID)
 	job.Stage = c.Stage
-	return withJob(queue, measured(job, c.Progress))
+	return withJob(queue, job.Measured(c.Progress))
 }
 
 func freeToDownload(

@@ -21,3 +21,9 @@ func NewSlot(
 func (s Slot) folder() string {
 	return filepath.Join(s.owner, s.method)
 }
+
+func (s Slot) of(
+	owner string,
+) Slot {
+	return Slot{owner: owner, method: s.method}
+}

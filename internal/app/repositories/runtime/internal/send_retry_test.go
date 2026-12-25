@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	surfacecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/surface"
+
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
@@ -114,7 +116,7 @@ func drainOnly(
 func TestRecordReady_SurvivesATransientVersionConflict(
 	t *testing.T,
 ) {
-	ax := withConflicts(newTestRuntimeWithSurface(t), map[string]int{"commands.SetSurface": 2})
+	ax := withConflicts(newTestRuntimeWithSurface(t), map[string]int{"surface.Set": 2})
 	hooks := runtimeinternal.CatalogHooks{
 		SurfaceReady: func(context.Context, domain.Namespace, domainRuntime.Surface) bool { return true },
 	}
@@ -125,7 +127,7 @@ func TestRecordReady_SurvivesATransientVersionConflict(
 	require.NoError(t, err)
 	require.NotNil(t, rt.Execution.Surface)
 	assert.True(t, rt.Execution.Surface.Ready)
-	assert.Equal(t, 3, ax.sendsOf("commands.SetSurface"))
+	assert.Equal(t, 3, ax.sendsOf("surface.Set"))
 }
 
 func TestSendPID_SurvivesATransientVersionConflict(
@@ -155,7 +157,7 @@ func TestSendStep_SurvivesATransientVersionConflict(t *testing.T) {
 }
 
 func TestSendSurface_SurvivesATransientVersionConflict(t *testing.T) {
-	ax := withConflicts(newTestRuntime(t), map[string]int{"commands.SetSurface": 1})
+	ax := withConflicts(newTestRuntime(t), map[string]int{"surface.Set": 1})
 	s := domainRuntime.Surface{Mode: domainRuntime.SurfaceModeListen, Path: "/", Ready: true}
 
 	superseded := drainOnly(t, ax, wizard.Event{Kind: wizard.EventKindSurface, Surface: &s})
@@ -165,11 +167,11 @@ func TestSendSurface_SurvivesATransientVersionConflict(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, rt.Execution.Surface)
 	assert.Equal(t, "/", rt.Execution.Surface.Path)
-	assert.Equal(t, 2, ax.sendsOf("commands.SetSurface"))
+	assert.Equal(t, 2, ax.sendsOf("surface.Set"))
 }
 
 func TestCloseSurface_SurvivesATransientVersionConflict(t *testing.T) {
-	ax := withConflicts(newTestRuntimeWithSurface(t), map[string]int{"commands.ClearSurface": 2})
+	ax := withConflicts(newTestRuntimeWithSurface(t), map[string]int{"surface.Clear": 2})
 
 	superseded := drainOnly(t, ax, wizard.Event{Kind: wizard.EventKindSurfaceClosed})
 
@@ -177,7 +179,7 @@ func TestCloseSurface_SurvivesATransientVersionConflict(t *testing.T) {
 	rt, err := ax.Get(t.Context(), probeNs.String())
 	require.NoError(t, err)
 	assert.Nil(t, rt.Execution.Surface)
-	assert.Equal(t, 3, ax.sendsOf("commands.ClearSurface"))
+	assert.Equal(t, 3, ax.sendsOf("surface.Clear"))
 }
 
 func TestSendEndExecution_SurvivesATransientVersionConflict(t *testing.T) {
@@ -217,14 +219,14 @@ func TestRecordReady_PersistentVersionConflict_GivesUpBoundedAndLogsOnce(
 	t *testing.T,
 ) {
 	logs := captureLogs(t)
-	ax := withConflicts(newTestRuntimeWithSurface(t), map[string]int{"commands.SetSurface": persistentConflict})
+	ax := withConflicts(newTestRuntimeWithSurface(t), map[string]int{"surface.Set": persistentConflict})
 	hooks := runtimeinternal.CatalogHooks{
 		SurfaceReady: func(context.Context, domain.Namespace, domainRuntime.Surface) bool { return true },
 	}
 
 	runtimeinternal.ProbeSurface(t.Context(), hooks, ax, probeNs, testExecutionID, testSurface, atOnce)
 
-	assert.Equal(t, runtimeinternal.ConflictRetryAttempts, ax.sendsOf("commands.SetSurface"))
+	assert.Equal(t, runtimeinternal.ConflictRetryAttempts, ax.sendsOf("surface.Set"))
 	assert.Equal(t, 1, logs.count("runtime: recording surface ready failed"))
 }
 
@@ -301,7 +303,7 @@ func TestConcurrentWriters_DrainAndProbe_NeitherIsLost(
 	for range 20 {
 		ax := newTestRuntime(t)
 		s := domainRuntime.Surface{Mode: domainRuntime.SurfaceModeListen, Path: "/"}
-		_, err := ax.Send(t.Context(), commands.SetSurface{Namespace: probeNs, ExecutionID: testExecutionID, Surface: s})
+		_, err := ax.Send(t.Context(), surfacecmds.Set{Namespace: probeNs, ExecutionID: testExecutionID, Surface: s})
 		require.NoError(t, err)
 
 		var wg sync.WaitGroup

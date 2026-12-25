@@ -1,6 +1,10 @@
 package runtime
 
 import (
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/heritage"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/jobend"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/rest"
+
 	"context"
 	"errors"
 	"fmt"
@@ -16,6 +20,7 @@ import (
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/ended"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/exposure"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/jobrun"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/methodlist"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/openport"
@@ -38,6 +43,11 @@ import (
 )
 
 type Runtime interface {
+	heritage.Heritage
+	heritage.Inheriting
+	jobend.JobEnd
+	rest.Rest
+
 	Prepare(
 		ctx context.Context,
 		order domainRuntime.RunOrder,
@@ -208,6 +218,11 @@ type Runtime interface {
 		addedDeps []domain.Namespace,
 		removedDeps []domain.Namespace,
 	) error
+	SettleDepSync(
+		ctx context.Context,
+		ns domain.Namespace,
+		pending domainRuntime.DepSyncInfo,
+	) error
 	ClearVersionBadge(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -240,11 +255,13 @@ type runtimeRepository struct {
 	printout.Output
 	runlist.RunList
 	remnant.Remnant
+	heritage.Heritage
+	jobend.JobEnd
+	rest.Rest
 
 	axRuntime             asynx.Asynx[domainRuntime.ArrowRuntime]
 	reconcileBadge        func(ctx context.Context, ns domain.Namespace) error
 	wizard                wizardPkg.Wizard
-	hasDependents         HasDependentsFn
 	listArrows            ListArrowsFn
 	listRuntimeAggregates ListRuntimeAggregatesFn
 	drains                shutdown.Group
@@ -252,10 +269,14 @@ type runtimeRepository struct {
 	reactions             runtimeinternal.CatalogHooks
 	nb                    Ports
 	exposure              exposure.Exposure
-	opens                 func(arrow domain.Arrow, target domain.Target, method string) []string
-	os                    domain.OS
-	stopping              stopping.Stopping
-	recovery              runtimeinternal.Recovery
+	opens                 func(
+		arrow domain.Arrow,
+		target domain.Target,
+		method string,
+	) []string
+	os       domain.OS
+	stopping stopping.Stopping
+	recovery runtimeinternal.Recovery
 }
 
 func New(
@@ -269,7 +290,6 @@ func New(
 	markInstalled MarkInstalledFn,
 	markUninstalled MarkUninstalledFn,
 	markLastUsed MarkLastUsedFn,
-	hasDependents HasDependentsFn,
 	listArrows ListArrowsFn,
 	os domain.OS,
 	listRuntimeAggregates ListRuntimeAggregatesFn,
@@ -296,7 +316,6 @@ func New(
 		nb:                    nb,
 		opens:                 opens,
 		os:                    os,
-		hasDependents:         hasDependents,
 		listArrows:            listArrows,
 		listRuntimeAggregates: listRuntimeAggregates,
 		reconcileBadge:        ReconcileVersionBadge(getArrow, axRuntime),
@@ -308,6 +327,10 @@ func New(
 	repo.exposure = exposure.New(nb, repo.GetRuntime)
 	repo.RunList = runlist.New(listRuntimeAggregates, repo.GetRuntime)
 	repo.stopping = stopping.New(repo.GetState)
+	runs := jobrun.New()
+	repo.JobEnd = jobend.New(runs.End, listRuntimeAggregates, repo.GetRuntime, repo.stopping.Until)
+	repo.Rest = rest.New(repo.GetRuntime, repo.stopping.Until)
+	repo.Heritage = heritage.New(axRuntime, repo.GetRuntime, repo.Forget)
 	repo.Remnant = remnant.New(repo.GetRuntime, w)
 	repo.Launch = launch.Guarded(launch.New(axRuntime, planned, repo.GetRuntime), repo.RequireEnded, repo.Settle)
 	repo.Prefetch = prefetch.New(planned, w)
@@ -324,6 +347,7 @@ func New(
 		CloseSurface:          closeSurface,
 		Printout:              repo.printout,
 		Drains:                repo.drains,
+		Runs:                  runs,
 		FollowPorts:           repo.exposure.Follow,
 		StateChanged:          repo.stopping.Changed,
 		Placement:             placement.New(w, placement.GetArrowFn(getArrow), placement.RecordAppFn(recordApp)),
@@ -420,36 +444,6 @@ func (s *runtimeRepository) SettlePorts(
 	ns domain.Namespace,
 ) error {
 	return s.exposure.Settle(ctx, ns)
-}
-
-func (s *runtimeRepository) MarkOutdated(
-	ctx context.Context,
-	ns domain.Namespace,
-	addedDeps []domain.Namespace,
-	removedDeps []domain.Namespace,
-) error {
-	_, err := s.axRuntime.Send(ctx, runtimecmds.MarkOutdated{
-		Namespace:   ns,
-		AddedDeps:   addedDeps,
-		RemovedDeps: removedDeps,
-	})
-	if err != nil {
-		if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
-			return apperrors.ErrStateViolation
-		}
-		return err
-	}
-	return nil
-}
-
-func (s *runtimeRepository) ClearVersionBadge(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	if err := SetVersionOutdated(s.axRuntime)(ctx, ns, false); err != nil {
-		return fmt.Errorf("clear version badge: %w", err)
-	}
-	return nil
 }
 
 func (s *runtimeRepository) ReconcileVersionBadge(

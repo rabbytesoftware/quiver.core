@@ -2,7 +2,6 @@ package usecases
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
@@ -12,11 +11,15 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	runtimerepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/switching"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
 type ArrowUsecase interface {
+	switching.Switching
+
 	Add(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -65,12 +68,6 @@ type ArrowUsecase interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (string, error)
-
-	HasDependents(
-		ctx context.Context,
-		ns domain.Namespace,
-		excludeNs domain.Namespace,
-	) (bool, error)
 
 	GetDependents(
 		ctx context.Context,
@@ -141,84 +138,7 @@ func (u *arrowUsecase) Remove(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	ns, err := u.arrow.ResolveCatalogued(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("remove: %w", err)
-	}
-
-	err = u.requireAtRest(ctx, ns)
-	if errors.Is(err, apperrors.ErrStateUnreadable) {
-		return u.takeOut(ctx, ns)
-	}
-	if err != nil {
-		return fmt.Errorf("remove: %w", err)
-	}
-
-	hasDeps, err := u.graph.HasDependents(ctx, ns, "")
-	if err != nil {
-		return fmt.Errorf("remove: check dependents: %w", err)
-	}
-	if hasDeps {
-		return u.refuseRemoval(ctx, ns)
-	}
-	return u.takeOut(ctx, ns)
-}
-
-func (u *arrowUsecase) takeOut(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	if err := u.lifecycle.Withdraw(ctx, ns); err != nil {
-		return fmt.Errorf("remove: %w", err)
-	}
-
-	return u.arrow.Remove(ctx, ns)
-}
-
-func (u *arrowUsecase) requireAtRest(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	unsettled := u.runtime.Settle(ctx, ns)
-	state, err := u.runtime.GetState(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("get state: %w", err)
-	}
-	if unsettled != nil {
-		return fmt.Errorf("settle what its last run left: %w", unsettled)
-	}
-	if state.IsActive() {
-		return apperrors.ErrStateViolation
-	}
-	if err := u.refuseBeside(ctx, ns); err != nil {
-		return err
-	}
-	return u.runtime.RequireEnded(ctx, ns)
-}
-
-func (u *arrowUsecase) refuseBeside(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	rt, err := u.runtime.GetRuntime(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("get runtime: %w", err)
-	}
-	if rt != nil && rt.SideRun != nil {
-		return apperrors.NewMethodRunning(rt.SideRun.Method)
-	}
-	return nil
-}
-
-func (u *arrowUsecase) refuseRemoval(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	dependents, err := u.graph.GetDependents(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("remove: name dependents: %w", err)
-	}
-	return fmt.Errorf("remove: %w", apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, dependents))
+	return u.lifecycle.Remove(ctx, ns)
 }
 
 func (u *arrowUsecase) Update(
@@ -226,6 +146,18 @@ func (u *arrowUsecase) Update(
 	ns domain.Namespace,
 ) (models.UpdateResult, error) {
 	return u.lifecycle.Recheck(ctx, ns)
+}
+
+func (u *arrowUsecase) Switch(
+	ctx context.Context,
+	ns domain.Namespace,
+	selector string,
+	userVars map[string]string,
+) (job downloadjob.Job, queued bool, err error) {
+	if err := rejectReservedVariables(userVars); err != nil {
+		return downloadjob.Job{}, false, fmt.Errorf("switch: %w", err)
+	}
+	return u.lifecycle.Switch(ctx, ns, selector, userVars)
 }
 
 func (u *arrowUsecase) List(
@@ -323,19 +255,15 @@ func (u *arrowUsecase) GetReadme(
 	return arrow.Readme, nil
 }
 
-func (u *arrowUsecase) HasDependents(
-	ctx context.Context,
-	ns domain.Namespace,
-	excludeNs domain.Namespace,
-) (bool, error) {
-	return u.graph.HasDependents(ctx, ns, excludeNs)
-}
-
 func (u *arrowUsecase) GetDependents(
 	ctx context.Context,
 	ns domain.Namespace,
 ) ([]domain.Namespace, error) {
-	return u.graph.GetDependents(ctx, ns)
+	row, err := u.arrow.ResolveCatalogued(ctx, ns)
+	if err != nil {
+		return nil, fmt.Errorf("get dependents: %w", err)
+	}
+	return u.lifecycle.Dependents(ctx, row)
 }
 
 func (u *arrowUsecase) GetDependencies(

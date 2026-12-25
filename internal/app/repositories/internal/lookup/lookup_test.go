@@ -62,23 +62,6 @@ func TestArrow_PropagatesError(
 	assert.ErrorIs(t, err, boom)
 }
 
-func TestDependents_ExcludesNobody(
-	t *testing.T,
-) {
-	var seenExclude domain.Namespace
-	check := lookup.Dependents(&ucmocks.MockGraph{
-		HasDependentsFn: func(_ context.Context, _, exclude domain.Namespace) (bool, error) {
-			seenExclude = exclude
-			return true, nil
-		},
-	})
-
-	has, err := check(context.Background(), domain.Namespace("github.com/user/pkg@v1.0.0"))
-	require.NoError(t, err)
-	assert.True(t, has)
-	assert.Equal(t, domain.Namespace(""), seenExclude)
-}
-
 func TestCatalog_ListsEveryArrow(
 	t *testing.T,
 ) {

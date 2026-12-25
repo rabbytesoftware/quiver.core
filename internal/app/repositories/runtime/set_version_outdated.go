@@ -5,11 +5,12 @@ import (
 	"errors"
 	"fmt"
 
+	badgecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/badge"
+
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -39,9 +40,6 @@ func SetVersionOutdated(
 	}
 }
 
-// versionOutdatedCommand picks the command ns's current state needs to reach
-// the drift answer, or nil when it is already there or is none of a version
-// check's business.
 func versionOutdatedCommand(
 	ctx context.Context,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
@@ -60,14 +58,14 @@ func versionOutdatedCommand(
 		if current.State != domain.ArrowStateReady {
 			return nil, nil
 		}
-		return runtimecmds.MarkVersionOutdated{Namespace: ns}, nil
+		return badgecmds.Set{Namespace: ns}, nil
 	}
 
-	if current.State != domain.ArrowStateOutdated || current.PendingDepSync != nil {
+	if current.State != domain.ArrowStateOutdated || current.NeedsDependencies() {
 		return nil, nil
 	}
 
-	return runtimecmds.ClearVersionOutdated{Namespace: ns}, nil
+	return badgecmds.Clear{Namespace: ns}, nil
 }
 
 func sendVersionOutdated(

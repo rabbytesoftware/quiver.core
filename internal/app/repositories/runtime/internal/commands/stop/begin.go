@@ -14,11 +14,12 @@ import (
 const quitTitle = "Quit"
 
 type Begin struct {
-	Namespace   domain.Namespace
-	ExecutionID string
-	Steps       []domainStep.Step
-	Variables   map[string]string
-	WorkDir     string
+	Namespace    domain.Namespace
+	ExecutionID  string
+	Steps        []domainStep.Step
+	StepsSkipped bool
+	Variables    map[string]string
+	WorkDir      string
 }
 
 func (c Begin) AggregateID() string  { return c.Namespace.String() }
@@ -47,15 +48,15 @@ func (c Begin) EmitEvent(
 	next.Ref = c.Namespace
 	next.State = domain.ArrowStateStopping
 	next.Execution = &domainRuntime.Execution{
-		ID:        c.ExecutionID,
-		Method:    domain.MethodStop,
-		Steps:     row.Pending(c.stepsFor(next)),
-		Variables: c.Variables,
-		WorkDir:   c.WorkDir,
-		Stops:     next.Execution,
-		Family:    domainRuntime.Family{ProcessID: idOf(next.Process)},
+		ID:           c.ExecutionID,
+		Method:       domain.MethodStop,
+		Steps:        row.Pending(c.stepsFor(next)),
+		StepsSkipped: c.StepsSkipped,
+		Variables:    c.variablesFor(next),
+		WorkDir:      c.WorkDir,
+		Stops:        next.Execution,
+		Family:       domainRuntime.Family{ProcessID: idOf(next.Process)},
 	}
-	next.PendingDepSync = nil
 	return next
 }
 
@@ -67,6 +68,15 @@ func (c Begin) stepsFor(
 		return c.Steps
 	}
 	return []domainStep.Step{domainStep.NewSignalStep(quitTitle, domainStep.SignalKindGraceful, "", true)}
+}
+
+func (c Begin) variablesFor(
+	current domainRuntime.ArrowRuntime,
+) map[string]string {
+	if c.Variables != nil || current.Execution == nil {
+		return c.Variables
+	}
+	return current.Execution.Variables
 }
 
 func idOf(

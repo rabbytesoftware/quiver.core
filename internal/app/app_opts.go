@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories"
+	"github.com/rabbytesoftware/quiver.core/internal/app/selfarrow"
 )
 
 type appOpts struct {
@@ -21,6 +22,9 @@ func repoOptions(
 	cfg appOpts,
 ) []repositories.Option {
 	var opts []repositories.Option
+	if cfg.version != "" {
+		opts = append(opts, repositories.WithBuild(selfarrow.Build{Version: cfg.version, Commit: cfg.commit, Channel: cfg.channel}))
+	}
 	if cfg.versionCheckInterval != nil {
 		opts = append(opts, repositories.WithVersionCheckInterval(*cfg.versionCheckInterval))
 	}

@@ -19,6 +19,7 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
 type description struct {
@@ -62,6 +63,7 @@ func TestDescribe_NamedErrors(
 		"ErrStateUnreadable": {
 			apperrors.ErrStateUnreadable, "state_unreadable", "the state of this arrow can't be read; remove the arrow and add it again",
 		},
+		"ErrNoApp":                {apperrors.ErrNoApp, "no_app", "the arrow installed no app that could be started"},
 		"ErrInterrupted":          {apperrors.ErrInterrupted, "interrupted", "quiver stopped while the steps ran"},
 		"ErrOutputNotFound":       {apperrors.ErrOutputNotFound, "output_not_found", "method has no output"},
 		"ErrSearchWordsRequired":  {apperrors.ErrSearchWordsRequired, "search_words_required", "searching inside an arrow needs words"},
@@ -77,12 +79,12 @@ func TestDescribe_NamedErrors(
 		"ErrReservedVariable":     {apperrors.ErrReservedVariable, "reserved_variable", "variable is reserved by quiver and cannot be set"},
 		"ErrPortTaken":            {apperrors.ErrPortTaken, "port_taken", "port is already in use"},
 		"ErrInvalidConfig":        {apperrors.ErrInvalidConfig, "invalid_config", "invalid config"},
+		"ErrWorkDirUnavailable":   {apperrors.ErrWorkDirUnavailable, "work_dir_unavailable", "the folder of the arrow can't be used"},
 		"ErrInvalidManifest":      {apperrors.ErrInvalidManifest, "invalid_manifest", "invalid manifest"},
 		"ErrChannelNotFound":      {apperrors.ErrChannelNotFound, "channel_not_found", "channel not found"},
 		"ErrInvalidPairingCode":   {apperrors.ErrInvalidPairingCode, "invalid_pairing_code", "invalid or expired pairing code"},
 		"ErrUnauthorized":         {apperrors.ErrUnauthorized, "unauthorized", "unauthorized"},
 		"ErrNoSurface":            {apperrors.ErrNoSurface, "no_surface", "arrow has no open surface"},
-		"ErrNoApp":                {apperrors.ErrNoApp, "no_app", "the arrow installed no app that could be started"},
 		"ErrExecutionSuperseded":  {apperrors.ErrExecutionSuperseded, "execution_superseded", "internal error"},
 	}
 	named := map[string]string{}
@@ -166,6 +168,16 @@ func TestDescribe_WrappedErrors(
 			"a cyclic dependency",
 			fmt.Errorf("sync: %w", deptree.ErrCyclicDependency),
 			description{code: "cyclic_dependency", sentence: "cyclic dependency"},
+		},
+		{
+			"an unusable folder says when the list of folders is why",
+			fmt.Errorf("workdir: %w: %w", apperrors.ErrWorkDirUnavailable, vault.ErrFoldersUnreadable),
+			description{code: "folders_unreadable", sentence: "the list of arrow folders can't be read"},
+		},
+		{
+			"a folder with files of another version",
+			fmt.Errorf("switch: %w", vault.ErrWorkDirTaken),
+			description{code: "work_dir_taken", sentence: "that version already has a folder with files of its own"},
 		},
 		{
 			"context stays out of the sentence",

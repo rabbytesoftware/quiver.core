@@ -13,7 +13,9 @@ import (
 func cancelling(
 	queue *ucmocks.MockDownloadQueue,
 ) *ucmocks.MockLifecycle {
-	return &ucmocks.MockLifecycle{MockLifecycleJobs: ucmocks.MockLifecycleJobs{CancelJobFn: queue.Cancel}}
+	lc := &ucmocks.MockLifecycle{}
+	lc.CancelJobFn = queue.Cancel
+	return lc
 }
 
 func TestDownloadUsecase_EveryCallReachesTheQueue(

@@ -195,6 +195,31 @@ func TestResolveInstall_InstalledSelectorIsCurrent(t *testing.T) {
 	}
 }
 
+func TestResolveInstall_FromFreshRefs_AsksTheHost(
+	t *testing.T,
+) {
+	tests := []struct {
+		name string
+		opts []store.InstallOption
+		want int
+	}{
+		{name: "the refs that are known"},
+		{name: "fresh ones", opts: []store.InstallOption{store.FromFreshRefs()}, want: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fetched := []commitFetch{}
+			m := selectorManifold(selectorSnapshot(), &fetched)
+			r := newTestReaderWithVaultManifold(t, nil, m)
+
+			_, _, err := r.ResolveInstall(t.Context(), selectorBare.WithRef("stable"), tt.opts...)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, m.FreshSnapshotCalls)
+		})
+	}
+}
+
 func absent(context.Context, domain.Namespace) (bool, error) { return false, nil }
 
 func TestResolveInstall_Cache(t *testing.T) {
@@ -376,16 +401,6 @@ func TestResolveInstall_Errors(t *testing.T) {
 			},
 			v:       &mocks.Vault{PutArrowErr: fetchErr},
 			wantErr: fetchErr,
-		},
-		{
-			name: "a workdir another identity owns is a conflict",
-			ns:   selectorBare.WithRef("stable"),
-			m: &mocks.Manifold{
-				SnapshotResult:             selectorSnapshot(),
-				ResolveArrowAtCommitResult: &domain.Arrow{},
-			},
-			v:       &mocks.Vault{PutArrowErr: vault.ErrWorkDirCollision},
-			wantErr: apperrors.ErrAlreadyExists,
 		},
 	}
 

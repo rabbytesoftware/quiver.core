@@ -2,6 +2,7 @@ package jobrunner_test
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -464,4 +465,38 @@ func TestRecovery_HowTheOwnRunEndedCannotBeReadYet_IsAskedAgain(
 
 	assert.Equal(t, downloadjob.StageDone, h.reach("a", downloadjob.StageDone).Stage)
 	assert.Empty(t, h.core.restoredOnes())
+}
+
+func (h *harness) holdRead(
+	number int64,
+) *slowRead {
+	held, reads := &slowRead{taken: make(chan struct{}), letOn: make(chan struct{})}, atomic.Int64{}
+	h.core.onRead = func() {
+		if reads.Add(1) == number {
+			held.wait()
+		}
+	}
+	return held
+}
+
+func TestGoOn_WhileTheRunnerStillWritesTheSameJob_ForgetsNothing(
+	t *testing.T,
+) {
+	h := interruptedSwitch(t)
+	h.runSince(succeeded("a"))
+	h.core.readErr = assert.AnError
+	triedAgain := h.holdRead(2)
+	h.start()
+	h.endPauses()
+	<-triedAgain.taken
+
+	h.runner.GoOn()
+	h.enqueue("b", "c", "d")
+	h.reach("d", downloadjob.StageQueued)
+	h.core.heal()
+	close(triedAgain.letOn)
+	h.runner.Wake()
+
+	h.reach("a", downloadjob.StageDone)
+	assert.Equal(t, []string{"a"}, h.core.recorded)
 }

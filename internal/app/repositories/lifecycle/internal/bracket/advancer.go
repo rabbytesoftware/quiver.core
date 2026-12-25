@@ -107,8 +107,8 @@ func (a *advancer) advanceCatalogued(
 
 	diff := a.graph.DiffDeps(current, advanced)
 	return models.UpdateResult{
-		AddedDeps:           edgesToNs(diff.Added),
-		RemovedFromManifest: edgesToNs(diff.Removed),
+		AddedDeps:           diff.Added,
+		RemovedFromManifest: diff.Removed,
 		ConstrainedDeps:     diff.Constrained,
 	}, nil
 }
@@ -119,12 +119,4 @@ func isInstalled(
 	return state != "" &&
 		state != domain.ArrowStateAbsent &&
 		state != domain.ArrowStateRemoved
-}
-
-func edgesToNs(edges []domain.DependencyEdge) []domain.Namespace {
-	ns := make([]domain.Namespace, 0, len(edges))
-	for _, e := range edges {
-		ns = append(ns, e.Namespace)
-	}
-	return ns
 }

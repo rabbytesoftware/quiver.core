@@ -11,13 +11,24 @@ import (
 
 type Hooks interface {
 	OnArrowAdded(
-		fn func(ctx context.Context, ns domain.Namespace, arrow domain.Arrow) error,
+		fn func(
+			ctx context.Context,
+			ns domain.Namespace,
+			arrow domain.Arrow,
+		) error,
 	) error
 	OnArrowUpdated(
-		fn func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error,
+		fn func(
+			ctx context.Context,
+			ns domain.Namespace,
+			arrow *domain.Arrow,
+		) error,
 	) error
 	OnArrowRemoved(
-		fn func(ctx context.Context, ns domain.Namespace) error,
+		fn func(
+			ctx context.Context,
+			ns domain.Namespace,
+		) error,
 	) error
 }
 
@@ -29,7 +40,11 @@ type hooks struct {
 }
 
 func (h *hooks) OnArrowAdded(
-	fn func(ctx context.Context, ns domain.Namespace, arrow domain.Arrow) error,
+	fn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		arrow domain.Arrow,
+	) error,
 ) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -38,7 +53,11 @@ func (h *hooks) OnArrowAdded(
 }
 
 func (h *hooks) OnArrowUpdated(
-	fn func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error,
+	fn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		arrow *domain.Arrow,
+	) error,
 ) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -47,7 +66,10 @@ func (h *hooks) OnArrowUpdated(
 }
 
 func (h *hooks) OnArrowRemoved(
-	fn func(ctx context.Context, ns domain.Namespace) error,
+	fn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error,
 ) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()

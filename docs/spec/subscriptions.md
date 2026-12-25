@@ -32,7 +32,7 @@ Subscriptions fall into four categories, each with a distinct purpose and regist
 | **Internal reactions** | In-process side effects on top of the same aggregate (e.g. drain wizard events back into Asynx) | Repository constructors |
 | **Read-model projections** | Maintain SQLite tables that answer cross-aggregate queries | Repository constructors |
 | **Use-case wiring** | Cross-aggregate orchestration (cascading uninstalls, closing the update bracket) | `app/usecases/container.go` and `app/repositories/container.go::wireCallbacks()` |
-| **Hub broadcasts** | Push the full domain aggregate to the WebSocket fan-out hub | `app/repositories/container.go::RegisterHubProjections()` |
+| **Hub broadcasts** | Push the full domain aggregate to the WebSocket fan-out hub | `app/repositories/hub_projections.go::RegisterHubProjections()` |
 
 The repository layer registers internal reactions and read-model projections in its constructors. The app/repositories container wires cross-repository callbacks (`Arrow → Graph`, `Arrow → Runtime`) and exposes a separate `RegisterHubProjections` step that the app container calls after the WebSocket hub is built. The usecase layer subscribes to the public callback API (`OnRuntimeEnded`) for cross-aggregate workflows that span more than one repository.
 
@@ -51,6 +51,7 @@ The arrow repository claims exactly one subscriber per arrow topic (`RegisterRea
 | Pattern | Handler | Callbacks run first | Then |
 |---|---|---|---|
 | `arrow.added.*` | `projectAdded` | `OnArrowAdded` | Read-model write + `hub.BroadcastArrow` (upserted) |
+| `arrow.retargeted.*` | `projectRetargeted` | `OnArrowAdded` | Read-model write + broadcast (upserted, naming the row it replaces) |
 | `arrow.advanced.*` | `projectUpdated` | `OnArrowUpdated` | Read-model write + broadcast |
 | `arrow.manifest_refreshed.*` | `projectUpdated` | `OnArrowUpdated` | Read-model write + broadcast |
 | `arrow.installed.*` | `projectInstallStamp` | — | Read-model write (stamps `InstalledAt`) + broadcast |
@@ -61,6 +62,7 @@ The arrow repository claims exactly one subscriber per arrow topic (`RegisterRea
 | `arrow.app_recorded.*` | `projectApp` | — | Read-model write (`AppPlaced`) + broadcast |
 | `arrow.user_installed.*` | `projectUsage` | — | Read-model write (`UserInstalled`) + broadcast |
 | `arrow.last_used.*` | `projectUsage` | — | Read-model write (`LastUsedAt`) + broadcast |
+| `arrow.switch_forgotten.*` | `projectUsage` | — | Read-model write (`SwitchedFrom`) + broadcast |
 | `OnForget` | `projectForgotten` | — | Read-model delete, then `OnArrowRemoved` callbacks, vault `DeleteWorkDir`, broadcast (removed) |
 
 - **A callback that fails** is logged and the arrow is still written. Nothing rebuilds the catalog from the event stream, so refusing the write would hide the arrow for good, with no way left to remove it. The next event of the same arrow runs the callback again.
@@ -96,6 +98,7 @@ The graph repository has no subscription of its own: its edges are written by th
 | `runtime.begun.*` | `runtime/internal/hooks.go::OnRuntimeBegun()` (callback API) | Public registration shape — wired to hub |
 | `runtime.ended.*` | `runtime/internal/hooks.go::OnRuntimeEnded()` (callback API) | Public registration shape — wired to hub and to usecases (`onRuntimeEnded`) |
 | `runtime.stopped.*` | nobody | The run that a `_stop` ended is over. The end of the stop itself is what anyone wants to hear |
+| `runtime.inherited.*` | `runtime/internal/hooks.go::OnRuntimeInherited()` (callback API) | Public registration shape — wired to hub |
 | `runtime.recovered.*` | `runtime/internal/hooks.go::OnRuntimeRecovered()` (callback API) | Public registration shape — wired to hub |
 | `runtime.detached.*` | `runtime/internal/hooks.go::OnRuntimeDetached()` (callback API) | Public registration shape — wired to hub |
 | `runtime.pid_recorded.*` | `runtime/internal/hooks.go::OnRuntimePIDRecorded()` (callback API) | Public registration shape — wired to hub |
@@ -171,6 +174,7 @@ These commands are sent with `Send`, never `SendWait`. The handler runs on the a
 |---|---|---|
 | `Runtime.OnRuntimeBegun` | `BroadcastArrowRuntime` | `ArrowRuntime` |
 | `Runtime.OnRuntimeEnded` | `BroadcastArrowRuntime` | `ArrowRuntime` |
+| `Runtime.OnRuntimeInherited` | `BroadcastArrowRuntime` | `ArrowRuntime` |
 | `Runtime.OnRuntimeRecovered` | `BroadcastArrowRuntime` | `ArrowRuntime` |
 | `Runtime.OnRuntimeDetached` | `BroadcastArrowRuntime` | `ArrowRuntime` |
 | `Runtime.OnRuntimePIDRecorded` | `BroadcastArrowRuntime` | `ArrowRuntime` |
@@ -191,7 +195,7 @@ The hub fans out to all registered API-version `Subscriber`s. The current v0 sub
 
 | Domain event | API v0 channel(s) | Subscriber DTO |
 |---|---|---|
-| `arrow.added.*`, `arrow.advanced.*`, `arrow.manifest_refreshed.*` | `/v0/arrow`, `/v0/arrow/:ns` | `dto.ArrowDTO` |
+| `arrow.added.*`, `arrow.retargeted.*`, `arrow.advanced.*`, `arrow.manifest_refreshed.*` | `/v0/arrow`, `/v0/arrow/:ns` | `dto.ArrowDTO` |
 | `arrow.installed.*`, `arrow.uninstalled.*` | `/v0/arrow`, `/v0/arrow/:ns` | `dto.ArrowDTO` |
 | `arrow.available_checked.*`, `arrow.app_recorded.*`, `arrow.user_installed.*`, `arrow.last_used.*` | `/v0/arrow`, `/v0/arrow/:ns` | `dto.ArrowDTO` |
 | Asynx forget on arrow | `/v0/arrow`, `/v0/arrow/:ns` | `dto.ArrowDTO` |
@@ -200,6 +204,7 @@ The hub fans out to all registered API-version `Subscriber`s. The current v0 sub
 | `runtime.side_begun.*`, `runtime.side_advanced.*`, `runtime.side_ended.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
 | `runtime.pid_recorded.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
 | `runtime.ended.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
+| `runtime.inherited.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
 | `runtime.recovered.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
 | `runtime.detached.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
 | `runtime.outdated.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |

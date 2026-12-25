@@ -96,3 +96,21 @@ func checkGivingUp(
 		return nil
 	}))
 }
+
+func TestTurnedRuntime_ARunThatHasBegun_IsNotCutOffWithItsCaller(
+	t *testing.T,
+) {
+	caller, leave := context.WithCancel(t.Context())
+	refused := func(
+		ctx context.Context,
+		_ domainRuntime.RunOrder,
+	) error {
+		leave()
+		return ctx.Err()
+	}
+	turned := newTurnedRuntime(&mocks.MockRuntime{BeginInstallFn: refused, BeginUpdateFn: refused})
+
+	require.NoError(t, turned.BeginInstall(caller, domainRuntime.RunOrder{JobID: "a"}))
+	require.ErrorIs(t, turned.BeginUpdate(caller, domainRuntime.RunOrder{JobID: "a"}), context.Canceled)
+	assert.NoError(t, turned.BeginUpdate(t.Context(), domainRuntime.RunOrder{JobID: "a"}))
+}

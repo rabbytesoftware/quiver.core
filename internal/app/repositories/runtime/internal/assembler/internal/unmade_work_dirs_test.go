@@ -1,6 +1,7 @@
 package assemblerinternal
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -16,6 +17,7 @@ type namedWorkDirs struct {
 }
 
 func (n *namedWorkDirs) WorkDirPath(
+	_ context.Context,
 	ns domain.Namespace,
 ) (string, error) {
 	return "/work/" + string(ns), nil

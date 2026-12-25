@@ -34,7 +34,7 @@ func New(
 
 func (c *commands) Cmd() []*cobra.Command {
 	return append(
-		clierr.AllowInConsole(c.installCmd(), c.runCmd(), c.stopCmd(), c.uninstallCmd(), c.updateCmd(), c.psCmd(), c.statusCmd(), c.outputCmd()),
+		clierr.AllowInConsole(c.installCmd(), c.runCmd(), c.stopCmd(), c.uninstallCmd(), c.updateCmd(), c.switchCmd(), c.psCmd(), c.statusCmd(), c.outputCmd()),
 		c.watchCmd(),
 	)
 }

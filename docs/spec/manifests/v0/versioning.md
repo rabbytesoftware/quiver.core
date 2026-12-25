@@ -8,8 +8,8 @@ installed Arrow forward. It supplements [arrow.md](./arrow.md), [../../domain.md
 
 The model in one paragraph: a catalog row is keyed by `namespace@selector`, where the
 selector is **what the user follows** — a channel (`crowbar@stable`), a constraint
-(`crowbar@v1.*`), a pinned ref (`crowbar@v1.2.0`) or a commit. The selector never changes for
-the life of the row. **What is installed** is state inside the row (`Resolved`), and **what
+(`crowbar@v1.*`), a pinned ref (`crowbar@v1.2.0`) or a commit. An update never changes the
+selector; only a switch that the user asks for does (§1.1). **What is installed** is state inside the row (`Resolved`), and **what
 is ahead** is state inside the row too (`Available`). Every update is one in-place
 `advance` of that same row; there are no successor rows.
 
@@ -42,9 +42,31 @@ A row is never keyed by a bare namespace. A refless request (`quiver add
 github.com/char2cs/crowbar`) is given a selector before the row is written — the
 repository's default channel (§6) — so the identity exists from day one.
 
-**Switching what a row follows is uninstall + install.** There is no retarget operation:
-`crowbar@stable` cannot become `crowbar@nightly-latest`. Removing one row and adding the
-other creates a second, independent identity.
+A dependency declaration resolves the same way: one without a version lands on its
+repository's default channel, and a row that exists is left as it is.
+
+### 1.1 Switching to another version
+
+`POST /v0/arrow/{ns}/switch` makes an installed arrow follow another selector in place:
+`crowbar@stable` becomes `crowbar@nightly-latest`. A row is named after what it follows, so
+the arrow gets a new name. Everything that belongs to it goes along: its folder with its
+data, its ports, what its methods printed, its last run, when it was added, installed and
+last used, and whether the user asked for it. From the new version come the manifest, the
+release (`Resolved`), the kind of the selector and the dependencies. An older version is
+allowed.
+
+A switch runs the new version's `update:` steps, or its `install:` steps when it has none, as
+a job of the download queue. The row is written only after they ended well, so a switch that
+fails leaves the arrow as it was. [usecases.md §8.2](../../usecases.md) has the rules and the
+order of the moves. An arrow that is only in the library has nothing to run and is renamed at
+once.
+
+**Two rows are still two arrows.** `crowbar@stable` and `crowbar@nightly-latest` can both be in
+the library, each with a folder and a runtime of its own, and an arrow can't be switched to a
+name that is taken. **A plain update still never changes what a row follows.** Only a switch
+does, and nothing starts one but the user.
+
+quiver.core's own row goes another way (§10.2).
 
 ---
 
@@ -208,7 +230,7 @@ Everything that changes as versions move lives inside the row:
 
 The runtime aggregate keeps its own `outdated` **state** — the badge Quiver Desktop reads.
 It is reconciled from the row: whenever a check records `Available`, the runtime is moved
-`ready → outdated` (`MarkVersionOutdated`) or back (`ClearVersionOutdated`) to match the row
+`ready → outdated` (`badge.Set`) or back (`badge.Clear`) to match the row
 as it stands at that moment, never the answer the check computed. The end of any execution
 re-derives it the same way, except the end of `_update`, whose badge the update bracket
 re-derives once its commit has landed (§8.2 step 7). While a row is settling, a check that
@@ -587,7 +609,7 @@ sequenceDiagram
     U->>R: SettlePorts (the router closes what the arrow had open)
     U->>A: StageTarget(ns, target manifest)
     A-->>U: target manifest staged (arrow.manifest_refreshed)
-    U->>R: MarkOutdated + dep sync, if the target's deps differ
+    U->>R: MarkOutdated + install added deps, if the target's deps differ
     U->>R: BeginUpdate (target's update: steps, ${REF} = target ref)
     R-->>U: runtime.ended (_update)
     U->>A: TargetUnmoved(ns, target)
@@ -597,6 +619,7 @@ sequenceDiagram
     else target moved during the update
         U->>A: StageTarget(ns, installed manifest) (from the job's folder)
     end
+    U->>R: take away the deps nothing needs, SettleDepSync
     U->>R: ReconcileVersionBadge (from the row as it stands)
 ```
 
@@ -634,9 +657,11 @@ sequenceDiagram
    fetched while the arrow is down. It replaces the vault cache and sends `RefreshManifest`
    (`arrow.manifest_refreshed.<ns>`). `Resolved` and `Available` are left alone, so the
    row still says what is installed while the target's own `update:` steps are assembled.
-5. **Dependencies.** Dependencies the target gained or lost are marked on the runtime
-   (`MarkOutdated`) and synced before the update begins. A target that gains a dependency
-   on the row itself, or whose dependencies form a cycle the graph sees, is refused as an
+5. **Dependencies.** Dependencies the target gained or lost, by full name, are recorded on
+   the runtime (`MarkOutdated`) with what an earlier update left. The gained ones are
+   installed before the update begins, each after what it needs itself; services are started
+   once all are there. The lost ones stay for now: the installed release needs them until the
+   target is in place. A target that gains a dependency on the row itself, or whose dependencies form a cycle the graph sees, is refused as an
    invalid manifest (422) before anything is installed.
 6. **Begin.** The target is remembered in memory for this row and `BeginUpdate` runs the
    target manifest's `update:` steps with `${REF}` set to that remembered target's ref
@@ -660,6 +685,15 @@ sequenceDiagram
    The badge is re-derived here, once, and not when `_update` ends: until the commit lands
    the row still names the target as available, and reading it then made the runtime go
    `ready → outdated → ready` right after every update.
+   Just before the badge, the dependencies the update touched are taken away if nothing needs
+   them in that version ([deptree.md §6.4](../../deptree.md)). One that can't be taken away
+   yet is remembered on the runtime, and the next start of Core, or the next update or uninstall
+   of the row, tries again.
+   When the steps succeeded and nothing is stamped (the target moved, the refs can't be read, the
+   time ran out), none of them is taken away: the files on disk are the target's, and may need
+   what it added, while the row still names what the installed release needs. They stay in
+   `KeptDeps` ([commands.md](../../commands.md)) until an update of the row commits. Until then
+   no other arrow's stop, uninstall or update takes them away either.
 8. **Failure** stamps nothing: `Resolved` and `Available` stay as they were, and the
    manifest of the installed release is staged on the row again (the one step 3 kept,
    replacing the target manifest step 4 staged), so an install or
@@ -674,8 +708,10 @@ sequenceDiagram
    is back on the row, or when the arrow is uninstalled or gone (an uninstall that fails keeps it). A restore that fails leaves it in the
    job's folder, whatever becomes of the job, and the next start tries once more. It isn't
    tried again in the same run, because a later try could overwrite the target a new update
-   has staged by then; only a job that is still `installing` is. The badge is then re-derived
-   from the row, as in step 7. A bracket that fails from step 4 on but before its update began (staging replaced
+   has staged by then; only a job that is still `installing` is. Then what the target
+   had added is taken away as in step 7, but for what an earlier update kept; when no installed
+   manifest was put back, the target's dependencies stay too. The badge is then re-derived from
+   the row, as in step 7. A bracket that fails from step 4 on but before its update began (staging replaced
    the cache and then failed, a dependency the target gained fails to sync, `BeginUpdate` is
    refused, the caller gives up) restores the installed manifest the same way before it
    answers, inside the bracket and under a context of its own: no run began, so nothing
@@ -723,8 +759,8 @@ Removing `pkg@v1.*` does not touch `pkg@v2.*`.
 The use-case-layer `ArrowUsecase.Remove` adds two guards on top:
 
 - The runtime must not be in an active state.
-- `graph.HasDependents(ns, "")` must be false — no other catalogued arrow depends on this
-  identity.
+- `graph.GetDependents(ns)` must be empty — no other catalogued arrow needs this
+  version ([usecases.md §2.4](../../usecases.md)).
 
 `UserInstalled` is informational here; a dependency-only row with no dependents can be
 removed.
@@ -789,9 +825,13 @@ On every boot `selfarrow.EnsureRegistered`:
 1. Does nothing for an unstamped build (`version` empty or `dev`).
 2. Adopts the embedded `ARROW.md` offline as `quiver.core@<channel>` with
    `Resolved{version, commit, commit}` — kind `channel:pointer` when the build is published
-   under the channel's own name (`nightly-latest`), `channel:ordered` otherwise (`stable`,
-   `beta`, `hotfix`) — or as `quiver.core@<version>`, a `pin:tag`, when no channel is known.
-   An existing row keeps the kind it was stored with.
+   under the channel's own name (`nightly-latest`), `channel:ordered` when its version is one
+   of that channel (`stable-26.5` of `stable`), and `channel` when the setting names another
+   channel than the build is from, since only the repository can say what that one is — or as
+   `quiver.core@<version>`, a `pin:tag`, when no channel is known.
+   An existing row keeps the kind it was stored with, except an ordered one that has to be
+   `channel` by this rule: it would go on following the channel of the build, so it is
+   written again.
 3. Settles the row's runtime: an absent runtime is marked ready; an `outdated` badge left
    over from before this build's own update is cleared when the row has nothing available.
 4. Launches an immediate version check.
@@ -800,6 +840,18 @@ On every boot `selfarrow.EnsureRegistered`:
 
 Because the identity is the channel, an update of core keeps `quiver.core@stable` for its
 whole life; the boot after an update only moves `Resolved` onto the new build.
+
+**Switching it.** `POST /v0/arrow/{ns}/switch` on this row moves nothing of what an ordinary
+switch moves. `lifecycle` asks `selfarrow.Follower`, which writes `arrows.self_update_channel`
+and does at once what the next boot would do: the row becomes `quiver.core@<channel>` and the
+one before is removed. Then the row is updated like any other (§10.3). So the row, the setting
+and the next start agree at every moment. Only a channel can be followed, because that is what
+the setting holds; anything else is `channel_not_found`. The switch is refused while an update
+of the row waits or runs, and in a build without a version. What would refuse the update, such as a
+missing value, is asked before anything is written. When the row can't be moved, or the update can't
+be put in the queue after all, the setting and the row go back to what they were. When the update
+itself fails later, or is cancelled, the row still follows
+the new channel and stays outdated, and updating it tries again.
 
 ### 10.3 How core updates itself
 
@@ -899,7 +951,7 @@ options, and `POST /v0/arrow/{ns}`'s channel option.
 
 A selector can carry characters a filesystem cannot hold (`v1.*`), and two identities must
 never share a path or nest one inside the other, so every path component derived from an
-identity is encoded before it reaches the disk (`internal/engine/vault/pathsafe.go`,
+identity is encoded before it reaches the disk (`internal/engine/vault/internal/pathsafe/`,
 [vault.md §4.1](../../vault.md)):
 
 | Where | Encoding |
