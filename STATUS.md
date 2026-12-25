@@ -1,5 +1,5 @@
-WORKING on 86; 85 is in 07897c84
-2026-12-25T00:16:14Z
+FINISHED a9099cb40ddba1dd75f4626ad62f3c83c413f661
+2026-12-25T00:24:35Z
 
 No open question.
 
@@ -36,7 +36,7 @@ Found on the way and mended, each with a test
 - A step's timeout also counted the time in which Core saves the number of its program. Under load installs failed for it: TestStress_50ConcurrentInstalls failed 2 of 2 with 24 busy loops beside it, and passed 3 of 3 after. The timeout begins now when the program may run (Config.Within). os/exec no longer watches the context; the process does it itself.
 - TestPrintsALotWithoutALine_KeepsTheEnd expected one connection to see the end of a flood. With 60 it follows once more when the flood is over.
 
-73 to 85
+73 to 86
 73. It was neither a run that counted as over too early nor a wrong "ended": a trim dropped the end. The second copy took half of output.max_bytes, or what was there when it began if that was more. When half or more came during the first copy, the rest was emptied with the file. Measured with six busy loops beside it: 3 of 24 floods lost their last line at 7c82d6d6 and 3 of 24 at 566e28a3, and what I looked at then was exactly two halves long. So 33 to 60 did not mend it. Now what came is copied pass by pass, right before the emptying, until nothing new is there, at most 16 passes of half the limit each. A test writes at that point by a signal. The integration test asks after every "ended" that what was heard and the saved output both end with the last line, and connects again only after a cut without "ended": 200 of 200 under the same load, on baaa8037.
    What is printed between the last look at the size and the emptying is still lost. When a program prints so fast that more than half the limit is left after the 16th pass, that rest is lost too, but that is known: who follows is cut without "ended". The older half can be up to 18 halves long in that case until the next trim.
 74. The copies are named .old-<count>-<place>, the highest count is the newest, no time of a file is asked. Nothing gets the name .old while an earlier copy can't be removed. Tests: removing fails, Core starts again twice, the newest text is read; and a clock set back.
@@ -49,11 +49,20 @@ Found on the way and mended, each with a test
 83. After the 16th pass, what the last look saw is copied once more when it is at most half the limit. Tests: text that comes in every pass, and rests of nothing, one byte, a half, and more.
 84. The test waits until the first process is collected, so it proves that too.
 85. The tests empty the file through a handle of their own, opened by its path; no other test changes a file through the recording's handle. All five go on running on Windows. For a program on Windows it means: the output it is given can only be added to, so it can't empty it, and the case from 59 comes up there only when somebody opens the file by its path. architecture.md and websocket.md say so. Core empties through its own handle, which may. Wine allows both ways, so only the run on GitHub proves this.
+86. macOS: the path of a program is the kernel's own now (proc_info, flavour 11; no error means that it worked), and the one from kern.procargs2 only when the kernel has none. New tests in darwin_test.go: started through a link, nobody, and a program whose file is gone. They compile here and run on GitHub only.
+   Who uses Entry.Path, and whether a home or a folder reached through a link was a fault on macOS:
+   - the list itself (appendRunning): yes. A program started by a relative path was left out, because kern.procargs2 gives the words it was started with.
+   - browser.go, isOwn: the comparison was wrong, but nothing came of it, because macOS knows no browser of the person yet.
+   - sighting.go, Belongs: not on the side of the program, whose places are resolved there. On the side of the arrow's folder yes, and on Linux too: a row that became detached with no process on record saves its folder as it was named (record_detached.go). Belongs resolves it now, and so does program.New, which hands it to the browser check.
+   - sighting.go, isFile (Detect in wizard.go and the check for what a step placed): not for a folder, since the files themselves are compared. Yes for a program that was started through a link of another name, because the names are compared first. The kernel's path mends it.
+   - program/look.go:168: harmless. Two paths told by the system are compared; one more process could have been told as news.
+   - EndProcess: no. It goes by number and birth.
+   The other tests for macOS and Unix that compare a path the system tells already resolve the folder first; I found no other with this trap.
 
 Found on the way with 73 to 82
 - When Core stopped while the ports of the start were still being asked for, their renewal could begin all the same (runtime/internal/exposure). 994 of 24000 runs of its test failed under load, on 8550272e; 0 of 24000 since. Two tests that stopped right after the start wait for the beginning of the renewal now.
 
-Checks on 07897c84, Linux, Go 1.26.2
+Checks on a9099cb4, Linux, Go 1.26.2
 - gofmt -l, go build ./..., go vet ./... (linux, windows, darwin): clean.
 - go test ./...: 285 packages pass, one fails: engine/netbridge, TestIsListenedOn and TestIsAnswered, because this machine has no IPv6.
 - go test -race on 90 packages (wizard, transcript, repositories/runtime, repositories/lifecycle, repositories, app, core/shutdown, domain, cli/daemon, cmd/quiver, mocks): pass.
@@ -62,10 +71,10 @@ Checks on 07897c84, Linux, Go 1.26.2
 - The command of test-coverage in golang:1.26.2-alpine as root, on 6ea4305c, with -p 4 instead of -p 1: 285 packages pass, the same one fails for IPv6, 97.0% of statements.
 - Windows tests under wine: recording, archive and reading on 07897c84, process on 8550272e; job and program on e29c7a75, proclist on 26e3cbd2. What fails there also fails on 9e9e0424, but for TestPlacesOf and TestArgumentsOf, because wine doesn't have the question for a command line.
 - make security: not run, today's gosec needs Go 1.26.7. The gosec in golangci-lint finds nothing.
-- Readers who wrote nothing: one for 09067a4b..7c82d6d6, another for 7c82d6d6..baaa8037. What was right is mended. The commit after that touches only tests and two sentences in docs/spec, and nobody else has read it.
+- Readers who wrote nothing: one for 09067a4b..7c82d6d6, another for 7c82d6d6..a9099cb4. What was right is mended.
 
 Not certain
-1. I ran nothing on macOS or a real Windows; 83 to 85 are not tried there. The macOS calls for the folder, the arguments, the end of a process and the start of the machine only compile here, and so does the Windows question for a command line.
+1. I ran nothing on macOS or a real Windows; 83 to 86 are not tried there. The macOS calls for the folder, the arguments, the end of a process and the start of the machine only compile here, and so does the Windows question for a command line.
 2. What a program empties before anybody looked at its output isn't noticed.
 3. Linux, 39: the start of process 1 follows the clock. When the clock is set forward by more than the time between that start and the saving, a number of this boot looks older. Only rows without a birth.
 4. Test files over 500 lines, as before: api/v0/acceptance_test.go, lifecycle/internal/deps/deps_test.go, wizard/internal/step/run/handler_test.go (20 lines more now), wizard/internal/step/download/handler_test.go.
