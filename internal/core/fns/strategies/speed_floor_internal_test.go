@@ -2,7 +2,6 @@ package strategies
 
 import (
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -26,31 +25,34 @@ func TestSpeedFloor_Count(
 		{"what came before does not make up for it", []int{9000, 10}, []error{nil, ErrTooSlow}},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) { synctest.Test(t, counting(tc.received, tc.want)) })
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			assert.Equal(t, tc.want, counting(tc.received))
+		})
 	}
 }
 
 func counting(
 	received []int,
-	want []error,
-) func(t *testing.T) {
-	return func(t *testing.T) {
-		floor := newSpeedFloor(slowest, patient)
-		answers := make([]error, 0, len(received))
-		for _, count := range received {
-			<-time.After(patient)
-			answers = append(answers, floor.count(count))
-		}
-		assert.Equal(t, want, answers)
+) []error {
+	now := time.Now()
+	floor := newSpeedFloor(slowest, patient, func() time.Time { return now })
+	answers := make([]error, 0, len(received))
+	for _, count := range received {
+		now = now.Add(patient)
+		answers = append(answers, floor.count(count))
 	}
+	return answers
 }
 
 func TestSpeedFloor_Count_SaysNothingBeforeTheLimit(
 	t *testing.T,
 ) {
-	synctest.Test(t, func(t *testing.T) {
-		floor := newSpeedFloor(slowest, patient)
-		<-time.After(patient - 1)
-		assert.NoError(t, floor.count(1))
-	})
+	now := time.Now()
+	floor := newSpeedFloor(slowest, patient, func() time.Time { return now })
+
+	now = now.Add(patient - 1)
+
+	assert.NoError(t, floor.count(1))
 }

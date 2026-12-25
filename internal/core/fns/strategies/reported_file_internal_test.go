@@ -17,12 +17,12 @@ func TestReportedFile_Write(
 	path := filepath.Join(t.TempDir(), "file")
 	file, err := os.Create(path)
 	require.NoError(t, err)
-	_, watch := watchIdle(t.Context(), time.Minute)
+	_, watch := watchIdle(t.Context(), time.Minute, (&keptTimer{}).after)
 	defer watch.stop()
 	total := int64(12)
 	var received []int64
 	written := &reportedFile{
-		file: file, received: 4, total: &total, watch: watch, speed: newSpeedFloor(1, time.Minute),
+		file: file, received: 4, total: &total, watch: watch, speed: newSpeedFloor(1, time.Minute, time.Now),
 		report: func(count int64, whole *int64) {
 			assert.Equal(t, &total, whole)
 			received = append(received, count)

@@ -79,9 +79,6 @@ type Lifecycle interface {
 	)
 	StartJobs(
 		ctx context.Context,
-		concludedLate func(
-			ctx context.Context,
-		),
 	)
 	StopJobs(
 		ctx context.Context,
@@ -296,11 +293,8 @@ func (l *lifecycle) RecoverJobs(
 
 func (l *lifecycle) StartJobs(
 	ctx context.Context,
-	concludedLate func(
-		ctx context.Context,
-	),
 ) {
-	l.jobs.Start(ctx, concludedLate)
+	l.jobs.Start(ctx)
 }
 
 func (l *lifecycle) StopJobs(

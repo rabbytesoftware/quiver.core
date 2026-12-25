@@ -24,7 +24,7 @@ func ended(
 	stage string,
 	failure *download.FailureDTO,
 ) download.JobDTO {
-	return download.JobDTO{ID: "a", Stage: stage, Failure: failure, FinishedAt: new(time.Time{})}
+	return download.JobDTO{ID: "a", TargetRef: "v2", Stage: stage, Failure: failure, FinishedAt: new(time.Time{})}
 }
 
 func queuesOf(

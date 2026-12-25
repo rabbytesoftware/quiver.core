@@ -2,14 +2,16 @@ package runtime
 
 import (
 	"context"
+	"net/http"
 	"testing"
-	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
+	"github.com/rabbytesoftware/quiver.core/internal/cli/client"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/output"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/component"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/flow"
@@ -40,8 +42,9 @@ func followingOf(
 	}
 	return following{
 		ns: "github.com/user/app", op: "install", events: eventsOf(runs...),
-		job:  followedJob{id: "a", subject: subject, queues: queuesOf(job)},
-		read: func(context.Context, string) (apidto.ArrowRuntimeDTO, error) { return latest, nil },
+		job:   followedJob{id: "a", subject: subject, queues: queuesOf(job)},
+		read:  func(context.Context, string) (apidto.ArrowRuntimeDTO, error) { return latest, nil },
+		arrow: (&returningCore{version: "v2"}).GetArrow,
 	}
 }
 
@@ -60,7 +63,7 @@ func successOf(
 ) output.Run {
 	return output.Run{
 		Subject: "github.com/user/app", Method: "install", Outcome: "success", State: "ready",
-		Steps: []apidto.StepProgressDTO{}, At: last.Final.At,
+		Steps: []apidto.StepProgressDTO{}, At: last.Final.At, Version: last.Final.Version,
 	}
 }
 
@@ -164,62 +167,93 @@ func TestFollowing_AFailureOfTheJobOrOfTheRun(
 	}
 }
 
-type fakeReturningCore struct {
+type returningCore struct {
 	isSilent   bool
 	queue      <-chan download.QueueEventDTO
 	version    string
 	versionErr error
+	pauses     int
 }
 
-func (f *fakeReturningCore) Health(
+func (r *returningCore) Health(
 	context.Context,
 ) error {
-	if f.isSilent {
+	if r.isSilent {
 		return assert.AnError
 	}
 	return nil
 }
 
-func (f *fakeReturningCore) SubscribeDownloads(
+func (r *returningCore) SubscribeDownloads(
 	context.Context,
 ) (<-chan download.QueueEventDTO, error) {
-	return f.queue, nil
+	return r.queue, nil
 }
 
-func (f *fakeReturningCore) GetArrow(
+func (r *returningCore) GetArrow(
 	context.Context,
 	string,
 ) (apidto.ArrowDetailDTO, error) {
-	return apidto.ArrowDetailDTO{ResolvedRef: f.version}, f.versionErr
+	return apidto.ArrowDetailDTO{ResolvedRef: r.version}, r.versionErr
+}
+
+func (r *returningCore) pause(
+	context.Context,
+	time.Duration,
+) bool {
+	r.pauses++
+	return r.pauses < 10
+}
+
+type lossCase struct {
+	core    *returningCore
+	runtime error
+	want    output.Run
+	err     string
 }
 
 func TestFollowing_TheListCloses_CoreIsAskedAgain(
 	t *testing.T,
 ) {
-	tests := map[string]struct {
-		core *fakeReturningCore
-		read error
-		want output.Run
-		err  string
-	}{
+	failed := &download.FailureDTO{Code: "download_failed", Message: "no answer"}
+	tests := map[string]lossCase{
 		"it answers with its version": {
-			&fakeReturningCore{queue: queuesOf(ended("done", nil)), version: "v2"}, nil,
+			&returningCore{queue: queuesOf(ended("done", nil)), version: "v2"}, nil,
 			output.Run{Outcome: "success", Version: "v2"},
 			"",
 		},
-		"it doesn't answer":         {&fakeReturningCore{isSilent: true}, nil, output.Run{}, "install github.com/user/app: the connection to Core was lost: how it went is unknown, and it may have gone on"},
-		"the runtime can't be read": {&fakeReturningCore{queue: queuesOf(ended("done", nil))}, assert.AnError, output.Run{}, assert.AnError.Error()},
+		"the row is at another version": {
+			&returningCore{queue: queuesOf(ended("done", nil)), version: "v1"}, nil,
+			output.Run{},
+			"install github.com/user/app: the job is done, but github.com/user/app is at v1 and not at v2",
+		},
+		"the job has failed": {
+			&returningCore{queue: queuesOf(ended("failed", failed)), version: "v1"}, nil,
+			output.Run{},
+			"install github.com/user/app: no answer; github.com/user/app is at v1",
+		},
+		"the job has failed, and nobody knows more": {
+			&returningCore{queue: queuesOf(ended("failed", failed)), versionErr: assert.AnError}, nil,
+			output.Run{},
+			"install github.com/user/app: no answer\nwhich version github.com/user/app is at: " + assert.AnError.Error(),
+		},
+		"it doesn't answer": {
+			&returningCore{isSilent: true}, nil,
+			output.Run{},
+			"install github.com/user/app: the connection to Core was lost: how it went is unknown, and it may have gone on",
+		},
+		"the runtime can't be read": {
+			&returningCore{queue: queuesOf(ended("done", nil))}, assert.AnError, output.Run{}, assert.AnError.Error(),
+		},
 		"its version can't be read": {
-			&fakeReturningCore{queue: queuesOf(ended("done", nil)), versionErr: assert.AnError}, nil,
-			output.Run{Outcome: "success"},
-			"",
+			&returningCore{queue: queuesOf(ended("done", nil)), versionErr: assert.AnError}, nil, output.Run{Outcome: "success"}, "",
 		},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			last := lastAfterALoss(t, tc.core, tc.read)
+			last := lastOf(tc.following().stream(t.Context()))
 
 			assert.Equal(t, tc.err, textOf(last.Err))
 			assert.Equal(t, tc.want, outcomeOf(last.Final))
@@ -227,45 +261,92 @@ func TestFollowing_TheListCloses_CoreIsAskedAgain(
 	}
 }
 
+func (l lossCase) following() following {
+	run := followingOf(download.JobDTO{}, returned("success"))
+	run.job.queues, run.core, run.arrow, run.pause = queuesOf(), l.core, l.core.GetArrow, l.core.pause
+	run.read = func(
+		context.Context,
+		string,
+	) (apidto.ArrowRuntimeDTO, error) {
+		return returned("success"), l.runtime
+	}
+	return run
+}
+
+func TestFollowing_TheRowIsAtAnotherVersion_IsAnError(
+	t *testing.T,
+) {
+	run := followingOf(ended("done", nil), returned("success"))
+	run.arrow = (&returningCore{version: "v1"}).GetArrow
+
+	last := lastOf(run.stream(t.Context()))
+
+	require.EqualError(t, last.Err, "install github.com/user/app: the job is done, but github.com/user/app is at v1 and not at v2")
+}
+
+func TestFollowing_ARowThatNamesNoVersion_IsNoError(
+	t *testing.T,
+) {
+	run := followingOf(ended("done", nil), returned("success"))
+	run.arrow = (&returningCore{}).GetArrow
+
+	last := lastOf(run.stream(t.Context()))
+
+	require.NoError(t, last.Err)
+	assert.Equal(t, output.Run{Outcome: "success"}, outcomeOf(last.Final))
+}
+
+func TestFollowing_CoreLeavesOnceTheJobIsDone_IsAskedAgain(
+	t *testing.T,
+) {
+	for name, gone := range map[string]error{
+		"nobody listens":  &client.ConnError{Err: assert.AnError},
+		"the next starts": &client.APIError{Status: http.StatusServiceUnavailable},
+	} {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			core := &returningCore{queue: queuesOf(ended("done", nil)), version: "v2"}
+			run := followingOf(ended("done", nil), returned("success"))
+			run.core, run.pause, run.arrow = core, core.pause, core.goneUntilThePause(gone)
+
+			last := lastOf(run.stream(t.Context()))
+
+			require.NoError(t, last.Err)
+			assert.Equal(t, output.Run{Outcome: "success", Version: "v2"}, outcomeOf(last.Final))
+		})
+	}
+}
+
+func (r *returningCore) goneUntilThePause(
+	gone error,
+) func(
+	ctx context.Context,
+	ns string,
+) (apidto.ArrowDetailDTO, error) {
+	return func(
+		ctx context.Context,
+		ns string,
+	) (apidto.ArrowDetailDTO, error) {
+		if r.pauses == 0 {
+			return apidto.ArrowDetailDTO{}, gone
+		}
+		return r.GetArrow(ctx, ns)
+	}
+}
+
 func TestFollowing_ItsVersionCannotBeRead_IsSaidBesideTheSuccess(
 	t *testing.T,
 ) {
-	synctest.Test(t, func(
-		t *testing.T,
-	) {
-		run := followingOf(download.JobDTO{}, returned("success"))
-		run.job.queues = queuesOf()
-		run.core = &fakeReturningCore{queue: queuesOf(ended("done", nil)), versionErr: assert.AnError}
-		shown := []component.Step(nil)
+	run := followingOf(ended("done", nil), returned("success"))
+	run.arrow = (&returningCore{versionErr: assert.AnError}).GetArrow
+	shown := []component.Step(nil)
 
-		_, err := run.result(t.Context(), recording(&shown))
+	_, err := run.result(t.Context(), recording(&shown))
 
-		require.NoError(t, err)
-		unread := component.Step{Name: "which version github.com/user/app is at: " + assert.AnError.Error(), State: component.StepFailed}
-		assert.Equal(t, unread, shown[len(shown)-1])
-	})
-}
-
-func lastAfterALoss(
-	t *testing.T,
-	core *fakeReturningCore,
-	unread error,
-) (last flow.Event[output.Run]) {
-	t.Helper()
-	synctest.Test(t, func(
-		t *testing.T,
-	) {
-		run := followingOf(download.JobDTO{}, returned("success"))
-		run.job.queues, run.core = queuesOf(), core
-		run.read = func(
-			context.Context,
-			string,
-		) (apidto.ArrowRuntimeDTO, error) {
-			return returned("success"), unread
-		}
-		last = lastOf(run.stream(t.Context()))
-	})
-	return last
+	require.NoError(t, err)
+	unread := component.Step{Name: "which version github.com/user/app is at: " + assert.AnError.Error(), State: component.StepFailed}
+	assert.Equal(t, unread, shown[len(shown)-1])
 }
 
 func outcomeOf(
