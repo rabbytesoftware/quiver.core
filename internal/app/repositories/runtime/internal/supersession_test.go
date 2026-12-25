@@ -227,3 +227,39 @@ func TestDrain_ItsRowIsGone_LeavesNoSurfaceBehind(
 		})
 	}
 }
+
+type refilledRuntime struct {
+	asynx.Asynx[domainRuntime.ArrowRuntime]
+
+	refill func()
+}
+
+func (r *refilledRuntime) Exists(
+	ctx context.Context,
+	id string,
+) (bool, error) {
+	isThere, err := r.Asynx.Exists(ctx, id)
+	if !isThere {
+		r.refill()
+	}
+	return isThere, err
+}
+
+func TestDrain_AnotherRunTookTheNameSinceItsRowWent_KeepsItsSurface(
+	t *testing.T,
+) {
+	ax, closed := goneRuntime(t), 0
+	begins := commands.BeginInstall{Namespace: probeNs, ExecutionID: "another"}
+	refilled := &refilledRuntime{Asynx: ax, refill: func() { _, _ = ax.Send(context.Background(), begins) }}
+	run := newFakeExecution(domainRuntime.ExecutionOutcomeCancelled)
+	run.emit(wizard.Event{Kind: wizard.EventKindStepStarted})
+	run.close()
+
+	runtimeinternal.DrainExecutionWithHooks(t.Context(), run, probeNs.String(), testExecutionID, domain.MethodExecute,
+		runtimeinternal.CatalogHooks{Drains: shutdown.NewGroup(), CloseSurface: func(domain.Namespace) { closed++ }}, refilled)
+
+	rt, err := ax.Get(t.Context(), probeNs.String())
+	require.NoError(t, err)
+	assert.Equal(t, "another", rt.Execution.ID)
+	assert.Zero(t, closed)
+}

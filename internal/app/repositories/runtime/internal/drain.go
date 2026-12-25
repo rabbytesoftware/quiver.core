@@ -195,6 +195,7 @@ func (d *drain) dropped(
 	what string,
 	err error,
 ) {
+	d.report.isRowGone = isRefusedByAGoneRow(ctx, d.axRuntime, d.ns, err)
 	if err == nil {
 		return
 	}
@@ -203,7 +204,6 @@ func (d *drain) dropped(
 		slog.DebugContext(ctx, "runtime: event dropped, execution superseded", "ns", d.ns, "event", what)
 		return
 	}
-	d.report.isRowGone = isRefusedByAGoneRow(ctx, d.axRuntime, d.ns, err)
 	if d.report.isRowGone {
 		slog.DebugContext(ctx, "runtime: event dropped, its row is gone", "ns", d.ns, "event", what)
 		return
