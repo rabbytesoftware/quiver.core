@@ -449,7 +449,7 @@ Any Asynx projection fires a hub broadcast → Hub fans out to all Subscribers (
 - Subdirectory `internal/` inside each repository hides implementation details
 - Mock interfaces in `mocks/mocks.go` (single file, multiple stubs)
 - API DTOs in packages by subject, `api/v0/dto/<subject>/<name>.go`: `disk`, `download`, `extension`, `method`, `output`, `platform`, `switching`. A type doesn't repeat its package's name (`method.DTO`, `platform.InferenceDTO`). The older ones are in `api/v0/dto/<name>.go`, and that folder doesn't grow
-- An example of each body and live message of the Atlantis contract in `api/v0/dto/testdata/contract/`; each DTO's test compares with its example through `api/internal/contractexample`, and `UPDATE_CONTRACT_EXAMPLES=1 go test ./internal/api/...` writes them again
+- An example of each body and live message of the Atlantis contract in `api/v0/dto/testdata/contract/`; each DTO's test compares with its example through `tests/contractexample`, and `UPDATE_CONTRACT_EXAMPLES=1 go test ./internal/api/...` writes them again
 - Handler files: `endpoints/<resource>/handlers/handlers.go`
 - Routes file: `endpoints/<resource>/routes.go`
 

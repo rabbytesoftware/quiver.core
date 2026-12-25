@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rabbytesoftware/quiver.core/internal/api/internal/contractexample"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/disk"
+	"github.com/rabbytesoftware/quiver.core/tests/contractexample"
 )
 
 func TestUsageDTO_Data_MatchesContract(

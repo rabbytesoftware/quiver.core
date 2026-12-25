@@ -3,8 +3,8 @@ package platform_test
 import (
 	"testing"
 
-	"github.com/rabbytesoftware/quiver.core/internal/api/internal/contractexample"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/platform"
+	"github.com/rabbytesoftware/quiver.core/tests/contractexample"
 )
 
 func TestDTO_Data_MatchesContract(

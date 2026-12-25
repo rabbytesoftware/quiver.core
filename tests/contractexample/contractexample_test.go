@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/rabbytesoftware/quiver.core/internal/api/internal/contractexample"
+	"github.com/rabbytesoftware/quiver.core/tests/contractexample"
 )
 
 type body struct {
