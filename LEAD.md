@@ -155,3 +155,6 @@ Right: `Shutdown` starts no other check, ends the running ones and waits for the
 
 ## 02:12Z
 109cbd34: internal/app/repositories/arrow/arrow_test.go:1829, `TestShutdown_WhatDoesNotEndLeavesHalfTheTimeToDrain` nests 4 levels (loop, t.Run closure, synctest closure); the limit in a test is 3. Move the body of the `t.Run` closure into a named helper. The shutdown fix itself reads right.
+
+## 02:13Z
+109cbd34 is on feature/disk-usage and 9a24cd7c on feature/internet-access; their CI runs. The misc branch is at 2dd27fb1 by now (signatures one parameter a line, comments of the arrow store moved to docs/spec/usecases.md, tests beside what they test, the two QF1008). Take it into claude/atlantis-up-usage, up-internet and then claude/atlantis-corejoin and the rest of the chain, together with internal/app/repositories/arrow/arrow_test.go:1829 (TestShutdown_WhatDoesNotEndLeavesHalfTheTimeToDrain is nested four deep, three is the most). No behaviour changes with it. From here on run `make fmt`, the whole lint, gosec and the touched packages before a hash goes into STATUS, and write there what ran.
