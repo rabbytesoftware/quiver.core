@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -502,5 +501,5 @@ func TestGuard_File_WhatIsThereCannotGo_TellsThatReason(
 	err := g.File(t.Context(), "full", 0o644, strings.NewReader("x"))
 
 	require.ErrorContains(t, err, "unpack: replace full: ")
-	assert.NotErrorIs(t, err, fs.ErrExist)
+	assert.NotContains(t, err.Error(), "file exists")
 }

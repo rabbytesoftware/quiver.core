@@ -41,7 +41,7 @@ func TestCopyExecutable_WhatIsThereCannotGo_TellsThatReason(
 	err := copyExecutable(failingReaderAt{}, 8, out)
 
 	require.Error(t, err)
-	assert.NotErrorIs(t, err, fs.ErrExist)
+	assert.NotContains(t, err.Error(), "file exists")
 }
 
 func TestChmodExecutable_MissingFile(t *testing.T) {

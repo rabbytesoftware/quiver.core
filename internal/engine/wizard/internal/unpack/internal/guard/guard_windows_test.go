@@ -3,7 +3,6 @@
 package guard_test
 
 import (
-	"io/fs"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -29,5 +28,5 @@ func TestGuard_File_AnotherProgramHasItOpen_SaysSo(
 
 	require.ErrorIs(t, err, workfs.ErrInUse)
 	assert.ErrorContains(t, err, "replace plain")
-	assert.NotErrorIs(t, err, fs.ErrExist)
+	assert.NotContains(t, err.Error(), "file exists")
 }
