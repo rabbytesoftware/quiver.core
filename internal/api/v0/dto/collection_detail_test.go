@@ -11,6 +11,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/tests/contractexample"
 )
 
 func TestCollectionDetailDTOFrom(t *testing.T) {
@@ -149,4 +150,25 @@ func TestCollectionListItemDTOFrom(t *testing.T) {
 	assert.Equal(t, []string{"tag1"}, d.Tags)
 	assert.Equal(t, 5, d.ArrowCount)
 	assert.True(t, d.Followed)
+}
+
+func TestCollectionDetailDTO_Members_MatchesContract(
+	t *testing.T,
+) {
+	contractexample.ContractExample(t, "testdata/contract/collection_detail.json", dto.CollectionDetailDTO{
+		Namespace: "github.com/acme/collection", Name: "Acme", Description: "Everything Acme makes",
+		URL: "https://acme.example", Maintainers: []string{"acme"}, Tags: []string{"acme"},
+		Arrows: []dto.CollectionArrowDTO{
+			{
+				Namespace: "github.com/char2cs/crowbar@stable", Resolved: true, Name: "Crowbar", Description: "Many coding agents, one window",
+				Accepts: crowbarAccepts(),
+			},
+			{
+				Namespace: "github.com/acme/crowbar-jira@stable", Resolved: true, Name: "Jira", Description: "Jira issues beside every chat",
+				Extends: "github.com/char2cs/crowbar", ExtensionType: "extension",
+			},
+			{Namespace: "github.com/acme/gone@stable", Resolved: false},
+		},
+		Followed: true,
+	})
 }

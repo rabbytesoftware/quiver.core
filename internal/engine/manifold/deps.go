@@ -3,6 +3,8 @@ package manifold
 import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/hosts"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/internal/draft"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/internal/parser"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/versioning"
 )
 
@@ -17,6 +19,8 @@ type (
 )
 
 var (
+	ErrInvalidManifest = parser.ErrInvalidManifest
+
 	// ErrUnknownSelector reports a selector or ref a snapshot does not hold.
 	ErrUnknownSelector = versioning.ErrUnknownSelector
 
@@ -90,4 +94,17 @@ func Admit(
 	snap domain.RefSnapshot,
 ) (domain.Available, error) {
 	return versioning.Admit(kind, selector, ref, snap)
+}
+
+func NotARelease(
+	arrow *domain.Arrow,
+) error {
+	return draft.NotARelease(arrow)
+}
+
+func DraftedElsewhere(
+	arrow *domain.Arrow,
+	ref string,
+) bool {
+	return draft.Elsewhere(arrow, ref)
 }

@@ -1,0 +1,29 @@
+{
+  "namespace": "github.com/acme/game@stable",
+  "state": "running",
+  "active_run": {
+    "method": "_execute",
+    "pid": 4821,
+    "steps": [
+      {
+        "index": 0,
+        "status": "running",
+        "title": "Starting the server",
+        "type": "run"
+      }
+    ]
+  },
+  "last_side_return": {
+    "execution_id": "b7206fd4-1c8e-4a35-93d9-e8f5a04c7b12",
+    "method": "backup",
+    "outcome": "success",
+    "steps": [
+      {
+        "index": 0,
+        "status": "completed",
+        "title": "Saving the world",
+        "type": "run"
+      }
+    ]
+  }
+}

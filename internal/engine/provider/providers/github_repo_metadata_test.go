@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -18,7 +19,7 @@ import (
 const (
 	repoAPI    = "https://api.github.com/repos/u/r"
 	repoAPITpl = "https://api.github.com/repos/{user}/{repo}"
-	metaBody   = `{"description":"  Finds things.  ","owner":{"avatar_url":"https://avatars.githubusercontent.com/u/1?v=4"}}`
+	metaBody   = `{"description":"  Finds things.  ","stargazers_count":321,"owner":{"avatar_url":"https://avatars.githubusercontent.com/u/1?v=4"}}`
 )
 
 var metaNS = domain.Namespace("github.com/u/r")
@@ -37,15 +38,20 @@ func okMeta(
 	return fns.Response{Status: http.StatusOK, Body: []byte(body), Headers: http.Header{}}
 }
 
-func TestGitHub_RepoMetadata_ReadsDescriptionAndAvatar(t *testing.T) {
+func TestGitHub_RepoMetadata_ReadsDescriptionAvatarAndStars(
+	t *testing.T,
+) {
 	doer := &routedDoer{responses: map[string]fns.Response{repoAPI: okMeta(metaBody)}}
 	provider := NewGitHub(metaConfig(doer))
 
 	got, err := provider.RepoMetadata(context.Background(), metaNS)
 
 	require.NoError(t, err)
-	assert.Equal(t, "Finds things.", got.Description)
-	assert.Equal(t, "https://avatars.githubusercontent.com/u/1?v=4", got.AvatarURL)
+	assert.Equal(t, domain.RepoMetadata{
+		Description: "Finds things.",
+		AvatarURL:   "https://avatars.githubusercontent.com/u/1?v=4",
+		Stars:       new(321),
+	}, got)
 	assert.Equal(t, []string{repoAPI}, doer.requests)
 }
 
@@ -129,6 +135,78 @@ func TestGitHub_RepoMetadata_FailureIsNotRetriedUntilItExpires(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "Finds things.", got.Description)
 	assert.Len(t, doer.requests, 2)
+}
+
+func TestGitHub_RepoMetadata_TellsZeroStarsFromNone(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name string
+		body string
+		want domain.RepoMetadata
+	}{
+		{name: "zero", body: `{"stargazers_count":0}`, want: domain.RepoMetadata{Stars: new(0)}},
+		{name: "not said", body: `{}`, want: domain.RepoMetadata{}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			doer := &routedDoer{responses: map[string]fns.Response{repoAPI: okMeta(tc.body)}}
+
+			got, err := NewGitHub(metaConfig(doer)).RepoMetadata(context.Background(), metaNS)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestGitHub_RepoMetadata_AnswerIsKeptOneHour(
+	t *testing.T,
+) {
+	doer := &routedDoer{responses: map[string]fns.Response{repoAPI: okMeta(`{"stargazers_count":1}`)}}
+	clock := time.Unix(1_000, 0)
+	cfg := metaConfig(doer)
+	cfg.Now = func() time.Time { return clock }
+	provider := NewGitHub(cfg)
+
+	first, err := provider.RepoMetadata(context.Background(), metaNS)
+	require.NoError(t, err)
+	doer.responses[repoAPI] = okMeta(`{"stargazers_count":2}`)
+	clock = clock.Add(repoMetadataTTL - time.Second)
+	kept, err := provider.RepoMetadata(context.Background(), metaNS)
+	require.NoError(t, err)
+	clock = clock.Add(time.Second)
+	renewed, err := provider.RepoMetadata(context.Background(), metaNS)
+	require.NoError(t, err)
+
+	assert.Equal(t, []domain.RepoMetadata{
+		{Stars: new(1)},
+		{Stars: new(1)},
+		{Stars: new(2)},
+	}, []domain.RepoMetadata{first, kept, renewed})
+	assert.Equal(t, []string{repoAPI, repoAPI}, doer.requests)
+}
+
+func TestGitHub_RepoMetadata_FollowsARepositoryThatMoved(
+	t *testing.T,
+) {
+	mux := http.NewServeMux()
+	mux.Handle("/repos/u/r", http.RedirectHandler("/repositories/7", http.StatusMovedPermanently))
+	mux.HandleFunc("/repositories/7", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(metaBody))
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	provider := NewGitHub(Config{
+		Host:       "github.com",
+		RepoAPIURL: server.URL + "/repos/{user}/{repo}",
+		Timeout:    5 * time.Second,
+	})
+
+	got, err := provider.RepoMetadata(context.Background(), metaNS)
+
+	require.NoError(t, err)
+	assert.Equal(t, new(321), got.Stars)
 }
 
 func TestGitHub_RepoMetadata_WithoutAnEndpointIsAMiss(t *testing.T) {

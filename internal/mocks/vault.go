@@ -53,6 +53,8 @@ type Vault struct {
 	SearchArrowsResult []vault.IndexRow
 	SearchArrowsErr    error
 	SearchArrowsQuery  vault.IndexQuery
+	FindStarsResult    *int
+	FindStarsErr       error
 	ForgetArrowErr     error
 	ForgetArrowCalls   int
 
@@ -154,6 +156,13 @@ func (m *Vault) SearchArrows(
 ) ([]vault.IndexRow, error) {
 	m.SearchArrowsQuery = q
 	return m.SearchArrowsResult, m.SearchArrowsErr
+}
+
+func (m *Vault) FindStars(
+	_ context.Context,
+	_ domain.Namespace,
+) (*int, error) {
+	return m.FindStarsResult, m.FindStarsErr
 }
 
 func (m *Vault) ForgetArrow(

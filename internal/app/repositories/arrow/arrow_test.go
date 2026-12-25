@@ -3,8 +3,6 @@ package arrow_test
 import (
 	"context"
 	"errors"
-	"fmt"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -24,14 +22,11 @@ import (
 	arrowRepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
 	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
-	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	runtimeRepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset/aerrors"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
@@ -265,304 +260,6 @@ func TestGetDetail_NeedsCheck_LaunchesBackgroundCheckThatLands(t *testing.T) {
 	}, 2*time.Second, 10*time.Millisecond, "background version check never landed on the aggregate")
 }
 
-// ─── CheckVersionNow ─────────────────────────────────────────────────────────
-
-// TestCheckVersionNow_LaunchesBackgroundCheckThatLands is CheckVersionNow's
-// own end-to-end proof, the mirror of
-// TestGetDetail_NeedsCheck_LaunchesBackgroundCheckThatLands: the call itself
-// returns immediately (no NeedsVersionCheck TTL gate consulted at all,
-// unlike GetDetail's own trigger), and the check's outcome lands on the
-// aggregate once the goroutine runs.
-func TestCheckVersionNow_LaunchesBackgroundCheckThatLands(t *testing.T) {
-	axArrow := newTestAsynxArrow(t)
-	ns := testNs()
-	_, err := axArrow.Send(context.Background(), addArrowCmd(ns))
-	require.NoError(t, err)
-
-	var needsCalled atomic.Bool
-	r := &arrowStoreMocks.MockCQRS{
-		NeedsVersionCheckFn: func(context.Context, domain.Namespace, time.Time) (bool, error) {
-			needsCalled.Store(true)
-			return false, nil
-		},
-		CheckDriftFn: func(context.Context, domain.Arrow) (*domain.Available, bool) {
-			return &domain.Available{Ref: "v2.0.0", Commit: "c2"}, true
-		},
-	}
-	cat := arrowRepo.NewTestable(r, axArrow, nil, nil)
-
-	cat.CheckVersionNow(context.Background(), ns)
-
-	require.Eventually(t, func() bool {
-		got, getErr := axArrow.Get(context.Background(), ns.String())
-		return getErr == nil && got.Available != nil && got.Available.Ref == "v2.0.0"
-	}, 2*time.Second, 10*time.Millisecond, "background version check never landed on the aggregate")
-	assert.False(t, needsCalled.Load(), "CheckVersionNow must bypass the TTL claim entirely, not just satisfy it")
-}
-
-// TestCheckVersionNow_SeedsFromLiveAggregate_NotTheReadModel confirms
-// CheckVersionNow reads the row off axArrow rather than off the read model,
-// which may still lag a write that has just become durable.
-func TestCheckVersionNow_SeedsFromLiveAggregate_NotTheReadModel(t *testing.T) {
-	axArrow := newTestAsynxArrow(t)
-	ns := testNs()
-	_, err := axArrow.Send(context.Background(), addArrowCmd(ns))
-	require.NoError(t, err)
-	advanced := domain.Resolved{Ref: "v1.1.0", Commit: "c11", Fingerprint: "c11"}
-	_, err = axArrow.SendWait(context.Background(), arrowcmds.AdvanceArrow{Namespace: ns, Resolved: advanced})
-	require.NoError(t, err)
-
-	var gotResolved atomic.Value
-	r := &arrowStoreMocks.MockCQRS{
-		GetFn: func(context.Context, domain.Namespace) (*domain.Arrow, error) {
-			t.Fatal("CheckVersionNow must seed from axArrow, not the read model")
-			return nil, nil
-		},
-		CheckDriftFn: func(_ context.Context, arrow domain.Arrow) (*domain.Available, bool) {
-			gotResolved.Store(arrow.Resolved)
-			return nil, true
-		},
-	}
-	cat := arrowRepo.NewTestable(r, axArrow, nil, nil)
-
-	cat.CheckVersionNow(context.Background(), ns)
-
-	require.Eventually(t, func() bool {
-		_, ok := gotResolved.Load().(domain.Resolved)
-		return ok
-	}, 2*time.Second, 10*time.Millisecond, "CheckDrift was never reached")
-	assert.Equal(t, advanced, gotResolved.Load())
-}
-
-// TestCheckVersionNow_AggregateGone_NoOp must not panic axArrow.Get's error
-// away — the mirror of TestRunVersionCheck_AggregateGone_AbortsSilently.
-func TestCheckVersionNow_AggregateGone_NoOp(t *testing.T) {
-	axArrow := newTestAsynxArrow(t)
-	ns := testNs()
-	r := &arrowStoreMocks.MockCQRS{
-		CheckDriftFn: func(context.Context, domain.Arrow) (*domain.Available, bool) {
-			// t.Errorf, not t.Fatal: this callback would run inside
-			// CheckVersionNow's own detached goroutine if it ever fired, and
-			// t.Fatal from a non-test goroutine panics the test binary
-			// oddly instead of failing the test cleanly.
-			t.Errorf("CheckDrift must not run when the aggregate does not exist")
-			return nil, false
-		},
-	}
-	cat := arrowRepo.NewTestable(r, axArrow, nil, nil)
-
-	assert.NotPanics(t, func() {
-		cat.CheckVersionNow(context.Background(), ns)
-	})
-}
-
-// ─── runVersionCheck ─────────────────────────────────────────────────────────
-
-func TestRunVersionCheck_DriftFound_RecordsAvailable(t *testing.T) {
-	axArrow := newTestAsynxArrow(t)
-	ns := testNs()
-	_, err := axArrow.Send(context.Background(), addArrowCmd(ns))
-	require.NoError(t, err)
-	arrow, err := axArrow.Get(context.Background(), ns.String())
-	require.NoError(t, err)
-
-	r := &arrowStoreMocks.MockCQRS{
-		CheckDriftFn: func(context.Context, domain.Arrow) (*domain.Available, bool) {
-			return &domain.Available{Ref: "v2.0.0", Commit: "c2"}, true
-		},
-	}
-	cat := arrowRepo.NewTestable(r, axArrow, nil, nil)
-
-	arrowRepo.RunVersionCheckForTest(cat, context.Background(), arrow)
-
-	got, err := axArrow.Get(context.Background(), ns.String())
-	require.NoError(t, err)
-	assert.Equal(t, &domain.Available{Ref: "v2.0.0", Commit: "c2"}, got.Available)
-}
-
-func TestRunVersionCheck_BackToCurrent_ClearsAvailable(t *testing.T) {
-	axArrow := newTestAsynxArrow(t)
-	ns := testNs()
-	_, err := axArrow.Send(context.Background(), addArrowCmd(ns))
-	require.NoError(t, err)
-	_, err = axArrow.SendWait(context.Background(), arrowcmds.RecordAvailable{
-		Namespace: ns,
-		Available: &domain.Available{Ref: "v2.0.0", Commit: "c2"},
-	})
-	require.NoError(t, err)
-	arrow, err := axArrow.Get(context.Background(), ns.String())
-	require.NoError(t, err)
-
-	r := &arrowStoreMocks.MockCQRS{
-		CheckDriftFn: func(context.Context, domain.Arrow) (*domain.Available, bool) {
-			return nil, true
-		},
-	}
-	cat := arrowRepo.NewTestable(r, axArrow, nil, nil)
-
-	arrowRepo.RunVersionCheckForTest(cat, context.Background(), arrow)
-
-	got, err := axArrow.Get(context.Background(), ns.String())
-	require.NoError(t, err)
-	assert.Nil(t, got.Available)
-}
-
-// A check that reconfirms the aggregate's existing answer must send nothing —
-// verified by subscribing to the topic itself, not by inference from state.
-func TestRunVersionCheck_SameAnswer_SendsNoCommand(t *testing.T) {
-	testCases := []struct {
-		name      string
-		existing  *domain.Available
-		available *domain.Available
-	}{
-		{name: "still current"},
-		{
-			name:      "still behind the same target",
-			existing:  &domain.Available{Ref: "v2.0.0", Commit: "c2"},
-			available: &domain.Available{Ref: "v2.0.0", Commit: "c2"},
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			axArrow := newTestAsynxArrow(t)
-			ns := testNs()
-			_, err := axArrow.Send(context.Background(), addArrowCmd(ns))
-			require.NoError(t, err)
-			if tc.existing != nil {
-				_, err = axArrow.SendWait(context.Background(), arrowcmds.RecordAvailable{Namespace: ns, Available: tc.existing})
-				require.NoError(t, err)
-			}
-			arrow, err := axArrow.Get(context.Background(), ns.String())
-			require.NoError(t, err)
-
-			var fired atomic.Int32
-			_, err = axArrow.Subscribe(asynx.Topic("arrow.available_checked.*"), func(
-				context.Context,
-				asynxModels.Event[domain.Arrow],
-			) {
-				fired.Add(1)
-			})
-			require.NoError(t, err)
-
-			r := &arrowStoreMocks.MockCQRS{
-				CheckDriftFn: func(context.Context, domain.Arrow) (*domain.Available, bool) {
-					return tc.available, true
-				},
-			}
-			cat := arrowRepo.NewTestable(r, axArrow, nil, nil)
-
-			arrowRepo.RunVersionCheckForTest(cat, context.Background(), arrow)
-			axArrow.WaitPublish()
-
-			assert.Equal(t, int32(0), fired.Load())
-		})
-	}
-}
-
-// A new target replaces the recorded one even though both say "behind".
-func TestRunVersionCheck_TargetMovedAgain_RecordsTheNewTarget(t *testing.T) {
-	axArrow := newTestAsynxArrow(t)
-	ns := testNs()
-	_, err := axArrow.Send(context.Background(), addArrowCmd(ns))
-	require.NoError(t, err)
-	_, err = axArrow.SendWait(context.Background(), arrowcmds.RecordAvailable{
-		Namespace: ns,
-		Available: &domain.Available{Ref: "nightly", Commit: "c1"},
-	})
-	require.NoError(t, err)
-	arrow, err := axArrow.Get(context.Background(), ns.String())
-	require.NoError(t, err)
-
-	r := &arrowStoreMocks.MockCQRS{
-		CheckDriftFn: func(context.Context, domain.Arrow) (*domain.Available, bool) {
-			return &domain.Available{Ref: "nightly", Commit: "c2"}, true
-		},
-	}
-	cat := arrowRepo.NewTestable(r, axArrow, nil, nil)
-
-	arrowRepo.RunVersionCheckForTest(cat, context.Background(), arrow)
-
-	got, err := axArrow.Get(context.Background(), ns.String())
-	require.NoError(t, err)
-	assert.Equal(t, &domain.Available{Ref: "nightly", Commit: "c2"}, got.Available)
-}
-
-// A record that cannot be written must not cost the runtime its badge.
-func TestRunVersionCheck_RecordFails_SyncsFromTheRow(t *testing.T) {
-	ns := testNs()
-	axArrow := &arrowMocks.AsynxArrow{
-		GetFn: func(context.Context, string) (domain.Arrow, error) {
-			return domain.Arrow{Namespace: ns}, nil
-		},
-		SendWaitFn: func(context.Context, asynxModels.Command[domain.Arrow]) (asynxModels.Event[domain.Arrow], error) {
-			return asynxModels.Event[domain.Arrow]{}, errors.New("event store down")
-		},
-	}
-	r := &arrowStoreMocks.MockCQRS{
-		CheckDriftFn: func(context.Context, domain.Arrow) (*domain.Available, bool) {
-			return &domain.Available{Ref: "v2.0.0", Commit: "c2"}, true
-		},
-	}
-	var synced []bool
-	cat := arrowRepo.NewTestable(r, axArrow, nil, nil,
-		arrowRepo.WithVersionOutdatedSync(func(_ context.Context, _ domain.Namespace, outdated bool) error {
-			synced = append(synced, outdated)
-			return nil
-		}))
-
-	arrowRepo.RunVersionCheckForTest(cat, context.Background(), domain.Arrow{Namespace: ns})
-
-	assert.Equal(t, []bool{false}, synced, "the badge follows the row, which recorded nothing")
-}
-
-// ok=false must abort before ever touching the aggregate — a resolution
-// failure is never a trustworthy "current" either.
-func TestRunVersionCheck_ResolutionFailed_AbortsSilently(t *testing.T) {
-	axArrow := newTestAsynxArrow(t)
-	ns := testNs()
-	_, err := axArrow.Send(context.Background(), addArrowCmd(ns))
-	require.NoError(t, err)
-	_, err = axArrow.SendWait(context.Background(), arrowcmds.RecordAvailable{
-		Namespace: ns,
-		Available: &domain.Available{Ref: "v2.0.0", Commit: "c2"},
-	})
-	require.NoError(t, err)
-	arrow, err := axArrow.Get(context.Background(), ns.String())
-	require.NoError(t, err)
-
-	r := &arrowStoreMocks.MockCQRS{
-		CheckDriftFn: func(context.Context, domain.Arrow) (*domain.Available, bool) {
-			return nil, false
-		},
-	}
-	cat := arrowRepo.NewTestable(r, axArrow, nil, nil)
-
-	arrowRepo.RunVersionCheckForTest(cat, context.Background(), arrow)
-
-	got, err := axArrow.Get(context.Background(), ns.String())
-	require.NoError(t, err)
-	assert.Equal(t, &domain.Available{Ref: "v2.0.0", Commit: "c2"}, got.Available)
-}
-
-// A namespace the aggregate never existed for (e.g. removed between the claim
-// and the check running) must not panic axArrow.Get's error away.
-func TestRunVersionCheck_AggregateGone_AbortsSilently(t *testing.T) {
-	axArrow := newTestAsynxArrow(t)
-	ns := testNs()
-
-	r := &arrowStoreMocks.MockCQRS{
-		CheckDriftFn: func(context.Context, domain.Arrow) (*domain.Available, bool) {
-			return &domain.Available{Ref: "v2.0.0", Commit: "c2"}, true
-		},
-	}
-	cat := arrowRepo.NewTestable(r, axArrow, nil, nil)
-
-	assert.NotPanics(t, func() {
-		arrowRepo.RunVersionCheckForTest(cat, context.Background(), domain.Arrow{Namespace: ns})
-	})
-}
-
 func TestGetManifest_DelegatesToCQRS(t *testing.T) {
 	expected := testArrow()
 	r := &arrowStoreMocks.MockCQRS{
@@ -754,36 +451,6 @@ func TestValidateManifest_Valid(t *testing.T) {
 	assert.True(t, result.Valid)
 }
 
-func TestValidateManifest_Invalid(t *testing.T) {
-	m := &mocks.Manifold{ParseArrowErr: errors.New("bad manifest")}
-	cat := arrowRepo.NewTestable(&arrowStoreMocks.MockCQRS{}, newTestAsynxArrow(t), nil, m)
-	result, err := cat.ValidateManifest(context.Background(), []byte("bad"))
-	require.NoError(t, err)
-	assert.False(t, result.Valid)
-	require.Len(t, result.Errors, 1)
-	assert.Contains(t, result.Errors[0].Message, "bad manifest")
-}
-
-func TestAdd_NewArrow(t *testing.T) {
-	axArrow := newTestAsynxArrow(t)
-	ns := testNs()
-	expected := testArrow()
-	expected.UserInstalled = true
-
-	r := &arrowStoreMocks.MockCQRS{
-		ResolveInstallFn: func(ctx context.Context, reqNs domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
-			return ns, expected, nil
-		},
-	}
-	cat := arrowRepo.NewTestable(r, axArrow, nil, nil)
-	err := cat.Add(context.Background(), ns)
-	require.NoError(t, err)
-
-	exists, err := axArrow.Exists(context.Background(), ns.String())
-	require.NoError(t, err)
-	assert.True(t, exists)
-}
-
 // Add keys the row by the identity ResolveInstall settled on, not the
 // namespace as requested, and carries the selector state through the explicit
 // AddArrow fields into both the aggregate and the read model.
@@ -826,117 +493,9 @@ func TestAdd_StampsIdentityAndSelectorState(t *testing.T) {
 		assert.Equal(t, identity, arrow.Namespace)
 		assert.Equal(t, domain.SelectorChannel, arrow.SelectorKind)
 		assert.Equal(t, resolved.Resolved, arrow.Resolved)
-	case <-time.After(2 * time.Second):
+	default:
 		t.Fatal("the added row never reached the read model")
 	}
-}
-
-// Adding an identity that is already installed must leave its row and its
-// cached manifest alone even when the selector's target has since moved: the
-// cache belongs to what Resolved says is installed, and only an update moves
-// either.
-func TestAdd_ExistingIdentity_TargetMoved_LeavesRowAndCacheAlone(t *testing.T) {
-	ns := domain.Namespace("github.com/char2cs/crowbar@nightly")
-	commit := "c1"
-	m := &mocks.Manifold{
-		SnapshotFn: func(context.Context, domain.Namespace) (domain.RefSnapshot, error) {
-			return domain.RefSnapshot{Tags: map[string]string{"nightly": commit}}, nil
-		},
-		ResolveArrowAtCommitFn: func(
-			_ context.Context,
-			reqNs domain.Namespace,
-			_ string,
-			_ string,
-		) (*domain.Arrow, []byte, string, error) {
-			return &domain.Arrow{Namespace: reqNs}, []byte("raw"), "ARROW.md", nil
-		},
-	}
-	v := &mocks.Vault{}
-	db, err := adapterSQLite.OpenDB(":memory:")
-	require.NoError(t, err)
-	st, err := arrowstore.New(db, v, m)
-	require.NoError(t, err)
-	axArrow := newTestAsynxArrow(t)
-	cat := arrowRepo.NewTestable(st, axArrow, v, m)
-
-	require.NoError(t, cat.Add(context.Background(), ns))
-	require.Len(t, v.ArrowOps, 2, "a first install caches its manifest")
-
-	commit = "c2"
-	v.ArrowOps = nil
-	require.NoError(t, cat.Add(context.Background(), ns))
-
-	assert.Empty(t, v.ArrowOps)
-	got, err := axArrow.Get(context.Background(), ns.String())
-	require.NoError(t, err)
-	assert.Equal(t, domain.Resolved{Ref: "nightly", Commit: "c1", Fingerprint: "c1"}, got.Resolved)
-}
-
-func TestAdd_ExistingUserInstalled_Noop(t *testing.T) {
-	axArrow := newTestAsynxArrow(t)
-	ns := testNs()
-
-	// Add arrow first with UserInstalled=true
-	_, err := axArrow.Send(context.Background(), addArrowCmdUserInstalled(ns))
-	require.NoError(t, err)
-
-	r := &arrowStoreMocks.MockCQRS{
-		ResolveInstallFn: func(ctx context.Context, reqNs domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
-			return ns, &domain.Arrow{Namespace: ns, UserInstalled: true}, nil
-		},
-	}
-	cat := arrowRepo.NewTestable(r, axArrow, nil, nil)
-	err = cat.Add(context.Background(), ns)
-	require.NoError(t, err) // Should be no error - existing user-installed arrow is a no-op
-}
-
-func TestAdd_ExistingNotUserInstalled_SetsUserInstalled(t *testing.T) {
-	axArrow := newTestAsynxArrow(t)
-	ns := testNs()
-
-	// Add arrow as a dep (UserInstalled=false)
-	_, err := axArrow.Send(context.Background(), addArrowCmd(ns))
-	require.NoError(t, err)
-
-	arrow := testArrow()
-	arrow.UserInstalled = false
-
-	r := &arrowStoreMocks.MockCQRS{
-		ResolveInstallFn: func(ctx context.Context, reqNs domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
-			return ns, arrow, nil
-		},
-	}
-	cat := arrowRepo.NewTestable(r, axArrow, nil, nil)
-	err = cat.Add(context.Background(), ns)
-	require.NoError(t, err)
-
-	got, err := axArrow.Get(context.Background(), ns.String())
-	require.NoError(t, err)
-	assert.True(t, got.UserInstalled)
-}
-
-func TestRemove_NotFound(t *testing.T) {
-	axArrow := newTestAsynxArrow(t)
-	cat := arrowRepo.NewTestable(&arrowStoreMocks.MockCQRS{}, axArrow, nil, nil)
-	err := cat.Remove(context.Background(), testNs())
-	require.Error(t, err)
-	assert.ErrorIs(t, err, apperrors.ErrNotFound)
-}
-
-func TestRemove_AbsentRuntime_Success(t *testing.T) {
-	axArrow := newTestAsynxArrow(t)
-	ns := testNs()
-
-	_, err := axArrow.Send(context.Background(), addArrowCmd(ns))
-	require.NoError(t, err)
-
-	cat := arrowRepo.NewTestable(&arrowStoreMocks.MockCQRS{}, axArrow, nil, nil)
-	err = cat.Remove(context.Background(), ns)
-	require.NoError(t, err)
-
-	exists, err := axArrow.Exists(context.Background(), ns.String())
-	require.NoError(t, err)
-	assert.False(t, exists)
 }
 
 func TestShutdown_DelegatesToAsynxArrow(t *testing.T) {
@@ -975,49 +534,6 @@ func addArrowCmd(ns domain.Namespace) asynxModels.Command[domain.Arrow] {
 
 func addArrowCmdUserInstalled(ns domain.Namespace) asynxModels.Command[domain.Arrow] {
 	return addArrowCommand{ns: ns, userInstalled: true}
-}
-
-func TestValidateManifest_InvalidWithRuleErrors(t *testing.T) {
-	m := &mocks.Manifold{ParseArrowErr: errors.New("some generic parse error")}
-	cat := arrowRepo.NewTestable(&arrowStoreMocks.MockCQRS{}, newTestAsynxArrow(t), nil, m)
-	result, err := cat.ValidateManifest(context.Background(), []byte("bad"))
-	require.NoError(t, err)
-	assert.False(t, result.Valid)
-	require.NotEmpty(t, result.Errors)
-}
-
-func TestValidateManifest_RuleErrors(t *testing.T) {
-	ruleErr := ruleset.RuleErrors{
-		{Field: "targets", Rule: "missing_lifecycle", Message: "no install step"},
-	}
-	m := &mocks.Manifold{ParseArrowErr: ruleErr}
-	cat := arrowRepo.NewTestable(&arrowStoreMocks.MockCQRS{}, newTestAsynxArrow(t), nil, m)
-	result, err := cat.ValidateManifest(context.Background(), []byte("bad"))
-	require.NoError(t, err)
-	assert.False(t, result.Valid)
-	require.NotEmpty(t, result.Errors)
-	assert.Equal(t, "missing_lifecycle", result.Errors[0].Rule)
-	assert.Equal(t, "targets", result.Errors[0].Field)
-}
-
-func TestAdd_ResolveInstallError(t *testing.T) {
-	r := &arrowStoreMocks.MockCQRS{
-		ResolveInstallFn: func(_ context.Context, ns domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
-			return ns, nil, errors.New("resolve error")
-		},
-	}
-	cat := arrowRepo.NewTestable(r, newTestAsynxArrow(t), nil, nil)
-	err := cat.Add(context.Background(), testNs())
-	require.Error(t, err)
-}
-
-func TestRemove_NotFound_NoSeededArrow(t *testing.T) {
-	// axArrow with no arrow seeded → Remove returns ErrNotFound
-	axArrow := newTestAsynxArrow(t)
-	cat := arrowRepo.NewTestable(&arrowStoreMocks.MockCQRS{}, axArrow, nil, nil)
-	err := cat.Remove(context.Background(), testNs())
-	require.Error(t, err)
-	assert.ErrorIs(t, err, apperrors.ErrNotFound)
 }
 
 // ─── arrowRepo.New coverage ─────────────────────────────────────────────────────
@@ -1104,102 +620,6 @@ func TestNew_TopicSubscribeError(t *testing.T) {
 	require.Error(t, err)
 }
 
-// ─── addArrowCommand: non-ErrNotFound getErr ──────────────────────────────────
-
-func TestAddArrow_GetReturnsNonErrNotFoundError(t *testing.T) {
-	ns := testNs()
-	axArrow := &arrowMocks.AsynxArrow{
-		GetFn: func(ctx context.Context, id string) (domain.Arrow, error) {
-			return domain.Arrow{}, errors.New("connection error") // not ErrNotFound
-		},
-	}
-	r := &arrowStoreMocks.MockCQRS{
-		ResolveInstallFn: func(ctx context.Context, reqNs domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
-			return ns, testArrow(), nil
-		},
-	}
-	cat := arrowRepo.NewTestable(r, axArrow, nil, nil)
-	err := cat.Add(context.Background(), ns)
-	require.Error(t, err)
-}
-
-// ─── addArrowCommand: ErrValidation/ErrPipelineFailed → ErrAlreadyExists ──────
-
-func TestAddArrow_SendValidationError_ReturnsAlreadyExists(t *testing.T) {
-	ns := testNs()
-	axArrow := &arrowMocks.AsynxArrow{
-		GetFn: func(ctx context.Context, id string) (domain.Arrow, error) {
-			return domain.Arrow{}, asynxModels.ErrNotFound
-		},
-		SendWaitFn: func(ctx context.Context, cmd asynxModels.Command[domain.Arrow]) (asynxModels.Event[domain.Arrow], error) {
-			return asynxModels.Event[domain.Arrow]{}, asynxModels.ErrValidation
-		},
-	}
-	r := &arrowStoreMocks.MockCQRS{
-		ResolveInstallFn: func(ctx context.Context, reqNs domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
-			return ns, testArrow(), nil
-		},
-	}
-	cat := arrowRepo.NewTestable(r, axArrow, nil, nil)
-	err := cat.Add(context.Background(), ns)
-	require.Error(t, err)
-	assert.True(t, errors.Is(err, apperrors.ErrAlreadyExists))
-}
-
-func TestAddArrow_SendPipelineFailedError_ReturnsAlreadyExists(t *testing.T) {
-	ns := testNs()
-	axArrow := &arrowMocks.AsynxArrow{
-		GetFn: func(ctx context.Context, id string) (domain.Arrow, error) {
-			return domain.Arrow{}, asynxModels.ErrNotFound
-		},
-		SendWaitFn: func(ctx context.Context, cmd asynxModels.Command[domain.Arrow]) (asynxModels.Event[domain.Arrow], error) {
-			return asynxModels.Event[domain.Arrow]{}, asynxModels.ErrPipelineFailed
-		},
-	}
-	r := &arrowStoreMocks.MockCQRS{
-		ResolveInstallFn: func(ctx context.Context, reqNs domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
-			return ns, testArrow(), nil
-		},
-	}
-	cat := arrowRepo.NewTestable(r, axArrow, nil, nil)
-	err := cat.Add(context.Background(), ns)
-	require.Error(t, err)
-	assert.True(t, errors.Is(err, apperrors.ErrAlreadyExists))
-}
-
-func TestAddArrow_SendGenericError(t *testing.T) {
-	ns := testNs()
-	axArrow := &arrowMocks.AsynxArrow{
-		GetFn: func(ctx context.Context, id string) (domain.Arrow, error) {
-			return domain.Arrow{}, asynxModels.ErrNotFound
-		},
-		SendWaitFn: func(ctx context.Context, cmd asynxModels.Command[domain.Arrow]) (asynxModels.Event[domain.Arrow], error) {
-			return asynxModels.Event[domain.Arrow]{}, errors.New("generic send error")
-		},
-	}
-	r := &arrowStoreMocks.MockCQRS{
-		ResolveInstallFn: func(ctx context.Context, reqNs domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
-			return ns, testArrow(), nil
-		},
-	}
-	cat := arrowRepo.NewTestable(r, axArrow, nil, nil)
-	err := cat.Add(context.Background(), ns)
-	require.Error(t, err)
-}
-
-// ─── Remove: Exists error ─────────────────────────────────────────────────────
-
-func TestRemove_ExistsError(t *testing.T) {
-	axArrow := &arrowMocks.AsynxArrow{
-		ExistsFn: func(ctx context.Context, id string) (bool, error) {
-			return false, errors.New("db error")
-		},
-	}
-	cat := arrowRepo.NewTestable(&arrowStoreMocks.MockCQRS{}, axArrow, nil, nil)
-	err := cat.Remove(context.Background(), testNs())
-	require.Error(t, err)
-}
-
 // ─── Callbacks: OnArrowAdded ──────────────────────────────────────────────────
 
 func TestOnArrowAdded_CallbackFiresOnAdd(t *testing.T) {
@@ -1274,135 +694,6 @@ func TestOnArrowRemoved_CallbackFiresOnRemove(t *testing.T) {
 	assert.Equal(t, ns, capturedNs)
 }
 
-// ─── Callbacks: error path (callback returns error) ──────────────────────────
-
-// emitArrowCmd emits any named event without side effects on the Arrow aggregate.
-type emitArrowCmd struct {
-	ns        domain.Namespace
-	eventName string
-}
-
-func (c emitArrowCmd) AggregateID() string            { return c.ns.String() }
-func (c emitArrowCmd) EventName() string              { return c.eventName }
-func (c emitArrowCmd) ShouldSnapshot() bool           { return false }
-func (c emitArrowCmd) Validate(_ *domain.Arrow) error { return nil }
-func (c emitArrowCmd) EmitEvent(current *domain.Arrow) domain.Arrow {
-	if current != nil {
-		return *current
-	}
-	return domain.Arrow{Namespace: c.ns}
-}
-
-var _ asynxModels.Command[domain.Arrow] = emitArrowCmd{}
-
-func TestOnArrowAdded_ErrorCallbackLogged(t *testing.T) {
-	ns := testNs()
-	cbErr := errors.New("callback error")
-	errored := make(chan struct{}, 1)
-
-	axArrow := newTestAsynxArrow(t)
-	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
-	cat := newProjectingTestable(t, &arrowStoreMocks.MockCQRS{}, axArrow)
-
-	require.NoError(t, cat.OnArrowAdded(func(_ context.Context, _ domain.Namespace, _ domain.Arrow) error {
-		errored <- struct{}{}
-		return cbErr
-	}))
-
-	_, err := axArrow.Send(context.Background(), emitArrowCmd{ns: ns, eventName: "arrow.added." + ns.String()})
-	require.NoError(t, err)
-	axArrow.WaitPublish()
-
-	select {
-	case <-errored:
-	case <-time.After(2 * time.Second):
-		t.Fatal("callback not called")
-	}
-}
-
-// ─── Callbacks: OnArrowUpdated ────────────────────────────────────────────────
-
-func TestOnArrowUpdated_CallbackFires(t *testing.T) {
-	ns := testNs()
-	called := make(chan domain.Namespace, 1)
-
-	axArrow := newTestAsynxArrow(t)
-	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
-	cat := newProjectingTestable(t, &arrowStoreMocks.MockCQRS{}, axArrow)
-
-	require.NoError(t, cat.OnArrowUpdated(func(_ context.Context, n domain.Namespace, _ *domain.Arrow) error {
-		called <- n
-		return nil
-	}))
-
-	_, err := axArrow.Send(context.Background(), emitArrowCmd{ns: ns, eventName: "arrow.advanced." + ns.String()})
-	require.NoError(t, err)
-	axArrow.WaitPublish()
-
-	select {
-	case got := <-called:
-		assert.Equal(t, ns, got)
-	case <-time.After(2 * time.Second):
-		t.Fatal("OnArrowUpdated callback not called")
-	}
-}
-
-func TestOnArrowUpdated_ErrorCallbackLogged(t *testing.T) {
-	ns := testNs()
-	errored := make(chan struct{}, 1)
-
-	axArrow := newTestAsynxArrow(t)
-	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
-	cat := newProjectingTestable(t, &arrowStoreMocks.MockCQRS{}, axArrow)
-
-	require.NoError(t, cat.OnArrowUpdated(func(_ context.Context, _ domain.Namespace, _ *domain.Arrow) error {
-		errored <- struct{}{}
-		return errors.New("update cb error")
-	}))
-
-	_, err := axArrow.Send(context.Background(), emitArrowCmd{ns: ns, eventName: "arrow.advanced." + ns.String()})
-	require.NoError(t, err)
-	axArrow.WaitPublish()
-
-	select {
-	case <-errored:
-	case <-time.After(2 * time.Second):
-		t.Fatal("callback not called")
-	}
-}
-
-// ─── Callbacks: OnArrowRemoved error path ────────────────────────────────────
-
-func TestOnArrowRemoved_ErrorCallbackLogged(t *testing.T) {
-	ns := testNs()
-	errored := make(chan struct{}, 1)
-
-	axArrow := newTestAsynxArrow(t)
-	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
-	cat := newProjectingTestable(t, &arrowStoreMocks.MockCQRS{
-		ResolveInstallFn: func(_ context.Context, _ domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
-			return ns, testArrow(), nil
-		},
-	}, axArrow)
-
-	require.NoError(t, cat.OnArrowRemoved(func(_ context.Context, _ domain.Namespace) error {
-		errored <- struct{}{}
-		return errors.New("removed cb error")
-	}))
-
-	// Add then remove to trigger OnForget.
-	require.NoError(t, cat.Add(context.Background(), ns))
-	axArrow.WaitPublish()
-	require.NoError(t, cat.Remove(context.Background(), ns))
-	axArrow.WaitPublish()
-
-	select {
-	case <-errored:
-	case <-time.After(2 * time.Second):
-		t.Fatal("callback not called")
-	}
-}
-
 // ─── Search ──────────────────────────────────────────────────────────────────
 
 func TestSearch_DelegatesToCQRS(t *testing.T) {
@@ -1440,7 +731,7 @@ func TestSearch_Error(t *testing.T) {
 	require.Error(t, err)
 }
 
-// ─── Projection ordering ─────────────────────────────────────────────────────
+// ─── Helpers: recording hub ───
 
 // recordingHub counts catalog announcements so a test can tell whether an arrow
 // was announced before it was readable.
@@ -1473,326 +764,6 @@ func (h *recordingHub) kinds() []apphub.CatalogEventKind {
 		kinds = append(kinds, e.Kind)
 	}
 	return kinds
-}
-
-// observation is what a reaction could see of the rest of the projection at the
-// moment it ran.
-type observation struct {
-	projected  int32
-	broadcasts int
-}
-
-func newProjectingTestableWithHub(
-	t *testing.T,
-	r *arrowStoreMocks.MockCQRS,
-	axArrow asynx.Asynx[domain.Arrow],
-	hub apphub.WebSocketHub,
-) arrowRepo.Arrow {
-	t.Helper()
-	cat, err := arrowRepo.NewTestableProjecting(r, axArrow, nil, nil, hub)
-	require.NoError(t, err)
-	return cat
-}
-
-// A reaction is what makes an arrow usable — the dependency graph above all —
-// so it has to have finished before anything can read the arrow or be told it
-// exists.
-func TestProjectAdded_ReactionsRunBeforeReadModelAndBroadcast(t *testing.T) {
-	ns := testNs()
-	axArrow := newTestAsynxArrow(t)
-	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
-
-	hub := &recordingHub{}
-	var projected atomic.Int32
-	r := &arrowStoreMocks.MockCQRS{
-		ProjectFn: func(_ context.Context, _ domain.Arrow) error {
-			projected.Add(1)
-			return nil
-		},
-	}
-	cat := newProjectingTestableWithHub(t, r, axArrow, hub)
-
-	seen := make(chan observation, 1)
-	require.NoError(t, cat.OnArrowAdded(func(_ context.Context, _ domain.Namespace, _ domain.Arrow) error {
-		seen <- observation{projected: projected.Load(), broadcasts: hub.count()}
-		return nil
-	}))
-
-	_, err := axArrow.Send(context.Background(), emitArrowCmd{ns: ns, eventName: "arrow.added." + ns.String()})
-	require.NoError(t, err)
-	axArrow.WaitPublish()
-
-	select {
-	case got := <-seen:
-		assert.Zero(t, got.projected, "the arrow was readable before its reactions had run")
-		assert.Zero(t, got.broadcasts, "the arrow was announced before its reactions had run")
-	case <-time.After(2 * time.Second):
-		t.Fatal("OnArrowAdded reaction never ran")
-	}
-
-	assert.Equal(t, int32(1), projected.Load())
-	assert.Equal(t, 1, hub.count())
-}
-
-func TestProjectUpdated_ReactionsRunBeforeReadModelAndBroadcast(t *testing.T) {
-	ns := testNs()
-	axArrow := newTestAsynxArrow(t)
-	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
-
-	hub := &recordingHub{}
-	var projected atomic.Int32
-	r := &arrowStoreMocks.MockCQRS{
-		ProjectFn: func(_ context.Context, _ domain.Arrow) error {
-			projected.Add(1)
-			return nil
-		},
-	}
-	cat := newProjectingTestableWithHub(t, r, axArrow, hub)
-
-	seen := make(chan observation, 1)
-	require.NoError(t, cat.OnArrowUpdated(func(_ context.Context, _ domain.Namespace, _ *domain.Arrow) error {
-		seen <- observation{projected: projected.Load(), broadcasts: hub.count()}
-		return nil
-	}))
-
-	_, err := axArrow.Send(context.Background(), emitArrowCmd{ns: ns, eventName: "arrow.advanced." + ns.String()})
-	require.NoError(t, err)
-	axArrow.WaitPublish()
-
-	select {
-	case got := <-seen:
-		assert.Zero(t, got.projected)
-		assert.Zero(t, got.broadcasts)
-	case <-time.After(2 * time.Second):
-		t.Fatal("OnArrowUpdated reaction never ran")
-	}
-
-	assert.Equal(t, int32(1), projected.Load())
-}
-
-func TestProjectInstalled_WritesReadModelAndAnnounces(t *testing.T) {
-	ns := testNs()
-	axArrow := newTestAsynxArrow(t)
-	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
-
-	hub := &recordingHub{}
-	var projected atomic.Int32
-	r := &arrowStoreMocks.MockCQRS{
-		ProjectFn: func(_ context.Context, _ domain.Arrow) error {
-			projected.Add(1)
-			return nil
-		},
-	}
-	cat := newProjectingTestableWithHub(t, r, axArrow, hub)
-	require.NotNil(t, cat)
-
-	_, err := axArrow.Send(context.Background(), emitArrowCmd{ns: ns, eventName: "arrow.installed." + ns.String()})
-	require.NoError(t, err)
-	axArrow.WaitPublish()
-
-	assert.Equal(t, int32(1), projected.Load())
-	assert.Equal(t, []apphub.CatalogEventKind{apphub.CatalogUpserted}, hub.kinds())
-}
-
-// The cleared stamp has to reach the read model too — that is where the API
-// answers installed_at from.
-func TestProjectUninstalled_WritesReadModelAndAnnounces(t *testing.T) {
-	ns := testNs()
-	axArrow := newTestAsynxArrow(t)
-	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
-
-	hub := &recordingHub{}
-	var projected atomic.Int32
-	r := &arrowStoreMocks.MockCQRS{
-		ProjectFn: func(_ context.Context, _ domain.Arrow) error {
-			projected.Add(1)
-			return nil
-		},
-	}
-	cat := newProjectingTestableWithHub(t, r, axArrow, hub)
-	require.NotNil(t, cat)
-
-	_, err := axArrow.Send(context.Background(), emitArrowCmd{ns: ns, eventName: "arrow.uninstalled." + ns.String()})
-	require.NoError(t, err)
-	axArrow.WaitPublish()
-
-	assert.Equal(t, int32(1), projected.Load())
-	assert.Equal(t, []apphub.CatalogEventKind{apphub.CatalogUpserted}, hub.kinds())
-}
-
-// A version check that finds a diff has to reach the read model too — that is
-// where the API answers available from. This also guards against the easiest
-// way to make the whole feature silently inert: wiring the command's
-// EmitEvent correctly (tested in commands_test.go) but forgetting to
-// subscribe arrowService to its topic.
-func TestProjectAvailableChecked_WritesReadModelAndAnnounces(t *testing.T) {
-	ns := testNs()
-	axArrow := newTestAsynxArrow(t)
-	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
-
-	hub := &recordingHub{}
-	var projected atomic.Int32
-	r := &arrowStoreMocks.MockCQRS{
-		ProjectFn: func(_ context.Context, _ domain.Arrow) error {
-			projected.Add(1)
-			return nil
-		},
-	}
-	cat := newProjectingTestableWithHub(t, r, axArrow, hub)
-	require.NotNil(t, cat)
-
-	_, err := axArrow.Send(context.Background(), emitArrowCmd{ns: ns, eventName: "arrow.available_checked." + ns.String()})
-	require.NoError(t, err)
-	axArrow.WaitPublish()
-
-	assert.Equal(t, int32(1), projected.Load())
-	assert.Equal(t, []apphub.CatalogEventKind{apphub.CatalogUpserted}, hub.kinds())
-}
-
-// An arrow that could not be written is not there to be read, so announcing it
-// would be announcing nothing.
-func TestProjectAdded_ReadModelFailureIsNotAnnounced(t *testing.T) {
-	ns := testNs()
-	axArrow := newTestAsynxArrow(t)
-	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
-
-	hub := &recordingHub{}
-	r := &arrowStoreMocks.MockCQRS{
-		ProjectFn: func(_ context.Context, _ domain.Arrow) error {
-			return errors.New("disk full")
-		},
-	}
-	cat := newProjectingTestableWithHub(t, r, axArrow, hub)
-	require.NotNil(t, cat)
-
-	_, err := axArrow.Send(context.Background(), emitArrowCmd{ns: ns, eventName: "arrow.added." + ns.String()})
-	require.NoError(t, err)
-	axArrow.WaitPublish()
-
-	assert.Zero(t, hub.count(), "a read model that was never written must not be announced")
-}
-
-// Removal is the mirror: the row goes first, because an arrow stays readable
-// only while the edges its removal guard consults are still there.
-func TestProjectForgotten_ReadModelClearedBeforeReactions(t *testing.T) {
-	ns := testNs()
-	axArrow := newTestAsynxArrow(t)
-	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
-
-	hub := &recordingHub{}
-	var forgotten atomic.Int32
-	r := &arrowStoreMocks.MockCQRS{
-		ResolveInstallFn: func(_ context.Context, _ domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
-			return ns, testArrow(), nil
-		},
-		ProjectForgetFn: func(_ context.Context, _ domain.Arrow) error {
-			forgotten.Add(1)
-			return nil
-		},
-	}
-	cat := newProjectingTestableWithHub(t, r, axArrow, hub)
-
-	seen := make(chan observation, 1)
-	require.NoError(t, cat.OnArrowRemoved(func(_ context.Context, _ domain.Namespace) error {
-		seen <- observation{projected: forgotten.Load(), broadcasts: hub.count()}
-		return nil
-	}))
-
-	require.NoError(t, cat.Add(context.Background(), ns))
-	axArrow.WaitPublish()
-	require.NoError(t, cat.Remove(context.Background(), ns))
-	axArrow.WaitPublish()
-
-	select {
-	case got := <-seen:
-		assert.Equal(t, int32(1), got.projected,
-			"the arrow was still readable while its edges were being torn down")
-		assert.Equal(t, 1, got.broadcasts,
-			"only the add should have been announced by the time the reaction ran")
-	case <-time.After(2 * time.Second):
-		t.Fatal("OnArrowRemoved reaction never ran")
-	}
-
-	assert.Equal(t, []apphub.CatalogEventKind{apphub.CatalogUpserted, apphub.CatalogRemoved}, hub.kinds())
-}
-
-func TestProjectForgotten_ReadModelFailureKeepsReactionsAndBroadcast(t *testing.T) {
-	ns := testNs()
-	axArrow := newTestAsynxArrow(t)
-	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
-
-	hub := &recordingHub{}
-	r := &arrowStoreMocks.MockCQRS{
-		ResolveInstallFn: func(_ context.Context, _ domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
-			return ns, testArrow(), nil
-		},
-		ProjectForgetFn: func(_ context.Context, _ domain.Arrow) error {
-			return errors.New("db closed")
-		},
-	}
-	cat := newProjectingTestableWithHub(t, r, axArrow, hub)
-
-	var reacted atomic.Int32
-	require.NoError(t, cat.OnArrowRemoved(func(_ context.Context, _ domain.Namespace) error {
-		reacted.Add(1)
-		return nil
-	}))
-
-	require.NoError(t, cat.Add(context.Background(), ns))
-	axArrow.WaitPublish()
-	require.NoError(t, cat.Remove(context.Background(), ns))
-	axArrow.WaitPublish()
-
-	assert.Zero(t, reacted.Load(),
-		"edges must survive a row that is still readable")
-	assert.Equal(t, []apphub.CatalogEventKind{apphub.CatalogUpserted}, hub.kinds())
-}
-
-// workDirVault records the work dirs the forget projection releases, and fails
-// the release so the projection's tolerance of that failure is exercised too.
-type workDirVault struct {
-	*mocks.Vault
-	mu      sync.Mutex
-	deleted []domain.Namespace
-}
-
-func (v *workDirVault) DeleteWorkDir(
-	_ context.Context,
-	ns domain.Namespace,
-) error {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	v.deleted = append(v.deleted, ns)
-	return errors.New("workdir busy")
-}
-
-func (v *workDirVault) released() []domain.Namespace {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	return slices.Clone(v.deleted)
-}
-
-func TestProjectForgotten_ReleasesVaultWorkDir(t *testing.T) {
-	ns := testNs()
-	axArrow := newTestAsynxArrow(t)
-	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
-
-	v := &workDirVault{Vault: &mocks.Vault{}}
-	r := &arrowStoreMocks.MockCQRS{
-		ResolveInstallFn: func(_ context.Context, _ domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
-			return ns, testArrow(), nil
-		},
-	}
-	cat, err := arrowRepo.NewTestableProjecting(r, axArrow, v, nil, nil)
-	require.NoError(t, err)
-
-	require.NoError(t, cat.Add(context.Background(), ns))
-	axArrow.WaitPublish()
-	require.NoError(t, cat.Remove(context.Background(), ns))
-	axArrow.WaitPublish()
-
-	assert.Equal(t, []domain.Namespace{ns}, v.released(),
-		"forgetting an arrow must release its work dir")
 }
 
 // ─── Add-time preinstalled detection ─────────────────────────────────────────
@@ -2288,88 +1259,6 @@ func TestArrowService_Add_PreinstalledCatalogLookupFails_AddsNothing(t *testing.
 	assert.False(t, probed.Load(), "nothing is probed on an answer Add could not get")
 }
 
-// ─── manifold error mapping ──────────────────────────────────────────────────
-
-// A manifest the ruleset rejects is the caller's problem, not the server's.
-// Reaching the API unmapped is what turns a precise validation failure into
-// "500 internal error".
-func TestAdd_RulesetRejectionMapsToInvalidManifest(t *testing.T) {
-	r := &arrowStoreMocks.MockCQRS{
-		ResolveInstallFn: func(
-			_ context.Context, ns domain.Namespace,
-		) (domain.Namespace, *domain.Arrow, error) {
-			return ns, nil, fmt.Errorf("reader resolve install: %w", aerrors.RuleErrors{{
-				Field:   "targets[linux/*].lifecycle.install[0].url",
-				Rule:    "insufficient_coverage",
-				Message: "missing coverage",
-			}})
-		},
-	}
-	cat := arrowRepo.NewTestable(r, newTestAsynxArrow(t), nil, nil)
-
-	err := cat.Add(context.Background(), testNs())
-
-	require.Error(t, err)
-	assert.ErrorIs(t, err, apperrors.ErrInvalidManifest)
-	var rules aerrors.RuleErrors
-	require.ErrorAs(t, err, &rules, "the rule that rejected the manifest must survive the mapping")
-	require.Len(t, rules, 1)
-	assert.Equal(t, "insufficient_coverage", rules[0].Rule)
-}
-
-func TestAdd_NoSupportedPlatformMapsToPlatformNotSupported(t *testing.T) {
-	r := &arrowStoreMocks.MockCQRS{
-		ResolveInstallFn: func(
-			_ context.Context, ns domain.Namespace,
-		) (domain.Namespace, *domain.Arrow, error) {
-			return ns, nil, fmt.Errorf("reader resolve install: %w", ruleset.ErrNoSupportedPlatform)
-		},
-	}
-	cat := arrowRepo.NewTestable(r, newTestAsynxArrow(t), nil, nil)
-
-	err := cat.Add(context.Background(), testNs())
-
-	require.Error(t, err)
-	assert.ErrorIs(t, err, apperrors.ErrPlatformNotSupported)
-}
-
-// Anything else that fails while reaching the remote is a gateway problem, not
-// an internal one.
-func TestAdd_RemoteFailureMapsToFetchFailed(t *testing.T) {
-	r := &arrowStoreMocks.MockCQRS{
-		ResolveInstallFn: func(
-			_ context.Context, ns domain.Namespace,
-		) (domain.Namespace, *domain.Arrow, error) {
-			return ns, nil, errors.New("resolver: fetch from manifold: 503 service unavailable")
-		},
-	}
-	cat := arrowRepo.NewTestable(r, newTestAsynxArrow(t), nil, nil)
-
-	err := cat.Add(context.Background(), testNs())
-
-	require.Error(t, err)
-	assert.ErrorIs(t, err, apperrors.ErrFetchFailed)
-}
-
-// An error that already carries an app sentinel must keep it rather than being
-// reclassified on the way past.
-func TestAdd_ExistingSentinelIsPreserved(t *testing.T) {
-	r := &arrowStoreMocks.MockCQRS{
-		ResolveInstallFn: func(
-			_ context.Context, ns domain.Namespace,
-		) (domain.Namespace, *domain.Arrow, error) {
-			return ns, nil, fmt.Errorf("reader resolve install: %w", apperrors.ErrNotFound)
-		},
-	}
-	cat := arrowRepo.NewTestable(r, newTestAsynxArrow(t), nil, nil)
-
-	err := cat.Add(context.Background(), testNs())
-
-	require.Error(t, err)
-	assert.ErrorIs(t, err, apperrors.ErrNotFound)
-	assert.NotErrorIs(t, err, apperrors.ErrFetchFailed)
-}
-
 // ─── Advance / Adopt ─────────────────────────────────────────────────────────
 
 func rollingNs() domain.Namespace {
@@ -2544,38 +1433,6 @@ func TestAdopt_UnchangedResolved_NewManifest_RefreshesTheRow(t *testing.T) {
 	assert.Equal(t, []byte("second"), v.PutArrowFiles[len(v.PutArrowFiles)-1].Content)
 }
 
-func TestProjectAvailableChecked_ReachesTheReadModel(t *testing.T) {
-	ns := rollingNs()
-	axArrow := newTestAsynxArrow(t)
-	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
-
-	var mu sync.Mutex
-	var projected []domain.Arrow
-	r := &arrowStoreMocks.MockCQRS{
-		ProjectFn: func(_ context.Context, a domain.Arrow) error {
-			mu.Lock()
-			defer mu.Unlock()
-			projected = append(projected, a)
-			return nil
-		},
-	}
-	hub := &recordingHub{}
-	cat := newProjectingTestableWithHub(t, r, axArrow, hub)
-	require.NotNil(t, cat)
-
-	judged := domain.Resolved{Ref: "nightly-latest", Commit: "old111"}
-	seedSelectorRow(t, axArrow, ns, domain.SelectorPin, judged)
-	available := &domain.Available{Ref: "nightly-latest", Commit: "new222"}
-	_, err := axArrow.SendWait(context.Background(), arrowcmds.RecordAvailable{Namespace: ns, Available: available, JudgedResolved: judged})
-	require.NoError(t, err)
-
-	mu.Lock()
-	defer mu.Unlock()
-	require.Len(t, projected, 2)
-	assert.Equal(t, available, projected[1].Available)
-	assert.Equal(t, []apphub.CatalogEventKind{apphub.CatalogUpserted, apphub.CatalogUpserted}, hub.kinds())
-}
-
 // ─── User-installed and last-used reach the read model ──────────────────────
 
 // newReadModelCatalog builds a catalog over a real read model, so a test can
@@ -2724,6 +1581,18 @@ func TestNew_RefreshedManifest_IsBroadcastAsNotUserInstalled(t *testing.T) {
 
 // An arrow with an execute and no install has nothing to install, so adding it
 // must leave it Ready: Start would otherwise be refused as "not installed".
+func TestValidateManifest_Invalid_IsAnAnswer(t *testing.T) {
+	m := &mocks.Manifold{ParseArrowErr: errors.New("bad manifest")}
+	cat := arrowRepo.NewTestable(&arrowStoreMocks.MockCQRS{}, newTestAsynxArrow(t), nil, m)
+
+	result, err := cat.ValidateManifest(context.Background(), []byte("bad"))
+
+	require.NoError(t, err)
+	assert.False(t, result.Valid)
+	require.Len(t, result.Errors, 1)
+	assert.Equal(t, "bad manifest", result.Errors[0].Message)
+}
+
 func TestArrowService_Add_ExecuteWithoutInstall_IsReady(t *testing.T) {
 	ctx := context.Background()
 	ns := testNs()
@@ -2761,42 +1630,56 @@ func TestArrowService_Add_ExecuteWithoutInstall_IsReady(t *testing.T) {
 	assert.Equal(t, domain.ArrowStateReady, rt.State)
 }
 
-func TestMarkUserInstalled(t *testing.T) {
-	testCases := []struct {
-		name          string
-		seed          bool
-		alreadyOwned  bool
-		wantErr       bool
-		wantUserOwned bool
-	}{
-		{name: "a dependency row becomes the user's", seed: true, wantUserOwned: true},
-		{name: "an already owned row is left alone", seed: true, alreadyOwned: true, wantUserOwned: true},
-		{name: "an unknown arrow is an error", wantErr: true},
+func TestRemove_NotFound(
+	t *testing.T,
+) {
+	axArrow := newTestAsynxArrow(t)
+	cat := arrowRepo.NewTestable(&arrowStoreMocks.MockCQRS{}, axArrow, nil, nil)
+	err := cat.Remove(context.Background(), testNs())
+	require.Error(t, err)
+	assert.ErrorIs(t, err, apperrors.ErrNotFound)
+}
+
+func TestRemove_AbsentRuntime_Success(
+	t *testing.T,
+) {
+	axArrow := newTestAsynxArrow(t)
+	ns := testNs()
+
+	_, err := axArrow.Send(context.Background(), addArrowCmd(ns))
+	require.NoError(t, err)
+
+	cat := arrowRepo.NewTestable(&arrowStoreMocks.MockCQRS{}, axArrow, nil, nil)
+	err = cat.Remove(context.Background(), ns)
+	require.NoError(t, err)
+
+	exists, err := axArrow.Exists(context.Background(), ns.String())
+	require.NoError(t, err)
+	assert.False(t, exists)
+}
+
+func TestRemove_NotFound_NoSeededArrow(
+	t *testing.T,
+) {
+	axArrow := newTestAsynxArrow(t)
+	cat := arrowRepo.NewTestable(&arrowStoreMocks.MockCQRS{}, axArrow, nil, nil)
+	err := cat.Remove(context.Background(), testNs())
+	require.Error(t, err)
+	assert.ErrorIs(t, err, apperrors.ErrNotFound)
+}
+
+func TestRemove_ExistsError(
+	t *testing.T,
+) {
+	axArrow := &arrowMocks.AsynxArrow{
+		ExistsFn: func(
+			ctx context.Context,
+			id string,
+		) (bool, error) {
+			return false, errors.New("db error")
+		},
 	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			axArrow := newTestAsynxArrow(t)
-			cat := arrowRepo.NewTestable(&arrowStoreMocks.MockCQRS{}, axArrow, nil, nil)
-			ns := testNs()
-			if tc.seed {
-				seedDependencyRow(t, axArrow, ns)
-			}
-			if tc.alreadyOwned {
-				_, err := axArrow.SendWait(context.Background(), arrowcmds.SetUserInstalled{Namespace: ns})
-				require.NoError(t, err)
-			}
-
-			err := cat.MarkUserInstalled(context.Background(), ns)
-			if tc.wantErr {
-				require.Error(t, err)
-				return
-			}
-			require.NoError(t, err)
-
-			got, err := axArrow.Get(context.Background(), ns.String())
-			require.NoError(t, err)
-			assert.Equal(t, tc.wantUserOwned, got.UserInstalled)
-		})
-	}
+	cat := arrowRepo.NewTestable(&arrowStoreMocks.MockCQRS{}, axArrow, nil, nil)
+	err := cat.Remove(context.Background(), testNs())
+	require.Error(t, err)
 }

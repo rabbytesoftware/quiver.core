@@ -1,0 +1,15 @@
+{
+  "success": false,
+  "error": "an extension could not be removed",
+  "code": "extension_removal_failed",
+  "detail": {
+    "message": "exit status 1",
+    "namespaces": [
+      "github.com/acme/crowbar-linear@stable"
+    ],
+    "removed": [
+      "github.com/acme/crowbar-jira@stable"
+    ]
+  },
+  "namespace": "github.com/char2cs/crowbar@stable"
+}

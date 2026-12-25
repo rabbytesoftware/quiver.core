@@ -63,9 +63,6 @@ type Provider interface {
 		tag string,
 	) ([]domain.ReleaseAsset, error)
 
-	// RepoMetadata is the repository's description and owner avatar. It is the
-	// one metered request the provider makes per repository, memoized, and
-	// returns ErrNoRepoMetadata on a host that offers none.
 	RepoMetadata(
 		ctx context.Context,
 		ns domain.Namespace,

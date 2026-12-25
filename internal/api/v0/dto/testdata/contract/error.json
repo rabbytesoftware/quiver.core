@@ -1,0 +1,10 @@
+{
+  "success": false,
+  "error": "other arrows depend on this arrow",
+  "code": "dependents_exist",
+  "detail": {
+    "namespaces": [
+      "github.com/acme/site@stable"
+    ]
+  }
+}

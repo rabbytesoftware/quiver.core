@@ -11,9 +11,13 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/assessment"
+	"github.com/rabbytesoftware/quiver.core/tests/contractexample"
 )
 
-func TestSearchResultDTOFrom(t *testing.T) {
+func TestSearchResultDTOFrom(
+	t *testing.T,
+) {
 	r := models.SearchResult{
 		Namespace:    domain.Namespace("github.com/user/repo"),
 		Name:         "My Arrow",
@@ -24,7 +28,7 @@ func TestSearchResultDTOFrom(t *testing.T) {
 		CompatibleOS: []domain.OS{domain.OSLinuxAMD64, domain.OSDarwinARM64},
 		Provenance:   models.ProvenanceCollection,
 		Installed:    true,
-		Stars:        7,
+		Stars:        new(7),
 		Source:       "github",
 	}
 
@@ -39,7 +43,7 @@ func TestSearchResultDTOFrom(t *testing.T) {
 	assert.Equal(t, []string{"linux/amd64", "darwin/arm64"}, d.CompatibleOS)
 	assert.Equal(t, "collection", d.Provenance)
 	assert.True(t, d.Installed)
-	assert.Equal(t, 7, d.Stars)
+	assert.Equal(t, new(7), d.Stars)
 	assert.Equal(t, "github", d.Source)
 }
 
@@ -91,7 +95,9 @@ func TestSearchResultDTOFrom_DiscoveredArrowKeepsListsEmptyNotNull(t *testing.T)
 	assert.NotContains(t, string(encoded), `"source"`)
 }
 
-func TestSearchResultDTOFromDiscovery(t *testing.T) {
+func TestSearchResultDTOFromDiscovery(
+	t *testing.T,
+) {
 	d := dto.SearchResultDTOFromDiscovery(discovery.Result{
 		Arrow: domain.Arrow{
 			Namespace: domain.Namespace("github.com/user/repo@v1.2.3"),
@@ -120,8 +126,19 @@ func TestSearchResultDTOFromDiscovery(t *testing.T) {
 	assert.Equal(t, []string{"darwin/arm64", "linux/amd64"}, d.CompatibleOS)
 	assert.Equal(t, models.ProvenanceSeen, d.Provenance)
 	assert.False(t, d.Installed)
-	assert.Equal(t, 7, d.Stars)
+	assert.Equal(t, new(7), d.Stars)
 	assert.Equal(t, "github.com", d.Source)
+}
+
+func TestSearchResultDTOFromDiscovery_StarsNeverLearnedAreLeftOut(
+	t *testing.T,
+) {
+	raw, err := json.Marshal(dto.SearchResultDTOFromDiscovery(discovery.Result{
+		Namespace: domain.Namespace("github.com/user/repo"),
+	}))
+
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), `"stars"`)
 }
 
 // TestSearchResultDTOFromDiscovery_BareResultKeepsListsEmptyNotNull covers a
@@ -140,9 +157,9 @@ func TestSearchResultDTOFromDiscovery_BareResultKeepsListsEmptyNotNull(t *testin
 	assert.Equal(t, models.ProvenanceSeen, d.Provenance)
 }
 
-// TestSearchResultDTOFromDiscovery_MatchesLaneA proves the two lanes share one
-// renderer rather than two mappers that happen to agree today.
-func TestSearchResultDTOFromDiscovery_MatchesLaneA(t *testing.T) {
+func TestSearchResultDTOFromDiscovery_MatchesLaneA(
+	t *testing.T,
+) {
 	streamed := dto.SearchResultDTOFromDiscovery(discovery.Result{
 		Arrow: domain.Arrow{
 			Namespace: domain.Namespace("github.com/user/repo@v1.2.3"),
@@ -164,7 +181,7 @@ func TestSearchResultDTOFromDiscovery_MatchesLaneA(t *testing.T) {
 		Versions:     []string{"v1.2.3"},
 		CompatibleOS: []domain.OS{domain.OSLinuxAMD64},
 		Provenance:   models.ProvenanceSeen,
-		Stars:        7,
+		Stars:        new(7),
 		Source:       "github.com",
 		Origin:       domain.ArrowOriginDeclared,
 	})
@@ -241,10 +258,9 @@ func TestSearchResultDTOFromDiscovery_CatalogArrowOmitsProvenanceKey(t *testing.
 	assert.Contains(t, string(raw), `"installed":true`)
 }
 
-// Lane A renders a vault row as known, not installed, provenance seen. The
-// stream renders the same arrow the same way, so a client re-querying after a
-// discovery pass sees no contradiction between the two lanes.
-func TestSearchResultDTOFromDiscovery_VaultOnlyMatchesLaneASeenRow(t *testing.T) {
+func TestSearchResultDTOFromDiscovery_VaultOnlyMatchesLaneASeenRow(
+	t *testing.T,
+) {
 	streamed := dto.SearchResultDTOFromDiscovery(discovery.Result{
 		Namespace: domain.Namespace("github.com/user/repo"),
 		Arrow: domain.Arrow{
@@ -264,10 +280,57 @@ func TestSearchResultDTOFromDiscovery_VaultOnlyMatchesLaneASeenRow(t *testing.T)
 		CompatibleOS: []domain.OS{domain.OSLinuxAMD64},
 		Provenance:   models.ProvenanceSeen,
 		Known:        true,
-		Stars:        7,
+		Stars:        new(7),
 		Source:       "github.com",
 		Origin:       domain.ArrowOriginDeclared,
 	})
 
 	assert.Equal(t, laneA, streamed)
+}
+
+func searchResults() []dto.SearchResultDTO {
+	return []dto.SearchResultDTO{
+		{
+			Namespace: "github.com/char2cs/crowbar", Name: "Crowbar", Description: "Many coding agents, one window",
+			Tags: []string{"developer-tools"}, Media: domain.ArrowMedia{Icon: "https://example.com/crowbar.png", Banner: ""},
+			Versions: []string{"stable"}, CompatibleOS: []string{"darwin/arm64", "linux/amd64"},
+			Provenance: "installed", Installed: true, Known: true, Stars: new(1240), Origin: "declared",
+			Accepts: crowbarAccepts(),
+		},
+		{
+			Namespace: "github.com/acme/crowbar-jira", Name: "Jira", Description: "Jira issues beside every chat",
+			Tags: []string{"quiver-ext-crowbar"}, Media: domain.ArrowMedia{}, Versions: []string{"v0.3.0"},
+			CompatibleOS: []string{"darwin/arm64", "linux/amd64"}, Provenance: "seen", Installed: false, Known: true,
+			Stars: new(57), Source: "github", Origin: "declared",
+			Extends: "github.com/char2cs/crowbar", ExtensionType: "extension",
+		},
+		{
+			Namespace: "github.com/acme/blender", Name: "Blender", Description: "3D creation suite",
+			Tags: []string{"graphics"}, Media: domain.ArrowMedia{}, Versions: []string{"v5.1.0"},
+			CompatibleOS: []string{"darwin/arm64", "windows/arm64"}, Provenance: "seen", Installed: false, Known: true,
+			Source: "github", Origin: "inferred", Confidence: "medium", HostConfidence: "high",
+		},
+	}
+}
+
+func TestSearchResultDTO_Results_MatchesContract(
+	t *testing.T,
+) {
+	contractexample.ContractExample(t, "testdata/contract/search_results.json", searchResults())
+}
+
+func TestSearchResultDTO_HostConfidence(
+	t *testing.T,
+) {
+	streamed := dto.SearchResultDTOFromDiscovery(discovery.Result{
+		Arrow: domain.Arrow{ArrowMeta: domain.ArrowMeta{Generator: &domain.ArrowGenerator{
+			Name:       "fletcher/1",
+			Confidence: "medium",
+			Platforms:  map[domain.OS]assessment.Assessment{domain.CurrentOS(): {Confidence: "high"}},
+		}}},
+	})
+	searched := dto.SearchResultDTOFrom(models.SearchResult{HostConfidence: "high"})
+
+	assert.Equal(t, "high", streamed.HostConfidence)
+	assert.Equal(t, "high", searched.HostConfidence)
 }

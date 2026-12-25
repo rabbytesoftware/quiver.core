@@ -148,6 +148,8 @@ metadata:                    # required (name is mandatory)
     name: string             # required within generator — heuristics id, e.g. fletcher/1
     confidence: string       # required within generator — high | medium | low
     warnings: [string]       # optional
+    platforms:               # optional — os/arch: {confidence, warnings}
+    general_warnings: [string] # optional
 
 variables:                   # optional — manifest-level user-configurable parameters
   - name: string             # required — identifier used in ${VAR} interpolation
@@ -309,6 +311,11 @@ manifest re-parsed from the vault cache keeps its origin and confidence.
 | `name` | yes | Heuristics identifier that produced the manifest (`fletcher/1`). |
 | `confidence` | yes | `high`, `medium` or `low` (schema enum). Fletcher refuses a `low` build instead of emitting it. |
 | `warnings` | no | Why confidence is not `high`: `assumed_arch`, `emulated`, `windows_exe_unverified`, `name_mismatch`, `unpinned_rolling_tag`. |
+| `platforms` | no | For each platform, by its `os/arch` name: its own `confidence` (required, same enum) and its own `warnings` (`assumed_arch`, `emulated`, `windows_exe_unverified`). |
+| `general_warnings` | no | The warnings that belong to the whole arrow: `name_mismatch`, `unpinned_rolling_tag`. |
+
+`confidence` and `warnings` cover every platform together. A manifest made before `platforms`
+and `general_warnings` existed has only those two and stays valid.
 
 An Arrow's **origin** is derived from it: `inferred` when `generator.name` is non-empty,
 `declared` otherwise. Hand-written manifests should omit `generator:`; the API reports any
@@ -449,7 +456,7 @@ targets:
 
 ### 5.2 Override rules
 
-The `base:` chain is walked in `selector.go::flattenBaseChain`. After flattening, child fields
+The `base:` chain is walked in `v0/internal/basechain` (`BaseChain`). After flattening, child fields
 override parent fields with these rules:
 
 | Field category | Behavior |
@@ -551,16 +558,16 @@ so a field that satisfies coverage through a glob resolves through that same glo
 ### 6.5 Resolution
 
 Every Overrideable field — `exports:` values and step fields alike — is resolved once, at
-**compile time**, by `selector.go::resolveOverrideable`: the moment a precompiled target is
+**compile time**, by `osmatch.Value` (`v0/internal/osmatch`): the moment a precompiled target is
 flattened into a `domain.Target` for one concrete `GOOS/GOARCH`. Nothing is resolved again at
 step-execution time; a resolved step carries the single chosen value and no key map at all.
 
 | Where | Resolver | Glob keys (`linux/*`, `*/arm64`, `*`) |
 |-------|----------|----------------------------------------|
-| `exports:` values | `selector.go::resolveOverrideable` | **Resolved** |
-| Step fields (`run`, `fetch`, `extract`, `portable`, `signal`) | `selector.go::resolveStepList` → `resolveOverrideable` | **Resolved** |
+| `exports:` values | `osmatch.Value` | **Resolved** |
+| Step fields (`run`, `fetch`, `extract`, `portable`, `signal`) | `steplist.StepList` (`v0/internal/steplist`) → `osmatch.Value` | **Resolved** |
 
-`resolveOverrideable` selects the best-matching key for the target OS using the same
+`osmatch.Value` selects the best-matching key for the target OS using the same
 specificity ranking as target selection (§4.4): exact key (rank 3) beats a glob containing
 `*` (rank 2), which beats the bare catch-all `*` (rank 1). Among the keys that match, the
 most specific wins. If no key matches, the `Default` value is returned — so `default:` is the

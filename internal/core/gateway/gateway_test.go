@@ -15,13 +15,13 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/gateway"
 )
 
-func TestNew_SocketScheme_AutoPath(t *testing.T) {
-	f, err := os.CreateTemp("", "qv-*.sock")
+func TestNew_SocketScheme_AutoPath(
+	t *testing.T,
+) {
+	dir, err := os.MkdirTemp("", "qv-")
 	require.NoError(t, err)
-	path := f.Name()
-	f.Close()
-	os.Remove(path)
-	t.Cleanup(func() { os.Remove(path) })
+	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(dir)) })
+	path := filepath.Join(dir, "s")
 
 	ln, err := gateway.New(config.API{Host: "unix://" + path})
 	require.NoError(t, err)

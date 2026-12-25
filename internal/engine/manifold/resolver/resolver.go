@@ -19,10 +19,6 @@ type Resolver interface {
 		namespace domain.Namespace,
 	) ([]byte, string, error)
 
-	// ResolveArrowAt fetches a manifest at an explicit path within the
-	// namespace's repository (markdown tried before YAML), for a
-	// quiver-hosted arrow whose location was already looked up in its
-	// owning collection.
 	ResolveArrowAt(
 		ctx context.Context,
 		namespace domain.Namespace,
@@ -33,32 +29,36 @@ type Resolver interface {
 		ctx context.Context,
 		namespace domain.Namespace,
 	) ([]byte, error)
+
+	RawFilesOnly() Resolver
 }
 
-// Resolver converts a namespace into YAML bytes by resolving the namespace
-// to a git clone URL and file path, then fetching the file from the repository.
+func RemoveLeftClones(
+	folder string,
+) error {
+	return resolvers.RemoveLeftClones(folder)
+}
+
 type resolver struct {
 	timeout  time.Duration
 	fetchers []resolvers.Fetcher
+	rawFiles resolvers.Fetcher
 }
 
-// New builds a resolver that tries each host's raw-file URL before cloning.
-// A namespace on a host the lookup does not know still resolves: git needs no
-// host knowledge.
 func New(
 	timeout time.Duration,
 	lookup hosts.Lookup,
+	cloneFolder string,
 ) Resolver {
 	if timeout == 0 {
 		timeout = defaultFetchTimeout
 	}
 
+	rawFiles := resolvers.NewHTTP(lookup)
 	return &resolver{
-		timeout: timeout,
-		fetchers: []resolvers.Fetcher{
-			resolvers.NewHTTP(lookup),
-			resolvers.NewGit(),
-		},
+		timeout:  timeout,
+		fetchers: []resolvers.Fetcher{rawFiles, resolvers.NewGit(cloneFolder)},
+		rawFiles: rawFiles,
 	}
 }
 
@@ -70,6 +70,10 @@ func (r *resolver) ResolveArrow(
 		return nil, "", fmt.Errorf("resolver: invalid namespace: %w", err)
 	}
 	return r.fetchManifest(ctx, namespace, []string{"ARROW.md", "arrow.yaml"})
+}
+
+func (r *resolver) RawFilesOnly() Resolver {
+	return &resolver{timeout: r.timeout, fetchers: []resolvers.Fetcher{r.rawFiles}, rawFiles: r.rawFiles}
 }
 
 func (r *resolver) ResolveArrowAt(
@@ -98,14 +102,6 @@ func (r *resolver) ResolveCollection(
 	return data, err
 }
 
-// fetchManifest tries each fetcher in turn, handing it the full candidate
-// list in one call rather than looping over candidates itself. This means
-// the global trying order is "every candidate via HTTP, then every
-// candidate via git" rather than the reverse nesting ("ARROW.md via every
-// fetcher, then arrow.yaml via every fetcher") — a deliberate choice, not a
-// side effect: HTTP has no per-attempt cost, so exhausting it fully before
-// ever paying for a git clone is strictly better, and no candidate-vs-host
-// ordering here carries any correctness meaning of its own.
 func (r *resolver) fetchManifest(
 	ctx context.Context,
 	namespace domain.Namespace,
@@ -122,7 +118,10 @@ func (r *resolver) fetchManifest(
 			return data, matchedPath, nil
 		}
 		if errors.Is(err, resolvers.ErrAbsentAtRef) {
-			return nil, "", fmt.Errorf("%w: %s: %v", resolvers.ErrManifestNotFound, namespace, err)
+			return nil, "", missing(namespace, err)
+		}
+		if errors.Is(err, resolvers.ErrManifestTooLarge) {
+			return nil, "", err
 		}
 		failure, absence = classifyFailure(failure, absence, err)
 	}
@@ -131,9 +130,8 @@ func (r *resolver) fetchManifest(
 		return nil, "", failure
 	}
 	if absence != nil {
-		return nil, "", fmt.Errorf("%w: %s: %v", resolvers.ErrManifestNotFound, namespace, absence)
+		return nil, "", missing(namespace, absence)
 	}
-
 	return nil, "", fmt.Errorf("%w: no fetcher could resolve %s", resolvers.ErrFetchFailed, namespace)
 }
 
@@ -145,8 +143,12 @@ func classifyFailure(
 	if errors.Is(err, resolvers.ErrNotFound) {
 		return failure, err
 	}
-	if failure == nil {
-		return err, absence
-	}
-	return failure, absence
+	return errors.Join(failure, err), absence
+}
+
+func missing(
+	namespace domain.Namespace,
+	absence error,
+) error {
+	return fmt.Errorf("%w: %s: %w", resolvers.ErrManifestNotFound, namespace, absence)
 }

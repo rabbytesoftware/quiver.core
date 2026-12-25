@@ -2,40 +2,20 @@ package wizard
 
 import (
 	"context"
-	"fmt"
-	"log/slog"
-	"os"
-	goruntime "runtime"
-	"strings"
 	"sync"
-	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/probe"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runner"
 	wizrt "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf"
-	wizstep "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step"
 	stepdeps "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/dependencies"
 	stepdownload "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/download"
 	stepexpose "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/expose"
-	stepextract "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/extract"
-	stepportable "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/portable"
-	steprun "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/run"
-	stepsignal "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/signal"
 )
-
-// maxProbeDuration bounds every Probe call regardless of what its steps'
-// manifest declares, or fails to declare. A probe runs synchronously on
-// Add's own request goroutine (POST /v0/arrow/:ns), not on a supervised,
-// cancellable-on-shutdown execution the way _install/_update do — so an
-// undeclared or generous per-step timeout would otherwise block that
-// endpoint for as long as the manifest's steps take, one manifest author's
-// mistake away from indefinitely. A preinstalled check is meant to be a
-// quick detect-or-not; this ceiling makes that true even if a future
-// validator gap or a bypassed one lets an unbounded step through.
-const maxProbeDuration = 30 * time.Second
 
 // Re-exports from internal/models — public API of the wizard package.
 type (
@@ -114,17 +94,13 @@ type Wizard interface {
 	) (PathStatus, error)
 }
 
-// DispatchFn is the untyped handler signature used in the dispatch table.
-type DispatchFn = func(context.Context, wizstep.Request, domainstep.Step) error
-
 type wizard struct {
-	dispatch     map[domainstep.StepType]DispatchFn
+	runner       runner.Runner
 	runtime      wizrt.Runtime
 	shelf        shelf.Shelf
-	exposer      stepexpose.Handler
 	shutdownCtx  context.Context
 	cancel       context.CancelFunc
-	wg           sync.WaitGroup // tracks one-shot executions and probes; see IsOneShotMethod
+	wg           sync.WaitGroup
 	shutdownOnce sync.Once
 	done         chan struct{}
 	mu           sync.Mutex
@@ -145,8 +121,6 @@ func WithSandboxHome(
 	return func(o *options) { o.shelf = append(o.shelf, shelf.WithSandboxHome(home)) }
 }
 
-// depExec is the app-layer function that resolves DependenciesSteps;
-// pass nil to treat dependency steps as no-ops.
 func New(
 	depExec stepdeps.Executor,
 	extractMaxBytes int64,
@@ -163,27 +137,16 @@ func New(
 	}
 	sh := shelf.New(cfg.shelf...)
 
-	shutdownCtx, cancel := context.WithCancel(context.Background()) // #nosec G118 -- cancel is stored in w.cancel and called in Shutdown
+	shutdownCtx, cancel := context.WithCancel(context.Background())
 
-	w := &wizard{
+	return &wizard{
+		runner:      runner.New(rt, sh, depExec, extractMaxBytes),
 		runtime:     rt,
 		shelf:       sh,
-		exposer:     stepexpose.NewHandler(sh),
 		shutdownCtx: shutdownCtx,
 		cancel:      cancel,
-		dispatch:    make(map[domainstep.StepType]DispatchFn),
 		done:        make(chan struct{}),
-	}
-
-	adapt(w.dispatch, domainstep.StepTypeRun, steprun.NewHandler(rt))
-	adapt(w.dispatch, domainstep.StepTypeFetch, stepdownload.NewHandler())
-	adapt(w.dispatch, domainstep.StepTypeSignal, stepsignal.NewHandler(rt))
-	adapt(w.dispatch, domainstep.StepTypeDependencies, stepdeps.NewHandler(depExec))
-	adapt(w.dispatch, domainstep.StepTypeExtract, stepextract.NewHandler(extractMaxBytes))
-	adapt(w.dispatch, domainstep.StepTypePortable, stepportable.NewHandler(extractMaxBytes))
-	adapt(w.dispatch, domainstep.StepTypeUnexpose, wizstep.Handler[domainstep.UnexposeStep](w.exposer))
-
-	return w, nil
+	}, nil
 }
 
 func (w *wizard) Start(
@@ -191,143 +154,81 @@ func (w *wizard) Start(
 	req RunRequest,
 ) Execution {
 	exec := models.NewExecution()
-
-	w.mu.Lock()
-	if w.shutting {
-		w.mu.Unlock()
+	oneShot := IsOneShotMethod(req.Method) || opensSurface(req.Steps)
+	if !w.enter(oneShot) {
 		exec.Finish(domainRuntime.ExecutionOutcomeCancelled)
 		return exec
 	}
-	// A supervised process — the standard _execute method, or any custom
-	// method a manifest declares under `methods:` — must outlive the
-	// daemon's own shutdown: that is the entire premise the crash-recovery
-	// path (RecoverTransients / RecordDetached) is built on, since it only
-	// makes sense if such a process can already be alive-but-unmonitored
-	// when the daemon comes back. Only the four one-shot lifecycle methods
-	// are cancelled on shutdown; every other method name, known or custom,
-	// survives by default. A surviving execution is counted in neither w.wg
-	// nor w.shutdownCtx's cancellation, so Shutdown neither waits for it nor
-	// asks it to exit.
-	//
-	// An execution that holds a ui surface is the exception: its interface is
-	// reached only through this daemon's proxy and crash recovery cannot hand
-	// the surface to the next daemon (RecordDetached drops the execution, and
-	// with it the surface and the pid a stop would signal). Surviving would
-	// leave an arrow app running that nothing can reach or stop, so it ends
-	// with the daemon, like a one-shot method.
-	oneShot := IsOneShotMethod(req.Method) || opensSurface(req.Steps)
+
+	run := w.run
 	if oneShot {
-		w.wg.Add(1)
+		run = w.runOneShot
 	}
-	go func() {
-		if oneShot {
-			defer w.wg.Done()
-		}
-
-		runCtx, runCancel := context.WithCancel(ctx)
-		defer runCancel()
-
-		if oneShot {
-			stop := context.AfterFunc(w.shutdownCtx, runCancel)
-			defer stop()
-		}
-
-		outcome := w.runSteps(runCtx, req, exec)
-		exec.Finish(outcome)
-	}()
-	w.mu.Unlock()
+	go run(ctx, req, exec)
 
 	return exec
 }
 
-// Probe runs req's steps as a yes/no question. A probe that has no workdir
-// yet (a preinstalled check, before anything exists for its namespace) runs
-// in a scratch directory of its own, never the daemon's working directory.
-func (w *wizard) Probe(
-	ctx context.Context,
-	req RunRequest,
-) error {
-	if err := checkProbeAnswerable(req); err != nil {
-		return err
-	}
-
-	if err := w.enterProbe(); err != nil {
-		return err
-	}
-	defer w.wg.Done()
-
-	if req.WorkDir == "" {
-		scratch, err := os.MkdirTemp("", "quiver-probe-*")
-		if err != nil {
-			return fmt.Errorf("probe: scratch directory: %w", err)
-		}
-		defer os.RemoveAll(scratch) //nolint:errcheck // a leftover empty temp directory is harmless
-		req.WorkDir = scratch
-	}
-
-	runCtx, cancel := context.WithTimeout(ctx, maxProbeDuration)
-	defer cancel()
-	stop := context.AfterFunc(w.shutdownCtx, cancel)
-	defer stop()
-
-	for i, s := range req.Steps {
-		if err := runCtx.Err(); err != nil {
-			return fmt.Errorf("probe step %d: %w", i, err)
-		}
-		if err := w.executeStep(runCtx, req, s, nil); err != nil {
-			return fmt.Errorf("probe step %d: %w", i, err)
-		}
-	}
-
-	return nil
-}
-
-// checkProbeAnswerable refuses a probe that could only ever say yes, before it
-// claims a shutdown slot or spawns anything. See ErrVacuousProbe: a probe's
-// success is a decision to skip installing software, so a question nothing
-// could answer must come back "not detected", never "already installed".
-//
-// Only run steps are examined. A fetch with no URL and a signal with no PID
-// fail on their own; an empty command is the one shape that succeeds.
-func checkProbeAnswerable(
-	req RunRequest,
-) error {
-	if len(req.Steps) == 0 {
-		return fmt.Errorf("probe: no steps: %w", ErrVacuousProbe)
-	}
-
-	osArch := currentOSArch().String()
-	for i, s := range req.Steps {
-		run, ok := s.(domainstep.RunStep)
-		if !ok {
-			continue
-		}
-		if run.Command.Resolve(osArch) == "" {
-			return fmt.Errorf("probe step %d: empty command: %w", i, ErrVacuousProbe)
-		}
-	}
-
-	return nil
-}
-
-// currentOSArch is the platform key every Overrideable in a step is resolved
-// against.
-func currentOSArch() domain.OS {
-	return domain.OS(goruntime.GOOS + "/" + goruntime.GOARCH)
-}
-
-// enterProbe claims a slot in the shutdown wait group, or refuses when the
-// wizard is already shutting down. The caller owns w.wg.Done on success.
-func (w *wizard) enterProbe() error {
+func (w *wizard) enter(
+	awaited bool,
+) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
 	if w.shutting {
+		return false
+	}
+	if awaited {
+		w.wg.Add(1)
+	}
+	return true
+}
+
+func (w *wizard) runOneShot(
+	ctx context.Context,
+	req RunRequest,
+	exec *models.ExecutionImpl,
+) {
+	defer w.wg.Done()
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(w.shutdownCtx, cancel)
+	defer stop()
+
+	w.run(runCtx, req, exec)
+}
+
+func (w *wizard) run(
+	ctx context.Context,
+	req RunRequest,
+	exec *models.ExecutionImpl,
+) {
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	exec.Finish(w.runner.Run(runCtx, req, exec))
+}
+
+func (w *wizard) Probe(
+	ctx context.Context,
+	req RunRequest,
+) error {
+	if err := probe.Check(req); err != nil {
+		return err
+	}
+
+	if !w.enter(true) {
 		return ErrShuttingDown
 	}
-	w.wg.Add(1)
+	defer w.wg.Done()
 
-	return nil
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(w.shutdownCtx, cancel)
+	defer stop()
+
+	return probe.Probe(runCtx, req, w.runner.Execute)
 }
 
 // opensSurface reports whether any of steps gives its run an interface.
@@ -404,155 +305,5 @@ func (w *wizard) Shutdown(
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
-	}
-}
-
-func (w *wizard) runSteps(
-	ctx context.Context,
-	req RunRequest,
-	exec *models.ExecutionImpl,
-) domainRuntime.ExecutionOutcome {
-	for i := 0; i < len(req.Steps); i++ {
-		if ctx.Err() != nil {
-			return domainRuntime.ExecutionOutcomeCancelled
-		}
-
-		if batch := leadingExposeSteps(req.Steps[i:]); len(batch) > 0 {
-			w.expose(ctx, req, i, batch, exec)
-			i += len(batch) - 1
-			continue
-		}
-
-		s := req.Steps[i]
-		exec.Emit(Event{Kind: EventKindStepStarted, StepIndex: i})
-		err := w.executeStep(ctx, req, s, exec.Emit)
-
-		if err == nil {
-			exec.Emit(Event{Kind: EventKindStepCompleted, StepIndex: i})
-			continue
-		}
-
-		if ctx.Err() != nil {
-			return domainRuntime.ExecutionOutcomeCancelled
-		}
-
-		exec.Emit(Event{Kind: EventKindStepFailed, StepIndex: i, Err: err})
-		if s.ExitOnFailure() {
-			return domainRuntime.ExecutionOutcomeFailed
-		}
-		slog.WarnContext(ctx, "wizard: non-fatal step failed", "ns", req.Namespace, "step", i, "type", s.Type(), "err", err)
-	}
-
-	if ctx.Err() != nil {
-		return domainRuntime.ExecutionOutcomeCancelled
-	}
-
-	return domainRuntime.ExecutionOutcomeSuccess
-}
-
-// executeStep dispatches one step. emit may be nil, which is how a probe runs:
-// there is no Execution to carry mid-step events on, and handlers already treat
-// a nil Emit as "nobody is listening".
-func (w *wizard) executeStep(
-	ctx context.Context,
-	req RunRequest,
-	s domainstep.Step,
-	emit func(models.Event),
-) error {
-	fn, ok := w.dispatch[s.Type()]
-	if !ok {
-		return ErrUnknownStepType
-	}
-
-	sr := stepRequest(req, emit)
-	if err := w.provisionApp(ctx, &sr, s); err != nil {
-		return err
-	}
-	return fn(ctx, sr, s)
-}
-
-// provisionApp gives a run step that names ${ARROW_APP} the executable of the
-// app the arrow exposed. It fails the step, with a message saying why, when
-// there is none, instead of starting a command with an empty path.
-func (w *wizard) provisionApp(
-	ctx context.Context,
-	sr *wizstep.Request,
-	s domainstep.Step,
-) error {
-	run, ok := s.(domainstep.RunStep)
-	if !ok || !strings.Contains(run.Command.Resolve(sr.OSArch.String()), "${"+domain.VarArrowApp+"}") {
-		return nil
-	}
-	app, err := w.shelf.AppEntry(ctx, sr.WorkDir)
-	if err != nil {
-		return fmt.Errorf("start: %w", err)
-	}
-	vars := make(map[string]string, len(sr.Vars)+1)
-	for k, v := range sr.Vars {
-		vars[k] = v
-	}
-	vars[domain.VarArrowApp] = app
-	sr.Vars = vars
-	return nil
-}
-
-func stepRequest(
-	req RunRequest,
-	emit func(models.Event),
-) wizstep.Request {
-	return wizstep.Request{
-		NSKey:   req.Namespace.String(),
-		WorkDir: req.WorkDir,
-		Vars:    req.Variables,
-		OSArch:  currentOSArch(),
-		PID:     req.PID,
-		Emit:    emit,
-	}
-}
-
-func leadingExposeSteps(
-	steps []domainstep.Step,
-) []domainstep.ExposeStep {
-	var batch []domainstep.ExposeStep
-	for _, s := range steps {
-		e, ok := s.(domainstep.ExposeStep)
-		if !ok {
-			break
-		}
-		batch = append(batch, e)
-	}
-	return batch
-}
-
-func (w *wizard) expose(
-	ctx context.Context,
-	req RunRequest,
-	first int,
-	batch []domainstep.ExposeStep,
-	exec *models.ExecutionImpl,
-) {
-	results := w.exposer.Expose(ctx, stepRequest(req, exec.Emit), batch)
-	for k, res := range results {
-		exec.Emit(Event{Kind: EventKindStepStarted, StepIndex: first + k})
-		if res.Err != nil {
-			exec.Emit(Event{Kind: EventKindStepFailed, StepIndex: first + k, Err: res.Err})
-			slog.WarnContext(ctx, "wizard: expose step failed", "ns", req.Namespace, "step", first+k, "err", res.Err)
-			continue
-		}
-		exec.Emit(Event{Kind: EventKindStepCompleted, StepIndex: first + k, Note: res.Note})
-	}
-}
-
-func adapt[S domainstep.Step](
-	dispatch map[domainstep.StepType]DispatchFn,
-	t domainstep.StepType,
-	h wizstep.Handler[S],
-) {
-	dispatch[t] = func(ctx context.Context, req wizstep.Request, s domainstep.Step) error {
-		typed, ok := s.(S)
-		if !ok {
-			return fmt.Errorf("adapt: step type mismatch: expected %T, got %T", *new(S), s)
-		}
-		return h.Execute(ctx, req, typed)
 	}
 }

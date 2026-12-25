@@ -251,10 +251,9 @@ func TestDiscoveryStream_EveryFrameIsASearchResult(t *testing.T) {
 	assert.Equal(t, 3, seen, "two results plus the fence")
 }
 
-// TestDiscoveryStream_SerializeMatchesLaneADTO proves the client renders one
-// shape: a streamed result is identical to what GET /v0/search would emit for
-// the same arrow.
-func TestDiscoveryStream_SerializeMatchesLaneADTO(t *testing.T) {
+func TestDiscoveryStream_SerializeMatchesLaneADTO(
+	t *testing.T,
+) {
 	h, srv := discoveryServer(t)
 	rec := subscribe(t, h, srv, "job-a")
 
@@ -270,7 +269,7 @@ func TestDiscoveryStream_SerializeMatchesLaneADTO(t *testing.T) {
 		Versions:     []string{"v1.2.3"},
 		CompatibleOS: []domain.OS{domain.OSDarwinARM64, domain.OSLinuxAMD64},
 		Provenance:   models.ProvenanceSeen,
-		Stars:        42,
+		Stars:        new(42),
 		Source:       "github.com",
 		Origin:       domain.ArrowOriginDeclared,
 	}))

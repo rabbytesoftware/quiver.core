@@ -11,6 +11,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/app/hub"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/tests/contractexample"
 )
 
 func TestArrowEventDTOFrom_Upserted(t *testing.T) {
@@ -231,4 +232,45 @@ func TestArrowEventDTOFrom_WireShape_PinRowCarriesNoSelector(t *testing.T) {
 			assert.NotContains(t, m, key)
 		}
 	}
+}
+
+func TestArrowEventDTO_Upserted_MatchesContract(
+	t *testing.T,
+) {
+	contractexample.ContractExample(t, "testdata/contract/arrow_upserted.json", dto.ArrowEventDTO{
+		Event: "upserted",
+		ArrowDTO: dto.ArrowDTO{
+			Namespace: "github.com/char2cs/crowbar@nightly", Name: "Crowbar", Description: "Many coding agents, one window",
+			Tags: []string{"developer-tools"}, Media: domain.ArrowMedia{Icon: "https://example.com/crowbar.png", Banner: ""},
+			UserInstalled: true, LastUsedAt: "2026-12-23T08:00:00Z", Origin: "declared", Stars: new(1240),
+		},
+		Replaces: "github.com/char2cs/crowbar@stable",
+	})
+}
+
+func TestArrowEventDTO_Removed_MatchesContract(
+	t *testing.T,
+) {
+	contractexample.ContractExample(t, "testdata/contract/arrow_removed.json", dto.ArrowEventDTOFrom(hub.ArrowEvent{
+		Kind:  hub.CatalogRemoved,
+		Arrow: domain.Arrow{Namespace: "github.com/char2cs/crowbar@stable"},
+	}))
+}
+
+func TestArrowEventDTOFrom_Stars(
+	t *testing.T,
+) {
+	got := dto.ArrowEventDTOFrom(hub.ArrowEvent{
+		Kind:  hub.CatalogUpserted,
+		Arrow: domain.Arrow{Namespace: "github.com/user/repo@stable", Stars: new(1240)},
+	})
+
+	assert.Equal(t, dto.ArrowEventDTO{
+		Event: "upserted",
+		ArrowDTO: dto.ArrowDTO{
+			Namespace: "github.com/user/repo@stable",
+			Origin:    "declared",
+			Stars:     new(1240),
+		},
+	}, got)
 }

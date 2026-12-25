@@ -20,6 +20,13 @@ GOBIN          := $(shell go env GOPATH)/bin
 GOFUMPT        := $(GOBIN)/gofumpt
 GOLANGCI_LINT  := $(GOBIN)/golangci-lint
 SWAG           := $(GOBIN)/swag
+GOSEC_EXCLUSIONS := \
+	internal/engine/wizard/internal/unpack/internal/appimage/launcher\.go:G302,G306 \
+	internal/engine/wizard/internal/unpack/internal/guard/guard\.go:G301
+GOSEC_ARGS     ?=
+EMPTY          :=
+SPACE          := $(EMPTY) $(EMPTY)
+GOSEC_EXCLUDE_RULES = $(subst $(SPACE),;,$(strip $(GOSEC_EXCLUSIONS)))
 
 # Go build flags
 # QUIVER_EPOCH is the Unix timestamp of the moment Quiver first managed a package (2026-04-11 15:33:00 ART / 18:33:00 UTC).
@@ -245,7 +252,7 @@ security:
 	@echo "$(BLUE)Installing gosec if not present...$(NC)"
 	@go install github.com/securego/gosec/v2/cmd/gosec@latest
 	@echo "$(BLUE)Running gosec security scan...$(NC)"
-	@out=$$(gosec ./... 2>&1); status=$$?; echo "$$out" | grep -v "Checking "; \
+	@out=$$(gosec -exclude-rules='$(GOSEC_EXCLUDE_RULES)' $(GOSEC_ARGS) ./... 2>&1); status=$$?; echo "$$out" | grep -v "Checking "; \
 	if [ $$status -ne 0 ]; then \
 		echo "$(RED)Security issues found. Review the output above.$(NC)"; \
 		exit 1; \

@@ -83,8 +83,6 @@ func (c *cascadeService) Enqueue(ctx context.Context, ns domain.Namespace) error
 	return nil
 }
 
-// tryAddDrain registers one drain goroutine with the WaitGroup, mirroring
-// runtimeRepository.tryAddDrain (internal/app/repositories/runtime/runtime.go).
 func (c *cascadeService) tryAddDrain() (func(), bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

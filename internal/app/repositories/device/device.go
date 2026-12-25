@@ -2,12 +2,12 @@ package device
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
-	gormdb "gorm.io/gorm"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/bind"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
@@ -61,38 +61,36 @@ type deviceRepo struct {
 	store devicestore.Store
 }
 
-// New constructs a Device repository backed by its own Asynx instance and a
-// GORM read model keyed by token hash.
-func New(
-	db *gormdb.DB,
+func NewFromDBPath(
 	ax asynx.Asynx[auth.Device],
+	dbPath string,
 ) (Device, error) {
 	if ax == nil {
 		return nil, fmt.Errorf("device repository: asynx instance is required")
 	}
 
-	st, err := openStore(db, ax)
+	st, err := openStore(ax, dbPath)
 	if err != nil {
 		return nil, fmt.Errorf("device repository: store: %w", err)
 	}
 
 	repo := &deviceRepo{ax: ax, store: st}
 	if err := repo.registerProjections(); err != nil {
-		return nil, fmt.Errorf("device repository: register projections: %w", err)
+		return nil, errors.Join(fmt.Errorf("device repository: register projections: %w", err), st.Close())
 	}
 
 	return repo, nil
 }
 
 func openStore(
-	db *gormdb.DB,
 	ax asynx.Asynx[auth.Device],
+	dbPath string,
 ) (devicestore.Store, error) {
 	host := bind.Host(ax)
 	if host == nil {
-		return devicestore.New(db)
+		return devicestore.New(dbPath)
 	}
-	return devicestore.NewHosted(host, db)
+	return devicestore.NewHosted(host, dbPath)
 }
 
 func (r *deviceRepo) registerProjections() error {
@@ -216,5 +214,5 @@ func (r *deviceRepo) List(
 func (r *deviceRepo) Shutdown(
 	ctx context.Context,
 ) error {
-	return r.ax.Shutdown(ctx)
+	return errors.Join(r.ax.Shutdown(ctx), r.store.Close())
 }
