@@ -62,7 +62,7 @@ Commands sent (one file each in `internal/commands/`; see [commands.md](commands
 | `MarkInstalled` / `MarkUninstalled` | `arrow.installed.<ns>` / `arrow.uninstalled.<ns>` | Stamp / clear `InstalledAt`, sent from the runtime projection after `_install` / `_uninstall` succeeds. |
 | `MarkLastUsed` | `arrow.last_used.<ns>` | Stamps `LastUsedAt` after a successful `_execute`. |
 | `RecordAvailable` | `arrow.available_checked.<ns>` | Records what a version check found ahead (`Available`), guarded by the `Resolved` it was judged against. |
-| `RecordStars` | `arrow.stars_checked.<ns>` | Records what a star check learned, for every row of the repository. |
+| `RecordStars` | `arrow.stars_checked.<ns>` | Records what a version check learned of the stars, for every row of the repository. |
 | `RecordUsage` | `arrow.measured.<ns>` | Records what the arrow's folder takes, when the number changed. |
 | `RecordApp` | `arrow.app_recorded.<ns>` | Records whether the arrow has an app that can be started, when the answer changed. |
 | `RefreshManifest` | `arrow.manifest_refreshed.<ns>` | Replaces the manifest fields, leaving `Resolved` / `Available` alone. Stages the target manifest for an update. |

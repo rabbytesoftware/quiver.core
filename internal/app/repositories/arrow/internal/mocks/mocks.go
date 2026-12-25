@@ -18,6 +18,7 @@ type MockCQRS struct {
 	GetDetailFn            func(ctx context.Context, ns domain.Namespace) (*models.ArrowDetailView, error)
 	GetManifestFn          func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
 	ResolveManifestFn      func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
+	KnownStarsFn           func(ctx context.Context, ns domain.Namespace) (*int, time.Time)
 	ResolveFoundManifestFn func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
 	ResolveCataloguedFn    func(ctx context.Context, ns domain.Namespace) (domain.Namespace, error)
 	SearchFn               func(ctx context.Context, q models.SearchQuery) ([]models.CatalogHit, error)
@@ -228,4 +229,14 @@ func (m *MockCQRS) RecordAbsent(
 	target domain.Available,
 ) {
 	m.RecordAbsentCalls = append(m.RecordAbsentCalls, target)
+}
+
+func (m *MockCQRS) KnownStars(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*int, time.Time) {
+	if m.KnownStarsFn != nil {
+		return m.KnownStarsFn(ctx, ns)
+	}
+	return nil, time.Time{}
 }

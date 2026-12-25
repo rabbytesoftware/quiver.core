@@ -11,6 +11,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 )
 
 const versionCheckTimeout = 30 * time.Second
@@ -31,10 +32,12 @@ type VersionCheck interface {
 }
 
 type versionCheck struct {
-	store   arrowstore.Store
-	axArrow asynx.Asynx[domain.Arrow]
-	advance advance.Advancer
-	badge   Badge
+	store    arrowstore.Store
+	axArrow  asynx.Asynx[domain.Arrow]
+	advance  advance.Advancer
+	badge    Badge
+	manifold manifold.Manifold
+	clock    func() time.Time
 }
 
 func New(
@@ -42,12 +45,16 @@ func New(
 	axArrow asynx.Asynx[domain.Arrow],
 	advancer advance.Advancer,
 	badge Badge,
+	m manifold.Manifold,
+	clock func() time.Time,
 ) VersionCheck {
 	return &versionCheck{
-		store:   store,
-		axArrow: axArrow,
-		advance: advancer,
-		badge:   badge,
+		store:    store,
+		axArrow:  axArrow,
+		advance:  advancer,
+		badge:    badge,
+		manifold: m,
+		clock:    clock,
 	}
 }
 
@@ -55,8 +62,31 @@ func (c *versionCheck) check(
 	ctx context.Context,
 	arrow domain.Arrow,
 ) {
+	bounded(ctx, arrow, c.checkDrift)
+	bounded(ctx, arrow, c.checkStars)
+}
+
+func bounded(
+	ctx context.Context,
+	arrow domain.Arrow,
+	step func(
+		ctx context.Context,
+		arrow domain.Arrow,
+	),
+) {
+	ctx, cancel := context.WithTimeout(ctx, versionCheckTimeout)
+	defer cancel()
+	step(ctx, arrow)
+}
+
+func (c *versionCheck) checkDrift(
+	ctx context.Context,
+	arrow domain.Arrow,
+) {
 	_, answered, err := c.advance.RecordAvailable(ctx, arrow.Namespace,
-		func(current domain.Arrow) (*domain.Available, bool, error) {
+		func(
+			current domain.Arrow,
+		) (*domain.Available, bool, error) {
 			available, ok := c.store.CheckDrift(ctx, current)
 			return available, ok, nil
 		})
@@ -79,11 +109,7 @@ func (c *versionCheck) CheckStale(
 		return
 	}
 
-	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), versionCheckTimeout)
-	go func() {
-		defer cancel()
-		c.check(checkCtx, arrow)
-	}()
+	go c.check(context.WithoutCancel(ctx), arrow)
 }
 
 func (c *versionCheck) CheckVersionNow(
@@ -95,11 +121,7 @@ func (c *versionCheck) CheckVersionNow(
 		return
 	}
 
-	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), versionCheckTimeout)
-	go func() {
-		defer cancel()
-		c.check(checkCtx, arrow)
-	}()
+	go c.check(context.WithoutCancel(ctx), arrow)
 }
 
 func (c *versionCheck) CheckInstalledVersions(
@@ -146,7 +168,5 @@ func (c *versionCheck) checkClaimed(
 	if err != nil {
 		return
 	}
-	checkCtx, cancel := context.WithTimeout(ctx, versionCheckTimeout)
-	defer cancel()
-	c.check(checkCtx, arrow)
+	c.check(ctx, arrow)
 }

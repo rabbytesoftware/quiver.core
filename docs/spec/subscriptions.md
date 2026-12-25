@@ -71,16 +71,14 @@ The arrow repository claims exactly one subscriber per arrow topic (`RegisterRea
 
 - One walk of the folder serves everybody who asks for the same arrow while it runs. Somebody who leaves doesn't stop it for the others, and the last one to leave does.
 - `RecordUsage` never joins a walk that already runs. A client may have begun that one while the arrow was still being updated, and its count would then be of a half-updated folder.
-- `Shutdown` cancels every walk and starts no other. The wait for them shares the half of the time that is left with the star check below. A number lost that way comes back after the next install or update, and `GET /v0/arrow/{ns}/usage` measures again whenever it is asked.
+- `Shutdown` cancels every walk and starts no other. It waits for them for at most half of the time it was given, so the event store always has the other half to drain. A number lost that way comes back after the next install or update, and `GET /v0/arrow/{ns}/usage` measures again whenever it is asked.
 
-**The star check** (`arrow/internal/starcheck`) is what sends `arrow.stars_checked`:
+**The stars** are asked by the version check (`arrow/internal/versioncheck`), which is what sends `arrow.stars_checked`:
 
-- Opening the page of an arrow in the library (`GetDetail`) starts one in the background when the row's number is older than `arrows.star_ttl` (default `24h`). The page doesn't wait for it. A list never starts one, and an arrow that isn't in the library asks nothing.
-- One request serves every row of the repository, and pages opened at the same time share it. A row added later takes the number the others have. A fork is a repository of its own.
-- A repository is asked at most once per `arrows.star_ttl`, whether it answers or not.
-- An arrow without a number of its own shows what the repository's other rows have, or else what a search found (`vault.FindStars`). When neither knows, there is no number: never 0.
-- The rows of one repository are read by themselves (`store.ListRepository`), so an arrow without a number doesn't cost a read of the whole catalog.
-- `Shutdown` starts no new check and ends the running ones, which then record nothing: the arrow is asked for again the next time its page is opened. It waits for them for at most half of the time it was given, so the event store always has the other half to drain. A host that doesn't answer can't hold it, because a request for a repository's metadata lets its caller leave while the answer is still on its way to the provider's cache.
+- Every version check of a row also asks for the stars of its repository when the row's number is older than `arrows.star_ttl` (default `24h`). A check runs in the background when the page of an arrow in the library is opened (`GetDetail`), installed or not, at most once per `arrows.version_check_ttl`; every `arrows.version_check_interval` for the installed rows; and for Core's own row at boot. A page doesn't wait for it. A list never starts one, and an arrow that isn't in the library asks nothing.
+- One answer serves every row of the repository. Who asks at the same time shares the request, which the provider sees to ([manifold.md](./manifold.md)). A row added later, by a person, as a dependency or by an adoption, takes the number the others have. A fork is a repository of its own.
+- A repository is asked at most once per `arrows.star_ttl`, whether it answers or not, also over a restart, since the time is on the rows. Only a limit that names its time is different: nothing is recorded, nobody asks the host's API for any repository until the time is over, and the next version check after it asks again.
+- An arrow without a number of its own shows what the repository's other rows have, or else what a search found (`store.KnownStars`, over `vault.FindStars`). When neither knows, there is no number: never 0.
 
 The graph repository has no subscription of its own: its edges are written by the `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks the repositories container wires (see [Use-Case Wiring](#use-case-wiring)).
 

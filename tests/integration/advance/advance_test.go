@@ -177,7 +177,9 @@ func (s *AdvanceSuite) TestAdvance_MovedMidUpdate_StaysOutdated() {
 	f := s.rollingFixture()
 	installed := s.tagCommit(f, "nightly")
 	reads := &liveReads{returned: make(chan struct{}, 16)}
-	env := s.NewEnv(kit.WithManifoldWrapper(func(inner manifold.Manifold) manifold.Manifold {
+	env := s.NewEnv(kit.WithManifoldWrapper(func(
+		inner manifold.Manifold,
+	) manifold.Manifold {
 		reads.Manifold = inner
 		return reads
 	}))
@@ -187,13 +189,12 @@ func (s *AdvanceSuite) TestAdvance_MovedMidUpdate_StaysOutdated() {
 	s.install(env, tc, ns)
 	first := s.moveTag(f, "nightly")
 
-	s.touchWorkFile(env, ns, holdFile)
-	s.update(tc, ns)
+	held := s.updateHeld(tc, ns)
 	env.WaitForState(s.T(), ns, domain.ArrowStateUpdating, wait)
 	reads.drain()
 	second := s.moveTag(f, "nightly")
 	s.NotEqual(first, second)
-	s.touchWorkFile(env, ns, releaseFile)
+	held.LetGo(s.T())
 
 	reads.waitOne(s.T())
 	reads.watchFetchesAt(first)
@@ -477,14 +478,13 @@ func (s *AdvanceSuite) TestAdvance_SecondUpdateWhileFirstRuns_IsRejected() {
 	s.install(env, tc, ns)
 	moved := s.moveTag(f, "nightly")
 
-	s.touchWorkFile(env, ns, holdFile)
-	s.update(tc, ns)
+	held := s.updateHeld(tc, ns)
 	env.WaitForState(s.T(), ns, domain.ArrowStateUpdating, wait)
 
 	s.Equal(http.StatusUnprocessableEntity, tc.Execute(ns, domain.MethodUpdate, nil),
 		"one row runs one update bracket at a time")
 
-	s.touchWorkFile(env, ns, releaseFile)
+	held.LetGo(s.T())
 	s.waitAdvanced(tc, ns, moved)
 	s.Equal([]string{"nightly"}, s.updateRuns(env, ns))
 }

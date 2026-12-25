@@ -2,6 +2,15 @@ schema: "arrow@v0"
 metadata:
   name: quiver-test.rolling-tool
   description: Rolling-tag tool whose update steps record the ref they ran for
+variables:
+  - name: BEGUN
+    description: Where the step that a test holds says that it has begun
+    type: string
+    default: /dev/null
+  - name: LET_GO
+    description: Where that step waits for a line before it goes on
+    type: string
+    default: /dev/null
 targets:
   "*":
     lifecycle:
@@ -13,7 +22,7 @@ targets:
           exit_on_failure: true
       update:
         - type: run
-          command: echo update-ran >> "${WORKDIR}/events"; if [ -f "${WORKDIR}/hold" ]; then while [ ! -f "${WORKDIR}/release" ]; do sleep 0.05; done; rm -f "${WORKDIR}/hold" "${WORKDIR}/release"; fi; echo "${REF}" >> "${WORKDIR}/update-refs"
+          command: echo update-ran >> "${WORKDIR}/events"; echo begun > "${BEGUN}"; read line < "${LET_GO}"; echo "${REF}" >> "${WORKDIR}/update-refs"
           title: Update
           timeout: 120s
           exit_on_failure: true

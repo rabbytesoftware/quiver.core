@@ -1,4 +1,4 @@
-package cataloguing_test
+package advance_test
 
 import (
 	"context"
@@ -7,17 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	adapterSQLite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	arrowMocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/cataloguing"
-	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -25,35 +22,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset/aerrors"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
-
-func newCataloguing(
-	r arrowstore.Store,
-	axArrow asynx.Asynx[domain.Arrow],
-) cataloguing.Cataloguing {
-	return cataloguing.New(
-		r,
-		axArrow,
-		func(context.Context, domain.Namespace, *domain.Arrow) error { return nil },
-		func(context.Context, domain.Namespace) (*int, time.Time) { return nil, time.Time{} },
-	)
-}
-
-func newTestAsynxArrow(
-	t *testing.T,
-) asynx.Asynx[domain.Arrow] {
-	t.Helper()
-	es, err := sqlite.NewEventStore(":memory:")
-	require.NoError(t, err)
-	ss, err := sqlite.NewSnapshotStore(":memory:")
-	require.NoError(t, err)
-	ax, err := asynx.New[domain.Arrow]().
-		WithEventStore(es).
-		WithSnapshotStore(ss).
-		WithShardingOpts(asynx.ShardingOpts{Shards: 4, QueueDepth: 100}).
-		Build()
-	require.NoError(t, err)
-	return ax
-}
 
 func testNs() domain.Namespace {
 	return domain.Namespace("github.com/user/repo@v1.0.0")
@@ -104,19 +72,6 @@ func addArrowCmdUserInstalled(
 	return addArrowCommand{ns: ns, userInstalled: true}
 }
 
-func seedDependencyRow(
-	t *testing.T,
-	axArrow asynx.Asynx[domain.Arrow],
-	ns domain.Namespace,
-) {
-	t.Helper()
-	_, err := axArrow.SendWait(context.Background(), arrowcmds.AddArrow{
-		Namespace: ns,
-		ArrowMeta: domain.ArrowMeta{Name: "Dep"},
-	})
-	require.NoError(t, err)
-}
-
 func TestAdd_NewArrow(
 	t *testing.T,
 ) {
@@ -126,11 +81,14 @@ func TestAdd_NewArrow(
 	expected.UserInstalled = true
 
 	r := &arrowStoreMocks.MockCQRS{
-		ResolveInstallFn: func(ctx context.Context, reqNs domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
+		ResolveInstallFn: func(
+			ctx context.Context,
+			reqNs domain.Namespace,
+		) (domain.Namespace, *domain.Arrow, error) {
 			return ns, expected, nil
 		},
 	}
-	cat := newCataloguing(r, axArrow)
+	cat := newTestable(r, axArrow, nil, nil)
 	err := cat.Add(context.Background(), ns)
 	require.NoError(t, err)
 
@@ -142,37 +100,78 @@ func TestAdd_NewArrow(
 func TestAdd_ANewRowStartsWithTheStarsKnown(
 	t *testing.T,
 ) {
-	ns := testNs()
+	const ns = domain.Namespace("github.com/user/repo@v1.0.0")
 	checkedAt := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
-	axArrow := newTestAsynxArrow(t)
-	r := &arrowStoreMocks.MockCQRS{
-		ResolveInstallFn: func(context.Context, domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
+	kept := domain.Arrow{Namespace: ns, ArrowMeta: domain.ArrowMeta{Name: "Test Arrow"}, Stars: new(120), StarsCheckedAt: checkedAt}
+	owned := kept
+	owned.UserInstalled = true
+	adopted := owned
+	adopted.SelectorKind, adopted.Resolved = domain.SelectorChannel, domain.Resolved{Ref: "v1.0.0", Commit: "c1"}
+	testCases := []struct {
+		name string
+		add  func(
+			cat advance.Advancer,
+		) error
+		want domain.Arrow
+	}{
+		{name: "added by a person", add: added, want: owned},
+		{name: "a dependency", add: addedAsDependency, want: kept},
+		{name: "adopted", add: adoptedInstalled, want: adopted},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			axArrow := newTestAsynxArrow(t)
+			cat := newTestable(knowingStars(120, checkedAt), axArrow, &mocks.Vault{}, failOnNetworkManifold(t, testArrow()))
+
+			require.NoError(t, tc.add(cat))
+
+			got, err := axArrow.Get(context.Background(), ns.String())
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func knowingStars(
+	stars int,
+	checkedAt time.Time,
+) *arrowStoreMocks.MockCQRS {
+	return &arrowStoreMocks.MockCQRS{
+		ResolveInstallFn: func(
+			_ context.Context,
+			ns domain.Namespace,
+		) (domain.Namespace, *domain.Arrow, error) {
 			return ns, testArrow(), nil
 		},
-	}
-	asked := make(chan domain.Namespace, 1)
-	cat := cataloguing.New(
-		r,
-		axArrow,
-		func(context.Context, domain.Namespace, *domain.Arrow) error { return nil },
-		func(_ context.Context, ns domain.Namespace) (*int, time.Time) {
-			asked <- ns
-			return new(120), checkedAt
+		KnownStarsFn: func(
+			context.Context,
+			domain.Namespace,
+		) (*int, time.Time) {
+			return &stars, checkedAt
 		},
-	)
+	}
+}
 
-	require.NoError(t, cat.Add(context.Background(), ns))
+func added(
+	cat advance.Advancer,
+) error {
+	return cat.Add(context.Background(), testNs())
+}
 
-	got, err := axArrow.Get(context.Background(), ns.String())
-	require.NoError(t, err)
-	assert.Equal(t, domain.Arrow{
-		Namespace:      ns,
-		ArrowMeta:      domain.ArrowMeta{Name: "Test Arrow"},
-		UserInstalled:  true,
-		Stars:          new(120),
-		StarsCheckedAt: checkedAt,
-	}, got)
-	assert.Equal(t, ns, <-asked)
+func addedAsDependency(
+	cat advance.Advancer,
+) error {
+	_, err := cat.AddDependency(context.Background(), testNs())
+	return err
+}
+
+func adoptedInstalled(
+	cat advance.Advancer,
+) error {
+	resolved := domain.Resolved{Ref: "v1.0.0", Commit: "c1"}
+	return cat.Adopt(context.Background(), testNs(), domain.SelectorChannel, resolved, []byte("raw"), "ARROW.md")
 }
 
 func TestAdd_ExistingIdentity_TargetMoved_LeavesRowAndCacheAlone(
@@ -181,7 +180,10 @@ func TestAdd_ExistingIdentity_TargetMoved_LeavesRowAndCacheAlone(
 	ns := domain.Namespace("github.com/char2cs/crowbar@nightly")
 	commit := "c1"
 	m := &mocks.Manifold{
-		SnapshotFn: func(context.Context, domain.Namespace) (domain.RefSnapshot, error) {
+		SnapshotFn: func(
+			context.Context,
+			domain.Namespace,
+		) (domain.RefSnapshot, error) {
 			return domain.RefSnapshot{Tags: map[string]string{"nightly": commit}}, nil
 		},
 		ResolveArrowAtCommitFn: func(
@@ -199,7 +201,7 @@ func TestAdd_ExistingIdentity_TargetMoved_LeavesRowAndCacheAlone(
 	st, err := arrowstore.New(db, v, m)
 	require.NoError(t, err)
 	axArrow := newTestAsynxArrow(t)
-	cat := newCataloguing(st, axArrow)
+	cat := newTestable(st, axArrow, nil, nil)
 
 	require.NoError(t, cat.Add(context.Background(), ns))
 	require.Len(t, v.ArrowOps, 2, "a first install caches its manifest")
@@ -224,11 +226,14 @@ func TestAdd_ExistingUserInstalled_Noop(
 	require.NoError(t, err)
 
 	r := &arrowStoreMocks.MockCQRS{
-		ResolveInstallFn: func(ctx context.Context, reqNs domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
+		ResolveInstallFn: func(
+			ctx context.Context,
+			reqNs domain.Namespace,
+		) (domain.Namespace, *domain.Arrow, error) {
 			return ns, &domain.Arrow{Namespace: ns, UserInstalled: true}, nil
 		},
 	}
-	cat := newCataloguing(r, axArrow)
+	cat := newTestable(r, axArrow, nil, nil)
 	err = cat.Add(context.Background(), ns)
 	require.NoError(t, err)
 }
@@ -246,11 +251,14 @@ func TestAdd_ExistingNotUserInstalled_SetsUserInstalled(
 	arrow.UserInstalled = false
 
 	r := &arrowStoreMocks.MockCQRS{
-		ResolveInstallFn: func(ctx context.Context, reqNs domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
+		ResolveInstallFn: func(
+			ctx context.Context,
+			reqNs domain.Namespace,
+		) (domain.Namespace, *domain.Arrow, error) {
 			return ns, arrow, nil
 		},
 	}
-	cat := newCataloguing(r, axArrow)
+	cat := newTestable(r, axArrow, nil, nil)
 	err = cat.Add(context.Background(), ns)
 	require.NoError(t, err)
 
@@ -259,55 +267,20 @@ func TestAdd_ExistingNotUserInstalled_SetsUserInstalled(
 	assert.True(t, got.UserInstalled)
 }
 
-func TestRemove_NotFound(
-	t *testing.T,
-) {
-	axArrow := newTestAsynxArrow(t)
-	cat := newCataloguing(&arrowStoreMocks.MockCQRS{}, axArrow)
-	err := cat.Remove(context.Background(), testNs())
-	require.Error(t, err)
-	assert.ErrorIs(t, err, apperrors.ErrNotFound)
-}
-
-func TestRemove_AbsentRuntime_Success(
-	t *testing.T,
-) {
-	axArrow := newTestAsynxArrow(t)
-	ns := testNs()
-
-	_, err := axArrow.Send(context.Background(), addArrowCmd(ns))
-	require.NoError(t, err)
-
-	cat := newCataloguing(&arrowStoreMocks.MockCQRS{}, axArrow)
-	err = cat.Remove(context.Background(), ns)
-	require.NoError(t, err)
-
-	exists, err := axArrow.Exists(context.Background(), ns.String())
-	require.NoError(t, err)
-	assert.False(t, exists)
-}
-
 func TestAdd_ResolveInstallError(
 	t *testing.T,
 ) {
 	r := &arrowStoreMocks.MockCQRS{
-		ResolveInstallFn: func(_ context.Context, ns domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
+		ResolveInstallFn: func(
+			_ context.Context,
+			ns domain.Namespace,
+		) (domain.Namespace, *domain.Arrow, error) {
 			return ns, nil, errors.New("resolve error")
 		},
 	}
-	cat := newCataloguing(r, newTestAsynxArrow(t))
+	cat := newTestable(r, newTestAsynxArrow(t), nil, nil)
 	err := cat.Add(context.Background(), testNs())
 	require.Error(t, err)
-}
-
-func TestRemove_NotFound_NoSeededArrow(
-	t *testing.T,
-) {
-	axArrow := newTestAsynxArrow(t)
-	cat := newCataloguing(&arrowStoreMocks.MockCQRS{}, axArrow)
-	err := cat.Remove(context.Background(), testNs())
-	require.Error(t, err)
-	assert.ErrorIs(t, err, apperrors.ErrNotFound)
 }
 
 func TestAddArrow_GetReturnsNonErrNotFoundError(
@@ -315,16 +288,22 @@ func TestAddArrow_GetReturnsNonErrNotFoundError(
 ) {
 	ns := testNs()
 	axArrow := &arrowMocks.AsynxArrow{
-		GetFn: func(ctx context.Context, id string) (domain.Arrow, error) {
+		GetFn: func(
+			ctx context.Context,
+			id string,
+		) (domain.Arrow, error) {
 			return domain.Arrow{}, errors.New("connection error")
 		},
 	}
 	r := &arrowStoreMocks.MockCQRS{
-		ResolveInstallFn: func(ctx context.Context, reqNs domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
+		ResolveInstallFn: func(
+			ctx context.Context,
+			reqNs domain.Namespace,
+		) (domain.Namespace, *domain.Arrow, error) {
 			return ns, testArrow(), nil
 		},
 	}
-	cat := newCataloguing(r, axArrow)
+	cat := newTestable(r, axArrow, nil, nil)
 	err := cat.Add(context.Background(), ns)
 	require.Error(t, err)
 }
@@ -334,19 +313,28 @@ func TestAddArrow_SendValidationError_ReturnsAlreadyExists(
 ) {
 	ns := testNs()
 	axArrow := &arrowMocks.AsynxArrow{
-		GetFn: func(ctx context.Context, id string) (domain.Arrow, error) {
+		GetFn: func(
+			ctx context.Context,
+			id string,
+		) (domain.Arrow, error) {
 			return domain.Arrow{}, asynxModels.ErrNotFound
 		},
-		SendWaitFn: func(ctx context.Context, cmd asynxModels.Command[domain.Arrow]) (asynxModels.Event[domain.Arrow], error) {
+		SendWaitFn: func(
+			ctx context.Context,
+			cmd asynxModels.Command[domain.Arrow],
+		) (asynxModels.Event[domain.Arrow], error) {
 			return asynxModels.Event[domain.Arrow]{}, asynxModels.ErrValidation
 		},
 	}
 	r := &arrowStoreMocks.MockCQRS{
-		ResolveInstallFn: func(ctx context.Context, reqNs domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
+		ResolveInstallFn: func(
+			ctx context.Context,
+			reqNs domain.Namespace,
+		) (domain.Namespace, *domain.Arrow, error) {
 			return ns, testArrow(), nil
 		},
 	}
-	cat := newCataloguing(r, axArrow)
+	cat := newTestable(r, axArrow, nil, nil)
 	err := cat.Add(context.Background(), ns)
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, apperrors.ErrAlreadyExists))
@@ -357,19 +345,28 @@ func TestAddArrow_SendPipelineFailedError_ReturnsAlreadyExists(
 ) {
 	ns := testNs()
 	axArrow := &arrowMocks.AsynxArrow{
-		GetFn: func(ctx context.Context, id string) (domain.Arrow, error) {
+		GetFn: func(
+			ctx context.Context,
+			id string,
+		) (domain.Arrow, error) {
 			return domain.Arrow{}, asynxModels.ErrNotFound
 		},
-		SendWaitFn: func(ctx context.Context, cmd asynxModels.Command[domain.Arrow]) (asynxModels.Event[domain.Arrow], error) {
+		SendWaitFn: func(
+			ctx context.Context,
+			cmd asynxModels.Command[domain.Arrow],
+		) (asynxModels.Event[domain.Arrow], error) {
 			return asynxModels.Event[domain.Arrow]{}, asynxModels.ErrPipelineFailed
 		},
 	}
 	r := &arrowStoreMocks.MockCQRS{
-		ResolveInstallFn: func(ctx context.Context, reqNs domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
+		ResolveInstallFn: func(
+			ctx context.Context,
+			reqNs domain.Namespace,
+		) (domain.Namespace, *domain.Arrow, error) {
 			return ns, testArrow(), nil
 		},
 	}
-	cat := newCataloguing(r, axArrow)
+	cat := newTestable(r, axArrow, nil, nil)
 	err := cat.Add(context.Background(), ns)
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, apperrors.ErrAlreadyExists))
@@ -380,33 +377,29 @@ func TestAddArrow_SendGenericError(
 ) {
 	ns := testNs()
 	axArrow := &arrowMocks.AsynxArrow{
-		GetFn: func(ctx context.Context, id string) (domain.Arrow, error) {
+		GetFn: func(
+			ctx context.Context,
+			id string,
+		) (domain.Arrow, error) {
 			return domain.Arrow{}, asynxModels.ErrNotFound
 		},
-		SendWaitFn: func(ctx context.Context, cmd asynxModels.Command[domain.Arrow]) (asynxModels.Event[domain.Arrow], error) {
+		SendWaitFn: func(
+			ctx context.Context,
+			cmd asynxModels.Command[domain.Arrow],
+		) (asynxModels.Event[domain.Arrow], error) {
 			return asynxModels.Event[domain.Arrow]{}, errors.New("generic send error")
 		},
 	}
 	r := &arrowStoreMocks.MockCQRS{
-		ResolveInstallFn: func(ctx context.Context, reqNs domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
+		ResolveInstallFn: func(
+			ctx context.Context,
+			reqNs domain.Namespace,
+		) (domain.Namespace, *domain.Arrow, error) {
 			return ns, testArrow(), nil
 		},
 	}
-	cat := newCataloguing(r, axArrow)
+	cat := newTestable(r, axArrow, nil, nil)
 	err := cat.Add(context.Background(), ns)
-	require.Error(t, err)
-}
-
-func TestRemove_ExistsError(
-	t *testing.T,
-) {
-	axArrow := &arrowMocks.AsynxArrow{
-		ExistsFn: func(ctx context.Context, id string) (bool, error) {
-			return false, errors.New("db error")
-		},
-	}
-	cat := newCataloguing(&arrowStoreMocks.MockCQRS{}, axArrow)
-	err := cat.Remove(context.Background(), testNs())
 	require.Error(t, err)
 }
 
@@ -415,7 +408,8 @@ func TestAdd_RulesetRejectionMapsToInvalidManifest(
 ) {
 	r := &arrowStoreMocks.MockCQRS{
 		ResolveInstallFn: func(
-			_ context.Context, ns domain.Namespace,
+			_ context.Context,
+			ns domain.Namespace,
 		) (domain.Namespace, *domain.Arrow, error) {
 			return ns, nil, fmt.Errorf("reader resolve install: %w", aerrors.RuleErrors{{
 				Field:   "targets[linux/*].lifecycle.install[0].url",
@@ -424,7 +418,7 @@ func TestAdd_RulesetRejectionMapsToInvalidManifest(
 			}})
 		},
 	}
-	cat := newCataloguing(r, newTestAsynxArrow(t))
+	cat := newTestable(r, newTestAsynxArrow(t), nil, nil)
 
 	err := cat.Add(context.Background(), testNs())
 
@@ -441,12 +435,13 @@ func TestAdd_NoSupportedPlatformMapsToPlatformNotSupported(
 ) {
 	r := &arrowStoreMocks.MockCQRS{
 		ResolveInstallFn: func(
-			_ context.Context, ns domain.Namespace,
+			_ context.Context,
+			ns domain.Namespace,
 		) (domain.Namespace, *domain.Arrow, error) {
 			return ns, nil, fmt.Errorf("reader resolve install: %w", ruleset.ErrNoSupportedPlatform)
 		},
 	}
-	cat := newCataloguing(r, newTestAsynxArrow(t))
+	cat := newTestable(r, newTestAsynxArrow(t), nil, nil)
 
 	err := cat.Add(context.Background(), testNs())
 
@@ -459,12 +454,13 @@ func TestAdd_RemoteFailureMapsToFetchFailed(
 ) {
 	r := &arrowStoreMocks.MockCQRS{
 		ResolveInstallFn: func(
-			_ context.Context, ns domain.Namespace,
+			_ context.Context,
+			ns domain.Namespace,
 		) (domain.Namespace, *domain.Arrow, error) {
 			return ns, nil, errors.New("resolver: fetch from manifold: 503 service unavailable")
 		},
 	}
-	cat := newCataloguing(r, newTestAsynxArrow(t))
+	cat := newTestable(r, newTestAsynxArrow(t), nil, nil)
 
 	err := cat.Add(context.Background(), testNs())
 
@@ -477,64 +473,19 @@ func TestAdd_ExistingSentinelIsPreserved(
 ) {
 	r := &arrowStoreMocks.MockCQRS{
 		ResolveInstallFn: func(
-			_ context.Context, ns domain.Namespace,
+			_ context.Context,
+			ns domain.Namespace,
 		) (domain.Namespace, *domain.Arrow, error) {
 			return ns, nil, fmt.Errorf("reader resolve install: %w", apperrors.ErrNotFound)
 		},
 	}
-	cat := newCataloguing(r, newTestAsynxArrow(t))
+	cat := newTestable(r, newTestAsynxArrow(t), nil, nil)
 
 	err := cat.Add(context.Background(), testNs())
 
 	require.Error(t, err)
 	assert.ErrorIs(t, err, apperrors.ErrNotFound)
 	assert.NotErrorIs(t, err, apperrors.ErrFetchFailed)
-}
-
-func TestMarkUserInstalled(
-	t *testing.T,
-) {
-	testCases := []struct {
-		name string
-		seed func(t *testing.T, axArrow asynx.Asynx[domain.Arrow], ns domain.Namespace)
-	}{
-		{name: "a dependency row becomes the user's", seed: seedDependencyRow},
-		{name: "an already owned row is left alone", seed: seedOwnedRow},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			axArrow := newTestAsynxArrow(t)
-			cat := newCataloguing(&arrowStoreMocks.MockCQRS{}, axArrow)
-			ns := testNs()
-			tc.seed(t, axArrow, ns)
-
-			require.NoError(t, cat.MarkUserInstalled(context.Background(), ns))
-
-			got, err := axArrow.Get(context.Background(), ns.String())
-			require.NoError(t, err)
-			assert.True(t, got.UserInstalled)
-		})
-	}
-}
-
-func seedOwnedRow(
-	t *testing.T,
-	axArrow asynx.Asynx[domain.Arrow],
-	ns domain.Namespace,
-) {
-	t.Helper()
-	seedDependencyRow(t, axArrow, ns)
-	_, err := axArrow.SendWait(context.Background(), arrowcmds.SetUserInstalled{Namespace: ns})
-	require.NoError(t, err)
-}
-
-func TestMarkUserInstalled_UnknownArrow_ReturnsError(
-	t *testing.T,
-) {
-	cat := newCataloguing(&arrowStoreMocks.MockCQRS{}, newTestAsynxArrow(t))
-
-	require.Error(t, cat.MarkUserInstalled(context.Background(), testNs()))
 }
 
 func TestAdd_DetectionFails_AddsNothing(
@@ -544,54 +495,24 @@ func TestAdd_DetectionFails_AddsNothing(
 	axArrow := newTestAsynxArrow(t)
 	broken := errors.New("runtime store down")
 	r := &arrowStoreMocks.MockCQRS{
-		ResolveInstallFn: func(context.Context, domain.Namespace) (domain.Namespace, *domain.Arrow, error) {
+		ResolveInstallFn: func(
+			context.Context,
+			domain.Namespace,
+		) (domain.Namespace, *domain.Arrow, error) {
 			return ns, testArrow(), nil
 		},
 	}
-	cat := cataloguing.New(
-		r,
-		axArrow,
-		func(context.Context, domain.Namespace, *domain.Arrow) error { return broken },
-		func(context.Context, domain.Namespace) (*int, time.Time) { return nil, time.Time{} },
-	)
+	cat := advance.New(r, axArrow, nil, nil, func(
+		context.Context,
+		domain.Namespace,
+		*domain.Arrow,
+	) error {
+		return broken
+	}, nil)
 
 	require.ErrorIs(t, cat.Add(context.Background(), ns), broken)
 
 	exists, err := axArrow.Exists(context.Background(), ns.String())
 	require.NoError(t, err)
 	assert.False(t, exists)
-}
-
-func TestMarkUserInstalled_WriteFails(
-	t *testing.T,
-) {
-	broken := errors.New("event store down")
-	testCases := []struct {
-		name    string
-		sendErr error
-		wantErr error
-	}{
-		{name: "the row changed under it", sendErr: asynxModels.ErrPipelineFailed, wantErr: apperrors.ErrStateViolation},
-		{name: "the row refused it", sendErr: asynxModels.ErrValidation, wantErr: apperrors.ErrStateViolation},
-		{name: "the store is down", sendErr: broken, wantErr: broken},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			err := newCataloguing(&arrowStoreMocks.MockCQRS{}, writesFailing(tc.sendErr)).MarkUserInstalled(context.Background(), testNs())
-
-			require.ErrorIs(t, err, tc.wantErr)
-		})
-	}
-}
-
-func writesFailing(
-	err error,
-) *arrowMocks.AsynxArrow {
-	return &arrowMocks.AsynxArrow{
-		GetFn: func(context.Context, string) (domain.Arrow, error) { return domain.Arrow{}, nil },
-		SendWaitFn: func(context.Context, asynxModels.Command[domain.Arrow]) (asynxModels.Event[domain.Arrow], error) {
-			return asynxModels.Event[domain.Arrow]{}, err
-		},
-	}
 }
