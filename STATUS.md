@@ -1,5 +1,5 @@
-WORKING checked: ea90e808 claude/atlantis-corejoin-switch, downloads and switching complete; the extensions are waited for
-2026-12-25T01:43:44Z
+WORKING checked: ea90e808 claude/atlantis-corejoin-switch, downloads and switching complete; the checks of 8ace0a61 there run, the extensions are waited for
+2026-12-25T01:46:30Z
 
 Report, code only.
 
@@ -74,7 +74,6 @@ The downloads at a11de9f3
 - Everything about the handover of Core's own update is gone: settle/handover.go, adoption.go, `Answered`, `IsAdopted`, `IsDecided`, and what the switching's `conclusion` had for them.
 - Start: the folders, the edges and `RetireLeft` of the switching, then `RecoverJobs`, the adoption, `StartJobs`. 
 - The CLI's `reconnection` asks for the version under the name the arrow has after a switch.
-- A turn of a job is a package of its own, lifecycle/internal/turn: the folder had 16 files.
 - The points of 00:52Z are done in 56261ffe, with the signatures of the other test functions the join changed.
 
 Checks on 5db35b19
@@ -91,6 +90,11 @@ Checks on ea90e808
 - go test ./...: 341 packages passed, engine/netbridge failed with TestIsListenedOn and TestIsAnswered: no IPv6 here. go test -race on the 109 packages that changed since 526aa11d: passed. tests/integration with -race: 25 passed.
 - test-coverage in golang:1.26-alpine as root: 341 packages passed, the same one failed; 97.1 % in all.
 - Not run on macOS or Windows.
+
+A second reader read 42d87223..ea90e808: no serious fault, no behaviour lost. After it, in 8ace0a61
+- The turn of a job uses internal/core/turn; the copy of it that came with the downloads is gone.
+- AGENTS.md names `RetireLeft`; versioning.md says that the CLI also waits when Core stops answering while it reads how the job ended.
+- For the downloads, not changed: with the special handling gone, an update of Core whose end was never written ends as `interrupted` at the next start, also when the new build runs. The adoption still sets the row right. By reading; not tried whether the end can be missed before `quiver self-update` shuts Core down.
 
 The ledger, by the corrected note of 23:43Z, read at 526aa11d
 - The loop starts the sizer or the fetcher only for a job with nothing owed (`ledger.holds`) that nobody carries out; the fetcher only once the sizer is through; recovery writes before either begins. A writer whose entry was postponed returns without another write.
