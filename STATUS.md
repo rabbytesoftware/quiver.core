@@ -1,5 +1,5 @@
-WORKING misc 2dd27fb1 is up: claude/atlantis-up-usage 1db3c48a, claude/atlantis-up-internet dc76b3e9, claude/atlantis-corejoin 0d8531c9 (full checks run); the switching is merged now; PR5 ec65c96d
-2026-12-25T02:21:16Z
+WORKING W0 done: claude/atlantis-up-internet 2083536b, claude/atlantis-corejoin 2acfde22; W1 to W3 are on their way on claude/atlantis-corejoin-switch
+2026-12-25T02:38:18Z
 
 Report, code only.
 
@@ -235,3 +235,8 @@ For the session on claude/atlantis-runaway; nothing of it is changed here
 
 Not done or not certain
 - The coverage job fails on b988305b with three tests of output that ask for GNU programs; they are mended in that part. From the next join on the checks include that job. Docker works on this machine, so it runs in golang:1.26-alpine itself, as root. A trial on b988305b: 283 packages passed; engine/wizard (the browser test, and one that hangs until the 10 minutes are over), its process package (`ps -p`) and netbridge (IPv6) failed; coverage 96.8 %, without what the hanging package would have added.
+
+W0
+- da23a83a is on claude/atlantis-up-internet as 2083536b, merged into claude/atlantis-corejoin as 2acfde22; both pushed. Only tests/integration/advance/advance_test.go changes against dc76b3e9 and 0d8531c9.
+- tests/integration/advance with -race: passed on 2083536b (61 s) and on 2acfde22 (64 s).
+- go test ./... on 0d8531c9: only engine/netbridge failed, for want of IPv6. Its race and integration runs aren't finished.
