@@ -1,3 +1,20 @@
+WORKING point 48, the push test and the sleeping fixtures; reading
+2026-12-25T22:35:04Z
+
+| Level | Branch | Hash | State |
+|---|---|---|---|
+| 1 | claude/atlantis-misc | bf128839 | as it was, not checked |
+| 2 | claude/atlantis-up-usage | 9a1dc227 | as it was, not checked |
+| 3 | claude/atlantis-up-internet | 9fa3c361 | as it was, not checked |
+| 4 | claude/atlantis-corejoin | c10de097 | as it was, not checked |
+| 5 | claude/atlantis-corejoin-switch | 9e9537ba | as it was, not checked |
+
+## Open questions
+
+None.
+
+## The report before this
+
 STOPPED 4a5e20d3 (own-update, checked), c43c9bd8 (ends), bf128839 (misc), a29148cd (words). FINISHED before: 2dd27fb1, da23a83a
 2026-12-25T03:52:02Z
 
