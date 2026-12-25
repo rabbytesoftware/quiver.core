@@ -123,10 +123,6 @@ func (s *server) current(
 	return s.arrow.Load(), nil
 }
 
-func (s *server) isStaged() bool {
-	return s.arrow.Load().Netbridge[0].Protocol == netbridge.ProtocolUDP
-}
-
 func (s *server) catalogue() *mocks.MockArrow {
 	return &mocks.MockArrow{
 		GetFn: s.current,

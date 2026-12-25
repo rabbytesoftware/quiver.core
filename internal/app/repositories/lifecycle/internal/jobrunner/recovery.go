@@ -155,7 +155,8 @@ func (r *recovery) conclude(
 	if err != nil {
 		return fmt.Errorf("get runtime of %s: %w", job.Namespace, err)
 	}
-	if ranThrough(rt, job.ID) {
+	wasReset := rt == nil
+	if ranThrough(rt, job.ID) || (!wasReset && r.isAdopted(job)) {
 		return r.recordDone(ctx, job)
 	}
 	return r.interrupt(ctx, job)
@@ -165,6 +166,10 @@ func (r *recovery) recordDone(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
+	if !r.isDecided(job) {
+		r.ledger.await(job.ID, r.concluding(job))
+		return nil
+	}
 	err := r.record(ctx, job)
 	if err != nil && !isLasting(err) {
 		return err
@@ -218,6 +223,20 @@ func (r *recovery) restore(
 		return nil
 	}
 	return concluder.Restore(ctx, job)
+}
+
+func (r *recovery) isAdopted(
+	job downloadjob.Job,
+) bool {
+	concluder, concludes := r.performers[job.Verb].(Concluder)
+	return concludes && concluder.IsAdopted(job)
+}
+
+func (r *recovery) isDecided(
+	job downloadjob.Job,
+) bool {
+	concluder, concludes := r.performers[job.Verb].(Concluder)
+	return !concludes || concluder.IsDecided(job)
 }
 
 func (r *recovery) record(

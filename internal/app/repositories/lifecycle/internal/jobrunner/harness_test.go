@@ -31,29 +31,36 @@ type work struct {
 }
 
 type fakeCore struct {
-	mu       sync.Mutex
-	recorded []string
-	recErr   error
-	runtimes map[domain.Namespace]*domainRuntime.ArrowRuntime
-	sizes    map[domain.Namespace]downloadjob.Size
-	sizeErr  map[domain.Namespace]error
-	orderErr error
-	needs    map[domain.Namespace][]domain.Namespace
-	restored []domain.Namespace
-	restErr  error
-	lisErr   error
-	listened chan domain.Namespace
-	ended    chan domainRuntime.ArrowRuntime
-	readErr  error
-	listErr  error
-	rowErr   error
-	settled  int
-	verdicts []verdict
-	refresh  []string
+	mu        sync.Mutex
+	recorded  []string
+	recErr    error
+	runtimes  map[domain.Namespace]*domainRuntime.ArrowRuntime
+	sizes     map[domain.Namespace]downloadjob.Size
+	sizeErr   map[domain.Namespace]error
+	orderErr  error
+	needs     map[domain.Namespace][]domain.Namespace
+	restored  []domain.Namespace
+	restores  chan domain.Namespace
+	restErr   error
+	lisErr    error
+	listened  chan domain.Namespace
+	ended     chan domainRuntime.ArrowRuntime
+	readErr   error
+	listErr   error
+	rowErr    error
+	settled   int
+	verdicts  []verdict
+	refresh   []string
+	onRefresh func(
+		ctx context.Context,
+	) error
 	works    chan work
 	stopped  chan string
 	holdSize bool
 	stuck    chan struct{}
+
+	isUndecided atomic.Bool
+	isAdopted   bool
 }
 
 type verdict struct {
@@ -88,13 +95,28 @@ func (f *fakeCore) Judge(
 }
 
 func (f *fakeCore) Refresh(
-	_ context.Context,
+	ctx context.Context,
 	job downloadjob.Job,
 ) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.refresh = append(f.refresh, job.ID)
-	return nil
+	f.mu.Unlock()
+	if f.onRefresh == nil {
+		return nil
+	}
+	return f.onRefresh(ctx)
+}
+
+func (f *fakeCore) IsAdopted(
+	downloadjob.Job,
+) bool {
+	return f.isAdopted
+}
+
+func (f *fakeCore) IsDecided(
+	downloadjob.Job,
+) bool {
+	return !f.isUndecided.Load()
 }
 
 func (f *fakeCore) Record(
@@ -114,6 +136,7 @@ func (f *fakeCore) Restore(
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.restored = append(f.restored, job.Namespace)
+	f.restores <- job.Namespace
 	return f.restErr
 }
 
@@ -222,6 +245,28 @@ func (f *fakeCore) restoredOnes() []domain.Namespace {
 	return slices.Clone(f.restored)
 }
 
+func (f *fakeCore) refreshedOnes() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.refresh)
+}
+
+func (f *fakeCore) nothingLeftToFetch(
+	id string,
+) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sizes[nsOf(id)] = downloadjob.Size{Total: new(int64)}
+}
+
+func (f *fakeCore) grow(
+	id string,
+) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sizes[nsOf(id)] = downloadjob.Size{Files: 1, Total: new(2 * fileSize)}
+}
+
 func (f *fakeCore) heal() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -249,6 +294,7 @@ type brittleQueue struct {
 	unwritable atomic.Bool
 	unreadable atomic.Bool
 	refused    chan string
+	onFinish   func()
 }
 
 func (q *brittleQueue) Queue(
@@ -266,6 +312,9 @@ func (q *brittleQueue) Finish(
 	id string,
 	ending downloadjob.Ending,
 ) error {
+	if q.onFinish != nil {
+		q.onFinish()
+	}
 	if q.unwritable.Load() {
 		q.refused <- "finish " + id
 		return assert.AnError
@@ -331,6 +380,7 @@ func newHarness(
 			stopped:  make(chan string, 100),
 			listened: make(chan domain.Namespace, 100),
 			ended:    make(chan domainRuntime.ArrowRuntime, 1),
+			restores: make(chan domain.Namespace, 100),
 		},
 	}
 	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core, downloadjob.VerbUpdate: h.core}
@@ -440,6 +490,15 @@ func (h *harness) reach(
 	return h.await(func(queue downloadjob.Queue) bool {
 		job, _ := queue.Find(id)
 		return job.Stage == stage
+	}, id)
+}
+
+func (h *harness) awaitTotal(
+	id string,
+) downloadjob.Job {
+	return h.await(func(queue downloadjob.Queue) bool {
+		job, _ := queue.Find(id)
+		return job.Total != nil && *job.Total > fileSize
 	}, id)
 }
 

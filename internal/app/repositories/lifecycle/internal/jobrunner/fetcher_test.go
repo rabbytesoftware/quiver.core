@@ -1,9 +1,11 @@
 package jobrunner_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -222,4 +224,64 @@ func TestFetcher_AFolderThatCannotBeMade_FailsTheJob(
 
 	assert.Equal(t, "download_failed", h.reach("a", downloadjob.StageFailed).Ending.Code)
 	assert.Empty(t, h.core.works)
+}
+
+func TestFetcher_ARefreshThatFails_EndsTheJobThoughTheLoopIsAwake(
+	t *testing.T,
+) {
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		h := newHarness(t)
+		h.core.onRefresh = func(context.Context) error { return apperrors.ErrFetchFailed }
+		h.queue.onFinish = func() {
+			h.runner.Wake()
+			synctest.Wait()
+		}
+		h.start()
+		h.enqueue("a")
+		fetched := h.next("fetch v1", "a")
+		h.core.nothingLeftToFetch("a")
+
+		fetched.end <- apperrors.ErrChecksumMismatch
+
+		assert.Equal(t, "fetch_failed", h.reach("a", downloadjob.StageFailed).Ending.Code)
+		synctest.Wait()
+		assert.Empty(t, h.core.works, "no step begins beside the failure")
+	})
+}
+
+func TestFetcher_ARefreshThatAPauseCutOff_IsMadeAgain(
+	t *testing.T,
+) {
+	h := newHarness(t)
+	refreshes := make(chan string, 3)
+	h.core.onRefresh = func(
+		ctx context.Context,
+	) error {
+		refreshes <- "began"
+		if len(h.core.refreshedOnes()) > 1 {
+			return nil
+		}
+		<-ctx.Done()
+		refreshes <- "cut off"
+		return ctx.Err()
+	}
+	h.start()
+	h.enqueue("a")
+
+	h.next("fetch v1", "a").end <- apperrors.ErrChecksumMismatch
+	assert.Equal(t, "began", <-refreshes)
+	h.core.grow("a")
+	require.NoError(t, h.queue.Pause(t.Context(), "a"))
+	assert.Equal(t, "cut off", <-refreshes)
+	require.NoError(t, h.queue.Resume(t.Context(), "a"))
+	again := h.next("fetch v1", "a")
+	assert.Equal(t, 2*fileSize, *h.awaitTotal("a").Total, "its sizes were asked again")
+	again.end <- apperrors.ErrChecksumMismatch
+	assert.Equal(t, "began", <-refreshes)
+	h.next("fetch v1", "a").end <- nil
+	h.next("install", "a").end <- nil
+
+	assert.Equal(t, downloadjob.StageDone, h.reach("a", downloadjob.StageDone).Stage)
 }

@@ -15,12 +15,12 @@ import (
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 )
 
-// Result is the terminal outcome of one method execution.
 type Result struct {
-	Outcome    string // success | failed | cancelled
-	State      string // arrow state after the run
+	Outcome    string
+	State      string
 	FailedStep *apidto.StepProgressDTO
 	Steps      []apidto.StepProgressDTO
+	Version    string
 }
 
 // MatchesMethod reports whether a runtime-recorded method name refers to the

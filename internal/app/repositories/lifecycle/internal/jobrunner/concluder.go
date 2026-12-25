@@ -7,6 +7,12 @@ import (
 )
 
 type Concluder interface {
+	IsDecided(
+		job downloadjob.Job,
+	) bool
+	IsAdopted(
+		job downloadjob.Job,
+	) bool
 	Record(
 		ctx context.Context,
 		job downloadjob.Job,

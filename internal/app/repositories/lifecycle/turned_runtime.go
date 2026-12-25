@@ -12,13 +12,13 @@ type turnedRuntime struct {
 	Runtime
 
 	mu    sync.Mutex
-	turns map[string]chan struct{}
+	turns map[string]*turn
 }
 
 func newTurnedRuntime(
 	runtime Runtime,
 ) *turnedRuntime {
-	return &turnedRuntime{Runtime: runtime, turns: map[string]chan struct{}{}}
+	return &turnedRuntime{Runtime: runtime, turns: map[string]*turn{}}
 }
 
 func (r *turnedRuntime) BeginInstall(
@@ -40,26 +40,39 @@ func (r *turnedRuntime) inTurn(
 	jobID string,
 	work func() error,
 ) error {
-	turn := r.turnOf(jobID)
+	held := r.share(jobID)
+	defer r.leave(jobID)
 	select {
-	case turn <- struct{}{}:
+	case held <- struct{}{}:
 	case <-ctx.Done():
 		return fmt.Errorf("wait for the turn of %s: %w", jobID, context.Cause(ctx))
 	}
-	defer func() { <-turn }()
+	defer func() { <-held }()
 	if ctx.Err() != nil {
 		return context.Cause(ctx)
 	}
 	return work()
 }
 
-func (r *turnedRuntime) turnOf(
+func (r *turnedRuntime) share(
 	jobID string,
 ) chan struct{} {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.turns[jobID] == nil {
-		r.turns[jobID] = make(chan struct{}, 1)
+		r.turns[jobID] = &turn{held: make(chan struct{}, 1)}
 	}
-	return r.turns[jobID]
+	r.turns[jobID].shared++
+	return r.turns[jobID].held
+}
+
+func (r *turnedRuntime) leave(
+	jobID string,
+) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.turns[jobID].shared--
+	if r.turns[jobID].shared == 0 {
+		delete(r.turns, jobID)
+	}
 }

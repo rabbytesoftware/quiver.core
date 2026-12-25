@@ -37,6 +37,12 @@ type Updater interface {
 		ctx context.Context,
 		job downloadjob.Job,
 	) error
+	IsDecided(
+		job downloadjob.Job,
+	) bool
+	IsAdopted(
+		job downloadjob.Job,
+	) bool
 	Record(
 		ctx context.Context,
 		job downloadjob.Job,
@@ -129,6 +135,18 @@ func (u *updater) CarryOut(
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+func (u *updater) IsDecided(
+	job downloadjob.Job,
+) bool {
+	return u.settler.IsDecided(job.Namespace)
+}
+
+func (u *updater) IsAdopted(
+	job downloadjob.Job,
+) bool {
+	return u.settler.IsAdopted(job.Namespace)
 }
 
 func (u *updater) Record(

@@ -164,75 +164,88 @@ func TestFollowing_AFailureOfTheJobOrOfTheRun(
 	}
 }
 
-func TestFollowing_CoreLeftBeforeTheJobWasConcluded_TheRunSaysHowItWent(
+func TestFollowing_TheListCloses_CoreIsAskedAgain(
 	t *testing.T,
 ) {
 	tests := map[string]struct {
-		runs []apidto.ArrowRuntimeDTO
-		want string
+		core *fakeReturningCore
+		read error
+		want output.Run
+		err  string
 	}{
-		"the run had succeeded": {[]apidto.ArrowRuntimeDTO{{State: "installing"}, returned("success")}, ""},
-		"the run had failed":    {[]apidto.ArrowRuntimeDTO{returned("failed")}, "install github.com/user/app: the download list closed"},
-		"the run hadn't ended":  {[]apidto.ArrowRuntimeDTO{{State: "installing"}}, "install github.com/user/app: the download list closed"},
+		"it answers with its version": {
+			&fakeReturningCore{queues: listed(queuesOf(ended("done", nil))), version: "v2"}, nil,
+			output.Run{Outcome: "success", Version: "v2"},
+			"",
+		},
+		"it doesn't answer":         {&fakeReturningCore{silentFor: 1000}, nil, output.Run{}, "install github.com/user/app: the connection to Core was lost: how it went is unknown, and it may have gone on"},
+		"the runtime can't be read": {&fakeReturningCore{queues: listed(queuesOf(ended("done", nil)))}, assert.AnError, output.Run{}, assert.AnError.Error()},
+		"its version can't be read": {
+			&fakeReturningCore{queues: listed(queuesOf(ended("done", nil))), versionErr: assert.AnError}, nil,
+			output.Run{Outcome: "success"},
+			"",
+		},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			run := followingOf(download.JobDTO{ID: "a", Stage: "installing"})
-			run.events = closedAfter(tc.runs...)
+			last := lastAfterALoss(t, tc.core, tc.read)
 
-			last := lastOf(run.stream(t.Context()))
-
-			assert.Equal(t, tc.want == "", last.Kind == flow.EventDone)
-			assert.Equal(t, tc.want, textOf(last.Err))
+			assert.Equal(t, tc.err, textOf(last.Err))
+			assert.Equal(t, tc.want, outcomeOf(last.Final))
 		})
 	}
 }
 
-func TestFollowing_OnlyTheJobListClosed_TheRunSaysNothingAboutTheJob(
+func TestFollowing_ItsVersionCannotBeRead_IsSaidBesideTheSuccess(
 	t *testing.T,
 ) {
-	tests := map[string][]apidto.ArrowRuntimeDTO{
-		"nothing runs":                nil,
-		"the run runs":                {{State: "installing"}},
-		"the run ended, Core goes on": {returned("success")},
-	}
-	for name, runs := range tests {
-		t.Run(name, func(
-			t *testing.T,
-		) {
-			checkOnlyTheJobListClosed(t, runs)
-		})
-	}
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		run := followingOf(download.JobDTO{}, returned("success"))
+		run.job.queues = queuesOf()
+		run.core = &fakeReturningCore{queues: listed(queuesOf(ended("done", nil))), versionErr: assert.AnError}
+		shown := []component.Step(nil)
+
+		_, err := run.result(t.Context(), recording(&shown))
+
+		require.NoError(t, err)
+		unread := component.Step{Name: "which version github.com/user/app is at: " + assert.AnError.Error(), State: component.StepFailed}
+		assert.Equal(t, unread, shown[len(shown)-1])
+	})
 }
 
-func checkOnlyTheJobListClosed(
+func lastAfterALoss(
 	t *testing.T,
-	runs []apidto.ArrowRuntimeDTO,
-) {
+	core *fakeReturningCore,
+	unread error,
+) (last flow.Event[output.Run]) {
 	t.Helper()
 	synctest.Test(t, func(
 		t *testing.T,
 	) {
-		run := followingOf(download.JobDTO{ID: "a", Stage: "installing"})
-		run.events = eventsOf(runs...)
-
-		last := lastOf(run.stream(t.Context()))
-
-		assert.Equal(t, "install github.com/user/app: the download list closed", textOf(last.Err))
+		run := followingOf(download.JobDTO{}, returned("success"))
+		run.job.queues, run.core = queuesOf(), core
+		run.read = func(
+			context.Context,
+			string,
+		) (apidto.ArrowRuntimeDTO, error) {
+			return returned("success"), unread
+		}
+		last = lastOf(run.stream(t.Context()))
 	})
+	return last
 }
 
-func closedAfter(
-	runs ...apidto.ArrowRuntimeDTO,
-) <-chan apidto.ArrowRuntimeDTO {
-	events := make(chan apidto.ArrowRuntimeDTO, len(runs))
-	defer close(events)
-	for _, run := range runs {
-		events <- run
+func outcomeOf(
+	run *output.Run,
+) output.Run {
+	if run == nil {
+		return output.Run{}
 	}
-	return events
+	return output.Run{Outcome: run.Outcome, Version: run.Version}
 }
 
 func textOf(
