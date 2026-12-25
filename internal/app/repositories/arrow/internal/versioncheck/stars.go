@@ -20,7 +20,7 @@ func (c *versionCheck) checkStars(
 	ctx context.Context,
 	arrow domain.Arrow,
 ) {
-	if !c.starsAreDue(arrow.StarsCheckedAt) {
+	if ctx.Err() != nil || !c.starsAreDue(arrow.StarsCheckedAt) {
 		return
 	}
 	rows, err := c.store.ListRepository(ctx, arrow.Namespace)
@@ -40,7 +40,7 @@ func (c *versionCheck) checkStars(
 	if !isAnswered {
 		return
 	}
-	c.recordStars(ctx, rows, asked, c.clock())
+	c.recordStars(context.WithoutCancel(ctx), rows, asked, c.clock())
 }
 
 func (c *versionCheck) askStars(
@@ -51,7 +51,7 @@ func (c *versionCheck) askStars(
 	metadata, err := c.manifold.RepoMetadata(ctx, repository)
 	if err != nil {
 		slog.DebugContext(ctx, "arrow star check: no answer", "repository", repository, "err", err)
-		return known, ctx.Err() == nil && !namesAWait(err)
+		return known, !errors.Is(ctx.Err(), context.Canceled) && !namesAWait(err)
 	}
 	if metadata.Stars == nil {
 		return known, true

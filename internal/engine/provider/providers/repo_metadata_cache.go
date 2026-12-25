@@ -127,6 +127,10 @@ func (c *repoMetadataCache) expired(
 }
 
 func (e *repoMetadataEntry) ttl() time.Duration {
+	var limit *RateLimitedError
+	if errors.As(e.err, &limit) && limit.RetryAfter > 0 {
+		return limit.RetryAfter
+	}
 	if e.err != nil {
 		return repoMetadataFailureTTL
 	}

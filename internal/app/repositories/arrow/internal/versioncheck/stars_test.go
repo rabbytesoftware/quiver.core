@@ -29,16 +29,24 @@ var now = time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 
 type starHost struct {
 	mocks.Manifold
-	stars *int
-	err   error
-	asked chan domain.Namespace
+	stars      *int
+	err        error
+	asked      chan domain.Namespace
+	unanswered func()
+	until      time.Time
 }
 
 func (h *starHost) RepoMetadata(
-	_ context.Context,
+	ctx context.Context,
 	ns domain.Namespace,
 ) (domain.RepoMetadata, error) {
+	h.until, _ = ctx.Deadline()
 	h.asked <- ns
+	if h.unanswered != nil {
+		h.unanswered()
+		<-ctx.Done()
+		return domain.RepoMetadata{}, ctx.Err()
+	}
 	return domain.RepoMetadata{Stars: h.stars}, h.err
 }
 
@@ -257,6 +265,80 @@ func TestCheckStars_WithoutRows_AsksNothing(
 			assert.Equal(t, starred(stable, nil, time.Time{}), b.row(stable))
 		})
 	}
+}
+
+func TestCheckStars_AHostThatNeverAnswers(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name  string
+		leave func(
+			ctx context.Context,
+		) (context.Context, context.CancelFunc)
+		want time.Time
+	}{
+		{name: "counts as asked once the time is up", leave: timeIsUp, want: now},
+		{name: "is asked again after a shutdown", leave: context.WithCancel},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			b := newStarBench(t, arrowcmds.AddArrow{Namespace: stable})
+			ctx, leave := tc.leave(context.Background())
+			b.host.unanswered = leave
+			r := withInstalled(b.store(), stable)
+
+			b.over(r).CheckInstalledVersions(ctx)
+
+			assert.Equal(t, starred(stable, nil, tc.want), b.row(stable))
+			assert.Len(t, b.requests(), 1)
+		})
+	}
+}
+
+func TestCheckStars_HaveATimeOfTheirOwn(
+	t *testing.T,
+) {
+	b := newStarBench(t, arrowcmds.AddArrow{Namespace: stable})
+	r := withInstalled(b.store(), stable)
+	var forTheRefs time.Time
+	r.CheckDriftFn = func(
+		ctx context.Context,
+		_ domain.Arrow,
+	) (*domain.Available, bool) {
+		forTheRefs, _ = ctx.Deadline()
+		return nil, false
+	}
+
+	b.over(r).CheckInstalledVersions(context.Background())
+
+	assert.True(t, b.host.until.After(forTheRefs))
+}
+
+type expiring struct {
+	context.Context
+	over chan struct{}
+}
+
+func (e *expiring) Done() <-chan struct{} {
+	return e.over
+}
+
+func (e *expiring) Err() error {
+	select {
+	case <-e.over:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+func timeIsUp(
+	ctx context.Context,
+) (context.Context, context.CancelFunc) {
+	e := &expiring{Context: ctx, over: make(chan struct{})}
+	return e, func() { close(e.over) }
 }
 
 func noRows(

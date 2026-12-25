@@ -62,8 +62,21 @@ func (c *versionCheck) check(
 	ctx context.Context,
 	arrow domain.Arrow,
 ) {
-	c.checkDrift(ctx, arrow)
-	c.checkStars(ctx, arrow)
+	bounded(ctx, arrow, c.checkDrift)
+	bounded(ctx, arrow, c.checkStars)
+}
+
+func bounded(
+	ctx context.Context,
+	arrow domain.Arrow,
+	step func(
+		ctx context.Context,
+		arrow domain.Arrow,
+	),
+) {
+	ctx, cancel := context.WithTimeout(ctx, versionCheckTimeout)
+	defer cancel()
+	step(ctx, arrow)
 }
 
 func (c *versionCheck) checkDrift(
@@ -96,11 +109,7 @@ func (c *versionCheck) CheckStale(
 		return
 	}
 
-	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), versionCheckTimeout)
-	go func() {
-		defer cancel()
-		c.check(checkCtx, arrow)
-	}()
+	go c.check(context.WithoutCancel(ctx), arrow)
 }
 
 func (c *versionCheck) CheckVersionNow(
@@ -112,11 +121,7 @@ func (c *versionCheck) CheckVersionNow(
 		return
 	}
 
-	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), versionCheckTimeout)
-	go func() {
-		defer cancel()
-		c.check(checkCtx, arrow)
-	}()
+	go c.check(context.WithoutCancel(ctx), arrow)
 }
 
 func (c *versionCheck) CheckInstalledVersions(
@@ -163,7 +168,5 @@ func (c *versionCheck) checkClaimed(
 	if err != nil {
 		return
 	}
-	checkCtx, cancel := context.WithTimeout(ctx, versionCheckTimeout)
-	defer cancel()
-	c.check(checkCtx, arrow)
+	c.check(ctx, arrow)
 }

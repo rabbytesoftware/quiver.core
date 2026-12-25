@@ -64,6 +64,22 @@ func TestRepoMetadataCache_ALimitTheHostNames(
 	}
 }
 
+func TestRepoMetadataCache_AShortLimitIsOverWhenItSays(
+	t *testing.T,
+) {
+	limit := &RateLimitedError{Host: "github.com", RetryAfter: time.Minute}
+	host := &limitedHost{clock: time.Unix(1_000_000, 0), answers: []error{limit, nil}}
+	cache := newRepoMetadataCache(host.now)
+	_, first := cache.get(context.Background(), "u/r", host.load)
+	host.clock = host.clock.Add(time.Minute)
+
+	_, second := cache.get(context.Background(), "u/r", host.load)
+
+	require.ErrorIs(t, first, limit)
+	require.NoError(t, second)
+	assert.Equal(t, 2, host.asked)
+}
+
 func TestRepoMetadataCache_WhoAsksAtOnceSharesTheRequest(
 	t *testing.T,
 ) {
