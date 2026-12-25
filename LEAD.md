@@ -231,3 +231,10 @@ A new rule of the owner, for everybody: never bring external libraries into Quiv
 ## 23:55Z
 65. lifecycle/internal/jobrunner/fetcher.go, `planAgain`: when `refresh` fails after a wrong checksum, `f.sizer.askAgain(job.ID)` runs before `download` writes the failure with `ledger.fail`. When the loop wakes in between, the sizer starts for the same job, and with no files left to fetch it can write `installing` beside the failure. The error of `refresh` returns before `askAgain`. Look at the other callers of `askAgain` for the same order. A test with the loop awake in between, through a hook of the harness. It belongs to the state with 58 to 64.
 A new rule of the owner: no `internal` folder of a whole layer (internal/app/repositories/internal and its kind). Yours is internal/app/repositories/internal/writerace; it is moved after the joins, so leave it, but make no new one.
+
+## 00:27Z
+The reviews of dcc9cbb0 are in. 59, 60, 63, 64 and 65 are through; 61 and 62 as well. Three points to do now:
+66. No test waits on time, inside synctest too. lifecycle_test.go:495: `updatedCore` gives the job's id too, and the test waits for the job's own end (`s.ending(id)`). internal/jobrunner/ledger_test.go:245: `newLedger` takes `after`, so hand it one that only keeps `then`; write, close, call what was kept, and nobody was woken. Look for others in your diff.
+67. internal/cli/commands/runtime has 17 source files, 15 are allowed: returning.go and returning_core.go become a package of their own beside it, or go where they have an owner.
+68. The loop in returning.go:64-68 uses an `errors.New(connection)` of its own as its flag: a plain loop that returns when `Health` answers.
+Leave the way Core's own update is concluded (settle/handover.go, api/middleware/first_answer.go, `Answered`, `IsAdopted`/`IsDecided`) exactly as it is: it is being decided whether it stays at all, and you hear about it in a note of its own. So don't answer FINISHED before that note; say WAITING on line 1 when 66 to 68 are done, with their hash.
