@@ -45,6 +45,8 @@ All JSON responses share a single envelope. The same struct serialises mutation,
 | `success` | bool | `true` | `true` | `false` |
 | `error` | string\|null | omitted | omitted | error message |
 | `namespace` | string | resource ns | omitted | resource ns (if known) |
+| `code` | string | omitted | omitted | stable name of the error (if it has one) |
+| `detail` | object | omitted | omitted | what the error is about (if it says) |
 | `data` | any | omitted | result body | omitted |
 
 Examples:
@@ -64,34 +66,74 @@ Query (read success):
 Error (any verb):
 
 ```json
-{ "success": false, "error": "not found", "namespace": "github.com/valve/steamcmd" }
+{ "success": false, "error": "not found", "code": "not_found", "namespace": "github.com/valve/steamcmd" }
 ```
 
 Two endpoints break the envelope by design and are noted inline in the catalog:
 
-- `GET /health` returns `{"status":"ok"}` with no envelope.
+- `GET /health` returns `{"status":"ok"}`, or `{"status":"starting"}` with its reason, with no envelope. On the local socket both also say who started Core.
 - `GET /collection/{ns}/manifest` returns the raw cached manifest bytes with `Content-Type: application/json`.
 
 ---
 
 ## 4. Error Format
 
-The HTTP layer maps app-layer sentinel errors to status codes via `apierr.StatusAndMessage`. The use case layer returns wrapped sentinels (`errors.Is`-friendly); the API layer translates them.
+`libs.WriteFailure` answers an error a use case returned. `apperrors.Describe` finds its row in one table, in `internal/app/errors/describe.go`, and gives the code, the sentence and the detail. `apierr.FailureOf` adds the HTTP status of that code. Both name a code by its constant in `internal/app/errors/codes.go`. The table is in the app layer because a failed download job carries the same code, sentence and detail. The use case layer returns wrapped sentinels (`errors.Is`-friendly); a sentinel that wraps another one's failure comes first in the table, so a failed service answers `service_failed` whatever made it fail.
 
-| Sentinel | HTTP Status | `error` field |
-|---|---|---|
-| `ErrNotFound` | 404 | `"not found"` |
-| `ErrAlreadyExists` | 409 | `"already exists"` |
-| `ErrStateViolation` | 422 | `"state violation"` |
-| `ErrMethodNotFound` | 404 | `"method not found"` |
-| `ErrFetchFailed` | 502 | `"fetch failed"` |
-| `ErrInvalidNamespace` | 400 | `"invalid namespace"` |
-| `ErrDependentsExist` | 422 | `"other arrows depend on this arrow"` |
-| `ErrPlatformNotSupported` | 422 | `"no target for the current platform"` |
-| `ErrMissingVariable` | 422 | `"required variable not provided"` |
-| `ErrInvalidManifest` | 422 | `"invalid manifest"` |
-| `deptree.ErrCyclicDependency` | 409 | `"cyclic dependency"` |
-| anything else | 500 | `"internal error"` |
+Clients read `code`. It never changes once released. `error` is for people and may change.
+
+| Sentinel | HTTP status | `code` | `error` |
+|---|---|---|---|
+| `ErrNotFound` | 404 | `not_found` | `"not found"` |
+| `ErrAlreadyExists` | 409 | `already_exists` | `"already exists"` |
+| `ErrStateViolation` | 422 | `state_violation` | what was refused and the state, as `"cannot stop: arrow is ready"`, or `"state violation"` |
+| `ErrMethodNotFound` | 404 | `method_not_found` | `"method not found"` |
+| `ErrFetchFailed` | 502 | `fetch_failed` | `"fetch failed"`, `"fetch failed: the repository is too large"` or `"fetch failed: the manifest is too large"` |
+| `ErrInvalidNamespace` | 400 | `invalid_namespace` | `"invalid namespace"` |
+| `ErrDependentsExist` | 422 | `dependents_exist` | `"other arrows depend on this arrow"` |
+| `ErrPlatformNotSupported` | 422 | `platform_not_supported` | `"no target for the current platform"` |
+| `ErrMissingVariable` | 422 | `missing_variable` | `"required variable not provided"` |
+| `ErrReservedVariable` | 400 | `reserved_variable` | the whole error text, which names the variable, setting or channel |
+| `ErrInvalidConfig` | 422 | `invalid_config` | the whole error text, which names the variable, setting or channel |
+| `ErrInvalidManifest` | 422 | `invalid_manifest` | `"invalid manifest"` |
+| `ErrChannelNotFound` | 400 | `channel_not_found` | the whole error text, which names the variable, setting or channel |
+| `deptree.ErrCyclicDependency` | 409 | `cyclic_dependency` | `"cyclic dependency"` |
+| `ErrInvalidPairingCode` | 400 | `invalid_pairing_code` | `"invalid or expired pairing code"` |
+| `ErrUnauthorized` | 401 | `unauthorized` | `"unauthorized"` |
+| `ErrNoSurface` | 503 | `no_surface` | `"arrow has no open surface"` |
+| `ErrNoApp` | 422 | `no_app` | `"the arrow installed no app that could be started"` |
+| `ErrExecutionSuperseded` | 500 | `execution_superseded` | `"internal error"` |
+| `ErrServiceFailed` | 422 | `service_failed` | `"a service of the arrow could not be started"` |
+| `ErrPortTaken` | 422 | `port_taken` | names the port, as `"port 25565 is already in use"`, or `"this arrow's earlier opening of port 25565 isn't closed on the router yet"` when nobody else has it |
+| `ErrExtensionRemovalFailed` | 422 | `extension_removal_failed` | `"an extension could not be removed"` |
+| `ErrDependencyFailed` | in the job | `dependency_failed` | `"a dependency could not be installed"` |
+| `ErrExtensionParentMissing` | 422 | `extension_parent_missing` | `"the arrow this extends is not installed"` |
+| `ErrExtensionNotAccepted` | 422 | `extension_not_accepted` | `"the arrow this extends does not accept it"` |
+| `ErrVersionNeeded` | 422 | `version_needed` | `"other arrows need this version"` |
+| `ErrArrowRunning` | 422 | `arrow_running` | `"arrow is running"` |
+| `ErrMethodRunning` | 422 | `method_running` | `"another method is already running beside the arrow"` |
+| `ErrDownloadNotFound` | 404 | `download_not_found` | `"download not found"` |
+| `ErrDownloadAlreadyInstalling` | 422 | `download_already_installing` | `"download is already installing"` |
+| `ErrDownloadFinished` | 422 | `download_finished` | `"download has already ended"` |
+| `ErrDownloadNotFront` | 422 | `download_not_front` | `"download is not at the front of the queue"` |
+| `ErrDownloadFailed` | in the job | `download_failed` | `"a file could not be downloaded"` |
+| `ErrChecksumMismatch` | in the job | `checksum_mismatch` | `"a file is not the one the manifest names"` |
+| `ErrReleaseMoved` | in the job | `release_moved` | `"the version changed while it was downloaded"` |
+| `ErrStepFailed` | in the job | `step_failed` | `"a step of the arrow failed"` |
+| `ErrInterrupted` | in the job | `interrupted` | `"quiver stopped while the steps ran"` |
+| `ErrOutputNotFound` | 404 | `output_not_found` | `"method has no output"`, or `"the output of the last run could not be kept: <reason>"` |
+| `ErrSearchWordsRequired` | 400 | `search_words_required` | `"searching inside an arrow needs words"` |
+| anything else | 500 | `internal` | `"internal error"` |
+
+"In the job" means the code is in a download job's `failure` and not in an answer. They have no HTTP status of their own, so they would be 500.
+
+`detail` is present when the error says what it is about: any error with a `Detail()` method fills it. `dependents_exist` has `{"namespaces": [...]}`, the arrows that need this one.
+
+A 5xx is logged with its whole chain, because the answer holds only a constant sentence. `no_surface` is a 503 but its chain isn't logged: an arrow without an open window is an expected state. The request log (§5) still has its line for every request. A 4xx already tells the caller what was wrong and isn't logged.
+
+A request the handler refuses by itself, such as a malformed body, is answered with `libs.WriteErr` and has no `code`. Neither has the 404 of a route that doesn't exist, which is how a client tells an older Core from a missing arrow. A missing or malformed bearer token does have one: `unauthorized`, like a token Core doesn't know, with a sentence of its own.
+
+The provider and manifold layers have sentinels of their own. The arrow repository turns them into app-layer ones where it resolves a manifest, so a repository without a manifest answers `not_found`, an invalid one `invalid_manifest`, and a remote that can't be read `fetch_failed`. Where a row's next version is resolved, an unknown failure is `fetch_failed` too, because reading a manifest is a request to a remote.
 
 Validation endpoints (`POST /arrow/{ns}/manifest/validate`, `POST /collection/{ns}/manifest/validate`) are special: when the manifest is structurally parseable but fails rule validation, the response is **422** with the **query envelope** (`success: false`, `data: ValidationResult`) — not the error envelope. Callers read `data.errors[]` for the field-level rule failures.
 
@@ -135,6 +177,7 @@ The Arrow resource manages catalog entries: registration, version checks, manife
 | GET | `/arrow/{ns}/dependents` | List arrows that depend on this one | Sync |
 | GET | `/arrow/{ns}/dependencies` | Get the resolved dependency plan | Sync |
 | GET | `/arrow/{ns}/channels` | List the channels the repository publishes | Sync |
+| GET | `/arrow/{ns}/usage` | Measure the arrow's folder now | Sync |
 | POST | `/arrow/{ns}/manifest` | Adopt a raw manifest as a pin of `{ns}`'s own ref | Sync |
 | POST | `/arrow/{ns}/adopt` | Register `{ns}` as already installed at a declared ref | Sync |
 | POST | `/arrow/{ns}/manifest/validate` | Validate a raw YAML manifest without writing it | Sync |
@@ -177,8 +220,9 @@ Response shape (query envelope, `data` is a list):
       "description": "...",
       "tags": ["utility"],
       "versions": [
-        { "ref": "stable", "resolved_ref": "v1.0.0", "state": "ready", "installed_at": "2026-04-11T15:33:00Z", "last_used_at": "2026-08-01T09:30:00Z" }
-      ]
+        { "ref": "stable", "resolved_ref": "v1.0.0", "state": "ready", "installed_at": "2026-04-11T15:33:00Z", "last_used_at": "2026-08-01T09:30:00Z", "startable": true }
+      ],
+      "startable": true
     }
   ]
 }
@@ -186,11 +230,33 @@ Response shape (query envelope, `data` is a list):
 
 `ref` is the selector the row is filed under and is always set. `resolved_ref` is the ref the row resolved to — the version, since an arrow manifest declares none of its own — and is empty only for a row that never resolved one. Whether anything is on disk is `installed_at`'s to say: it is omitted until a successful `_install` stamps it, and again after an `_uninstall`. `last_used_at` is stamped when a successful `_execute` run completes, and is omitted while the row has never been run. See [manifests/v0/versioning.md](manifests/v0/versioning.md).
 
+`startable` is always present: `true` when the arrow has an `execute` with steps for the machine the daemon runs on, `false` when it has none, isn't made for that machine, or can only be started through a desktop app that its install didn't place. While it isn't known whether an app was placed it is `true`. It is the rule `POST /runtime/{ns}/execute` itself refuses by (`method_not_found`, `platform_not_supported`, `no_app`), before anything runs, and it says nothing about `state`: an arrow that isn't installed yet can be `startable`. Each entry of `versions` carries its own. The one beside `name` speaks for the first entry, as `name`, `media` and `compatible_os` do. The `upserted` messages of the stream carry it too, for the row they name.
+
+#### GET /arrow/{ns}/usage — Disk usage
+
+Counts the arrow's own folder now and answers with `{bytes, files, measured_at}`. Its dependencies and extensions have their own numbers, and what the app wrote elsewhere isn't counted. A link counts as itself. On macOS an arrow that offers a desktop app has it moved to Applications, so its folder is nearly empty and the number is small.
+
+Asking stores nothing. `usage` on the detail changes after an install or an update that ended well, and a client shows it until this answer arrives. Two requests for the same arrow at once share one walk of the folder, and the walk stops when the last client that waits for it leaves. Errors: 400 (invalid namespace), 404 (not in the library), 422 (`state_violation`: nothing is installed), 500.
+
 #### GET /arrow/{ns} — Detail
 
 Returns full detail for a single arrow including current state, the active run (if any), and the most recent completed return. Supports WS upgrade — same dispatch as `GET /arrow`.
 
-The DTO (`ArrowDetailDTO`) carries: `namespace`, `name`, `description`, `license`, `state`, `tags`, `installed_at` (omitted while the arrow is not on disk), `last_used_at` (omitted while the arrow has never been run), `user_installed`, `selector_kind` (`pin`, `channel`, `constraint` or `commit`), `resolved_ref`, `installed_commit`, `available` (`{ref, commit}`, omitted when current), `outdated` (true exactly when `available` is set), `origin`, `inference` (omitted unless inferred), `active_run` (nullable), `last_return` (nullable). `active_run` and `last_return` each contain a method name, variables map, and step list. `last_return` additionally carries an `outcome` (`success` | `failed` | `cancelled`) and the `execution_id` of the run it ended; `active_run` carries a `pid` for service-style executions.
+The DTO (`ArrowDetailDTO`) carries: `namespace`, `name`, `description`, `license`, `state`, `tags`, `installed_at` (omitted while the arrow is not on disk), `last_used_at` (omitted while the arrow has never been run), `user_installed`, `selector_kind` (`pin`, `channel`, `constraint` or `commit`), `resolved_ref`, `installed_commit`, `available` (`{ref, commit}`, omitted when current), `outdated` (true exactly when `available` is set), `origin`, `inference` (omitted unless inferred), `stars` (omitted while unknown), `usage` (`{bytes, files, measured_at}`, omitted until it is measured once and while nothing is installed), `active_run` (nullable), `last_return` (nullable), `methods`. `active_run` and `last_return` each contain a method name, variables map, and step list. `last_return` additionally carries an `outcome` (`success` | `failed` | `cancelled`) and the `execution_id` of the run it ended; `active_run` carries a `pid` for service-style executions.
+
+**Methods.** `methods` is what the arrow can do on this computer, in the order to show it: `install`, `update`, `execute`, `stop` and `uninstall` as far as it has them, then its custom methods in the manifest's order. `execute` is there exactly when the arrow is `startable`; `stop` doesn't depend on that. It is `[]` when there is nothing to run here, never null.
+
+| Field | Meaning |
+|---|---|
+| `name` | What to put in `POST /runtime/{ns}/{method}` |
+| `kind` | `lifecycle` or `custom` |
+| `available_in` | States a custom method can run in. Omitted when the manifest names none, and for lifecycle methods. |
+| `consent.required` | Whether to ask the person before running it |
+| `consent.permissions` | What for: `type` (`internet`), `arrow` (whose ports) and `ports` (their names). `[]` when nothing is asked. |
+
+`execute` also names the ports of the services that start with the arrow, each with its own `arrow`. A client that meets a `type` it doesn't know still asks. With `netbridge.enabled` off nothing opens, so nothing is required.
+
+**Names without an underscore.** Runs are stored with the reserved names `_install`, `_update`, `_execute`, `_stop` and `_uninstall`, and `active_run.method` and `last_return.method` keep showing them. In `methods` a client sees them without the underscore, with `kind` telling them from a custom method. The translation happens in one place, `internal/api/v0/dto/method`; nothing below the API knows the other spelling. A custom method keeps its name as the author wrote it.
 
 **Origin and inference.** `origin` is `declared` (the repository ships an `ARROW.md` / `arrow.yaml`) or `inferred` (Fletcher synthesized the manifest). An inferred arrow also carries `inference`:
 
@@ -199,8 +265,10 @@ The DTO (`ArrowDetailDTO`) carries: `namespace`, `name`, `description`, `license
 | `generator` | Heuristics that produced the manifest, e.g. `fletcher/1` |
 | `confidence` | `high` \| `medium` \| `low` |
 | `warnings` | Omitted when empty; any of `assumed_arch`, `emulated`, `windows_exe_unverified`, `name_mismatch`, `unpinned_rolling_tag` |
+| `platforms` | By `os/arch`: the `confidence` on that platform and its own `warnings`, always a list. Omitted for a manifest made before platforms were kept apart |
+| `general_warnings` | The warnings that belong to the whole arrow (`name_mismatch`, `unpinned_rolling_tag`), omitted when empty |
 
-The arrow list items (`GET /arrow`) carry `origin` (always present) and `confidence` (omitted unless the arrow is inferred); discovery search results carry both, each omitted when empty. Search results from the vault lane (arrows Quiver has cached but not catalogued) report them too: the vault index stores the generator name and confidence.
+The arrow list items (`GET /arrow`) carry `origin` (always present) and `confidence` (omitted unless the arrow is inferred); discovery search results carry both, each omitted when empty. All of them also carry `host_confidence`, the level on the machine the daemon runs on, omitted when it isn't known, so a card and the arrow's page say the same. Search results from the vault lane (arrows Quiver has cached but not catalogued) report them too: the vault index stores the generator name and both levels.
 
 **Expose results.** Exposure is reported as ordinary steps of the run. An `_install` or `_update` of an arrow that declares `expose` entries ends with one step of type `expose` per entry (title `Expose <kind> <name>`): `completed` when the entry was placed; `completed` with a `note` (for example `nothing exposed: no executable found`) and no `error` when an `auto` entry resolved to nothing — expected when a manifest declares both a `cli` and a `desktop` `auto` entry and the archive holds only one; `failed`, with the reason in `error`, when Quiver declined it — for example a name owned by another arrow or by the user. A failed `expose` step never fails the run. An `_uninstall` of such an arrow starts with one step of type `unexpose` (`Remove exposed entries`).
 
@@ -278,13 +346,14 @@ Validates a raw collection manifest. Same response convention as the arrow manif
 
 ### 6.3 Runtime
 
-The Runtime resource invokes lifecycle methods on installed arrows and streams execution progress over WebSocket. There is exactly one REST endpoint plus two WS endpoints; lifecycle methods are **always asynchronous** at the HTTP layer.
+The Runtime resource invokes lifecycle methods on installed arrows and streams execution progress over WebSocket. Lifecycle methods are **always asynchronous** at the HTTP layer.
 
 | Method | Path | Summary | Async? |
 |---|---|---|---|
 | POST | `/runtime/{ns}/{method}` | Trigger a lifecycle method on an arrow | Async (202; 200 for an idempotent no-op) |
-| GET | `/runtime` | WebSocket — runtime events for all arrows | n/a |
-| GET | `/runtime/{ns}` | WebSocket — runtime events for one arrow | n/a |
+| GET | `/runtime` | Runtime of every arrow; with an upgrade, its events | Sync (or WS) |
+| GET | `/runtime/{ns}` | Runtime of one arrow; with an upgrade, its events | Sync (or WS) |
+| GET | `/runtime/{ns}/output` | What a method printed; with an upgrade, followed live | Sync (or WS) |
 
 #### POST /runtime/{ns}/{method} — Execute
 
@@ -294,16 +363,27 @@ Triggers a lifecycle method. The optional JSON body is `{"variables": {"KEY": "v
 |---|---|
 | `install` | `Install(ns, vars)` — full dependency-resolved install |
 | `uninstall` | `Uninstall(ns, vars)` — reverse-deps check + cascade cleanup |
-| `execute` | `Execute(ns, MethodExecute, vars)` — run the manifest's `_execute` |
-| `stop` | `Stop(ns)` — stop a running execution; ignores body variables |
-| `update` / `_update` | `Update(ns, vars)` — the update bracket: re-resolve the selector, stop if running, stage the target manifest, sync dependency changes, run the target's `update` steps, and advance the row in place only if the target is unmoved when they succeed. A row with nothing ahead begins nothing and the response is **200** (idempotent no-op; no runtime event follows). A row whose previous update has not settled — still updating, or its steps ended and its commit has not landed (`settling: true`) — is refused with **422** (state violation) and runs nothing. The only route that runs update steps; see [manifests/v0/versioning.md §8](manifests/v0/versioning.md) |
-| anything else | `Execute(ns, method, vars)` — custom user-defined method |
+| `execute` | `Execute(ns, MethodExecute, vars)` — start the services it names, then run the manifest's `_execute` |
+| `stop` | `Stop(ns)` — ask the arrow's program to quit; ignores body variables. If it goes on, the arrow is `running` again and `last_return` is a failed `_stop` with the reason on its last step |
+| `update` / `_update` | `Update(ns, vars)` — the update bracket: re-resolve the selector, read the target manifest and refuse, while the arrow runs on, a platform it has no target for, a missing value or a port number that can't be had, stop if running, stage the target manifest, sync dependency changes, run the target's `update` steps, and advance the row in place only if the target is unmoved when they succeed. A row with nothing ahead begins nothing and the response is **200** (idempotent no-op; no runtime event follows). A row whose previous update has not settled — still updating, or its steps ended and its commit has not landed (`settling: true`) — is refused with **422** (state violation) and runs nothing. The only route that runs update steps; see [manifests/v0/versioning.md §8](manifests/v0/versioning.md) |
+| anything else | `Execute(ns, method, vars)` — custom user-defined method. On a running arrow it runs beside it, one at a time; a second one is refused with **422** `method_running` |
 
-Returns **202 Accepted** with the mutation envelope as soon as the use case layer accepts the command. The exceptions are idempotent no-ops, answered **200** with the same envelope and followed by no runtime event: `install` of an arrow that is already installed, and `update` of an arrow with nothing newer. Progress is streamed exclusively via the `/runtime` WS endpoints — no polling endpoint exists. Errors: 404 (arrow not found, method not found), 422 (state violation, missing required variable, no platform target, dependents block uninstall), 409 (already running, cyclic dependency, or another identity's workdir occupies this identity's path (a directory an earlier layout created under a spelling that differs only by case): remove that identity first — no step runs, and removing the arrow still succeeds), 502 (fetch failed during install), 500.
+Returns **202 Accepted** with the mutation envelope as soon as the use case layer accepts the command. The exceptions are idempotent no-ops, answered **200** with the same envelope and followed by no runtime event: `install` of an arrow that is already installed, and `update` of an arrow with nothing newer. Progress is streamed via the `/runtime` WS endpoints. Errors: 404 (arrow not found, method not found), 422 (state violation, missing required variable, no platform target, dependents block uninstall, or `service_failed`: a service of the arrow could not be started, so the arrow wasn't either; `detail.namespaces` names it, or `port_taken`: a port number in `variables` that another arrow holds or on which a program listens, or the number the arrow already has when another program listens on it now while the arrow is idle; `detail` is `{"name": "GAME_PORT", "port": 25565}` and nothing was started. A value for a port that is no port number is `invalid_config`), 409 (already running, cyclic dependency, or another identity's workdir occupies this identity's path (a directory an earlier layout created under a spelling that differs only by case): remove that identity first — no step runs, and removing the arrow still succeeds), 502 (fetch failed during install), 500.
 
-#### GET /runtime, GET /runtime/{ns} — WebSocket subscriptions
+#### GET /runtime, GET /runtime/{ns} — Runtime, or its events
 
-Pure WebSocket endpoints — `dispatch` is not used because there is no REST equivalent. The handler upgrades unconditionally and pushes `ArrowRuntimeDTO` for matching events. The namespace path acts as a **glob filter** — `*` and `?` patterns are honoured by the broadcaster's filter system (see `internal/api/ws/filter.go`). The DTO carries `namespace`, `state`, `active_run`, and `last_return`. A plain (non-upgraded) `GET` answers the same DTO as a snapshot, and adds `settling: true` for a row whose update has not committed yet ([manifests/v0/versioning.md §8](manifests/v0/versioning.md)). `settling` is a REST-only field: WebSocket events never carry it, so an idle decision (such as the CLI stopping a daemon it booted) must use the REST runtime read. See [websocket.md](websocket.md) for connection semantics, ping/pong, and DTO field details.
+A plain `GET` answers the runtime as it is now. With `Upgrade: websocket` the same path pushes `ArrowRuntimeDTO` for matching events. The namespace path acts as a **glob filter** — `*` and `?` patterns are honoured by the broadcaster's filter system (see `internal/api/ws/filter.go`). The DTO carries `namespace`, `state`, `active_run` and `last_return`, and for a method beside the arrow `side_run` and `last_side_return`. The plain answer adds `settling: true` for a row whose update has not committed yet ([manifests/v0/versioning.md §8](manifests/v0/versioning.md)). `settling` is a REST-only field: WebSocket events never carry it, so an idle decision (such as the CLI stopping a daemon it booted) must use the REST runtime read. See [websocket.md](websocket.md) for connection semantics, ping/pong, and DTO field details.
+
+#### GET /runtime/{ns}/output — What a method printed
+
+| Query | Default | Meaning |
+|---|---|---|
+| `method` | `execute` | The method, as in `POST /runtime/{ns}/{method}`. The answer names it the same way |
+| `tail` | 200 | Lines from the end, 5,000 at most. Anything that isn't a number, and a number below zero, counts as the default |
+
+Answers `{method, execution_id, text, truncated, running}`: the text of the method's newest run, normal and error output together. `truncated` is true when something was printed before the text. `running` says whether that run still goes on, and always agrees with the stream: it is true exactly as long as `ended` hasn't come. So it is also true for a program that goes on after a stop that failed. A method that was never run answers 404 `output_not_found`. So does one whose last run couldn't keep its output, because the disk is full for example, and `error` then says why; the run before it isn't shown in its place. An app that was opened outside Quiver has no output of its own, so the last run Quiver started is answered.
+
+With `Upgrade: websocket` the output is followed: see [websocket.md §3.5](websocket.md#35-output-channel--v0runtimenamespaceoutput).
 
 ### 6.3.1 UI
 
@@ -339,7 +419,11 @@ Registered from `internal/api/v0/endpoints/search/routes.go`.
 
 **OS filter.** `os` selects arrows whose compiled targets include that platform, in both lanes. The discovery stream applies the same rule to its own results through `?os=` on the WebSocket, so passing the same value to both keeps them consistent.
 
-**Stream vs. re-query.** Every result a discovery pass streams has been written to the vault index before it is emitted, so the re-query for the same text (same `os`, `limit` large enough for the result set) returns it, keyed by the same bare `namespace`. The stream is unranked and its rows describe only what the pass knew; clients replace it with the re-query once the stream closes. A contract test (`internal/api/v0/dto/search_contract_test.go`) pins the shared key.
+**Stream vs. re-query.** Every result a discovery pass streams has been written to the vault index before it is emitted, so the re-query for the same text (same `os`, `limit` large enough for the result set) returns it, keyed by the same bare `namespace`. The stream is unranked and its rows describe only what the pass knew; clients replace it with the re-query once the stream closes. `known` is true when the arrow is already on this machine, in the catalog or as a manifest in the vault index, so every `GET /search` result has it. A client that shows a streamed row over its own list keeps its own row when `known` is true. `installed` is narrower: the catalog holds the arrow. `provenance` is empty when the pass doesn't know it, and `compatible_os` is what the last compile found; the install resolves it again. A contract test (`internal/api/v0/dto/search_contract_test.go`) pins the shared key.
+
+**One shape for both.** A streamed result is built as the same `models.SearchResult` the search builds and goes through the same mapper, so the two cannot drift apart. In a streamed result `installed` follows the catalog alone, never `known`: every pass indexes what it proves, so an arrow somebody only looked at last week is known and still not installed. An arrow the catalog holds is `installed` with no `provenance`, because the pass cannot tell whether it was installed directly, as a dependency or through a followed collection; `seen` there would be a downgrade no client could notice. Every other streamed arrow is `seen`, an arrow of a followed collection included: following one caches its arrows in the vault without catalog rows, and only the search compares them with the followed collections. The home shelves follow the same rule.
+
+**Stars.** `stars` is the number of stars the repository has on its host. It is left out when nobody has learned it, and never sent as 0 in its place. An arrow in the catalog answers with the number on its own row, every other one with the number the search that found it reported. The number adds a small boost to the ranking, never enough to pass an exact name.
 
 #### 6.4.1 Home
 
@@ -378,6 +462,11 @@ A single liveness probe with no envelope. Used by container orchestrators and th
 | Method | Path | Response |
 |---|---|---|
 | GET | `/health` | **200 OK** with `{"status":"ok"}` (no envelope) |
+| GET | `/health`, until Core is ready | **503** with `{"status":"starting","reason":"its data is being prepared"}` (no envelope). The reason is `another Core still uses this folder` while it waits for its folder |
+
+Core listens before it does anything else, so from that moment on it answers instead of letting a client hang: while it waits for its folder, while it migrates its data, and while it takes back what still runs ([subscriptions.md § What a starting Core says](subscriptions.md#what-a-starting-core-says)). Until it is ready every other path answers **503** too, with the usual envelope and no `code`. The one exception is `POST /system/shutdown` over the local socket. A client that reads `starting` asks again, however long it takes; a Core that says nothing at all is the one that hangs.
+
+**`started_by`.** Whoever starts Core can give it an id in the environment variable `QUIVER_STARTED_BY`, at most 64 letters, digits and hyphens. Both answers then carry it as `started_by`, and so does the one of `POST /system/shutdown`, so the program that started Core can tell its own from another one. It is left out when there is none, and always over `tcp://`. Core takes the variable out of its environment before it does anything else, so nothing an arrow starts has it. Another shape is ignored, and the log says so. A self-update hands the id on to the new Core.
 
 ### 6.6 System
 
@@ -390,6 +479,7 @@ Registered from `internal/api/v0/endpoints/system/routes.go`.
 | GET | `/system/path` | Report whether `~/.quiver/bin` is on `PATH` | Sync |
 | POST | `/system/path` | Put `~/.quiver/bin` on `PATH` (explicit user action) | Sync |
 | POST | `/system/shutdown` | Ask the daemon to shut down gracefully and return the process to wait for | Sync |
+| GET | `/system/platform` | Name the machine the daemon runs on | Sync |
 
 #### GET /system/path — PATH status
 
@@ -412,9 +502,15 @@ Errors: 500.
 
 #### POST /system/shutdown: graceful shutdown
 
-Asks the daemon to leave through the same graceful sequence a SIGTERM takes it through. Returns **200 OK** with a `ShutdownDTO` (`pid`, `exe`, `args`) naming the process that is going away, so the caller can wait for that pid and the socket to disappear and then start the same command again. It is what `quiver self-update` uses to replace the daemon's binary. Over `tcp://` it needs a bearer token like every other route.
+Asks the daemon to leave through the same graceful sequence a SIGTERM takes it through. Returns **200 OK** with a `ShutdownDTO` (`pid`, `exe`, `args`) naming the process that is going away, and with `started_by` when Core was given one, so the caller can wait for that pid and the socket to disappear and then start the same command again. It is what `quiver self-update` uses to replace the daemon's binary, and what the CLI uses to end an idle Core it started. Over `tcp://` it needs a bearer token like every other route.
+
+The local socket takes this from the moment it is bound. A Core that is still starting finishes a migration it has begun, never cuts it off, and leaves then. The request counts once Core has read it: nobody has to wait for the answer, and a sender that has already closed the connection is obeyed all the same.
 
 Errors: 422 (the daemon was built without a way to stop itself), 500.
+
+#### GET /system/platform: the daemon's machine
+
+Returns **200 OK** with `{"platform": "linux/amd64"}`, the operating system and architecture the daemon runs on, in the names a manifest's targets, `compatible_os` and `inference.platforms` use. A client on another machine reads it to know which of an arrow's platforms is the one that counts.
 
 ### 6.7 Console
 
@@ -436,6 +532,7 @@ Errors: 422 (the daemon was built without a way to stop itself), 500.
 | `GET /v0/arrow/{ns}/dependents` | Sync | 200 |
 | `GET /v0/arrow/{ns}/dependencies` | Sync | 200 |
 | `GET /v0/arrow/{ns}/channels` | Sync | 200 |
+| `GET /v0/arrow/{ns}/usage` | Sync | 200 |
 | `POST /v0/arrow/{ns}/manifest` | Sync | 201 |
 | `POST /v0/arrow/{ns}/adopt` | Sync | 201 |
 | `POST /v0/arrow/{ns}/manifest/validate` | Sync | 200 (valid) / 422 (invalid) |
@@ -447,13 +544,15 @@ Errors: 422 (the daemon was built without a way to stop itself), 500.
 | `POST /v0/collection/{ns}/manifest` | Sync | 201 |
 | `POST /v0/collection/{ns}/manifest/validate` | Sync | 200 / 422 |
 | `POST /v0/runtime/{ns}/{method}` | **Async** | **202** (200 when there is nothing to do: `install` of an installed arrow, `update` with nothing newer) |
-| `GET /v0/runtime` | WS only | 101 (Switching Protocols) |
-| `GET /v0/runtime/{ns}` | WS only | 101 |
+| `GET /v0/runtime` | Sync (or WS) | 200 |
+| `GET /v0/runtime/{ns}` | Sync (or WS) | 200 |
+| `GET /v0/runtime/{ns}/output` | Sync (or WS) | 200 |
 | `ANY /v0/ui/{ns}/*path` | Proxy | the arrow's own status; 404 / 502 / 503 as in §6.3.1 |
-| `GET /v0/health` | Sync | 200 |
+| `GET /v0/health` | Sync | 200, or 503 while Core is starting |
 | `GET /v0/system/path` | Sync | 200 |
 | `POST /v0/system/path` | Sync | 200 |
 | `POST /v0/system/shutdown` | Sync | 200 |
+| `GET /v0/system/platform` | Sync | 200 |
 
 Async endpoints return immediately after the use case layer accepts the command. The client observes execution progress by connecting to the WebSocket feed at `/v0/runtime` or `/v0/runtime/{ns}` ([websocket.md](websocket.md)).
 
@@ -485,8 +584,8 @@ sequenceDiagram
         Domain-->>UC: result or sentinel error
         UC-->>H: result or sentinel error
         alt error
-            H->>H: apierr.StatusAndMessage(err)
-            H-->>Client: libs.WriteErr(status, msg, ns)
+            H->>H: libs.WriteFailure(err, ns)
+            H-->>Client: status, code, error, detail
         else mutation success
             H-->>Client: libs.WriteMutationOK(status, ns)
         else query success
@@ -501,7 +600,7 @@ For async lifecycle methods, the response is decoupled from the actual execution
 flowchart LR
     A[Client: POST /v0/runtime/ns/install] --> B[Handler dispatches to UsecaseRuntime]
     B --> C{Sentinel error?}
-    C -- yes --> E[apierr.StatusAndMessage<br/>libs.WriteErr]
+    C -- yes --> E[libs.WriteFailure]
     C -- no --> S{Work started?}
     S -- no --> N[200 OK<br/>idempotent no-op,<br/>no runtime event]
     S -- yes --> D[202 Accepted<br/>mutation envelope]

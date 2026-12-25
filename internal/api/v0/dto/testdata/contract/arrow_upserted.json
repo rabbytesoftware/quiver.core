@@ -1,0 +1,19 @@
+{
+  "event": "upserted",
+  "namespace": "github.com/char2cs/crowbar@nightly",
+  "name": "Crowbar",
+  "description": "Many coding agents, one window",
+  "tags": [
+    "developer-tools"
+  ],
+  "media": {
+    "icon": "https://example.com/crowbar.png",
+    "banner": ""
+  },
+  "user_installed": true,
+  "last_used_at": "2026-12-23T08:00:00Z",
+  "origin": "declared",
+  "stars": 1240,
+  "startable": true,
+  "replaces": "github.com/char2cs/crowbar@stable"
+}

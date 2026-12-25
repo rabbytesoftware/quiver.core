@@ -8,6 +8,8 @@ Query: `level` (minimum `debug|info|warn|error`, default `info`), `since` (a `se
 
 Frame: `{"type":"log","seq":412,"time":"<RFC3339Nano>","level":"warn","component":"release","msg":"...","fields":{...}}`. `component` is the `component` attribute; groups are flattened to dotted keys.
 
+These are Core's own records. What an arrow prints is separate: it is never written to this log, and is read at `GET /v0/runtime/{ns}/output` ([http-api.md](http-api.md)).
+
 Records live in a 5000-slot ring (`internal/core/logring`). A client that falls 256 records behind is disconnected; it reconnects with `since=<last seq>` and the replay closes the gap. Values of keys matching `token|secret|password|passwd|authorization|api key|private key|bearer|cookie|credential|pairing` are stored as `[redacted]`; string values are cut at 2 KiB and a record keeps 32 attributes.
 
 ## Commands: `GET /v0/console/commands`

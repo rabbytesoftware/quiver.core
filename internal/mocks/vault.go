@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
@@ -12,20 +13,11 @@ type Vault struct {
 	GetArrowErr   error
 	PutArrowErr   error
 	PutArrowCalls int
-	// PutArrowFiles records what was actually cached. A caller that omits Meta
-	// writes a manifest the vault lane of search can never answer with, and a
-	// call count alone cannot tell that apart from a correct write.
 	PutArrowFiles []vault.ManifestFile
-	// ArrowOps records every DeleteArrow and PutArrow as "delete <ns>" or
-	// "put <ns>", in call order, so a test can assert a cache was replaced
-	// for the right namespace and in the right order.
-	ArrowOps []string
+	ArrowOps      []string
 
-	PutArrowNotFoundErr   error
-	PutArrowNotFoundCalls int
-	// PutArrowNotFoundNamespaces records which namespaces were marked
-	// confirmed-absent, so a test can assert the right one without a call
-	// count alone standing in for it.
+	PutArrowNotFoundErr        error
+	PutArrowNotFoundCalls      int
 	PutArrowNotFoundNamespaces []domain.Namespace
 	PutArrowNotFoundCommits    []string
 
@@ -53,6 +45,10 @@ type Vault struct {
 	SearchArrowsResult []vault.IndexRow
 	SearchArrowsErr    error
 	SearchArrowsQuery  vault.IndexQuery
+	FindStarsResult    *int
+	FindStarsErr       error
+	UsageResult        diskusage.Usage
+	UsageErr           error
 	ForgetArrowErr     error
 	ForgetArrowCalls   int
 
@@ -113,6 +109,13 @@ func (m *Vault) WorkDir(
 	return m.WorkDirValue, m.WorkDirErr
 }
 
+func (m *Vault) FindWorkDir(
+	ctx context.Context,
+	ns domain.Namespace,
+) (string, error) {
+	return m.WorkDir(ctx, ns)
+}
+
 func (m *Vault) DeleteWorkDir(
 	_ context.Context,
 	_ domain.Namespace,
@@ -154,6 +157,20 @@ func (m *Vault) SearchArrows(
 ) ([]vault.IndexRow, error) {
 	m.SearchArrowsQuery = q
 	return m.SearchArrowsResult, m.SearchArrowsErr
+}
+
+func (m *Vault) FindStars(
+	_ context.Context,
+	_ domain.Namespace,
+) (*int, error) {
+	return m.FindStarsResult, m.FindStarsErr
+}
+
+func (m *Vault) Usage(
+	_ context.Context,
+	_ domain.Namespace,
+) (diskusage.Usage, error) {
+	return m.UsageResult, m.UsageErr
 }
 
 func (m *Vault) ForgetArrow(

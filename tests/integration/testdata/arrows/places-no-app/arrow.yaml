@@ -1,0 +1,19 @@
+schema: "arrow@v0"
+metadata:
+  name: quiver-test.places-no-app
+  description: Arrow whose install leaves out the app it is started through
+targets:
+  "*":
+    lifecycle:
+      install:
+        - type: run
+          command: echo installed
+          title: Install
+      uninstall:
+        - type: run
+          command: echo uninstalled
+          title: Uninstall
+    expose:
+      desktop:
+        - name: Missing
+          path: auto

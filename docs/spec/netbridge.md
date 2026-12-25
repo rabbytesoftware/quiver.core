@@ -1,410 +1,324 @@
 # Quiver — Netbridge
 
-Related specs: [domain.md](domain.md) · [manifests/v0/arrow.md](manifests/v0/arrow.md) · [usecases.md](usecases.md) · [architecture.md](architecture.md)
+Related specs: [domain.md](domain.md) · [manifests/v0/arrow.md](manifests/v0/arrow.md) · [usecases.md](usecases.md) · [subscriptions.md](subscriptions.md) · [architecture.md](architecture.md)
 
 ## 1. Purpose
 
-Netbridge owns dynamic **TCP/UDP port allocation** and best-effort **router port forwarding** for arrows that need to expose network endpoints (game servers, web services, etc.).
+Netbridge holds two facts about a port of an arrow, and keeps them apart:
 
-When the assembler resolves variables for an execution, it walks the arrow's `netbridge:` block and asks Netbridge for a port per entry. Netbridge picks an available port number, attempts to open it on the local router, persists the allocation, and returns the port number to the caller. The caller binds the port name (e.g., `GAME_PORT`) to that number in the variable map.
+| Fact | Lasts | Set by |
+|---|---|---|
+| **Reserved** — the number belongs to the arrow | As long as the arrow's runtime lives | `Reserve` |
+| **Open** — the router sends traffic from the internet to it | As long as the run that needs it goes on | `Expose` |
 
-Allocations are **ephemeral** and **owner-scoped**. They are released in bulk by an opaque `ownerKey` — the assembler uses the arrow namespace string. Netbridge does not interpret the key.
+Reserving never talks to the router. A port is opened when the run whose steps use it has begun, asked for again while that run goes on, and closed when the run has ended, however it ended.
 
-The package lives at `internal/engine/netbridge`. The container in `internal/engine/container.go` constructs one Netbridge per process, backed by a SQLite event store at `events/netbridge.db`.
+Ports are grouped by an opaque `owner`. The app layer passes the arrow's namespace; Netbridge doesn't interpret it.
+
+The package lives at `internal/engine/netbridge`. `internal/engine/container.go` builds one per process, over the event store `events/netbridge.db`.
 
 ---
 
 ## 2. Public Interface
 
-A single interface, defined in `netbridge.go`:
+Defined in `netbridge.go`:
 
-| Method | Signature (informal) | Description |
-|---|---|---|
-| `Allocate` | `(ctx, ownerKey, protocol, preferred) → (port int, err error)` | Find an available port matching the protocol, attempt forwarding (best-effort), persist the allocation, return the port number. |
-| `DeallocateByOwner` | `(ctx, ownerKey) → err error` | Release every port allocated under `ownerKey`. Reverse forwarding for each (best-effort), then emit `DeallocatePort` per port. |
+| Method | What it does |
+|---|---|
+| `Reserve(ctx, owner, []PortRequest) error` | Gives each named port a number. Without a number from the person a name keeps the one it has. With one the reservation moves to it. When a number a person gave, or the one a name keeps, can't be had, the whole call is refused with a `PortTakenError` before anything has changed. The router isn't asked. Any other request that fails doesn't stop the rest; the errors are joined. |
+| `CheckNumbers(ctx, owner, []PortRequest) error` | Whether `Reserve` could give the numbers these requests choose. It changes no reservation, and it doesn't try a number the owner holds: the program that listens on it may be the owner's own. |
+| `Expose(ctx, owner, names) error` | Makes the open ports of the owner exactly the ones named: opens those, closes the rest. Calling it again with the same names changes nothing. An empty list closes everything. The router is asked to close all of them at once, so one that has vanished is waited for only once, and then to open one after another. It returns when the router has answered, or when its context ends. |
+| `Release(ctx, owner) error` | Gives up every port of the owner. The ones that are open are closed afterwards; the caller doesn't wait for the router. |
+| `Ports(ctx, owner) ([]ReservedPort, error)` | What the owner holds, by number. `Open` is true only while the router has said yes and the lease it granted hasn't run out. |
+| `Reassign(ctx, from, to) error` | Moves every port of one owner to another, with its number, its name and whether it is open. The router isn't asked: nothing changes for it. |
+| `Forwards() bool` | Whether this Quiver opens ports at all (`netbridge.enabled`). |
+| `StartRenewal(ctx)` / `StopRenewal(ctx) error` | Start and stop asking the router again for every open port. Starting twice is one renewal, and one that was stopped doesn't start again; stopping interrupts the round in progress and waits until it has ended, for as long as its context lasts. |
+| `Shutdown(ctx) error` | Stops the renewal and every question to a router, drains the aggregates and closes the read model it opened. Ports stay open on the router: an arrow outlives Core. |
 
-`protocol` is `domain/netbridge.Protocol`. `preferred = 0` means "no preference — pick any port from the ephemeral range". `preferred ∈ [1, 65535]` means "use this port if free, otherwise scan the ephemeral range".
-
-There is no per-port deallocation method on the public interface. Deallocation is always grouped by owner.
+A router that refuses is never an error of `Expose` or `Release`: it is logged, and shows as `Open: false` in `Ports`. What they return is a failure to read or record, or `ErrStopped` after `Shutdown`.
 
 ---
 
 ## 3. Domain Models
 
-Netbridge consumes two types from `internal/domain/netbridge`. These are the manifest-level intent — what the arrow author wrote — not the runtime allocation record.
+From `internal/domain/netbridge`:
 
-### `Protocol` (`internal/domain/netbridge/protocol.go`)
-
-| Constant | Value | Helpers |
+| Type | Fields | Notes |
 |---|---|---|
-| `ProtocolTCP` | `"tcp"` | `IsTCP()`, `IsValid()`, `String()` |
-| `ProtocolUDP` | `"udp"` | `IsUDP()`, `IsValid()`, `String()` |
-| `ProtocolTCPUDP` | `"tcp/udp"` | `IsTCPUDP()`, `IsValid()`, `String()` |
+| `Protocol` | `tcp`, `udp`, `tcp/udp` | `tcp/udp` is two mappings and two binds. |
+| `PortDef` | `Name`, `Protocol`, `Default`, `Required` | What the manifest declares. `Default` 0 means no preference. `Validate()` checks name, range and protocol; unique names are checked by the manifold ruleset (`ruleset/arrow/netbridge.go`). |
+| `PortRequest` | `Name`, `Protocol`, `Preferred`, `Chosen` | One port to reserve. `Preferred` is tried first and may be replaced by another number. `Chosen` is the number a person gave: it is this one or none. 0 means not given, for both. |
+| `PortTakenError` | `Name`, `Number`, `NotClosedYet` | A number that can't be had: a person gave it, or the name holds it and another program listens on it. `NotClosedYet` says that nobody else has it: the owner opened it for another protocol, and the router hasn't closed that yet. |
+| `ReservedPort` | `Name`, `Protocol`, `Number`, `Open` | One port as it is now. |
 
-Any other value is invalid. The TCP/UDP combined value triggers two underlying mappings during forwarding and two binds during availability checks.
+`PortAllocation` (`internal/ports/port_allocation.go`) is the aggregate, private to the engine:
 
-### `PortDef` (`internal/domain/netbridge/port_def.go`)
+| Field | Notes |
+|---|---|
+| `Port` | The number, and the aggregate's ID. |
+| `Protocol` | |
+| `OwnerKey` | |
+| `Name` | The name in the manifest. Empty on a number its owner gave up while the router still had it open, and on a port an earlier Quiver allocated, until its owner reserves that number under a name. `Ports` leaves nameless ones out. |
+| `Open` | Whether the router may have the port open. It is recorded **before** the router is asked, so a Core that dies in between finds the port at the next start and closes it. |
 
-The manifest port intent. One entry per `netbridge:` item in `arrow@v0`.
-
-| Field | Type | Notes |
-|---|---|---|
-| `Name` | `string` | Variable name exported into the execution environment (e.g., `GAME_PORT`). Required. |
-| `Protocol` | `Protocol` | One of the three protocol constants. |
-| `Default` | `int` | Preferred port. `0` means no preference. Must fall in `[MinPort, MaxPort]` (= `[1, 65535]`) when non-zero. |
-| `Required` | `bool` | If `true` and allocation fails, the assembler aborts the execution. If `false`, the failure is silently skipped. |
-
-`PortDef.Validate()` enforces non-empty name, in-range default, and valid protocol. Duplicate-name detection is enforced one layer up by the manifold ruleset (`internal/engine/manifold/ruleset/arrow/netbridge.go`), not by the engine.
-
-### `PortAllocation` (`internal/engine/netbridge/internal/ports/port_allocation.go`)
-
-The aggregate state — the runtime record of a granted port. Lives in netbridge's internal subpackage so it never leaks across the public interface.
-
-| Field | Type | Notes |
-|---|---|---|
-| `Port` | `int` | Aggregate ID. The actual port number that was allocated. |
-| `Protocol` | `domain/netbridge.Protocol` | Copied from the request. |
-| `OwnerKey` | `string` | The opaque grouping key supplied by the caller. |
-| `Forwarded` | `bool` | `true` iff at least one strategy successfully opened the port on the router. |
-
-The struct also carries a GORM `primaryKey` tag on `Port` and a `TableName()` method (`port_allocations`) for the SQLite-backed read model.
+Which numbers a run **needs** is a third fact, and it is only in memory: `Expose` sets it. A port that is recorded as open and that no run of this process needs is closed. So a Core that starts closes what the last one left open, without a list of who left it.
 
 ---
 
-## 4. Builder
+## 4. Which ports a run opens
 
-Netbridge is constructed via the builder in `builder.go`.
+The app layer decides, with `methodports.MethodPorts(arrow, target, method)` in `internal/domain/methodports`:
 
-| Method | Required | Default if omitted |
+| Method | Reserves | Opens |
 |---|---|---|
-| `WithEventStore(asynx/models.Store)` | Yes | Build returns `ErrBuildFailed`. |
-| `WithStore(PortStore)` | No | In-memory `PortStore` (`store.NewPortMemory()`), unless `WithDatabasePath` is set. Takes precedence over it; the caller owns a store it injects. |
-| `WithDatabasePath(path)` | No | SQLite read model at `path` (`store.NewPortSQLite`), opened by `Build` and closed by `Shutdown`. The engine container sets it to `netbridge_ports.db` in the store directory. |
-| `WithStrategies([]Strategy)` | No | Auto-discovered: UPnP probed first, NAT-PMP probed second; only those whose `Available(ctx)` returned `true` are retained. |
-| `WithEphemeralPortRange(start, end)` | No | `config.GetNetbridge().EphemeralPortStart` / `EphemeralPortEnd` (defaults to `49152` / `65535` from embedded `default.yaml`). |
+| `_execute` | Every declared port, except one that a custom method names and the steps of install, update and execute don't | The same |
+| A custom method | The ports its steps name | The same |
+| `_install`, `_update`, `_stop`, `_uninstall` | The ports their steps name, to write them into a file for example | None |
 
-`Build(ctx)` performs:
+A program can learn its port from a file that install wrote, and then no step of execute shows it. So a port belongs to `_execute` unless it is clearly only for a custom method.
 
-1. Validates `eventStore` is non-nil → wraps `ErrBuildFailed` if missing.
-2. Constructs an Asynx instance for the `ports.PortAllocation` aggregate with sharding `{Shards: 8, QueueDepth: 1000}`.
-3. Resolves the read model (injected, SQLite at `WithDatabasePath`, or in-memory).
-4. Resolves the ephemeral port range.
-5. Kicks off **strategy discovery** in a background goroutine (or, if `WithStrategies` was set, ships the injected slice through the channel synchronously). The result is delivered through a buffered channel of size 1.
-6. Calls the internal `newNetbridge` constructor, which subscribes the projection handler (`projections.HandlePortEvent`) to the `port.*` event family.
-7. Returns the wired `Netbridge` implementation.
+The same function gives the reservation, the ports a run records and opens, and the ports its consent names. So no run can open a port its consent doesn't name.
 
-The strategy channel is read lazily, on the first `Allocate` or `DeallocateByOwner`. The probe goroutine is launched at `Build()` time so it can run concurrently with whatever the caller does next, and each strategy's probe is bounded (5 s; NAT-PMP's own exchanges 3 s). Forwarding is best-effort, so a call waits at most 3 s for a discovery that has not finished and otherwise proceeds without strategies (nothing is forwarded or reversed by that call); the result is picked up by the first call after it arrives. Without these bounds a gateway that ignores NAT-PMP stalled the first allocation for about two minutes (go-nat-pmp's default retry schedule).
+What a run *uses* and what it *opens* are two facts. What it uses is what `MethodPorts` says. What it opens is on the row, as `Ports` of the run, and `ArrowRuntime.Ports()` gives those of every run of the arrow; it is empty for the lifecycle methods, when `netbridge.enabled` is off and for an app opened outside Quiver. A port keeps its number while a run uses it or has it open, so a manifest that changes under a running arrow doesn't move a port the run has open.
+
+A port the method doesn't use is reserved too when the person gave it a number: the run is told that number, but doesn't open it.
 
 ---
 
-## 5. Allocation Flow
+## 5. Reserving
 
-### Port search algorithm (`allocation.go`)
+The number a run is told and the number that is opened are always the same, because both are the reservation.
 
 ```mermaid
 flowchart TD
-    A[Allocate ctx ownerKey protocol preferred] --> B{preferred in 1..65535 or 0?}
-    B -- No --> E[ErrPortOutOfRange]
-    B -- Yes --> C{preferred > 0?}
-    C -- Yes --> D[Check read model]
-    D --> F{Already allocated?}
-    F -- No --> G[osBindTest port protocol]
-    G --> H{OS reports free?}
-    H -- Yes --> I[Use preferred]
-    F -- Yes --> J[Scan portStart..portEnd]
-    H -- No --> J
-    C -- No --> J
-    J --> K{Candidate free in read model AND OS?}
-    K -- Yes --> L[Use candidate]
-    K -- No --> M{Range exhausted?}
-    M -- No --> J
-    M -- Yes --> N[ErrNoPortAvailable]
-    I --> O[Forward via strategy chain]
-    L --> O
-    O --> P[Send AllocatePort command]
-    P --> Q[Return port]
+    A[Reserve owner, requests] --> B{Can every number that a person gave, or that a name keeps, be had?}
+    B -- No --> X[PortTakenError, nothing has changed]
+    B -- Yes --> C[The names with a given number leave their old one and get it]
+    C --> E{Owner holds this name?}
+    E -- Yes --> K[Kept as it is]
+    E -- No --> H{Preferred number can be had?}
+    H -- Yes --> I[The name gets it]
+    H -- No --> J[Next number of the range that can be had]
+    J --> I
 ```
 
-`isPortAvailable` first consults the read model (rejects ports already tracked by Netbridge), then runs `osBindTest`. The OS test calls `net.Listen("tcp", ":port")` for TCP, `net.ListenPacket("udp", ":port")` for UDP, or both for `tcp/udp`. Listeners are closed immediately. A failed bind is treated as "port in use" — *not* an error to propagate. Read-model errors do propagate.
+A number a name holds never moves without a number from the person. The person may have written it in the arrow's own files, in the settings of a friend's game or in a router, and Quiver can't change it there. So when another program listens on it, the run is refused and says which number it is. The person closes that program, or gives another number. A manifest that changes the protocol of a port keeps its number too: the reservation gets the new protocol, once the router has closed the number for the old one. Until then the run is refused, and the refusal says so (`NotClosedYet`). An update stops the arrow itself, so it waits for that answer before it goes on (§9). With forwarding off no router is ever asked to close it, so then it isn't waited for.
 
-### Forwarding step
+That wait can last. Quiver counts a number as closed when a router says so, or when Core has seen the whole lease go by. On another network, or with a router that can't be asked, and with Core never on for a whole lease, neither happens. Another number from the person is the way out.
 
-After a port is chosen but before persistence:
+All the numbers are looked at before anything changes, so two names of one arrow can change numbers with each other, and a refused call leaves every reservation as it was. The person's numbers are given out before any default.
 
-| Step | Detail |
-|---|---|
-| 1 | Lazily resolve the strategy slice (first call only). |
-| 2 | Iterate strategies in priority order. |
-| 3 | First `Forward(ctx, port, protocol)` that returns `nil` sets `forwarded = true` and breaks the loop. |
-| 4 | If every strategy errors (or the slice is empty), `forwarded = false`. |
-| 5 | Send `AllocatePort{Port, Protocol, OwnerKey, Forwarded}` through Asynx. |
+A number can be had when both are true:
 
-Forwarding failure does **not** fail `Allocate`. The port is still allocated locally. The `Forwarded` flag on the persisted aggregate records whether external reachability was achieved.
+- **Nobody holds it.** The owner itself may: under the same name, under no name, or under a name that leaves it in this call. A number that is still open for another protocol is held until it is closed.
+- **No program listens on it.** `listening.go` tries to listen, with TCP, UDP or both. It tries every address family and the local addresses by themselves, because macOS lets a program listen on all addresses while another one listens on `0.0.0.0` or `127.0.0.1` only. An address on which not even a free port can be had, like IPv6 on a computer without it, says nothing about the number. Neither does one that needs more rights: macOS refuses `127.0.0.1:80` to an ordinary user, but not port 80 on all addresses, and Linux refuses every number below 1024. For TCP `listening.go` then connects to that address on this computer: when something answers, the number is in use. For UDP there is nothing to ask, because a program that gets a datagram doesn't have to answer. So a UDP number below 1024 that another program uses isn't found on Linux, and the arrow's own program fails on it.
 
-### Sequence
+A number nobody asked for must also be one Quiver itself could listen on, on all addresses. So where a port below 1024 needs more rights, a default of 80 becomes another number, but a person who gives 80 gets it: the program may have the rights Quiver doesn't have.
 
-```mermaid
-sequenceDiagram
-    participant App as Assembler (app)
-    participant NB as Netbridge
-    participant RM as PortStore (read model)
-    participant Strat as Strategy chain
-    participant Ax as Asynx (port.* aggregate)
+A number that a run needs isn't tried: the program that listens on it is the arrow's own. Its name keeps it.
 
-    App->>NB: Allocate(ctx, ns, protocol, preferred)
-    NB->>RM: FindByPort(preferred)
-    RM-->>NB: nil (free)
-    NB->>NB: osBindTest(preferred, protocol)
-    Note right of NB: If taken, scan [portStart, portEnd]
-    NB->>Strat: Forward(ctx, port, protocol) per strategy
-    Strat-->>NB: first success or all errors
-    NB->>Ax: Send AllocatePort{port, protocol, ownerKey, forwarded}
-    Ax-->>RM: project port.Allocated → Save
-    Ax-->>NB: ack
-    NB-->>App: port number
-```
+Before a number is judged free its aggregate is read. If that one is claimed, the read model has missed it: it is saved there first.
+
+A number that is given up while the router may have it open loses its name and is closed. Only then can anyone else get it. Until then its owner can take it back.
+
+One lock covers reserving, and each command's projection is awaited before the next is sent. Without that, the second port of an arrow could be given the number the first has just taken. The lock is held for reading and recording only, never while a router is asked, so a start never waits for one.
 
 ---
 
-## 6. Deallocation Flow
+## 6. Opening and closing
 
-`DeallocateByOwner(ctx, ownerKey)`:
-
-```mermaid
-sequenceDiagram
-    participant App as Assembler (app)
-    participant NB as Netbridge
-    participant RM as PortStore
-    participant Strat as Strategy chain
-    participant Ax as Asynx
-
-    App->>NB: DeallocateByOwner(ctx, ownerKey)
-    NB->>RM: FindByOwner(ownerKey)
-    RM-->>NB: []PortAllocation
-    loop per allocation
-        loop per strategy
-            NB->>Strat: Reverse(ctx, port, protocol)
-            Strat-->>NB: error ignored
-        end
-        NB->>Ax: Send DeallocatePort{port}
-        Ax-->>RM: project port.Deallocated → Delete
-        Ax-->>NB: ack or error
-    end
-    NB-->>App: nil or first send error
-```
-
-Notable details, all confirmed in `netbridge.go`:
-
-- `Reverse` is called on **every** strategy in the chain (no early break, unlike `Forward`). Errors are silently discarded.
-- A failed `DeallocatePort` send aborts the loop and returns the error — remaining ports stay allocated and must be retried.
-- A read-model error on `FindByOwner` returns immediately; nothing is reversed or sent.
-- An unknown `ownerKey` returns `nil` (empty result set; loop never runs).
-
----
-
-## 7. Strategy Pattern
-
-The strategy interface in `internal/strategies/strategy.go`:
-
-| Method | Purpose |
+| Moment | Order |
 |---|---|
-| `Name() string` | Human label for logs (`"UPnP"`, `"NAT-PMP"`). |
-| `Available(ctx) bool` | Probe — used at builder time to filter the chain. |
-| `Forward(ctx, port, protocol) error` | Open a router mapping for the port. |
-| `Reverse(ctx, port, protocol) error` | Tear down the router mapping. |
+| Opening | Record `OpenPort`, then ask the router |
+| Closing | Ask the router, then record `ClosePort`, or `DeallocatePort` for a number that was given up |
 
-Two implementations ship today, both in `internal/strategies/`:
+In both orders a port the router may have open is recorded as open. When Core dies in the middle, the next start finds it and closes it.
 
-| Strategy | File | Probe condition | Mapping behaviour |
+`forwarding.go` settles each number by itself: it takes the number's turn (`core/turn`), reads what is recorded and needed at that moment, and then asks the router to open, to close, or nothing. So an older request can't undo a newer one, and one arrow never waits for the router's answer to another. One arrow's numbers are closed at the same time, and then opened one after another: a cheap router may drop a second question, and a port that is refused isn't asked for again before half a lease. An answer to a close that arrives when the port is needed again isn't recorded.
+
+| The router | What happens |
+|---|---|
+| Refuses to open | The port stays recorded and needed, and is asked for again when it is due |
+| Refuses to close, or doesn't answer | The port stays recorded as open, but is never renewed. It is asked to close again at every look (§7), and at the next start. A new router is looked for, and a warning is logged, only once in the time of a lease: a router that refuses every close would otherwise cause a search and a warning every half minute. As long as no router is known, every look does search. A gateway that stops answering in that time is looked for as well (§6). When the lease has certainly run out it counts as closed |
+| Never opened it | Nothing is asked when it closes: a mapping of that number is another device's |
+
+Whoever asks stops waiting as soon as its context ends. What a context ended before it was done is never recorded as done: a port whose closing was interrupted stays recorded as open.
+
+`internal/router` talks to the router:
+
+- It looks for one when the first port has to be opened or closed, never at start: a Quiver whose arrows need no ports asks nothing of the network. Each protocol has 5 seconds to answer. One that was found is kept until it refuses: when every known way refuses, it searches again and asks once more. So a router that was replaced, or got another address, is found without a restart.
+- UPnP keeps the gateway its own search found (`strategies/gateways.go`), because a search takes seconds and a port that isn't closed is asked for at every look. The next question searches again when:
+  - The gateway left the last one unanswered. A refusal is an answer. When the search finds it where it was and it stays silent, it is asked without another search, until the router looks for one itself.
+  - This computer no longer has the address the gateway was found from.
+
+  So a replaced router is found at the first question after one that stayed unanswered. It takes up to a lease when it was replaced while the old one was silent already, or when it has the old one's address and refuses.
+- One search runs at a time, and whoever needs one meanwhile takes its answer.
+- Several gateways can answer: a computer with two network cards may have two routers. The gateway asked is, among those found, the one this process opened that port at while the lease it granted runs; else the one kept from before; else the first that answered. One that left a question unanswered and is found again isn't kept while another is found. So a close goes to the router that has the mapping, and not to one that knows nothing of it. A gateway that refuses to open a port is no longer kept from before, so the next search may take another. After a restart Quiver doesn't know at which of two gateways a port was opened.
+- **Open** asks each protocol in order and stops at the first that says yes. It remembers until when the router said the port stays open, counted from the moment before it asked, on the wall clock: a computer that slept has lost its leases too.
+- **Close** asks every protocol, because the one that opened the port may have been another process, and each of them has to say yes.
+- One try, over all protocols, has 20 seconds.
+
+A refusal can be clear or in doubt. It is in doubt when the router didn't answer, or opened only one of two protocols (`strategies.ErrInDoubt`): the port may be open, so it is closed again later. After a clear one nothing was opened and nothing is closed.
+
+### Protocols
+
+`internal/strategies`, in the order they are asked:
+
+| Strategy | File | Found when | Mapping |
 |---|---|---|---|
-| UPnP | `upnp.go` | At least one IGD client returned by `internetgateway2.NewWANIPConnection1ClientsCtx`. | `AddPortMapping(remoteHost="", external=internal=port, internalClient=local-IPv4, lease=3600s, description="quiver")`. `tcp/udp` issues two calls. |
-| NAT-PMP | `natpmp.go` | Default gateway discovered AND `GetExternalAddress()` succeeds. | `AddPortMapping(proto, port, port, lifetime=3600)`. Reverse uses the same call with `lifetime=0` (NAT-PMP convention). `tcp/udp` issues two calls. |
+| UPnP | `upnp.go` | A gateway answers with a WAN connection | `AddPortMapping` with the lease, in whole seconds, to the address of this computer that the gateway answered to. |
+| NAT-PMP | `natpmp.go` | The default gateway answers `GetExternalAddress` | `AddPortMapping` with the lease. The router says how long it grants, which may be less. It may also hand out another external port than the one asked for: that mapping is given back and counts as refused, because the arrow would be told a number that doesn't reach it. |
 
-There is no "manual" strategy. Manual mappings are out of scope — if the user has already opened a port on their router, Netbridge does not detect it and will simply mark `Forwarded=false` if both auto strategies fail. The local allocation still succeeds.
+`tcp/udp` is two mappings, and both must succeed.
 
-### Selection / fallback
+Quiver deletes only what it made. Before a UPnP mapping is deleted it is read, and it is left alone unless it points at this computer and its description is Quiver's. A mapping that is gone is a success. Some routers don't say whose a mapping is, or don't know how to be asked. Then Quiver deletes a mapping that this process added, for that number and protocol, as long as the time the router granted for it runs and this computer is still on the network it was made on (`grants.go`): on another one the number may be another device's. A network is recognised by two addresses together, the one the gateway sees this computer at and the gateway's own (`network.go`). Two networks where both are the same can't be told apart. After a restart nothing is known about it, so it isn't deleted, and the lease ends it. The strategies are made once, when Netbridge is built, so a new search for a router forgets nothing. NAT-PMP keeps mappings apart by device itself.
 
-```mermaid
-flowchart TD
-    A[Build ctx] --> B{WithStrategies set?}
-    B -- Yes --> C[Use injected list verbatim]
-    B -- No --> D[Probe UPnP.Available]
-    D --> E{UPnP available?}
-    E -- Yes --> F[append UPnP]
-    E -- No --> G[skip UPnP]
-    F --> H[Probe NATPMP.Available]
-    G --> H
-    H --> I{NAT-PMP available?}
-    I -- Yes --> J[append NAT-PMP]
-    I -- No --> K[skip NAT-PMP]
-    J --> L[active strategies]
-    K --> L
-    C --> L
-    L --> M[Allocate: Forward each in order, break on first success]
-    L --> N[DeallocateByOwner: Reverse on every strategy regardless]
-```
+Some UPnP routers only open ports for good (fault 725). Those ports stay closed: Quiver always asks for a limited time, so that nothing stays open after it is gone. The reason is logged once.
 
-Probing happens **once per process** — kicked off in a goroutine at `Build()` and consumed once on first allocation behind a `sync.Once`. Network topology changes mid-session are not detected; restart the process to re-probe. Adding a new strategy means adding an entry to the `all := []strategies.Strategy{...}` slice in `builder.go`'s `discoverStrategies` and implementing the four interface methods. The public surface is unaffected.
+NAT-PMP exchanges have 3 seconds each: the library's own retries take about two minutes on a gateway that doesn't speak it.
 
 ---
 
-## 8. Persistence: Asynx Aggregate + Read Model
+## 7. Renewal
 
-Netbridge owns a private Asynx aggregate keyed by port number (`AggregateID = strconv.Itoa(c.Port)`).
+`internal/renewal` looks at every port recorded as open: once when it starts, and then every 30 seconds, or each half lease when that is shorter. Looking asks nothing of a router. A port is asked for only when it is due:
 
-### Commands (`internal/commands`)
-
-| Command | Validates against current state | Event emitted | Resulting aggregate |
-|---|---|---|---|
-| `AllocatePort{Port, Protocol, OwnerKey, Forwarded}` | Fails with `asynxModels.ErrValidation` if `current != nil && current.Port != 0` (port already live). | `port.Allocated` | New `PortAllocation` with the requested fields. |
-| `DeallocatePort{Port}` | Fails with `asynxModels.ErrValidation` if `current == nil` (no allocation to remove). | `port.Deallocated` | Zero-value `PortAllocation` (clears state). |
-
-Neither command snapshots (`ShouldSnapshot()` returns `false`).
-
-The duplicate-allocation race is *not* surfaced: `Allocate` checks the read model first via `findAvailablePort`, so the validate-time failure indicates a TOCTOU race that the search would normally avoid.
-
-### Projection (`internal/projections/port_events.go`)
-
-A single handler subscribes to `port.*`:
-
-| Event | Action |
+| The port | Due |
 |---|---|
-| `port.Allocated` | `readModel.Save(ctx, evt.Aggregate)` |
-| `port.Deallocated` | `readModel.Delete(ctx, evt.PreviousAggregate.Port)` |
-| anything else | no-op |
+| Was opened | After half of the time the router granted, which may be less than what was asked |
+| Was refused while an earlier lease still runs | After half of what is left of it |
+| Was refused otherwise | After half of the lease that is asked for |
+| Was refused to close | At the next look |
+| Is unknown to this process | At once |
 
-Save/Delete errors are silently ignored — the read model is best-effort. The Asynx event log remains the source of truth.
+That keeps a lease from running out, gives a port back to a router that restarted and forgot it, opens the ones a router refused before, and closes the ones it refused to close. A port that no run needs is closed in the same round and never renewed. The first round of a start therefore closes everything the last Core left open.
 
-### Read model interface
+The app layer starts it once the rows are recovered. It is stopped first thing at shutdown.
 
-`store.PortStore` (in `internal/store/store.go`) embeds the generic `adapterstore.Store[ports.PortAllocation, int]` and adds two specialised lookups:
+### Shutdown
 
-| Method | Returns |
-|---|---|
-| `Save(ctx, alloc)` | error |
-| `Delete(ctx, id int)` | error |
-| `FindByKey(ctx, id int)` | `*PortAllocation, error` |
-| `FindAll(ctx)` | `[]PortAllocation, error` |
-| `FindByPort(ctx, port int)` | `*PortAllocation, error` (alias for `FindByKey`) |
-| `FindByOwner(ctx, ownerKey)` | `[]PortAllocation, error` |
+A phase of the shutdown gets a share of the time, at least about 1.25 seconds for the whole runtime repository, and more when the phases before it needed less. No wait here takes all of what its phase has left (`shutdown.Share`), so the event stores after it can still drain:
 
-The package ships two implementations: in-memory (`memory.go`, the builder default, for tests) and SQLite-backed (`sqlite.go`, used by the engine container through `WithDatabasePath`). Both delegate to the generic adapter store. The production read model must be durable: the event store it is projected from is, and an in-memory read model starts empty over existing port aggregates on every process start. `FindByOwner` is implemented as a linear scan of `FindAll()` — not indexed.
+| Wait | Has | If the router doesn't answer |
+|---|---|---|
+| `app.Container` for the renewal | A quarter | The round is interrupted, and `Shutdown` waits for it again |
+| `exposure.Stop` for the ports of the runs that just ended | Half | They are interrupted, and it waits until they have ended |
+| `Shutdown`, for the renewal, then for the questions still open, then its own aggregate | A quarter for each of the first two waits | They are interrupted, and the aggregate drains |
+
+What wasn't closed is still recorded as open, and is closed at the next start.
+
+A Core that dies leaves its ports open for at most one lease. The next start closes them earlier.
 
 ---
 
-## 9. Lifecycle Coupling with Arrows
+## 8. Persistence
 
-Netbridge has no concept of "arrow" or "execution"; it just sees `ownerKey` strings. The app layer at `internal/app/repositories/runtime/internal/assembler/internal/variables.go` is the integration point.
+The aggregate is keyed by the number. Every command snapshots. `DeallocatePort` leaves the zero value, which counts as free. It snapshots too: after a snapshot store that failed, the aggregate would otherwise be built from an older one, and a freed number would read as claimed.
 
-| Arrow lifecycle event | Netbridge interaction |
+| Command | Refused when | Event |
+|---|---|---|
+| `AllocatePort{Port, Protocol, OwnerKey, Name}` | The number is claimed | `port.Allocated` |
+| `OpenPort{Port}` | Not claimed, or open | `port.Opened` |
+| `ClosePort{Port}` | Not claimed, or closed | `port.Closed` |
+| `ReassignPort{Port, OwnerKey, Name}` | Not claimed | `port.Reassigned` |
+| `DeallocatePort{Port}` | Not claimed | `port.Deallocated` |
+
+`internal/projections` follows `port.*`: `port.Deallocated` deletes the row and every other event saves it. The row lives in the events database itself when that is SQLite (`bind.Host`), so it is readable the moment `Send` returns, and a write that fails drops the event with it. With an injected or in-memory store it is an ordinary subscription.
+
+`store.PortStore` adds `FindByPort`, `FindByOwner` and `FindByName` to the generic store. A projection that fails is logged. Production uses `NewPortHosted`, which also copies in the rows an earlier release kept in `store/netbridge_ports.db`. `NewPortSQLite` and `NewPortMemory` are for a builder without a hosted event store, and for tests.
+
+---
+
+## 9. How the app layer uses it
+
+| Moment | What happens |
 |---|---|
-| Manifest validation | `manifold/ruleset/arrow/netbridge.go` runs `PortDef.Validate()` per entry and rejects duplicate names. No allocation yet. |
-| Variable assembly (any method execution) | For each `arrow.Netbridge` entry the runtime does not already hold a port for, `Allocate(ctx, namespace, port.Protocol, port.Default)` is called. Result `→ vars[port.Name] = strconv.Itoa(allocated)`. On error: abort if `Required`, skip otherwise. This is **layer 4** of the 6-layer variable resolution pipeline (between manifest defaults and stored vars from last execution). A port named in the stored variables of the previous execution is **held**: it is not allocated again, and layer 5 supplies its number. |
-| Method execution begins / ends | No Netbridge work. The ports stay with the arrow, so a method run beside a live server sees the number that server is bound to. |
-| Arrow uninstall | No Netbridge work: the ports stay held with the arrow's runtime, and a reinstall runs on the same numbers. |
-| Runtime forgotten (arrow removed from the catalogue) | `runtime.Forget` calls `DeallocateByOwner(ctx, namespace)` before forgetting the aggregate, whether or not a runtime aggregate exists (an install that failed after allocating leaves ports but no runtime). A failed release stops the forget so it can be retried. |
+| A manifest is read | The ruleset checks each `PortDef` and that names are unique. |
+| A method is assembled | `Reserve` for the ports this method uses. The number a person gave for that name is `Chosen`; the one of the last run, or else the manifest's `default`, is `Preferred`. Then every reserved port of the arrow is a variable of the steps, with its number, whatever the caller or an earlier run said. A number that can't be had, given or held, refuses the run with `port_taken`, before anything of it starts, its services included. A port that is `required` and has no number stops the start; others are skipped and logged. |
+| `_stop` or `_uninstall` is assembled | The ports the arrow holds keep their number and aren't looked at, whatever the person gives: these methods open nothing, and a program that took a number must not keep an arrow from being removed. |
+| An update is asked for | `CheckNumbers` with the numbers the person gave for the ports of the target's manifest, before the running arrow is stopped (`runtime.CheckUpdate`). A number that can't be had refuses the update, and the arrow runs on. |
+| An update has stopped the arrow | Its program is really gone then, or the stop has failed and the update is refused. So the arrow's own program is never the one that listens on a port the update needs. The ports are settled once more and the router's answer is awaited (`exposure.Settle`), for 30 seconds at most, before the target is staged. Without that the update would nearly always reserve before the router has closed a port whose protocol changes, and be refused with the arrow down. A router that doesn't answer in that time doesn't stop the update: only a changed protocol is refused then. |
+| A method is assembled while the arrow runs | The ports of the program and of the method that runs keep their number, whatever the person gives: a method beside a server gets the number the server listens on. Any other number the arrow holds isn't looked at either, unless the person gives another one: whoever listens on it, the running arrow is the likely one. |
+| A run has begun, or ended | `Expose` with the ports that the runtime row says are open, by `runtime/internal/exposure`: those of the arrow's run, of the method beside it, and of the run a `_stop` is ending. It reads the row at that moment instead of trusting the event, so events that arrive late or twice can't leave a port open. One arrow is settled one at a time; two arrows don't wait for each other. A row that can't be read has no open ports. |
+| A run ends, fails, is stopped or killed | The same: its end closes what it opened. |
+| Core starts | After the rows are recovered, and the ports of the programs it follows again are settled, renewal starts, and its first round closes every port that no run of this process needs. An arrow whose program Core follows again needs its ports, so they stay open. One that is only `detached` doesn't: Core can't tell when it ends, so its ports would stay open for good. |
+| Core shuts down | Renewal stops, and the runs that end with Core close their ports. Those of an `execute` that outlives Core stay open until the next start, or for one lease. |
+| Uninstall | Nothing: the numbers stay with the arrow, so a reinstall gets the same ones. |
+| The runtime is forgotten (Reset, or the arrow is removed) | `Release`. When it fails the runtime isn't forgotten, so it can be tried again. |
+| An arrow becomes another row | `Reassign`, so it keeps its numbers and stays open. It is used from switching to another version on. |
 
-The assembler uses the **bare namespace string** as the owner key. Netbridge serializes `Allocate` and `DeallocateByOwner` and waits for each command's projection before returning, so back-to-back allocations (the assembler allocates every declared port in a row) and concurrent assemblies never pick a port whose allocation is still being projected.
+A start never waits for a router. Assembling and beginning a run take one turn per arrow, so a second start can't move the reservation between the two. Everything in `exposure` happens beside the run, except the wait of an update, and a router that is slow or gone delays neither a start nor Core's own start.
 
 ---
 
 ## 10. Configuration
 
-`internal/core/config/default.yaml`:
-
-| Key | Type | Default | Effect |
-|---|---|---|---|
-| `config.netbridge.enabled` | bool | `true` | Read by callers; Netbridge itself does not gate behaviour on this. |
-| `config.netbridge.ephemeral_port_start` | int | `49152` | Lower bound of the fallback scan range. |
-| `config.netbridge.ephemeral_port_end` | int | `65535` | Upper bound of the fallback scan range. |
-
-Accessed via `config.GetNetbridge()`. Overridden per-instance by `Builder.WithEphemeralPortRange(start, end)`. The built-in defaults follow IANA's recommended ephemeral/dynamic range.
-
----
-
-## 11. Error Categories
-
-Sentinels exported from `errors.go`:
-
-| Error | Returned when | Wrap pattern |
+| Key | Default | Effect |
 |---|---|---|
-| `ErrNoPortAvailable` | The fallback scan exhausted `[portStart, portEnd]` without finding a free port. | bare sentinel |
-| `ErrPortOutOfRange` | `preferred` is non-zero and outside `[1, 65535]`. | `fmt.Errorf("%w: %d", ErrPortOutOfRange, preferred)` |
-| `ErrBuildFailed` | `Build(ctx)` is missing the event store, or Asynx itself failed to construct. | `fmt.Errorf("%w: %s", ErrBuildFailed, "missing EventStore")` or `fmt.Errorf("%w: %w", ErrBuildFailed, err)` |
+| `config.netbridge.enabled` | `true` | Off: numbers are still reserved, nothing is ever opened, no router is looked for, and no method asks for internet access. |
+| `config.netbridge.ephemeral_port_start` | `49152` | First number of the range that is searched. |
+| `config.netbridge.ephemeral_port_end` | `65535` | Last number of that range. |
+| `config.netbridge.lease` | `1h` | How long a router is asked to keep a port open. A router may grant less. It is asked again after half of what it granted. |
 
-Other error sources:
+They are read when Netbridge is built, so a change needs a restart.
 
-| Source | Surfacing |
-|---|---|
-| Read-model query (`FindByPort`, `FindByOwner`) | Propagated verbatim from `Allocate` / `DeallocateByOwner`. |
-| OS bind test | Failure interpreted as "port in use", not surfaced as an error. |
-| Strategy `Forward` | Each strategy's error is swallowed; only the cumulative `Forwarded` flag is preserved. |
-| Strategy `Reverse` | Always swallowed during deallocation. |
-| Asynx `Send` | Propagated. `AllocatePort` returns the asynx error to the caller; `DeallocatePort` aborts the deallocation loop on first error. |
-| Asynx projection (`Save` / `Delete`) | Discarded — the event log is authoritative. |
-
-There is no public error for "duplicate allocation" — the search algorithm prevents it from being attempted, and if it ever races through, asynx returns its generic `ErrValidation` which propagates as the wrapped Send error.
+The builder (`builder.go`) needs an event store and a snapshot store. The rest is optional: `WithDatabasePath`, `WithStore`, `WithStrategies`, `WithForwarding`, `WithEphemeralPortRange`, `WithLease`, `WithRenewalTicks` and `WithClock`. The last four replace configuration and time in tests.
 
 ---
 
-## 12. Internal Package Layout
+## 11. Errors
+
+| Error | When |
+|---|---|
+| `ErrNoPortAvailable` | No number in the range is free. |
+| `ErrPortOutOfRange` | A number is outside 1–65535. |
+| `*netbridge.PortTakenError` (`internal/domain/netbridge`) | A number a person gave is held by another arrow or name, or another program listens on it. Or that happened to the number a name holds. Or the owner's own earlier opening, for another protocol, isn't closed on the router yet (`NotClosedYet`). The app layer answers `port_taken`. |
+| `ErrStopped` | A router should be asked after `Shutdown`. |
+| `ErrBuildFailed` | A store is missing, or the aggregate can't be built. |
+
+`router.ErrRefused` and the errors of `strategies` stay inside the engine: they are logged.
+
+---
+
+## 12. Package layout
 
 ```
 internal/engine/netbridge/
-├── netbridge.go               # Netbridge interface + service implementation
-├── builder.go                 # Builder, strategy discovery goroutine, defaults
-├── allocation.go              # findAvailablePort, isPortAvailable, osBindTest
-├── errors.go                  # Sentinel errors
-├── allocation_bench_test.go
-├── allocation_test.go
-├── netbridge_test.go
+├── netbridge.go          # The interface, what an owner holds, and recording
+├── allocation.go         # Reserve: which name gets which number
+├── refusal.go            # Which numbers can't be had, for Reserve and CheckNumbers
+├── claim.go              # Whether a number is free, someone else's, or the owner's and not closed yet
+├── numbers.go            # What an owner holds, leaves and may have in use while its numbers are judged
+├── forwarding.go         # Expose: opens, closes and renews
+├── listening.go          # Whether a program listens on a number
+├── listening_address.go
+├── listen_fn.go
+├── candidates.go         # Which protocols answer
+├── builder.go            # Construction and defaults
+├── errors.go
 └── internal/
-    ├── ports/
-    │   └── port_allocation.go         # Aggregate state struct
-    ├── commands/
-    │   ├── allocate_port.go           # AllocatePort command
-    │   └── deallocate_port.go         # DeallocatePort command
-    ├── projections/
-    │   └── port_events.go             # port.* → PortStore handler
-    ├── store/
-    │   ├── store.go                   # PortStore interface
-    │   ├── port_store.go              # Shared portStore wrapper
-    │   ├── memory.go                  # NewPortMemory (in-memory adapter)
-    │   └── sqlite.go                  # NewPortSQLite (sqlite-backed adapter)
-    ├── strategies/
-    │   ├── strategy.go                # Strategy interface
-    │   ├── upnp.go                    # UPnP IGD via huin/goupnp
-    │   └── natpmp.go                  # NAT-PMP via jackpal/go-nat-pmp
+    ├── ports/         # PortAllocation, the aggregate, and its events
+    ├── commands/      # allocate, open, close, reassign, deallocate
+    ├── projections/   # port.* → the read model
+    ├── store/         # PortStore: hosted, SQLite, memory
+    ├── router/        # Finds a router, opens and closes, remembers until when
+    ├── renewal/       # The rounds that look at every open port
+    ├── strategies/    # UPnP and NAT-PMP
     └── mocks/
-        ├── always_available_strategy.go
-        ├── err_find_by_owner_read_model.go
-        ├── memory_event_store.go
-        └── stub_read_model.go
 ```
 
-Note: `domain/netbridge.Protocol` and `domain/netbridge.PortDef` come from the **domain layer**, not from a netbridge-internal `ports` package. The internal `ports` package only owns the runtime aggregate state (`PortAllocation`).
+Tests never reach a router. The engine's own tests pass `WithStrategies` fakes, other packages use `internal/mocks.Netbridge`, and the integration kit turns forwarding off in its home and refuses to run otherwise.
 
 ---
 
-## 13. Constraints and Invariants
+## 13. Invariants
 
-- **Owner-scoped**, not arrow-scoped. Netbridge does not import from `internal/domain/arrow`-style packages — only `domain/netbridge` for the manifest types.
-- **Best-effort forwarding.** Allocation succeeds even when both UPnP and NAT-PMP fail; the caller observes external reachability through the `Forwarded` field on the persisted aggregate.
-- **Concurrent, bounded strategy discovery.** Probing starts in a goroutine at `Build()` time. A call never waits more than the discovery wait (3 s) for it; the result arrives through a buffered channel and is read under the allocation mutex by the first call that finds it.
-- **No interface-leak of strategies.** UPnP, NAT-PMP, and IGD types are confined to `internal/strategies`. The public `Netbridge` interface mentions ports and protocols only.
-- **Event log is the source of truth.** The read model is rebuildable from the asynx stream. Read-model writes during projection are silently ignored if they fail.
-- **A read model behind the event store heals.** Before claiming a port `Allocate` reads its aggregate; one that is already live (the read model missed it: allocations made before the database existed, a lost projection, an in-memory model after a restart) is saved into the read model and the search moves on, so `AllocatePort`'s `ErrValidation` is never how a stale port is discovered and `DeallocateByOwner` can later release it. At most 64 such ports are adopted per call; beyond that `Allocate` returns `ErrNoPortAvailable`.
-- **Serialized allocation.** `Allocate` and `DeallocateByOwner` hold one mutex and wait for the read model to reflect their commands before returning. The read model is projected asynchronously: without the wait, a second allocation could pick the port the first just took and its `AllocatePort` would be rejected with `ErrValidation`.
-- **Port stability.** An arrow keeps the numbers of its first execution for as long as its runtime lives (see §9). A partial allocation left by a `Required` failure stays held under the owner key and is released with the rest by `DeallocateByOwner` when the runtime is forgotten.
-
----
-
-## 14. Cross-references
-
-| Topic | Spec |
-|---|---|
-| `PortDef` location in the manifest schema | [manifests/v0/arrow.md § netbridge](manifests/v0/arrow.md) (line ~91) |
-| Variable resolution layer 4 (Netbridge ports) | [usecases.md § resolveVariables](usecases.md) (priority 4) |
-| Port deallocation timing relative to lifecycle methods | [usecases.md § Port deallocation](usecases.md) |
-| `PortDef` and `Protocol` as domain types | [domain.md § Supporting Types](domain.md) |
-| Container wiring (event store + Build) | `internal/engine/container.go` |
+- A port is open only while a run of this Core that names it goes on, or for one lease after Core died or the router refused to close it.
+- The number a run is told is the number that is opened.
+- A port the router may have open is recorded as open.
+- A mapping that a router says is another device's is never deleted.
+- A number moves only when the person gives another one.
+- No lock is held while a router is asked.
+- Opening or closing never fails a run.
+- A number stays with its arrow, under its name, for as long as the arrow's runtime lives.
+- No method opens a port its consent doesn't name.

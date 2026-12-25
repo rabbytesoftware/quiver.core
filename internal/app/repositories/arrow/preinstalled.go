@@ -139,8 +139,6 @@ func (s *arrowService) markIfPreinstalled(
 	return nil
 }
 
-// runsWithoutInstall reports an arrow with an execute and no install for this
-// platform: there is nothing to install, so it is ready the moment it is added.
 func (s *arrowService) runsWithoutInstall(
 	arrow *domain.Arrow,
 ) bool {
@@ -148,8 +146,8 @@ func (s *arrowService) runsWithoutInstall(
 		return false
 	}
 
-	target, ok := arrow.Targets[s.preinstalled.os]
-	return ok && len(target.Lifecycle.Install) == 0 && len(target.Lifecycle.Execute) > 0
+	target := arrow.Targets[s.preinstalled.os]
+	return arrow.Startable(s.preinstalled.os) && len(target.Lifecycle.Install) == 0
 }
 
 // preinstalledSteps returns the steps Add should probe with, or nothing at all

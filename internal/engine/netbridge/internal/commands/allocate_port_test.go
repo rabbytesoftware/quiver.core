@@ -22,7 +22,7 @@ func TestAllocatePort_EventName(
 	t *testing.T,
 ) {
 	cmd := AllocatePort{}
-	assert.Equal(t, "port.Allocated", cmd.EventName())
+	assert.Equal(t, ports.EventAllocated, cmd.EventName())
 }
 
 func TestAllocatePort_ShouldSnapshot(
@@ -59,16 +59,16 @@ func TestAllocatePort_EmitEvent(
 	t *testing.T,
 ) {
 	cmd := AllocatePort{
-		Port:      8080,
-		Protocol:  netbridge.ProtocolTCP,
-		OwnerKey:  "owner-1",
-		Forwarded: true,
+		Port:     8080,
+		Protocol: netbridge.ProtocolTCP,
+		OwnerKey: "owner-1",
+		Name:     "GAME_PORT",
 	}
 
-	result := cmd.EmitEvent(nil)
-
-	assert.Equal(t, 8080, result.Port)
-	assert.Equal(t, netbridge.ProtocolTCP, result.Protocol)
-	assert.Equal(t, "owner-1", result.OwnerKey)
-	assert.True(t, result.Forwarded)
+	assert.Equal(t, ports.PortAllocation{
+		Port:     8080,
+		Protocol: netbridge.ProtocolTCP,
+		OwnerKey: "owner-1",
+		Name:     "GAME_PORT",
+	}, cmd.EmitEvent(nil))
 }

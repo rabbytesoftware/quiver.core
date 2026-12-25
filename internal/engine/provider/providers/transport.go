@@ -11,6 +11,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	fnsconfig "github.com/rabbytesoftware/quiver.core/internal/core/fns/config"
+	"github.com/rabbytesoftware/quiver.core/internal/core/throttle"
 )
 
 type transport struct {
@@ -140,60 +141,13 @@ func (t transport) classify(
 		return nil
 	}
 
-	if resp.Status == http.StatusTooManyRequests || t.isExhausted(resp) {
-		return &RateLimitedError{Host: t.host, RetryAfter: t.retryAfter(resp.Headers)}
+	if wait, isAsked := throttle.Asked(resp.Status, resp.Headers, t.now()); isAsked {
+		return &RateLimitedError{Host: t.host, RetryAfter: wait}
 	}
 	if resp.Status == http.StatusUnauthorized || resp.Status == http.StatusForbidden {
 		return &UnauthorizedError{Host: t.host}
 	}
 	return fmt.Errorf("provider %s: http %d", t.host, resp.Status)
-}
-
-// isExhausted reads the budget header a 403 carries when the refusal is a rate
-// limit rather than a credentials problem.
-func (t transport) isExhausted(
-	resp fns.Response,
-) bool {
-	return resp.Status == http.StatusForbidden &&
-		resp.Headers.Get("X-RateLimit-Remaining") == "0"
-}
-
-// retryAfter prefers the explicit Retry-After header, falling back to the
-// absolute reset stamp. A stamp already in the past clamps to zero rather than
-// becoming a negative wait.
-func (t transport) retryAfter(
-	headers http.Header,
-) time.Duration {
-	if raw := headers.Get("Retry-After"); raw != "" {
-		return t.parseRetryAfter(raw)
-	}
-
-	reset, err := strconv.ParseInt(headers.Get("X-RateLimit-Reset"), 10, 64)
-	if err != nil {
-		return 0
-	}
-	return clampDuration(time.Unix(reset, 0).Sub(t.now()))
-}
-
-func (t transport) parseRetryAfter(
-	raw string,
-) time.Duration {
-	if seconds, err := strconv.Atoi(raw); err == nil {
-		return clampDuration(time.Duration(seconds) * time.Second)
-	}
-	if at, err := http.ParseTime(raw); err == nil {
-		return clampDuration(at.Sub(t.now()))
-	}
-	return 0
-}
-
-func clampDuration(
-	d time.Duration,
-) time.Duration {
-	if d < 0 {
-		return 0
-	}
-	return d
 }
 
 // withLimit appends the page size the host understands, leaving the URL alone

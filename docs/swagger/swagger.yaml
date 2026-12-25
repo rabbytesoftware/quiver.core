@@ -2,27 +2,30 @@ basePath: /v0
 consumes:
 - application/json
 definitions:
+  assessment.Assessment:
+    properties:
+      confidence:
+        type: string
+      warnings:
+        items:
+          type: string
+        type: array
+    type: object
   config.API:
     properties:
       host:
         type: string
     type: object
-  config.ArrowAutoRetry:
-    properties:
-      enabled:
-        type: boolean
-      retries:
-        minimum: 0
-        type: integer
-    type: object
   config.Arrows:
     properties:
-      auto_retry:
-        $ref: '#/definitions/config.ArrowAutoRetry'
+      app_watch_interval:
+        type: string
       extract_max_bytes:
         minimum: 1
         type: integer
       self_update_channel:
+        type: string
+      star_ttl:
         type: string
       version_check_interval:
         type: string
@@ -69,6 +72,14 @@ definitions:
       ephemeral_port_start:
         maximum: 65535
         minimum: 1
+        type: integer
+      lease:
+        type: string
+    type: object
+  config.Output:
+    properties:
+      max_bytes:
+        minimum: 2
         type: integer
     type: object
   config.Recommendation:
@@ -145,12 +156,29 @@ definitions:
       ttl:
         type: string
     type: object
+  disk.UsageDTO:
+    properties:
+      bytes:
+        type: integer
+      files:
+        type: integer
+      measured_at:
+        type: string
+    type: object
   domain.ArrowGenerator:
     properties:
       confidence:
         type: string
+      general_warnings:
+        items:
+          type: string
+        type: array
       name:
         type: string
+      platforms:
+        additionalProperties:
+          $ref: '#/definitions/assessment.Assessment'
+        type: object
       warnings:
         items:
           type: string
@@ -265,6 +293,8 @@ definitions:
         type: string
       path:
         type: string
+      process:
+        type: string
     type: object
   domain.Method:
     properties:
@@ -295,6 +325,10 @@ definitions:
         $ref: '#/definitions/domain.Expose'
       lifecycle:
         $ref: '#/definitions/domain.TargetLifecycle'
+      method_order:
+        items:
+          type: string
+        type: array
       methods:
         additionalProperties:
           $ref: '#/definitions/domain.Method'
@@ -401,11 +435,19 @@ definitions:
     type: object
   dto.ArrowDetailDTO:
     properties:
+      accepts:
+        items:
+          $ref: '#/definitions/extension.AcceptedTypeDTO'
+        type: array
       active_run:
         $ref: '#/definitions/dto.RunRecordDTO'
       available:
         $ref: '#/definitions/dto.AvailableDTO'
       description:
+        type: string
+      extends:
+        type: string
+      extension_type:
         type: string
       inference:
         $ref: '#/definitions/dto.InferenceDTO'
@@ -419,6 +461,10 @@ definitions:
         type: string
       license:
         type: string
+      methods:
+        items:
+          $ref: '#/definitions/method.DTO'
+        type: array
       name:
         type: string
       namespace:
@@ -426,32 +472,50 @@ definitions:
       origin:
         type: string
       outdated:
-        description: Outdated is true exactly when Available is set.
         type: boolean
+      parent:
+        type: string
       resolved_ref:
         type: string
       selector_kind:
-        description: SelectorKind is one of "pin", "channel", "constraint" or "commit".
         enum:
         - pin
         - channel
         - constraint
         - commit
         type: string
+      stars:
+        type: integer
       state:
         type: string
       tags:
         items:
           type: string
         type: array
+      usage:
+        $ref: '#/definitions/disk.UsageDTO'
       user_installed:
         type: boolean
     type: object
   dto.ArrowListItemDTO:
     properties:
+      accepts:
+        items:
+          $ref: '#/definitions/extension.AcceptedTypeDTO'
+        type: array
+      compatible_os:
+        items:
+          type: string
+        type: array
       confidence:
         type: string
       description:
+        type: string
+      extends:
+        type: string
+      extension_type:
+        type: string
+      host_confidence:
         type: string
       media:
         $ref: '#/definitions/domain.ArrowMedia'
@@ -461,6 +525,12 @@ definitions:
         type: string
       origin:
         type: string
+      parent:
+        type: string
+      stars:
+        type: integer
+      startable:
+        type: boolean
       tags:
         items:
           type: string
@@ -506,14 +576,14 @@ definitions:
         $ref: '#/definitions/dto.RunRecordDTO'
       last_return:
         $ref: '#/definitions/dto.ReturnDTO'
+      last_side_return:
+        $ref: '#/definitions/dto.ReturnDTO'
       namespace:
         type: string
       settling:
-        description: |-
-          Settling is true while an update has not committed yet, including the
-          moment after its steps ended and before its row advanced. Only REST
-          reads set it; streamed runtime events omit it.
         type: boolean
+      side_run:
+        $ref: '#/definitions/dto.RunRecordDTO'
       state:
         type: string
     type: object
@@ -548,7 +618,15 @@ definitions:
     type: object
   dto.CollectionArrowDTO:
     properties:
+      accepts:
+        items:
+          $ref: '#/definitions/extension.AcceptedTypeDTO'
+        type: array
       description:
+        type: string
+      extends:
+        type: string
+      extension_type:
         type: string
       media:
         $ref: '#/definitions/domain.ArrowMedia'
@@ -692,7 +770,11 @@ definitions:
     type: object
   dto.DiscoverRequestDTO:
     properties:
+      extends:
+        type: string
       q:
+        type: string
+      type:
         type: string
     type: object
   dto.DiscoveryJobDTO:
@@ -781,8 +863,16 @@ definitions:
     properties:
       confidence:
         type: string
+      general_warnings:
+        items:
+          type: string
+        type: array
       generator:
         type: string
+      platforms:
+        additionalProperties:
+          $ref: '#/definitions/platform.InferenceDTO'
+        type: object
       warnings:
         items:
           type: string
@@ -798,6 +888,8 @@ definitions:
         type: string
       resolved_ref:
         type: string
+      startable:
+        type: boolean
       state:
         type: string
     type: object
@@ -852,9 +944,6 @@ definitions:
   dto.ReturnDTO:
     properties:
       execution_id:
-        description: |-
-          ExecutionID names the run this return ended; two returns of the same
-          method are the same run exactly when their IDs match.
         type: string
       method:
         type: string
@@ -863,6 +952,7 @@ definitions:
         - success
         - failed
         - cancelled
+        - unknown
         type: string
       steps:
         items:
@@ -892,10 +982,11 @@ definitions:
     type: object
   dto.SearchResultDTO:
     properties:
+      accepts:
+        items:
+          $ref: '#/definitions/extension.AcceptedTypeDTO'
+        type: array
       compatible_os:
-        description: |-
-          CompatibleOS is a denormalised projection of the last compile and is
-          advisory: install-time re-resolution is authoritative.
         items:
           type: string
         type: array
@@ -903,25 +994,18 @@ definitions:
         type: string
       description:
         type: string
+      extends:
+        type: string
+      extension_type:
+        type: string
+      host_confidence:
+        type: string
       installed:
-        description: |-
-          Installed says the catalog holds the arrow, which is the only thing that
-          separates what you have from what you could have. It is narrower than
-          Known and never follows from it: an arrow can be on this machine because
-          a search once cached its manifest, which installs nothing.
         type: boolean
       known:
-        description: |-
-          Known says the arrow is already on this machine by either route — the
-          catalog holds it, or the vault index cached its manifest. Every GET
-          /v0/search result is known by construction. A client merging streamed
-          results over an already-rendered list must keep its own row when this is
-          true, or it will overwrite a correct provenance with a less specific one.
         type: boolean
       media:
-        allOf:
-        - $ref: '#/definitions/domain.ArrowMedia'
-        description: Media is the icon/banner pair declared by the manifest.
+        $ref: '#/definitions/domain.ArrowMedia'
       name:
         type: string
       namespace:
@@ -929,10 +1013,6 @@ definitions:
       origin:
         type: string
       provenance:
-        description: |-
-          Provenance is empty when the server cannot say: a streamed result the
-          catalog already holds is known to be yours, but discovery does not know
-          which provenance your catalog recorded for it.
         type: string
       source:
         type: string
@@ -943,8 +1023,6 @@ definitions:
           type: string
         type: array
       versions:
-        description: Versions are the refs known locally, not every ref that exists
-          upstream.
         items:
           type: string
         type: array
@@ -964,6 +1042,8 @@ definitions:
         type: string
       pid:
         type: integer
+      started_by:
+        type: string
     type: object
   dto.StepProgressDTO:
     properties:
@@ -972,6 +1052,8 @@ definitions:
       index:
         type: integer
       note:
+        type: string
+      output:
         type: string
       status:
         type: string
@@ -1052,6 +1134,8 @@ definitions:
         $ref: '#/definitions/config.Manifold'
       netbridge:
         $ref: '#/definitions/config.Netbridge'
+      output:
+        $ref: '#/definitions/config.Output'
       recommendation:
         $ref: '#/definitions/config.Recommendation'
       search:
@@ -1059,8 +1143,31 @@ definitions:
       vault:
         $ref: '#/definitions/config.Vault'
     type: object
+  extension.AcceptedTypeDTO:
+    properties:
+      key:
+        type: string
+      label:
+        type: string
+      plural:
+        type: string
+    type: object
+  health.DTO:
+    properties:
+      reason:
+        type: string
+      started_by:
+        type: string
+      status:
+        type: string
+    type: object
   libs.ErrResponse:
     properties:
+      code:
+        type: string
+      detail:
+        additionalProperties: {}
+        type: object
       error:
         type: string
       namespace:
@@ -1089,6 +1196,44 @@ definitions:
       success:
         type: boolean
     type: object
+  method.ConsentDTO:
+    properties:
+      permissions:
+        items:
+          $ref: '#/definitions/method.ConsentPermissionDTO'
+        type: array
+      required:
+        type: boolean
+    type: object
+  method.ConsentPermissionDTO:
+    properties:
+      arrow:
+        type: string
+      ports:
+        items:
+          type: string
+        type: array
+      type:
+        enum:
+        - internet
+        type: string
+    type: object
+  method.DTO:
+    properties:
+      available_in:
+        items:
+          type: string
+        type: array
+      consent:
+        $ref: '#/definitions/method.ConsentDTO'
+      kind:
+        enum:
+        - lifecycle
+        - custom
+        type: string
+      name:
+        type: string
+    type: object
   netbridge.PortDef:
     properties:
       default:
@@ -1110,6 +1255,33 @@ definitions:
     - ProtocolTCP
     - ProtocolUDP
     - ProtocolTCPUDP
+  output.DTO:
+    properties:
+      execution_id:
+        type: string
+      method:
+        type: string
+      running:
+        type: boolean
+      text:
+        type: string
+      truncated:
+        type: boolean
+    type: object
+  platform.DTO:
+    properties:
+      platform:
+        type: string
+    type: object
+  platform.InferenceDTO:
+    properties:
+      confidence:
+        type: string
+      warnings:
+        items:
+          type: string
+        type: array
+    type: object
   usecases.Config:
     properties:
       api:
@@ -1124,6 +1296,8 @@ definitions:
         $ref: '#/definitions/config.Manifold'
       netbridge:
         $ref: '#/definitions/config.Netbridge'
+      output:
+        $ref: '#/definitions/config.Output'
       recommendation:
         $ref: '#/definitions/config.Recommendation'
       search:
@@ -1654,6 +1828,48 @@ paths:
       summary: Get arrow readme
       tags:
       - arrows
+  /arrow/{ns}/usage:
+    get:
+      description: 'Counts the bytes and files of the arrow''s own folder now and
+        answers with the result. Nothing is stored: the usage on the arrow detail
+        changes after an install, an update or a switch.'
+      parameters:
+      - description: Arrow namespace
+        in: path
+        name: ns
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/libs.QueryResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/disk.UsageDTO'
+              type: object
+        "400":
+          description: Invalid namespace
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "422":
+          description: The arrow is not installed
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Measure an arrow's folder
+      tags:
+      - arrows
   /auth/devices:
     get:
       description: Reachable only from the daemon's own host, and only when the daemon
@@ -2145,16 +2361,22 @@ paths:
       - console
   /health:
     get:
-      description: Returns {"status":"ok"} when the daemon is running.
+      description: Returns {"status":"ok"} once Core is ready. From the moment Core
+        answers at all until then it returns 503 with {"status":"starting","reason":"..."},
+        where reason says what it waits for. On the local socket both answers also
+        carry started_by, the id the program that started Core gave it, when it gave
+        one. Neither answer has the envelope of the other endpoints.
       produces:
       - application/json
       responses:
         "200":
-          description: Daemon is healthy
+          description: Core is ready
           schema:
-            additionalProperties:
-              type: string
-            type: object
+            $ref: '#/definitions/health.DTO'
+        "503":
+          description: Core is starting
+          schema:
+            $ref: '#/definitions/health.DTO'
       summary: Health check
       tags:
       - system
@@ -2317,7 +2539,9 @@ paths:
             $ref: '#/definitions/libs.ErrResponse'
         "422":
           description: State violation, e.g. an update while the previous one is still
-            settling
+            settling, a service of the arrow could not be started, the arrow installed
+            no app to start (no_app), or a port number that was asked for is already
+            in use
           schema:
             $ref: '#/definitions/libs.ErrResponse'
         "500":
@@ -2325,6 +2549,49 @@ paths:
           schema:
             $ref: '#/definitions/libs.ErrResponse'
       summary: Execute method
+      tags:
+      - runtime
+  /runtime/{ns}/output:
+    get:
+      description: Returns what the last run of a method printed, normal and error
+        output together, in the order it was written. Without method, the last run
+        of execute. Use the WebSocket upgrade on the same route to follow a run while
+        it prints.
+      parameters:
+      - description: Arrow namespace
+        in: path
+        name: ns
+        required: true
+        type: string
+      - description: Method name (default execute)
+        in: query
+        name: method
+        type: string
+      - description: How many of the last lines (default 200, at most 5000)
+        in: query
+        name: tail
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/libs.QueryResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/output.DTO'
+              type: object
+        "404":
+          description: Arrow not found, or the method never ran (output_not_found)
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Read output
       tags:
       - runtime
   /search:
@@ -2509,6 +2776,29 @@ paths:
           schema:
             $ref: '#/definitions/libs.ErrResponse'
       summary: Set up PATH
+      tags:
+      - system
+  /system/platform:
+    get:
+      description: Names the machine this daemon runs on as os/architecture, the same
+        names a manifest's targets and compatible_os use.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/libs.QueryResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/platform.DTO'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Read the daemon's platform
       tags:
       - system
   /system/shutdown:

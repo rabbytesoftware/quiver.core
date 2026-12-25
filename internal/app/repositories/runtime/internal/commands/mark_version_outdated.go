@@ -5,6 +5,7 @@ import (
 
 	asynxModels "github.com/char2cs/asynx/models"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/row"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -45,18 +46,11 @@ func (c MarkVersionOutdated) Validate(current *domainRuntime.ArrowRuntime) error
 	return nil
 }
 
-func (c MarkVersionOutdated) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	return domainRuntime.ArrowRuntime{
-		Ref:            c.Namespace,
-		State:          domain.ArrowStateOutdated,
-		LastReturn:     preserveLastReturn(current),
-		PendingDepSync: preservePendingDepSync(current),
-	}
-}
-
-func preservePendingDepSync(current *domainRuntime.ArrowRuntime) *domainRuntime.DepSyncInfo {
-	if current == nil {
-		return nil
-	}
-	return current.PendingDepSync
+func (c MarkVersionOutdated) EmitEvent(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
+	next := row.Carried(current)
+	next.Ref = c.Namespace
+	next.State = domain.ArrowStateOutdated
+	return next
 }

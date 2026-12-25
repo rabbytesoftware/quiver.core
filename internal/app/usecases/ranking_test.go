@@ -69,39 +69,32 @@ func TestPositionScores_FirstRowRanksHighest(t *testing.T) {
 	assert.Equal(t, []float64{2, 1, 0}, positionScores(3))
 }
 
-func TestApplyBoosts_ExactNameBeatsHighStarFuzzyMatch(t *testing.T) {
-	exact := models.SearchResult{Name: "kafka", Stars: 0}
-	popular := models.SearchResult{Name: "kafka-ui", Stars: 400000}
-
-	// Equal textual relevance, and equal curation: only the name and the stars
-	// separate them.
+func TestApplyBoosts_ExactNameBeatsHighStarFuzzyMatch(
+	t *testing.T,
+) {
+	exact := models.SearchResult{Name: "kafka", Stars: new(0)}
+	popular := models.SearchResult{Name: "kafka-ui", Stars: new(400000)}
 	exactScore := applyBoosts(0.5, exact, "kafka", false)
 	popularScore := applyBoosts(0.5, popular, "kafka", false)
 
 	assert.Greater(t, exactScore, popularScore)
-	// No star count can ever make up an exact name match.
 	assert.Less(t, starBoostMax, exactNameBoost)
 }
 
-// TestApplyBoosts_ExactNameSurvivesTheWorstPosition is the worst case the
-// comment on exactNameBoost promises to survive, and the one the test above
-// cannot see: it holds base equal for both rows, so it compares boosts in
-// isolation and never crosses the normalised span. Here relevance and
-// popularity both favour the stranger — it ranks first while the exactly named
-// arrow ranks last — so the exact-name boost has to beat the full span plus the
-// star boost, not merely the star boost.
-func TestApplyBoosts_ExactNameSurvivesTheWorstPosition(t *testing.T) {
+func TestApplyBoosts_ExactNameSurvivesTheWorstPosition(
+	t *testing.T,
+) {
 	bases := normalise(positionScores(2))
 
 	stranger := applyBoosts(
 		bases[0],
-		models.SearchResult{Name: "widget-ui", Stars: 400000},
+		models.SearchResult{Name: "widget-ui", Stars: new(400000)},
 		"widget",
 		false,
 	)
 	exact := applyBoosts(
 		bases[1],
-		models.SearchResult{Name: "widget", Stars: 0},
+		models.SearchResult{Name: "widget", Stars: new(0)},
 		"widget",
 		false,
 	)
@@ -132,22 +125,18 @@ func TestApplyBoosts_FollowedCollectionBeatsEqualStranger(t *testing.T) {
 	assert.InDelta(t, followedBoost, followedScore-strangerScore, 1e-9)
 }
 
-func TestApplyBoosts_StarBoostSaturates(t *testing.T) {
+func TestApplyBoosts_StarBoostSaturates(
+	t *testing.T,
+) {
 	base := models.SearchResult{Name: "thing"}
 
 	starsOf := func(n int) float64 {
 		r := base
-		r.Stars = n
+		r.Stars = &n
 		return applyBoosts(0.0, r, "query", false)
 	}
-
-	// Capped: no star count can add more than starBoostMax.
 	assert.InDelta(t, starBoostMax, starsOf(400000), 1e-9)
 	assert.InDelta(t, starBoostMax, starsOf(4000000), 1e-9)
-
-	// Saturating: a tenfold jump at the top of the range moves the score far
-	// less than the same jump near the bottom, and never enough to overturn an
-	// exact name match.
 	topDecade := starsOf(400000) - starsOf(40000)
 	bottomDecade := starsOf(40000) - starsOf(4000)
 	assert.Less(t, topDecade, bottomDecade)
@@ -155,13 +144,15 @@ func TestApplyBoosts_StarBoostSaturates(t *testing.T) {
 	assert.Less(t, starBoostMax, exactNameBoost)
 }
 
-func TestApplyBoosts_ZeroStarsAddsNothing(t *testing.T) {
+func TestApplyBoosts_NoStarsAddNothing(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name  string
-		stars int
+		stars *int
 	}{
-		{name: "zero", stars: 0},
-		{name: "negative", stars: -5},
+		{name: "zero", stars: new(0)},
+		{name: "never learned"},
 	}
 
 	for _, tc := range testCases {

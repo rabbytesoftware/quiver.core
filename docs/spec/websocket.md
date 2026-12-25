@@ -47,6 +47,7 @@ The `{namespace}` placeholder in all endpoint definitions below refers to the **
 | `ws://host/v0/arrow/{namespace}` | `arrowEventDTO` | Single arrow (or glob) — catalog changes |
 | `ws://host/v0/runtime` | `ArrowRuntimeDTO` | All arrows — runtime/execution events |
 | `ws://host/v0/runtime/{namespace}` | `ArrowRuntimeDTO` | Single arrow (or glob) — runtime/execution events |
+| `ws://host/v0/runtime/{namespace}/output` | `output.EventDTO` | One method of one arrow — what it prints |
 | `ws://host/v0/collection` | `collectionEventDTO` | All collections — follow/unfollow events |
 | `ws://host/v0/collection/{namespace}` | `collectionEventDTO` | Single collection (or glob) — follow/unfollow events |
 | `ws://host/v0/search/discover/{job}` | `SearchResultDTO` | One discovery job — verified search results |
@@ -60,20 +61,20 @@ The Arrow channel additionally honours a `user_installed` query filter (see § 4
 
 ### 3.1 Arrow Channel — `/v0/arrow` and `/v0/arrow/{namespace}`
 
-Pushes an `ArrowDTO` whenever the catalog mutates: an arrow is added, advanced to a new version, has its manifest refreshed, is marked installed or uninstalled, has a version check recorded, is promoted to user-installed, is used, or is forgotten. Routes are registered in `internal/api/v0/endpoints/arrows/routes.go` via the `dispatch` helper, which forwards to the WS broadcaster when the request carries `Upgrade: websocket`.
+Pushes an `ArrowDTO` whenever the catalog mutates: an arrow is added, advanced to a new version, has its manifest refreshed, is marked installed or uninstalled, has a version check recorded, learns another number of stars, has its folder measured after an install or an update, is promoted to user-installed, is used, or is forgotten. Routes are registered in `internal/api/v0/endpoints/arrows/routes.go` via the `dispatch` helper, which forwards to the WS broadcaster when the request carries `Upgrade: websocket`.
 
-**Triggers:** `arrow.added.*`, `arrow.advanced.*`, `arrow.manifest_refreshed.*`, `arrow.installed.*`, `arrow.uninstalled.*`, `arrow.available_checked.*`, `arrow.user_installed.*`, `arrow.last_used.*`, plus the asynx `OnForget` hook when an arrow is deleted.
+**Triggers:** `arrow.added.*`, `arrow.advanced.*`, `arrow.manifest_refreshed.*`, `arrow.installed.*`, `arrow.uninstalled.*`, `arrow.available_checked.*`, `arrow.stars_checked.*`, `arrow.measured.*`, `arrow.app_recorded.*`, `arrow.user_installed.*`, `arrow.last_used.*`, plus the asynx `OnForget` hook when an arrow is deleted.
 
 It also pushes an `upserted` frame with `user_installed: false` when a cached manifest that had expired is served and then refreshed from its host in the background, or when a view of a refless namespace answered from the vault is re-checked behind the answer and the namespace now stands at another commit, for an arrow that has no catalog row. The frame is the signal to re-read `GET /v0/arrow/{ns}` and any collection that lists it.
 
-The payload carries no version or row state: a client that needs `resolved_ref` or `available` re-reads `GET /v0/arrow/{ns}`.
+The payload carries no version or row state: a client that needs `resolved_ref`, `available` or `usage` re-reads `GET /v0/arrow/{ns}`. `stars` is left out while the number is unknown. `startable` is on every `upserted` message and on no `removed` one. When an install, an update or a failed start shows that the arrow has no app to start, an `upserted` message says so.
 
 ```json
 // upserted (add, advance, refresh, install, version check, ...)
 { "event": "upserted", "namespace": "github.com/char2cs/gaming.collection/cs2@v1.0.0",
   "name": "CS2 Server", "description": "...", "tags": ["fps"],
   "media": { "icon": "", "banner": "" }, "user_installed": true,
-  "last_used_at": "2026-08-01T09:30:00Z" }
+  "last_used_at": "2026-08-01T09:30:00Z", "stars": 1240, "startable": true }
 
 // removed (OnForget)
 { "event": "removed", "namespace": "github.com/char2cs/gaming.collection/cs2@v1.0.0",
@@ -99,7 +100,7 @@ The filter compares with `ExactMatch` against `strconv.FormatBool(a.UserInstalle
 
 Pushes an `ArrowRuntimeDTO` on every transition or progress tick of an arrow's lifecycle. This is the high-frequency channel — `runtime.step_advanced` fires as often as the wizard advances steps.
 
-**Triggers:** `runtime.begun.*`, `runtime.ended.*`, `runtime.recovered.*`, `runtime.detached.*`, `runtime.pid_recorded.*`, `runtime.outdated.*`, `runtime.outdated_cleared.*`, `runtime.step_advanced.*`.
+**Triggers:** `runtime.begun.*`, `runtime.ended.*`, `runtime.recovered.*`, `runtime.detached.*`, `runtime.pid_recorded.*`, `runtime.outdated.*`, `runtime.outdated_cleared.*`, `runtime.step_advanced.*`, `runtime.side_begun.*`, `runtime.side_advanced.*`, `runtime.side_ended.*`.
 
 ```json
 { "namespace": "github.com/user/cs2", "state": "running",
@@ -107,7 +108,7 @@ Pushes an `ArrowRuntimeDTO` on every transition or progress tick of an arrow's l
   "last_return": null }
 ```
 
-Routes are registered in `internal/api/v0/endpoints/runtime/routes.go`. Unlike arrow and collection, the runtime route is WS-only — there is no REST GET handler on `/runtime`, so the routes pass `runtimeWS` directly without a `dispatch` wrapper.
+Routes are registered in `internal/api/v0/endpoints/runtime/routes.go`. Without the upgrade the same paths answer the runtime as it is now ([http-api.md §6.3](http-api.md#63-runtime)).
 
 ---
 
@@ -153,6 +154,25 @@ Streams the verified results of one discovery pass (`POST /v0/search/discover` r
 
 ---
 
+### 3.5 Output Channel — `/v0/runtime/{namespace}/output`
+
+What one method of one arrow prints, from `?method=` (`execute` when it isn't given) and `?tail=` lines back (200 when it isn't given, 5,000 at most). The namespace is one arrow here and not a glob. If the arrow or the output doesn't exist, the handshake is refused with a 404 and its code.
+
+```json
+{ "event": "output", "method": "execute", "execution_id": "…", "text": "Listening on 8080\n" }
+{ "event": "ended", "method": "execute", "execution_id": "…" }
+```
+
+- The first `output` is the tail. It is empty when the run has printed nothing yet. What is printed after it follows without a gap.
+- `ended` is the last message. The run is over, and the server closes the connection.
+- A program that the run left running may still print after `ended`. That text belongs to the run and only `GET` shows it. For the same reason the last lines of a failed step may hold lines of a program that an earlier step left behind.
+- A connection that closes without `ended` was cut, for example because Core stopped. Connect again.
+- Each connection reads the file at its own speed, so this channel has no broadcaster, and a slow client never slows the program or another client. A client that takes nothing for 10 seconds while more waits for it is cut.
+- Core keeps the last `output.max_bytes` of a run. It removes half of that at a time, and what a program prints while it does so comes on top until the next time. When text was removed before a slow client got it, the connection closes without `ended`. Connect again: the new tail begins with the oldest text that is kept, and `GET` says that the output is `truncated`.
+- A program that empties its own output, as a script on Linux does that writes to `/dev/stderr`, is followed from the new beginning. On Windows a program can't empty the output it was given.
+
+---
+
 ## 4. DTO Definitions
 
 DTOs are produced by the `From()` mappers in `internal/api/v0/dto/`. The same DTOs are reused by REST list/detail endpoints where applicable — but the WS variants are the bare aggregate views and do not include the cross-aggregate fields some REST detail responses synthesise.
@@ -170,6 +190,7 @@ Every arrow channel message is an `arrowEventDTO` — a single struct that wraps
 | Tags | `tags` | `string[]` | From `ArrowMeta.Tags`. Null on `"removed"`. |
 | UserInstalled | `user_installed` | `bool` | True for user-intent arrows; false for deps or on `"removed"`. |
 | LastUsedAt | `last_used_at` | `string` | RFC3339 timestamp, omitted while the arrow has never completed an `_execute` run. Empty on `"removed"`. |
+| Startable | `startable` | `bool` | True when the arrow can be started on the machine the daemon runs on, the same value `GET /v0/arrow` gives. Always present on `"upserted"`, omitted on `"removed"`. |
 
 Clients should branch on `event` first. For `"upserted"`, upsert the payload into the local store. For `"removed"`, remove the entry by `namespace`. The non-namespace fields on a `"removed"` message carry no meaning.
 
@@ -183,6 +204,8 @@ Clients should branch on `event` first. For `"upserted"`, upsert the payload int
 | State | `state` | `string` | One of: `absent`, `installing`, `updating`, `ready`, `running`, `stopping`, `draining`, `detached`, `uninstalling`, `removed`, `outdated` (see [domain.md § ArrowState](domain.md#3-arrowstate-and-the-runtime-state-machine)). |
 | ActiveRun | `active_run` | `RunRecordDTO \| null` | `omitempty` — `null` when no execution is in progress. |
 | LastReturn | `last_return` | `ReturnDTO \| null` | `omitempty` — `null` when no execution has completed yet. |
+| SideRun | `side_run` | `RunRecordDTO \| null` | `omitempty` — the method that runs beside the running arrow. |
+| LastSideReturn | `last_side_return` | `ReturnDTO \| null` | `omitempty` — how the last of those ended. |
 
 `settling` (an update that has not committed yet) is a REST-only field of `GET /v0/runtime[/{ns}]`: WebSocket events do not carry it, so idle decisions must use the REST runtime read ([http-api.md](http-api.md)).
 
@@ -202,7 +225,7 @@ Clients should branch on `event` first. For `"upserted"`, upsert the payload int
 |---|---|---|---|
 | ExecutionID | `execution_id` | `string` | `omitempty` — the run this return ended. Two returns of one method are the same run exactly when their IDs match; empty for a return recorded before returns carried one. A client waiting for the run it just started compares against the return it read before starting it. |
 | Method | `method` | `string` | Method that completed. |
-| Outcome | `outcome` | `string` | `success`, `failed`, `cancelled`. |
+| Outcome | `outcome` | `string` | `success`, `failed`, `cancelled`, or `unknown` for a process Core couldn't see the end of. |
 | Variables | `variables` | `map[string]string` | `omitempty`. |
 | Steps | `steps` | `StepProgressDTO[]` | `omitempty` — final step states. |
 
@@ -215,6 +238,7 @@ Clients should branch on `event` first. For `"upserted"`, upsert the payload int
 | Title | `title` | `string` | Extracted by re-marshalling the underlying `Step` and reading its `title` JSON field. |
 | Type | `type` | `string` | `run`, `fetch`, `signal`, `dependencies`, etc. — from `Step.Type()`. |
 | Error | `error` | `string \| null` | `omitempty`. |
+| Output | `output` | `string` | `omitempty` — the last lines a failed `run` step printed. |
 
 ### 4.3 `collectionEventDTO`
 
@@ -235,7 +259,7 @@ The underlying Go type wrapping the WS payload is named `collectionEventDTO` (em
 
 ## 5. Event-to-Push Mapping
 
-The mapping is implemented in two places: the arrow repository's own subscribers (`registerProjections` in `internal/app/repositories/arrow/arrow.go`), and runtime + collection projections in `internal/app/repositories/container.go`'s `RegisterHubProjections`.
+The mapping is implemented in two places: the arrow repository's own subscribers (`RegisterReactions` in `internal/app/repositories/arrow/internal/reactions.go`), and runtime + collection projections in `internal/app/repositories/container.go`'s `RegisterHubProjections`.
 
 ### Arrow catalog feed — `Asynx[Arrow]`
 
@@ -245,7 +269,7 @@ The mapping is implemented in two places: the arrow repository's own subscribers
 | `arrow.advanced.*` | catalog projection | `arrowEventDTO` | `"upserted"` |
 | `arrow.manifest_refreshed.*` | catalog projection | `arrowEventDTO` | `"upserted"` |
 | `arrow.installed.*`, `arrow.uninstalled.*` | catalog projection | `arrowEventDTO` | `"upserted"` |
-| `arrow.available_checked.*`, `arrow.user_installed.*`, `arrow.last_used.*` | catalog projection | `arrowEventDTO` | `"upserted"` |
+| `arrow.available_checked.*`, `arrow.stars_checked.*`, `arrow.measured.*`, `arrow.app_recorded.*`, `arrow.user_installed.*`, `arrow.last_used.*` | catalog projection | `arrowEventDTO` | `"upserted"` |
 | `OnForget(Arrow)` | catalog projection | `arrowEventDTO` | `"removed"` |
 
 The broadcast is gated on the read-model write — if it fails, no broadcast fires.
@@ -262,6 +286,7 @@ The broadcast is gated on the read-model write — if it fails, no broadcast fir
 | `runtime.outdated.*` | `OnRuntimeOutdated` | `ArrowRuntimeDTO` |
 | `runtime.outdated_cleared.*` | `OnRuntimeOutdatedCleared` | `ArrowRuntimeDTO` |
 | `runtime.step_advanced.*` | `OnRuntimeStepAdvanced` | `ArrowRuntimeDTO` |
+| `runtime.side_begun.*`, `runtime.side_advanced.*`, `runtime.side_ended.*` | `OnSideChanged` | `ArrowRuntimeDTO` |
 
 `runtime.step_advanced` is the highest-frequency event — fires twice per wizard step (pending → running, running → completed/failed).
 
@@ -306,8 +331,8 @@ sequenceDiagram
 ```
 
 Dispatching:
-- Arrow and Collection routes use `dispatch(rest, ws)` — the same path serves REST GET when the request has no `Upgrade: websocket` header, and WS when it does.
-- Runtime routes are WS-only — `GET /v0/runtime` and `GET /v0/runtime/{ns}` go straight to the broadcaster.
+- Arrow, Collection and Runtime routes use `dispatch(rest, ws)` — the same path serves REST GET when the request has no `Upgrade: websocket` header, and WS when it does.
+- `GET /v0/runtime/{ns}/output` does the same, and streams from the file instead of a broadcaster.
 
 Failure responses:
 
@@ -316,7 +341,7 @@ Failure responses:
 | `Upgrade` header missing on a WS-only route, or upgrade negotiation fails | `400 Bad Request` |
 | Path doesn't match any registered route | `404 Not Found` (Gin default) |
 
-There is no `404` for "namespace not found" — the namespace path parameter is treated as a glob and matched against pushed events at runtime, so unknown namespaces simply receive nothing.
+There is no `404` for "namespace not found" — the namespace path parameter is treated as a glob and matched against pushed events at runtime, so unknown namespaces simply receive nothing. The output channel is the exception (§3.5).
 
 ### 6.2 Steady State
 

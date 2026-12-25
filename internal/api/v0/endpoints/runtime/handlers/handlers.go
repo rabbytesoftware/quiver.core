@@ -6,8 +6,8 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/libs"
-	"github.com/rabbytesoftware/quiver.core/internal/api/libs/apierr"
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	outputdto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/output"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -15,15 +15,17 @@ import (
 )
 
 type Handlers struct {
-	svc usecases.RuntimeUsecase
+	svc    usecases.RuntimeUsecase
+	output usecases.OutputUsecase
 }
 
-func New(svc usecases.RuntimeUsecase) *Handlers {
-	return &Handlers{svc: svc}
+func New(
+	svc usecases.RuntimeUsecase,
+	output usecases.OutputUsecase,
+) *Handlers {
+	return &Handlers{svc: svc, output: output}
 }
 
-// Execute triggers a lifecycle method on an arrow.
-//
 // @Summary      Execute method
 // @Description  Triggers a lifecycle method on an arrow (install, uninstall, execute, stop, update, or any custom method defined in the manifest). Returns 202 Accepted immediately when work started; progress is streamed via WebSocket. Returns 200 when there was nothing to do (install of an installed arrow, update of an arrow with nothing newer): no runtime event follows.
 // @Tags         runtime
@@ -36,10 +38,12 @@ func New(svc usecases.RuntimeUsecase) *Handlers {
 // @Failure      400     {object}  libs.ErrResponse                  "Invalid request, or a reserved variable was set"
 // @Failure      404     {object}  libs.ErrResponse                  "Arrow not found"
 // @Failure      409     {object}  libs.ErrResponse                  "Arrow already running, a cyclic dependency, or another identity's workdir occupies this identity's path (no step runs)"
-// @Failure      422     {object}  libs.ErrResponse                  "State violation, e.g. an update while the previous one is still settling"
+// @Failure      422     {object}  libs.ErrResponse                  "State violation, e.g. an update while the previous one is still settling, a service of the arrow could not be started, the arrow installed no app to start (no_app), or a port number that was asked for is already in use"
 // @Failure      500     {object}  libs.ErrResponse                  "Internal error"
 // @Router       /runtime/{ns}/{method} [post]
-func (h *Handlers) Execute(c *gin.Context) {
+func (h *Handlers) Execute(
+	c *gin.Context,
+) {
 	ns := domain.Namespace(c.Param("ns"))
 	method := c.Param("method")
 
@@ -49,10 +53,7 @@ func (h *Handlers) Execute(c *gin.Context) {
 	}
 
 	var (
-		err error
-		// started reports whether an execution was actually begun: install
-		// of an installed arrow and update of a current one are idempotent
-		// no-ops; every other method that reaches here has begun work.
+		err     error
 		started = true
 	)
 	switch method {
@@ -71,12 +72,10 @@ func (h *Handlers) Execute(c *gin.Context) {
 	}
 
 	if err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, string(ns), err)
+		libs.WriteFailure(c, err, string(ns))
 		return
 	}
 
-	// 202 when async work started; 200 when the call was an idempotent no-op.
 	status := http.StatusAccepted
 	if !started {
 		status = http.StatusOK
@@ -84,8 +83,6 @@ func (h *Handlers) Execute(c *gin.Context) {
 	libs.WriteMutationOK(c, status, string(ns))
 }
 
-// Get returns the runtime snapshot for a single arrow.
-//
 // @Summary      Get runtime
 // @Description  Returns the current runtime state for an arrow, including the active execution and the last completed return. settling is true while an update has not committed yet, even after its steps ended. Use the WebSocket upgrade on the same route to stream updates instead.
 // @Tags         runtime
@@ -95,25 +92,23 @@ func (h *Handlers) Execute(c *gin.Context) {
 // @Failure      404  {object}  libs.ErrResponse  "Arrow not found"
 // @Failure      500  {object}  libs.ErrResponse  "Internal error"
 // @Router       /runtime/{ns} [get]
-func (h *Handlers) Get(c *gin.Context) {
+func (h *Handlers) Get(
+	c *gin.Context,
+) {
 	ns := domain.Namespace(c.Param("ns"))
 
 	rt, err := h.svc.GetRuntime(c.Request.Context(), ns)
 	if err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, string(ns))
+		libs.WriteFailure(c, err, string(ns))
 		return
 	}
 	if rt == nil {
-		status, msg := apierr.StatusAndMessage(apperrors.ErrNotFound)
-		libs.WriteErr(c, status, msg, string(ns))
+		libs.WriteFailure(c, apperrors.ErrNotFound, string(ns))
 		return
 	}
 	libs.WriteQueryOK(c, h.runtimeDTO(*rt))
 }
 
-// List returns runtime snapshots for every arrow in the catalog.
-//
 // @Summary      List runtimes
 // @Description  Returns the current runtime state of every arrow in the catalog. Arrows that have never been installed report state "absent". settling marks an arrow whose update has not committed yet, even after its steps ended. Use the WebSocket upgrade on the same route to stream updates instead.
 // @Tags         runtime
@@ -121,11 +116,12 @@ func (h *Handlers) Get(c *gin.Context) {
 // @Success      200  {object}  libs.QueryResponse{data=[]apidto.ArrowRuntimeDTO}
 // @Failure      500  {object}  libs.ErrResponse  "Internal error"
 // @Router       /runtime [get]
-func (h *Handlers) List(c *gin.Context) {
+func (h *Handlers) List(
+	c *gin.Context,
+) {
 	runtimes, err := h.svc.ListRuntimes(c.Request.Context())
 	if err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, "")
+		libs.WriteFailure(c, err, "")
 		return
 	}
 
@@ -134,6 +130,31 @@ func (h *Handlers) List(c *gin.Context) {
 		dtos = append(dtos, h.runtimeDTO(rt))
 	}
 	libs.WriteQueryOK(c, dtos)
+}
+
+// @Summary      Read output
+// @Description  Returns what the last run of a method printed, normal and error output together, in the order it was written. Without method, the last run of execute. Use the WebSocket upgrade on the same route to follow a run while it prints.
+// @Tags         runtime
+// @Produce      json
+// @Param        ns      path   string  true   "Arrow namespace"
+// @Param        method  query  string  false  "Method name (default execute)"
+// @Param        tail    query  int     false  "How many of the last lines (default 200, at most 5000)"
+// @Success      200     {object}  libs.QueryResponse{data=outputdto.DTO}
+// @Failure      404     {object}  libs.ErrResponse  "Arrow not found, or the method never ran (output_not_found)"
+// @Failure      500     {object}  libs.ErrResponse  "Internal error"
+// @Router       /runtime/{ns}/output [get]
+func (h *Handlers) Output(
+	c *gin.Context,
+) {
+	ns := domain.Namespace(c.Param("ns"))
+	asked := outputdto.RequestFrom(c.Query("method"), c.Query("tail"))
+
+	read, err := h.output.Read(c.Request.Context(), ns, asked.Method, asked.Lines)
+	if err != nil {
+		libs.WriteFailure(c, err, string(ns))
+		return
+	}
+	libs.WriteQueryOK(c, outputdto.DTOFrom(read))
 }
 
 func (h *Handlers) runtimeDTO(rt domainRuntime.ArrowRuntime) apidto.ArrowRuntimeDTO {

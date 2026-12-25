@@ -12,14 +12,15 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/auth"
 )
 
-func TestProjector_Apply_WritesToStore(t *testing.T) {
-	st, err := devicestore.New(newTestDB(t))
-	require.NoError(t, err)
+func TestProjector_Apply_WritesToStore(
+	t *testing.T,
+) {
+	st := newStore(t)
 
 	p := devicestore.NewProjector(st)
 	now := time.Now()
 
-	err = p.Apply(context.Background(), auth.Device{
+	err := p.Apply(context.Background(), auth.Device{
 		ID: "dev-1", Label: "laptop", TokenHash: "hash-1",
 		State: auth.DeviceStateActive, PairedAt: now, LastSeenAt: now,
 	})

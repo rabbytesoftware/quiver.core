@@ -134,11 +134,13 @@ func TestSaveAt_OverwritesPreviousOverlay(t *testing.T) {
 	assert.Equal(t, "48h", got.Vault.TTL)
 }
 
-func TestSaveAt_EveryFieldRoundTrips(t *testing.T) {
+func TestSaveAt_EveryFieldRoundTrips(
+	t *testing.T,
+) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 
 	want := ConfigData{
-		Netbridge: Netbridge{Enabled: false, EphemeralPortStart: 50000, EphemeralPortEnd: 50500},
+		Netbridge: Netbridge{Enabled: false, EphemeralPortStart: 50000, EphemeralPortEnd: 50500, Lease: "2h"},
 		API:       API{Host: "tcp://127.0.0.1:9000"},
 		Logger:    Logger{Enabled: false, Level: "debug"},
 		Manifold: Manifold{
@@ -147,9 +149,10 @@ func TestSaveAt_EveryFieldRoundTrips(t *testing.T) {
 		},
 		Vault: Vault{SweepInterval: "10m", TTL: "48h", IndexTTL: "360h"},
 		Arrows: Arrows{
-			AutoRetry:            ArrowAutoRetry{Enabled: false, Retries: 7},
 			VersionCheckTTL:      "2h",
 			VersionCheckInterval: "3h",
+			AppWatchInterval:     "10s",
+			StarTTL:              "12h",
 			ExtractMaxBytes:      1073741824,
 		},
 		Search: Search{
@@ -158,7 +161,8 @@ func TestSaveAt_EveryFieldRoundTrips(t *testing.T) {
 			ProviderTimeout:  "20s",
 			Unmarked:         SearchUnmarked{MinStars: 5, ProbeLimit: 3},
 		},
-		Auth: Auth{PairingCodeTTL: "5m", RedeemRateLimit: 5, RedeemRateWindow: "1m"},
+		Auth:   Auth{PairingCodeTTL: "5m", RedeemRateLimit: 5, RedeemRateWindow: "1m"},
+		Output: Output{MaxBytes: 2097152},
 		Recommendation: Recommendation{
 			Enabled:         false,
 			RefreshInterval: "12h",
@@ -255,4 +259,20 @@ func TestSaveAt_EveryTableFieldPersists(t *testing.T) {
 			assert.NotContains(t, Differing(got, data), key, "%s did not survive the round trip", key)
 		})
 	}
+}
+
+func TestConfiguredAt_ASettingThatIsGone_IsPassedOver(
+	t *testing.T,
+) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	written := "config:\n  arrows:\n    auto_retry:\n      enabled: true\n      retries: 5\n    version_check_ttl: 2h\n"
+	require.NoError(t, os.WriteFile(path, []byte(written), 0o600))
+	want := Defaults()
+	want.Arrows.VersionCheckTTL = "2h"
+
+	got, corrected, err := configuredAt(path)
+
+	require.NoError(t, err)
+	assert.Empty(t, corrected)
+	assert.Equal(t, want, got)
 }

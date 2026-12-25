@@ -129,7 +129,7 @@ func TestAllowed_RealTree_ExposesExactlyTheApprovedCommands(
 		"arrow", "arrow add", "arrow list", "arrow refresh", "arrow remove", "arrow show",
 		"collection", "collection list", "collection show",
 		"health", "version", "info", "list", "methods", "search",
-		"install", "run", "stop", "uninstall", "update", "ps", "status",
+		"install", "run", "stop", "uninstall", "update", "ps", "status", "output",
 	}, reachable(root, root, nil), "a new command must be opted in on purpose")
 }
 

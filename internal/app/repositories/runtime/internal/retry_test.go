@@ -14,6 +14,7 @@ import (
 
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/placement"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -305,4 +306,121 @@ func TestSuperviseExecution_SupersededRun_DoesNotRetry(t *testing.T) {
 
 	assert.Zero(t, f.refreshes.Load())
 	assert.Zero(t, f.starts.Load())
+}
+
+type placedApps struct {
+	err         error
+	ended       []placement.Run
+	interrupted []placement.Run
+}
+
+func (p *placedApps) RunEnded(
+	_ context.Context,
+	run placement.Run,
+) error {
+	p.ended = append(p.ended, run)
+	return p.err
+}
+
+func (p *placedApps) RunInterrupted(
+	_ context.Context,
+	run placement.Run,
+) error {
+	p.interrupted = append(p.interrupted, run)
+	return p.err
+}
+
+type toldApps func()
+
+func (tell toldApps) RunEnded(
+	context.Context,
+	placement.Run,
+) error {
+	tell()
+	return nil
+}
+
+func (tell toldApps) RunInterrupted(
+	context.Context,
+	placement.Run,
+) error {
+	tell()
+	return nil
+}
+
+func TestSuperviseExecution_TellsWhatARunDidToTheApp(
+	t *testing.T,
+) {
+	const ns = domain.Namespace("github.com/user/repo@v1.0.0")
+	testCases := []struct {
+		name string
+		exec *fakeExecution
+		err  error
+		want placement.Run
+	}{
+		{
+			name: "an install", exec: succeedingExecution(),
+			want: placement.Run{Namespace: ns, Method: domain.MethodInstall, WorkDir: "/tmp/w", Outcome: domainRuntime.ExecutionOutcomeSuccess},
+		},
+		{
+			name: "one that can't be recorded", exec: succeedingExecution(), err: errBoom,
+			want: placement.Run{Namespace: ns, Method: domain.MethodInstall, WorkDir: "/tmp/w", Outcome: domainRuntime.ExecutionOutcomeSuccess},
+		},
+		{
+			name: "one that found no app", exec: failingExecution(fmt.Errorf("start: %w", wizard.ErrNoApp)),
+			want: placement.Run{Namespace: ns, Method: domain.MethodInstall, WorkDir: "/tmp/w", Outcome: domainRuntime.ExecutionOutcomeFailed, FoundNoApp: true},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			f := newRetryFixture(t)
+			apps := &placedApps{err: tc.err}
+			f.hooks.Placement = apps
+			seedInstallingRuntimeForHooks(t, f.ax, f.ns)
+
+			f.supervise(context.Background(), tc.exec, domain.MethodInstall)
+
+			assert.Equal(t, []placement.Run{tc.want}, apps.ended)
+			assert.Nil(t, f.runtime(t).Execution, "the run ends whatever is recorded of its app")
+		})
+	}
+}
+
+func TestSuperviseExecution_TellsAboutTheAppAfterTheStampAndBeforeTheEnd(
+	t *testing.T,
+) {
+	f := newRetryFixture(t)
+	seedInstallingRuntimeForHooks(t, f.ax, f.ns)
+	var order []string
+	f.hooks.MarkInstalled = func(
+		context.Context,
+		domain.Namespace,
+		time.Time,
+	) error {
+		order = append(order, "stamp")
+		return nil
+	}
+	f.hooks.Placement = toldApps(func() {
+		order = append(order, "app while "+string(f.runtime(t).State))
+	})
+
+	f.supervise(context.Background(), succeedingExecution(), domain.MethodInstall)
+
+	assert.Equal(t, []string{"stamp", "app while installing"}, order)
+}
+
+func TestSuperviseExecution_SupersededRun_TellsNothing(
+	t *testing.T,
+) {
+	f := newRetryFixture(t)
+	apps := &placedApps{}
+	f.hooks.Placement = apps
+	_, err := f.ax.Send(context.Background(), commands.BeginInstall{Namespace: f.ns, ExecutionID: "another run"})
+	require.NoError(t, err)
+
+	f.supervise(context.Background(), succeedingExecution(), domain.MethodInstall)
+
+	assert.Empty(t, apps.ended)
 }

@@ -80,6 +80,15 @@ When you detach, the arrow keeps running in the background:
     run `quiver status github.com/rabbyte/chat` to check
 ```
 
+An arrow counts as running until everything it started has ended, also when its own command ended first. Every other method, such as an install or one of the arrow's own, waits 30 seconds at most for the programs it started and then leaves them running. `quiver stop` ends all of it, except your default web browser: a page that an arrow opened neither keeps the arrow running nor is closed with it.
+
+Quiver doesn't see a program that detaches itself completely, so it isn't shown as running and `quiver stop` doesn't end it:
+
+- On macOS and Linux: a program that starts a session of its own, as classic Unix daemons do.
+- On Windows: a program that breaks away from the arrow's job, and one that the arrow starts through a service, the task scheduler or Explorer. After Quiver itself was restarted, for an update or after a crash, it still sees the program it was following and what that started, but not others the arrow had started beside it.
+
+On Linux Quiver finds your default browser in the settings of your desktop. Where there are none, or where the browser starts in an unusual way, the browser counts as part of the arrow.
+
 ### Custom methods
 
 Arrows can ship their own methods beyond the built-in five. Invoke them with the arrow's namespace first:
@@ -133,6 +142,9 @@ quiver ps --all                            # include stopped/ready arrows
 quiver status github.com/rabbyte/chat      # current state of one arrow
 quiver status github.com/rabbyte/chat -w   # keep watching live
 quiver watch github.com/rabbyte/chat       # raw live event stream
+quiver output github.com/rabbyte/chat      # what it printed
+quiver output github.com/rabbyte/chat -f   # keep printing until it ends
+quiver output github.com/rabbyte/chat --method install   # what another method printed
 ```
 
 `quiver status` also shows the outcome of the last operation — if a background install failed while you were away, this is where you find out what went wrong and at which step.
@@ -244,7 +256,9 @@ Anything that is not a terminal counts as piped: a file, a pipe, or `/dev/null`.
 
 ## Troubleshooting
 
-**"cannot reach the daemon" (exit code 3)** — the CLI normally boots the daemon automatically. If it can't, check for a stale socket or PID file under `~/.quiver/` (`quiver.sock`, `quiver.pid`) and remove them if no quiver process is running.
+**"cannot reach the daemon" (exit code 3)** — the CLI normally boots the daemon automatically. If it can't, check for a stale socket under `~/.quiver/` (`quiver.sock`) and remove it if no quiver process is running.
+
+**"Core is running but doesn't answer (process N)"**: a Core holds your Quiver folder, but the CLI got no answer from it. It may still be starting or ending. If it stays like that, end process N yourself: the CLI never does.
 
 **A background operation seems stuck** — `quiver status <ns>` shows the current step; `quiver watch <ns>` streams events live. Failed operations report the failing step and its error in `status`.
 

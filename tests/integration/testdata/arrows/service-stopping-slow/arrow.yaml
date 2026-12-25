@@ -1,7 +1,16 @@
 schema: "arrow@v0"
 metadata:
   name: quiver-test.service-stopping-slow
-  description: Service with a slow stop step for crash recovery testing
+  description: Service whose stop a test can hold
+variables:
+  - name: BEGUN
+    description: Where the step that a test holds says that it has begun
+    type: string
+    default: /dev/null
+  - name: LET_GO
+    description: Where that step waits for a line before it goes on
+    type: string
+    default: /dev/null
 targets:
   "*":
     lifecycle:
@@ -19,9 +28,9 @@ targets:
           exit_on_failure: false
       stop:
         - type: run
-          command: sleep 1
+          command: echo begun > "${BEGUN}"; read line < "${LET_GO}"; echo stopped
           title: Slow Stop
-          timeout: 10s
+          timeout: 120s
           exit_on_failure: false
       uninstall:
         - type: run

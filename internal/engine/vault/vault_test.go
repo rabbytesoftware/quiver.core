@@ -2,6 +2,7 @@ package vault
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/mocks"
 )
 
@@ -715,6 +717,34 @@ func TestVault_ForgetArrow_RemovesEveryRef(t *testing.T) {
 	assert.Empty(t, rows)
 }
 
+func TestVault_FindStars(
+	t *testing.T,
+) {
+	v := newTestVault(t)
+	require.NoError(t, v.PutArrow(context.Background(), "github.com/u/r@v1", ManifestFile{
+		Content:  []byte("x"),
+		Filename: "ARROW.md",
+		Meta:     &IndexMeta{Arrow: domain.ArrowMeta{Name: "Chromium"}, Stars: 42},
+	}))
+
+	got, err := v.FindStars(context.Background(), "github.com/u/r@v2")
+
+	require.NoError(t, err)
+	assert.Equal(t, new(42), got)
+}
+
+func TestVault_FindStars_AfterClose(
+	t *testing.T,
+) {
+	v := newTestVault(t)
+	require.NoError(t, v.Close())
+
+	got, err := v.FindStars(context.Background(), "github.com/u/r")
+
+	require.ErrorIs(t, err, ErrClosed)
+	assert.Nil(t, got)
+}
+
 func TestVault_ForgetArrow_InvalidNamespace(t *testing.T) {
 	v := newTestVault(t)
 
@@ -798,4 +828,110 @@ func TestVault_Close_ThenPutUnindexedArrow_Succeeds(t *testing.T) {
 	require.NoError(t, v.Close())
 
 	assert.NoError(t, v.PutArrow(context.Background(), "github.com/u/r@v1", testManifest))
+}
+
+func TestUsage_MeasuresTheArrowsOwnFolder(
+	t *testing.T,
+) {
+	now := time.Date(2026, 12, 23, 14, 5, 0, 0, time.UTC)
+	v, err := NewWithClock(t.TempDir(), t.TempDir(), time.Hour, func() time.Time { return now })
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = v.Close() })
+	fillWorkDir(t, v, "github.com/user/repo@stable", 100)
+	fillWorkDir(t, v, "github.com/user/repo@nightly", 7000)
+
+	got, err := v.Usage(context.Background(), "github.com/user/repo@stable")
+
+	require.NoError(t, err)
+	assert.Equal(t, diskusage.Usage{Bytes: 100, Files: 1, MeasuredAt: now}, got)
+}
+
+func fillWorkDir(
+	t *testing.T,
+	v Vault,
+	ns domain.Namespace,
+	bytes int,
+) {
+	t.Helper()
+	dir, err := v.WorkDir(context.Background(), ns)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "app"), make([]byte, bytes), 0o600))
+}
+
+func TestUsage_IsDatedWhenTheCountBegan(
+	t *testing.T,
+) {
+	begun := time.Date(2026, 12, 23, 14, 5, 0, 0, time.UTC)
+	written := func() {}
+	v, err := NewWithClock(t.TempDir(), t.TempDir(), time.Hour, func() time.Time {
+		written()
+		return begun
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = v.Close() })
+	written = func() { fillWorkDir(t, v, "github.com/user/repo@stable", 100) }
+
+	got, err := v.Usage(context.Background(), "github.com/user/repo@stable")
+
+	require.NoError(t, err)
+	assert.Equal(t, diskusage.Usage{Bytes: 100, Files: 1, MeasuredAt: begun}, got)
+}
+
+func TestUsage_AFolderThatWasNeverMadeStaysUnmade(
+	t *testing.T,
+) {
+	folders := t.TempDir()
+	v, err := New(t.TempDir(), folders, time.Hour)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = v.Close() })
+
+	got, err := v.Usage(context.Background(), mocks.Namespace())
+
+	require.NoError(t, err)
+	assert.Zero(t, got.Bytes)
+	assert.Zero(t, got.Files)
+	entries, err := os.ReadDir(folders)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+}
+
+func TestUsage_IsRefused(
+	t *testing.T,
+) {
+	left, leave := context.WithCancel(context.Background())
+	leave()
+	testCases := []struct {
+		name string
+		ctx  context.Context
+		ns   domain.Namespace
+		want error
+	}{
+		{name: "a namespace that climbs out", ctx: context.Background(), ns: "../../../etc/passwd", want: ErrInvalidNamespace},
+		{name: "nobody waits any more", ctx: left, ns: mocks.Namespace(), want: context.Canceled},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := newTestVault(t).Usage(tc.ctx, tc.ns)
+
+			require.ErrorIs(t, err, tc.want)
+		})
+	}
+}
+
+func TestFindWorkDir_OnlyLooks(
+	t *testing.T,
+) {
+	v := newTestVault(t)
+	ns := domain.Namespace("github.com/user/repo@stable")
+
+	_, missing := v.FindWorkDir(t.Context(), ns)
+	_, invalid := v.FindWorkDir(t.Context(), "")
+	made, err := v.WorkDir(t.Context(), ns)
+	require.NoError(t, err)
+	found, err := v.FindWorkDir(t.Context(), ns)
+
+	require.NoError(t, err)
+	assert.Equal(t, made, found)
+	require.ErrorIs(t, missing, fs.ErrNotExist)
+	assert.ErrorIs(t, invalid, ErrInvalidNamespace)
 }

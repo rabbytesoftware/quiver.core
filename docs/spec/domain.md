@@ -102,18 +102,24 @@ manifold contexts) — in those uses the installation fields stay zero.
 | `Variables`            | `[]Variable`                        | User-configurable parameters declared by the manifest.                |
 | `Netbridge`            | `[]netbridge.PortDef`               | Required network ports.                                               |
 | `Targets`              | `map[OS]Target`                     | Per-OS execution recipes — already compiled from manifest globs.      |
+| `Readme`               | `string`                            | The prose around the manifest block of an `ARROW.md`; empty for `arrow.yaml`. It is here and not in `ArrowMeta`, because every catalog and search row embeds `ArrowMeta`. |
 | `InstalledAt`          | `time.Time`                         | Timestamp written when the install transitions to `ready`; zero until then and again after an uninstall. |
 | `LastUsedAt`           | `time.Time`                         | Timestamp written when an `_execute` run completes successfully; zero if the arrow has never been run. |
 | `UserInstalled`        | `bool`                              | True when a user explicitly installed this arrow; false for deps.     |
 | `SelectorKind`         | `SelectorKind`                      | How the selector is followed: `pin` (the zero value), `channel`, `constraint`, `commit`, refined by the ref it named at creation (`pin:tag`, `pin:branch`, `channel:ordered`, `channel:pointer`, `channel:branch`; `Family()` maps back). Decided at creation and stored. |
 | `Resolved`             | `Resolved{Ref, Commit, Fingerprint}`| What is installed: the ref, its full commit, and a fingerprint (the commit today). Moved only by an advance or an adoption. |
 | `Available`            | `*Available{Ref, Commit}`           | What the last version check found ahead of `Resolved`; `nil` when current. "Outdated" is derived from it. |
+| `Stars`                | `*int`                              | The repository's stars; `nil` when they were never learned, which is not 0. |
+| `StarsCheckedAt`       | `time.Time`                         | When the host was last asked for them, also when it didn't answer; zero if never. |
+| `AppPlaced`            | `*bool`                             | Whether the install or update placed an app that can be started; `nil` when that isn't known (a row from before it was recorded, nothing installed). An uninstall clears it. |
 
 `ArrowMeta` carries: `Name`, `Description`, `License`, `URL`,
 `Maintainers []Credit`, `Credits []Credit`, `Tags []string`, `Media`, and `Generator *ArrowGenerator`
-(name, confidence, warnings) on a manifest Fletcher synthesized; `Origin()` is `inferred` when
+(name, confidence, warnings, the `assessment.Assessment` of each platform and the warnings of
+the whole arrow) on a manifest Fletcher synthesized; `Origin()` is `inferred` when
 `Generator.Name` is set, `declared` otherwise, and `Confidence()` returns the generator's
-confidence (empty when declared). Maximum lengths `MaxNameLength = 255` and
+confidence (empty when declared). `HostConfidence(os)` returns the level on one platform, empty when
+the arrow is declared, doesn't cover it, or was made before the platforms were kept apart. Maximum lengths `MaxNameLength = 255` and
 `MaxDescriptionLength = 1000` apply.
 
 There is no version field. An arrow's version is the ref it resolved to,
@@ -187,6 +193,7 @@ stateDiagram-v2
     running --> detached
     stopping --> ready
     stopping --> draining
+    stopping --> detached
     draining --> ready
     detached --> ready
     detached --> stopping
@@ -240,16 +247,30 @@ domain time).
 |------------------|-------------------------------|---------------------------------------------------------------|
 | `Requirements`   | `Requirement`                 | CPU / RAM / disk minimums for this OS.                        |
 | `Tools`          | `[]DependencyEdge`            | Install-time arrow dependencies.                              |
-| `Services`       | `[]DependencyEdge`            | Runtime arrow dependencies (must be running for `_execute`).  |
+| `Services`       | `[]DependencyEdge`            | Arrows that run while this one runs. `_execute` starts them.  |
 | `Exports`        | `map[string]string`           | Static key/value exports made available to dependents.        |
 | `Expose`         | `Expose`                      | CLI and desktop entries to place on the host (`ExposeEntry`: `Name`, `Path`, `Icon`, `Categories`). |
 | `Lifecycle`      | `TargetLifecycle`             | The five reserved step lists.                                 |
 | `Methods`        | `map[string]Method`           | Developer-defined custom actions.                             |
+| `MethodOrder`    | `[]string`                    | Their names, in the order the manifest has them.              |
 
 `TargetLifecycle` carries five named `step.StepList` slices: `Install`, `Update`,
 `Execute`, `Stop`, `Uninstall`. Each corresponds to one of the underscore
 methods. `Update` is an authored override of the default install→uninstall→
 install dance.
+
+`Arrow.StartBlock(os)` says what keeps an arrow from being started on one platform:
+
+| `StartBlock` | When |
+|---|---|
+| `no_target` | The arrow isn't made for the platform. |
+| `no_steps` | `Execute` has no steps. |
+| `no_app` | A step the start can't go on without runs `${ARROW_APP}`, and `AppPlaced` is false. `nil` doesn't block: an old row is still offered. |
+| empty | Nothing: it can be started. |
+
+`Arrow.Startable(os)` is true when nothing blocks it. It is the only place that decides it:
+the runtime refuses an `_execute` by it, the arrow list and stream report it, and the
+detail's `methods` list `execute` by it.
 
 ---
 
@@ -330,6 +351,16 @@ The reserved underscore methods (`_install`, `_uninstall`, `_update`, `_execute`
 `_stop`) are not stored here — they live as `TargetLifecycle` fields. Authors
 add named methods (`backup`, `flush-cache`, …) gated by their valid states.
 
+`MethodEntry` is one entry of what an arrow can do: `Name` as it is stored
+(`_execute`, `backup`), `AvailableIn`, and the `Consent` to ask for before it
+runs. `consent.Consent` is `Required` and a list of `consent.Permission`: a
+`Type` (`internet`), the `Arrow` whose ports they are, and the names of the
+`Ports`.
+
+Two functions read a manifest and touch nothing else. `methodports.MethodPorts`
+gives the ports a method uses. `stepreferences.StepReferences` gives the names
+in `${…}` that a list of steps uses.
+
 ---
 
 ## 9. `DependencyEdge`
@@ -344,13 +375,18 @@ A resolved dependency link between two arrows. Used inside `Target.Tools` and
 | `Type`       | `DepType`   | `tool` or `service`.                                                       |
 
 `DepType` values: `ToolDep = "tool"`, `ServiceDep = "service"`. Tools must be
-present at install time; services must be running at execute time.
+present at install time. Services are installed with the arrow and run while it
+runs: starting it starts them, and they stop when no running arrow needs them.
 
 ---
 
 ## 10. `netbridge` subpackage
 
-Two value types model network port requirements.
+`PortDef` and `Protocol` model what a manifest declares. `PortRequest` (`Name`,
+`Protocol`, `Preferred`, `Chosen`) asks the engine for a number: `Preferred` may be
+replaced by another one, `Chosen` is the person's and is had or refused with a
+`PortTakenError` (`Name`, `Number`). And `ReservedPort` (`Name`,
+`Protocol`, `Number`, `Open`) is what an arrow holds. See [netbridge.md](netbridge.md).
 
 `PortDef` (`internal/domain/netbridge/port_def.go`):
 
@@ -383,20 +419,50 @@ recovered on process restart.
 | `State`          | `ArrowState`    | Current state from §3.                                          |
 | `Execution`      | `*Execution`    | Non-nil only while a method is in flight.                       |
 | `LastReturn`     | `*Return`       | The most recent finished execution's outcome.                   |
+| `SideRun`        | `*Execution`    | The method that runs beside the running arrow, one at a time.   |
+| `LastSideReturn` | `*Return`       | How the last run beside the arrow ended.                        |
+| `Process`        | `*Process`      | The arrow's own process, kept until it has ended.               |
 | `PendingDepSync` | `*DepSyncInfo`  | Signals a post-update reconciliation owed by the runtime.       |
 
 `DepSyncInfo` carries `AddedDeps []Namespace` and `RemovedDeps []Namespace` so
 the dep-sync reaction knows what changed.
+
+`Process` is a `Family` and `HasInterface`, and a `Family` is a `ProcessID` with the program it belongs to. A number alone
+doesn't name a process, because the system uses numbers again, so a `ProcessID`
+is a number and a birth, a text only the process list can make and that is only
+ever compared ([runtime.md](runtime.md#who-a-process-is)). `HasInterface` says whether the
+process serves an interface through Core, which is what a restart has to know.
+
+`Family` says who belongs to the program, so that a stop and a restarted Core
+find all of it from the row:
+
+| Field       | Type        | Notes                                                              |
+|-------------|-------------|--------------------------------------------------------------------|
+| `ProcessID` | `ProcessID` | The process that stands for the program now.                       |
+| `Group`     | `int`       | The process group it runs in, 0 when that isn't known.             |
+| `First`     | `ProcessID` | The first process, set as soon as another one carries the program on. Windows names the job after it. |
+| `Own`       | `[]string`  | The arrow's folder and the app it placed elsewhere. What runs from there always counts. |
+| `IsBrowser` | `bool`      | The arrow is the person's default browser itself, so none of it is left out. |
+| `Spared`    | `[]ProcessID` | The person's browser and what it started, as far as it still runs. Never signalled for the rest of this run, whatever the default browser is by then. |
+
+`Known()` lists the first process, the current one and the spared ones, each once.
+`Execution` embeds the same `Family`, so a process moves between the two with one
+assignment, and the saved shape is the one older versions wrote.
 
 ### `Execution`
 
 | Field       | Type                 | Notes                                                           |
 |-------------|----------------------|-----------------------------------------------------------------|
 | `Method`    | `string`             | Method name (`_install`, `_execute`, `backup`, …).              |
+| `ID`        | `string`             | Names this run. Its output and its return carry the same one.   |
 | `Steps`     | `[]StepProgress`     | One entry per step in the resolved list.                        |
 | `Variables` | `map[string]string`  | Values resolved at execution start.                             |
-| `PID`       | `int`                | Process id of the spawned child (for `_execute`).               |
+| `Family` | as in `Process` | The process of the step that runs now, and nothing between two steps. Without a birth in rows saved before it was recorded. |
+| `Stops`     | `*Execution`         | On a `_stop`: the run it ends. It comes back when the stop fails. |
+| `IsOver`    | `bool`               | The run has ended while a stop held the row.                    |
 | `WorkDir`   | `string`             | Working directory of the child.                                 |
+| `Ports`     | `[]string`           | Names of the ports this run opens to the internet. A stop keeps those of the run it stops. |
+| `Service`   | `bool`               | Quiver started this run because another arrow needs it. One that a person started is never stopped by Quiver. |
 | `Surface`   | `*Surface`           | The interface opened by the `ui` node of the `run` step currently running; nil until that run opens it, cleared when the run exits, dropped with the execution. |
 
 `Surface` is `{Mode, Path, Dir, Ready}`: `Mode` is `listen` or `static`, `Path` the initial path, `Dir` the absolute directory served in static mode (never exposed over the API), `Ready` whether it answers requests. See [surface.md](surface.md).
@@ -406,7 +472,8 @@ the dep-sync reaction knows what changed.
 | Field       | Type                | Notes                                                  |
 |-------------|---------------------|--------------------------------------------------------|
 | `Method`    | `string`            | Same as `Execution.Method` of the finished run.        |
-| `Outcome`   | `ExecutionOutcome`  | `success` / `failed` / `cancelled`.                    |
+| `ExecutionID` | `string`          | The run this return ended.                             |
+| `Outcome`   | `ExecutionOutcome`  | `success` / `failed` / `cancelled` / `unknown`.        |
 | `Steps`     | `[]StepProgress`    | Final per-step status.                                 |
 | `Variables` | `map[string]string` | Snapshot of resolved variables.                        |
 
@@ -415,7 +482,8 @@ the dep-sync reaction knows what changed.
 `StepProgress` carries `Index int`, `Status StepStatus`, `Error *string`, an
 optional `Note *string` (an explanation on a step that completed without doing
 its work, such as an `auto` expose entry that found nothing; omitted from the
-JSON when unset), and a `Step` field whose value is the executed step (overrideable fields collapsed).
+JSON when unset), an optional `Output` (the last lines a failed `run` step
+printed, 20 lines or 4 KB at most), and a `Step` field whose value is the executed step (overrideable fields collapsed).
 The struct has explicit JSON marshaling so the polymorphic `Step` round-trips
 through `step.StepList`.
 
@@ -431,6 +499,10 @@ through `step.StepList`.
 | `ExecutionOutcomeSuccess`     | `success`     |
 | `ExecutionOutcomeFailed`      | `failed`      |
 | `ExecutionOutcomeCancelled`   | `cancelled`   |
+| `ExecutionOutcomeUnknown`     | `unknown`     |
+
+`unknown` is the end of a process Core didn't start itself: only the program that
+started it can read how it ended.
 
 ---
 
@@ -505,9 +577,9 @@ All concrete steps embed `BasicStep` (private fields written by
 | `Signal`  | `Overrideable[SignalKind]`    | One of `graceful`, `kill`, `interrupt`.                |
 | `Timeout` | `Overrideable[string]`        | Duration string.                                       |
 
-`SignalKind` constants: `SignalKindGraceful` (SIGTERM / Stop-Process),
-`SignalKindKill` (SIGKILL / `taskkill /F`), `SignalKindInterrupt` (SIGINT /
-`GenerateConsoleCtrlEvent`). Cross-platform by design — never raw POSIX names.
+`SignalKind` constants: `SignalKindGraceful` (SIGTERM), `SignalKindKill`
+(SIGKILL) and `SignalKindInterrupt` (SIGINT). On Windows all three end the
+program ([runtime.md](runtime.md#signals)). Never raw POSIX names.
 
 ### `DependenciesStep`
 
@@ -603,6 +675,9 @@ classDiagram
       ArrowState state
       Execution execution
       Return lastReturn
+      Execution sideRun
+      Return lastSideReturn
+      Process process
       DepSyncInfo pendingDepSync
     }
     class Collection {

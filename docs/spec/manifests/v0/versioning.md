@@ -123,7 +123,7 @@ declared in another case. Every other kind keeps its exact spelling. Adopting (�
 is refused with `ErrInvalidNamespace` (400), the same as step 1, so no seed or collection
 member can alias another identity's workdir.
 
-The implementation is `internal/engine/manifold/selector.go`.
+The implementation is `internal/engine/manifold/versioning/internal/selector/selector.go`.
 
 ### 2.3 The kind is stored
 
@@ -196,6 +196,7 @@ Everything that changes as versions move lives inside the row:
 | `Available` | `*Available{Ref, Commit}` | What the last check found ahead of `Resolved`; `nil` when current |
 | `UserInstalled` | `bool` | Whether a user asked for this row directly (`true`) or it was pulled in as a dependency (`false`) |
 | `InstalledAt` | `time.Time` | When `_install` last succeeded; zero until then and again after `_uninstall` |
+| `AppPlaced` | `*bool` | Whether the install or update placed an app that can be started; `nil` when not known |
 
 - `Resolved` is set when the row is created (from the target the selector pointed at) and
   moved only by an advance (§8) or an adoption (§10). `Fingerprint` is the commit today:
@@ -254,6 +255,7 @@ classDiagram
         +Available *Available
         +UserInstalled bool
         +InstalledAt time.Time
+        +AppPlaced *bool
     }
 
     class Resolved {
@@ -305,7 +307,7 @@ an install with a pinned selector uses `Snapshot`.
 
 `manifold.Target(kind, selector, snapshot)` names what a selector points at right now, and
 `manifold.Drift(kind, selector, resolved, snapshot)` compares it with `Resolved`. Both are
-pure functions (`internal/engine/manifold/drift.go`):
+pure functions (`internal/engine/manifold/versioning/internal/drift/drift.go`):
 
 | Kind | Target | Outdated when |
 |---|---|---|
@@ -360,7 +362,7 @@ searched, and a constraint no tag matches is rejected.
 | `GET /v0/arrow/{ns}` on a catalogued row whose last check is older than `version_check_ttl` | fresh | `Available`, detached from the request |
 | `PATCH /v0/arrow/{ns}` | fresh | `Available`; may advance an uninstalled row (§8.1) |
 | Opening an update bracket (§8.2) | fresh | `Available` |
-| Core boot (`CheckVersionNow` on its own row, §10.2) | fresh | `Available`, detached |
+| Core boot (`CheckVersionNow` on its own row, §10.2), whatever `version_check_ttl` says | fresh | `Available`, detached |
 | Periodic: within a minute of daemon start, then every `arrows.version_check_interval` (default `6h`, each run pushed back by up to a tenth of it; `0s` turns it off), for every installed row under the same TTL claim as a detail read — a row checked within `version_check_ttl` is skipped (`Arrow.CheckInstalledVersions`) | fresh, one row at a time | `Available`; the badge follows |
 
 A check records its answer only when it differs from the row's current `Available`, and
@@ -370,11 +372,25 @@ update committed in between). A refused or conflicting write is re-read and re-j
 three attempts, so an answer about a version the row has already left is never recorded.
 The runtime badge is then reconciled from the row (§3).
 
+`arrow/internal/versioncheck` holds these rules:
+
+- **The badge follows the row, not the answer.** The answer may be about a row an update has
+  advanced since. So after each check the row is read again, and a row that can't be read
+  changes nothing.
+- **It is reconciled every time,** also when the answer didn't change and nothing was written.
+  A badge that had come to differ would otherwise stay wrong. For the same reason, a badge that
+  couldn't be written is only logged: the next check repairs it.
+- **An update that settles keeps its badge** (`HoldBadgeWhile`). Its row still names the target
+  it is about to stamp, and the update sets the badge itself once its commit has landed.
+- **No answer writes nothing.** A host that can't be reached says neither "current" nor "behind".
+- **A check outlives the request that started it,** for 30 seconds at most. It reads its row from
+  the aggregate, because a command that just changed the row may not have reached the read model.
+
 A check reads refs only: whether a target's manifest can be fetched is learned when someone acts
 on it (an update stages it, an install of an absent row or a catalog advance reads it). A fetch
 that definitively finds no manifest at the target records so in the vault — a not-found marker at
 the target's ref, for its commit — and a check does not offer a target so marked; the update
-bracket judges the row again when it cannot stage its target, so a target no update can install
+bracket judges the row again when it cannot fetch its target, so a target no update can install
 stops being offered right after the first attempt. A read of that same commit (an add, a preview,
 the details of a repository an add just failed on) answers not found from the marker without
 asking the host. The marker never replaces a cached manifest, so a pin whose ref is a row's own
@@ -558,9 +574,13 @@ sequenceDiagram
     U->>A: CheckAvailable(ns)
     A->>M: FreshSnapshot + Drift
     A-->>U: Available (nil -> nothing to do, HTTP 200 no-op)
-    U->>R: stop and wait, if running
-    U->>A: RefreshToTarget(ns, target)
+    U->>A: FetchTarget(ns, target)
     A->>M: manifest at target commit
+    U->>R: CheckUpdate(target manifest, given values)
+    Note over U,R: refused up to here: nothing was stopped
+    U->>R: stop and wait, if running
+    U->>R: SettlePorts (the router closes what the arrow had open)
+    U->>A: StageTarget(ns, target manifest)
     A-->>U: target manifest staged (arrow.manifest_refreshed)
     U->>R: MarkOutdated + dep sync, if the target's deps differ
     U->>R: BeginUpdate (target's update: steps, ${REF} = target ref)
@@ -586,9 +606,19 @@ sequenceDiagram
    instead of 202.
    A runtime not in `ready`, `outdated` or `running` skips the bracket and goes to the
    runtime's ordinary method path, which applies its own state rules.
-3. **Stop.** A running arrow is stopped, and the bracket waits for the stop to finish.
-4. **Stage the target manifest.** `RefreshToTarget` fetches the manifest at the target
-   commit, replaces the vault cache and sends `RefreshManifest`
+3. **Read the target, check it, then stop.** `FetchTarget` reads the manifest at the target
+   commit and changes nothing. One that can't be read refuses the update, and the row is
+   judged again, so a target without a manifest stops being offered. `runtime.CheckUpdate`
+   then refuses what the target's manifest shows already: no target for this platform
+   (`platform_not_supported`), a value its update steps need and the request doesn't give
+   (`missing_variable`), or a port number in the request that can't be had (`port_taken`).
+   Each is answered with 422, and the arrow runs on. Then a running arrow is stopped, and
+   the bracket waits for the stop to finish. It also waits for the router's answer to
+   closing the arrow's ports (`runtime.SettlePorts`), because a port whose protocol the
+   target changes can only be had once it is closed. It waits for 30 seconds at most, and
+   goes on when the router hasn't answered: most updates change no protocol.
+4. **Stage the target manifest.** `StageTarget` takes the manifest step 3 read, so nothing is
+   fetched while the arrow is down. It replaces the vault cache and sends `RefreshManifest`
    (`arrow.manifest_refreshed.<ns>`). `Resolved` and `Available` are left alone, so the
    row still says what is installed while the target's own `update:` steps are assembled.
 5. **Dependencies.** Dependencies the target gained or lost are marked on the runtime
@@ -618,10 +648,11 @@ sequenceDiagram
    same restore follows a commit that stamps nothing because the target moved (step 7). A
    row with no recorded commit, or a restore whose fetch fails, keeps the staged manifest
    until the next update restages it. The badge is then re-derived from the row, as in
-   step 7. A bracket that fails after step 4 but before its update began (a dependency the
-   target gained fails to sync, `BeginUpdate` is refused, the caller gives up) restores the
-   installed manifest the same way before it answers, inside the bracket and under a
-   context of its own: no run began, so nothing would end to restore it. A caller that gives
+   step 7. A bracket that fails from step 4 on but before its update began (staging replaced
+   the cache and then failed, a dependency the target gained fails to sync, `BeginUpdate` is
+   refused, the caller gives up) restores the installed manifest the same way before it
+   answers, inside the bracket and under a context of its own: no run began, so nothing
+   would end to restore it. A caller that gives
    up while `BeginUpdate` is being accepted is checked against the runtime first: if the run
    began (the runtime reads `updating`, or its end already took the target), nothing is
    restored or undone — the run owns the outcome and its end settles the row.
@@ -759,12 +790,13 @@ The detached copy does the swap, the same on every OS:
 3. Moves the binary at the self path aside as `quiver.old-<n>` in the same directory, then
    puts the new one in its place.
 4. Starts the new daemon, detached, with the recorded arguments and its own environment, and
-   waits up to 30 s for `GET /v0/health`.
+   waits up to 30 s for `GET /v0/health`. A new daemon that answers `starting`, because the old
+   one hasn't let go of the folder yet, gets up to 60 s for that first, and its 30 s after it.
 5. If any step after the shutdown fails, puts the previous binary back and starts it again.
    The row is left outdated, which is correct: the update did not take.
 
-Processes the old daemon supervised are not its children, so they survive and are found
-detached by the new daemon (the same recovery as any restart). The aside is removed only once
+Processes the old daemon supervised are not its children, so they survive and are followed
+again by the new daemon (the same recovery as any restart). The aside is removed only once
 the new daemon is healthy, since it is the rollback; a crash in between leaves it for the next
 swap to clear. Steps are logged to `logs/self-update.log`.
 
@@ -809,7 +841,7 @@ moves to what the selector points at.
 | `license`, `user_installed`, `installed_at`, `last_used_at`, `state`, `active_run`, `last_return` | Unchanged catalog and runtime fields |
 
 `GET /v0/arrow` groups rows by bare namespace. Each `versions[]` entry is
-`{ref, resolved_ref, state, installed_at, last_used_at}`, where `ref` is the identity's
+`{ref, resolved_ref, state, installed_at, last_used_at, startable}`, where `ref` is the identity's
 selector (always set), `resolved_ref` the installed ref, and `installed_at` / `last_used_at`
 are omitted until they happen.
 

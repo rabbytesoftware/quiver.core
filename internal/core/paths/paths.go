@@ -14,6 +14,8 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/metadata"
 )
 
+const HomeLock = "core.lock"
+
 // mu stores one *sync.Mutex per absolute path, created on first access.
 // Serializes concurrent directory creation for the same path.
 var mu sync.Map
@@ -136,6 +138,34 @@ func RunAt(
 ) (string, error) {
 	return ensure(
 		metadata.GetRunPathAt(homeDir),
+	)
+}
+
+func Output() (string, error) {
+	return ensure(
+		metadata.GetOutputPath(),
+	)
+}
+
+func OutputAt(
+	homeDir string,
+) (string, error) {
+	return ensure(
+		metadata.GetOutputPathAt(homeDir),
+	)
+}
+
+func Clones() (string, error) {
+	return ensure(
+		metadata.GetClonesPath(),
+	)
+}
+
+func ClonesAt(
+	homeDir string,
+) (string, error) {
+	return ensure(
+		metadata.GetClonesPathAt(homeDir),
 	)
 }
 

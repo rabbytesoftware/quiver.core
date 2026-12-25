@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns/config"
 )
 
@@ -959,4 +962,17 @@ func TestAllFunctions_WithConfigOptions(t *testing.T) {
 	if size != 4 {
 		t.Errorf("Expected size 4, got %d", size)
 	}
+}
+
+func TestGlobal_Footprint(
+	t *testing.T,
+) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "app"), []byte("12345"), 0o600))
+
+	bytes, files, err := Footprint(context.Background(), root)
+
+	require.NoError(t, err)
+	assert.Equal(t, int64(5), bytes)
+	assert.Equal(t, 1, files)
 }

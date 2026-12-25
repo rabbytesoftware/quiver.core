@@ -57,31 +57,16 @@ func (d *deps) syncDeps(
 	if err != nil {
 		return err
 	}
-	plan, err := d.graph.Resolve(ctx, ns)
+	_, err = d.graph.Resolve(ctx, ns)
 	if errors.Is(err, deptree.ErrCyclicDependency) {
 		return fmt.Errorf("sync deps: %w: %w", apperrors.ErrInvalidManifest, err)
 	}
-
-	for _, depNs := range syncInfo.AddedDeps {
-		if err := d.installOneDep(ctx, identities[depNs]); err != nil {
+	for _, declared := range syncInfo.AddedDeps {
+		err = d.installOneDep(ctx, identities[declared])
+		if err != nil {
 			return err
 		}
 	}
-
-	if err == nil { //nolint:nestif
-		planMap := make(map[domain.Namespace]domain.DepType, len(plan))
-		for _, entry := range plan {
-			planMap[entry.Namespace] = entry.Type
-		}
-		for _, depNs := range syncInfo.AddedDeps {
-			if planMap[depNs] == domain.ServiceDep {
-				if startErr := d.startServiceDep(ctx, identities[depNs]); startErr != nil {
-					return fmt.Errorf("sync deps: start service dep %s: %w", depNs, startErr)
-				}
-			}
-		}
-	}
-
 	for _, declared := range syncInfo.RemovedDeps {
 		d.retireRemovedDep(ctx, declared)
 	}

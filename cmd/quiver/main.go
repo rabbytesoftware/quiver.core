@@ -9,7 +9,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/rabbytesoftware/quiver.core/internal/cli/commands"
-	"github.com/rabbytesoftware/quiver.core/internal/cli/daemon"
 )
 
 // exitInternalError is the status a panic exits with. It matches the generic
@@ -70,9 +69,7 @@ func main() {
 	executed, err := root.ExecuteC()
 
 	if shouldManageDaemon(os.Args[1:]) && !commands.IsLifecycle(executed) {
-		if mgr, mgrErr := daemon.NewManager(); mgrErr == nil {
-			stopIdleDaemon(context.Background(), mgr)
-		}
+		tidyDaemon(context.Background(), os.Stderr)
 	}
 
 	if err != nil {

@@ -228,10 +228,6 @@ func TestGet_InvalidField_FallsBackAloneAndKeepsSiblings(t *testing.T) {
 	assert.Equal(t, Defaults().Vault.TTL, cfg.Config.Vault.TTL)
 }
 
-func TestGetArrows_ReturnsAutoRetrySection(t *testing.T) {
-	assert.GreaterOrEqual(t, GetArrows().AutoRetry.Retries, 0)
-}
-
 func TestGetArrows_ReturnsVersionCheckTTL(t *testing.T) {
 	assert.NotEmpty(t, GetArrows().VersionCheckTTL)
 }

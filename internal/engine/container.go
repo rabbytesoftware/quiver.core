@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"path/filepath"
 	"time"
 
@@ -19,28 +20,31 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/provider"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/surface"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
-// Container holds all engine-layer dependencies.
 type Container struct {
-	Vault     vault.Vault
-	Manifold  manifold.Manifold
-	Wizard    wizard.Wizard
-	Netbridge netbridge.Netbridge
-	DepTree   deptree.DepTree
-	Surface   surface.Surface
-	// Providers holds one entry per platform. Search is a capability, not an
-	// entry requirement: a platform without a search API still answers where it
-	// serves a raw file and which refs it defaults to, and discovery skips it.
-	Providers []provider.Provider
+	Vault      vault.Vault
+	Manifold   manifold.Manifold
+	Wizard     wizard.Wizard
+	Netbridge  netbridge.Netbridge
+	DepTree    deptree.DepTree
+	Surface    surface.Surface
+	Transcript transcript.Transcript
+	Providers  []provider.Provider
 
 	netbridgeEvents    io.Closer
 	netbridgeSnapshots io.Closer
+	outputTicker       *time.Ticker
 }
 
-const defaultProviderTimeout = 10 * time.Second
+const (
+	defaultProviderTimeout = 10 * time.Second
+	outputLimitInterval    = 500 * time.Millisecond
+	transcriptShare        = 2
+)
 
 // closeTimeout bounds one handle release. Nothing is in flight by the time the
 // releases run, so it guards against a wedged close rather than being a budget
@@ -62,22 +66,24 @@ func (c *Container) Start(ctx context.Context) {
 	c.Vault.Start(ctx)
 }
 
-// Shutdown drains netbridge's aggregate, then releases every database handle
-// this container opened: netbridge's events and snapshots, and the vault index.
-//
-// It must run after the app layer has drained: the runtime assembler allocates
-// ports through netbridge and the arrow resolver writes manifests into the vault
-// index, so an in-flight install still needs both. The vault releases last for
-// the same reason within this layer — it is the handle the others might still
-// reach through.
-//
-// The release runs whatever the drain did with ctx, including exhaust it. A
-// close is local and immediate; skipping one because a sibling ran long is how a
-// database file ends up outliving the process that opened it, which POSIX hides
-// and Windows does not.
-func (c *Container) Shutdown(ctx context.Context) error {
-	drainErr := c.drain(ctx)
+func (c *Container) Shutdown(
+	ctx context.Context,
+) error {
+	drainErr := errors.Join(c.endTranscript(ctx), c.drain(ctx))
 	return errors.Join(drainErr, c.release())
+}
+
+func (c *Container) endTranscript(
+	ctx context.Context,
+) error {
+	part, cancel := shutdown.Share(ctx, transcriptShare)
+	defer cancel()
+
+	c.outputTicker.Stop()
+	if err := c.Transcript.Shutdown(part); err != nil {
+		return fmt.Errorf("engine container: %w", err)
+	}
+	return nil
 }
 
 // drain flushes the netbridge aggregate under the caller's whole budget: it is
@@ -105,17 +111,22 @@ func closePhase(cl io.Closer) func(ctx context.Context) error {
 	return func(context.Context) error { return cl.Close() }
 }
 
-// New constructs all engines and returns a ready-to-use Container.
-func New(ctx context.Context, opts ...Option) (*Container, error) {
+func New(
+	ctx context.Context,
+	opts ...Option,
+) (*Container, error) {
 	cfg := engineOpts{}
 	for _, o := range opts {
 		o(&cfg)
 	}
 
-	// Resolved before any store opens, so a failure here owes nothing a close.
 	dirs, err := resolveDirs(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("engine container: %w", err)
+	}
+
+	if err := manifold.RemoveLeftClones(dirs.clones); err != nil {
+		slog.WarnContext(ctx, "engine container: remove the clones an earlier Core left", "err", err)
 	}
 
 	es, err := sqlite.NewEventStore(filepath.Join(
@@ -156,20 +167,6 @@ func New(ctx context.Context, opts ...Option) (*Container, error) {
 		fetchTimeout = 30 * time.Second
 	}
 
-	// manifoldCacheTTL ties the manifold's own resolution cache
-	// (Snapshot/ListChannels) to the exact same config value the
-	// arrow store's drift-check throttle already reads
-	// (internal/app/repositories/arrow/internal/store/store.go's
-	// resolveVersionCheckTTL/defaultVersionCheckTTL) — not an independently
-	// chosen constant that could silently drift out of step with it. Two
-	// TTLs answering "how often may we ask upstream again" for what is, in
-	// effect, the same question must move together: a cache whose staleness
-	// window outlived that throttle would let a cache hit silently swallow
-	// a recheck the throttle just said was due. The parse-with-fallback is
-	// duplicated from store.go's own rather than shared through a helper —
-	// this codebase already inlines this exact pattern once per call site
-	// (see fetchTimeout just above) — but the fallback value (1h) must stay
-	// identical to store.go's defaultVersionCheckTTL if either ever changes.
 	manifoldCacheTTL := time.Hour
 	if d, err := time.ParseDuration(config.GetArrows().VersionCheckTTL); err == nil && d > 0 {
 		manifoldCacheTTL = d
@@ -188,26 +185,27 @@ func New(ctx context.Context, opts ...Option) (*Container, error) {
 		return nil, fmt.Errorf("engine container: providers: %w", err)
 	}
 
-	// The vault opens last of everything fallible: it owns a database handle, and
-	// building it before a step that can still fail would mean every one of those
-	// failure paths owes it a close.
 	v, err := vault.New(vaultPath, namespacesPath, 0)
 	if err != nil {
 		abandonNetbridge(ctx, nb, es, ss)
 		return nil, fmt.Errorf("engine container: vault: %w", err)
 	}
 
+	outputTicker := time.NewTicker(outputLimitInterval)
+
 	return &Container{
-		Vault:     v,
-		Manifold:  manifold.New(fetchTimeout, hostLookup(providers), manifoldCacheTTL, manifold.WithFletcher(config.GetManifold().Fletcher.Enabled)),
-		Wizard:    wiz,
-		Netbridge: nb,
-		DepTree:   deptree.New(),
-		Surface:   surface.New(dirs.run),
-		Providers: providers,
+		Vault:      v,
+		Manifold:   manifold.New(fetchTimeout, hostLookup(providers), manifoldCacheTTL, manifold.WithCloneFolder(dirs.clones), manifold.WithFletcher(config.GetManifold().Fletcher.Enabled)),
+		Wizard:     wiz,
+		Netbridge:  nb,
+		DepTree:    deptree.New(),
+		Surface:    surface.New(dirs.run),
+		Transcript: transcript.New(dirs.output, config.GetOutput().MaxBytes, outputTicker.C, wiz.IsSameProcess),
+		Providers:  providers,
 
 		netbridgeEvents:    es,
 		netbridgeSnapshots: ss,
+		outputTicker:       outputTicker,
 	}, nil
 }
 
@@ -224,36 +222,49 @@ func abandonNetbridge(
 	shutdown.CloseAll(es, ss)
 }
 
-// engineDirs are the directories the engines keep their state in.
 type engineDirs struct {
 	events string
 	store  string
 	run    string
+	output string
+	clones string
 }
 
 func resolveDirs(
 	cfg engineOpts,
 ) (engineDirs, error) {
-	events, store, run := paths.Events, paths.Store, paths.Run
-	if cfg.homeDir != "" {
-		events = func() (string, error) { return paths.EventsAt(cfg.homeDir) }
-		store = func() (string, error) { return paths.StoreAt(cfg.homeDir) }
-		run = func() (string, error) { return paths.RunAt(cfg.homeDir) }
-	}
-
 	var dirs engineDirs
 	var err error
-	if dirs.events, err = events(); err != nil {
+	if dirs.events, err = dirIn(cfg.homeDir, paths.Events, paths.EventsAt); err != nil {
 		return dirs, fmt.Errorf("events dir: %w", err)
 	}
-	if dirs.store, err = store(); err != nil {
+	if dirs.store, err = dirIn(cfg.homeDir, paths.Store, paths.StoreAt); err != nil {
 		return dirs, fmt.Errorf("store dir: %w", err)
 	}
-	if dirs.run, err = run(); err != nil {
+	if dirs.run, err = dirIn(cfg.homeDir, paths.Run, paths.RunAt); err != nil {
 		return dirs, fmt.Errorf("run dir: %w", err)
+	}
+	if dirs.output, err = dirIn(cfg.homeDir, paths.Output, paths.OutputAt); err != nil {
+		return dirs, fmt.Errorf("output dir: %w", err)
+	}
+	if dirs.clones, err = dirIn(cfg.homeDir, paths.Clones, paths.ClonesAt); err != nil {
+		return dirs, fmt.Errorf("clones dir: %w", err)
 	}
 
 	return dirs, nil
+}
+
+func dirIn(
+	homeDir string,
+	usual func() (string, error),
+	at func(
+		homeDir string,
+	) (string, error),
+) (string, error) {
+	if homeDir == "" {
+		return usual()
+	}
+	return at(homeDir)
 }
 
 func wizardOptions(

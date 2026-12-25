@@ -5,9 +5,11 @@ package kit
 import (
 	"encoding/json"
 	"io"
+	"net/url"
 	"testing"
 
 	dto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	outputdto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/output"
 )
 
 // apiEnvelope mirrors the JSON wrapper used by all API responses.
@@ -17,18 +19,20 @@ type apiEnvelope[T any] struct {
 	Data    T       `json:"data,omitempty"`
 }
 
-// TypedClient wraps Client and decodes responses into dto.* structs.
-// Use this in happy-path tests. Use Client directly only for error-path tests
-// that need to inspect raw status codes without a valid body to decode.
 type TypedClient struct {
-	raw *Client
-	t   *testing.T
+	raw    *Client
+	t      *testing.T
+	states *stateWatcher
 }
 
-// NewTypedClient creates a TypedClient pointed at baseURL, routing through socketPath.
-func NewTypedClient(t *testing.T, baseURL, socketPath string) *TypedClient {
+func newTypedClient(
+	t *testing.T,
+	baseURL string,
+	socketPath string,
+	states *stateWatcher,
+) *TypedClient {
 	t.Helper()
-	return &TypedClient{raw: NewClient(t, baseURL, socketPath), t: t}
+	return &TypedClient{raw: NewClient(t, baseURL, socketPath), t: t, states: states}
 }
 
 // Add adds the arrow and returns the HTTP status code.
@@ -75,6 +79,33 @@ func (tc *TypedClient) GetDetail(ns string) (dto.ArrowDetailDTO, int) {
 	var env apiEnvelope[dto.ArrowDetailDTO]
 	if err := json.NewDecoder(resp.Body).Decode(&env); err != nil {
 		tc.t.Fatalf("TypedClient.GetDetail: decode: %v", err)
+	}
+	return env.Data, resp.StatusCode
+}
+
+func (tc *TypedClient) Runtime(
+	ns string,
+) (dto.ArrowRuntimeDTO, int) {
+	return get[dto.ArrowRuntimeDTO](tc, "/v0/runtime/"+url.PathEscape(ns))
+}
+
+func (tc *TypedClient) Output(
+	ns string,
+	method string,
+) (outputdto.DTO, int) {
+	return get[outputdto.DTO](tc, "/v0/runtime/"+url.PathEscape(ns)+"/output?method="+url.QueryEscape(method))
+}
+
+func get[T any](
+	tc *TypedClient,
+	path string,
+) (T, int) {
+	tc.t.Helper()
+	resp := tc.raw.Get(path)
+	defer resp.Body.Close()
+	var env apiEnvelope[T]
+	if err := json.NewDecoder(resp.Body).Decode(&env); err != nil {
+		tc.t.Fatalf("TypedClient: get %s: decode: %v", path, err)
 	}
 	return env.Data, resp.StatusCode
 }

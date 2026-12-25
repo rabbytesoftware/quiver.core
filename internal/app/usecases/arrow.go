@@ -12,9 +12,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	runtimerepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 )
 
-// ArrowUsecase is the public contract for arrow read/write operations.
 type ArrowUsecase interface {
 	Add(
 		ctx context.Context,
@@ -25,19 +25,11 @@ type ArrowUsecase interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-
-	// AdoptInstalled registers ns's identity, named as for Add, as already
-	// installed at resolvedRef, a ref its selector could resolve to. The
-	// runtime is left alone.
 	AdoptInstalled(
 		ctx context.Context,
 		ns domain.Namespace,
 		resolvedRef string,
 	) error
-
-	// Update re-resolves what is ahead of ns. A row that is not installed is
-	// advanced to it in the catalog; an installed one is left where it is,
-	// since only POST /runtime/:ns/update runs the update steps that move it.
 	Update(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -57,6 +49,11 @@ type ArrowUsecase interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*models.ArrowDetailDTO, error)
+
+	MeasureUsage(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (diskusage.Usage, error)
 
 	GetManifest(
 		ctx context.Context,
@@ -156,16 +153,44 @@ func (u *arrowUsecase) Remove(
 	if state.IsActive() {
 		return fmt.Errorf("remove: %w", apperrors.ErrStateViolation)
 	}
+	if err := u.refuseBeside(ctx, ns); err != nil {
+		return fmt.Errorf("remove: %w", err)
+	}
 
 	hasDeps, err := u.graph.HasDependents(ctx, ns, "")
 	if err != nil {
 		return fmt.Errorf("remove: check dependents: %w", err)
 	}
 	if hasDeps {
-		return fmt.Errorf("remove: %w", apperrors.ErrDependentsExist)
+		return u.refuseRemoval(ctx, ns)
 	}
 
 	return u.arrow.Remove(ctx, ns)
+}
+
+func (u *arrowUsecase) refuseBeside(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	rt, err := u.runtime.GetRuntime(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("get runtime: %w", err)
+	}
+	if rt != nil && rt.SideRun != nil {
+		return apperrors.NewMethodRunning(rt.SideRun.Method)
+	}
+	return nil
+}
+
+func (u *arrowUsecase) refuseRemoval(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	dependents, err := u.graph.GetDependents(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("remove: name dependents: %w", err)
+	}
+	return fmt.Errorf("remove: %w", apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, dependents))
 }
 
 func (u *arrowUsecase) Update(
@@ -183,14 +208,30 @@ func (u *arrowUsecase) List(
 	if err != nil {
 		return nil, err
 	}
-	for i, view := range views {
-		for j, ver := range view.Versions {
-			if state, stateErr := u.runtime.GetState(ctx, ver.Namespace); stateErr == nil {
-				views[i].Versions[j].State = state
-			}
-		}
+	for _, view := range views {
+		u.fillStates(ctx, view.Versions)
 	}
-	return mappers.ArrowListDTOsFrom(views), nil
+	return mappers.ArrowListDTOsFrom(views, domain.CurrentOS()), nil
+}
+
+func (u *arrowUsecase) fillStates(
+	ctx context.Context,
+	versions []models.VersionView,
+) {
+	for i, version := range versions {
+		versions[i].State = u.stateOf(ctx, version)
+	}
+}
+
+func (u *arrowUsecase) stateOf(
+	ctx context.Context,
+	version models.VersionView,
+) domain.ArrowState {
+	state, err := u.runtime.GetState(ctx, version.Namespace)
+	if err != nil {
+		return version.State
+	}
+	return state
 }
 
 func (u *arrowUsecase) Get(
@@ -208,19 +249,25 @@ func (u *arrowUsecase) GetDetail(
 	if err != nil {
 		return nil, err
 	}
-	// view.Metadata.Namespace, not the caller's own ns: a bare namespace (no
-	// @ref) is resolved to the tracked ref by u.arrow.GetDetail above, but
-	// the runtime repository's aggregates are keyed by the exact ref-
-	// qualified namespace string -- passing the caller's still-bare ns
-	// through looks up an aggregate that was never written, silently
-	// reading back Absent for an arrow that is genuinely installed.
 	rt, _ := u.runtime.GetRuntime(ctx, view.Metadata.Namespace)
 	if rt != nil {
 		view.State = rt.State
 		view.ActiveRun = rt.Execution
 		view.LastReturn = rt.LastReturn
 	}
-	return mappers.ArrowDetailDTOFrom(view), nil
+	detail := mappers.ArrowDetailDTOFrom(view)
+	detail.Methods, err = u.lifecycle.Methods(ctx, view.Metadata)
+	if err != nil {
+		return nil, fmt.Errorf("get detail: %w", err)
+	}
+	return detail, nil
+}
+
+func (u *arrowUsecase) MeasureUsage(
+	ctx context.Context,
+	ns domain.Namespace,
+) (diskusage.Usage, error) {
+	return u.arrow.MeasureUsage(ctx, ns)
 }
 
 func (u *arrowUsecase) GetManifest(

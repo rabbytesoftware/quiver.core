@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/row"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -28,22 +29,24 @@ func (c RestartExecution) ShouldSnapshot() bool {
 	return true
 }
 
-func (c RestartExecution) Validate(current *domainRuntime.ArrowRuntime) error {
-	return requireCurrentExecution("restart execution", current, c.ExecutionID)
+func (c RestartExecution) Validate(
+	current *domainRuntime.ArrowRuntime,
+) error {
+	return row.RequireCurrent("restart execution", current, c.ExecutionID)
 }
 
-func (c RestartExecution) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	return domainRuntime.ArrowRuntime{
-		Ref:   current.Ref,
-		State: current.State,
-		Execution: &domainRuntime.Execution{
-			ID:        current.Execution.ID,
-			Method:    current.Execution.Method,
-			Steps:     initialSteps(c.Steps),
-			Variables: current.Execution.Variables,
-			WorkDir:   current.Execution.WorkDir,
-		},
-		LastReturn:     current.LastReturn,
-		PendingDepSync: current.PendingDepSync,
+func (c RestartExecution) EmitEvent(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
+	next := *current
+	next.Execution = &domainRuntime.Execution{
+		ID:        current.Execution.ID,
+		Method:    current.Execution.Method,
+		Steps:     row.Pending(c.Steps),
+		Variables: current.Execution.Variables,
+		WorkDir:   current.Execution.WorkDir,
+		Ports:     current.Execution.Ports,
+		Service:   current.Execution.Service,
 	}
+	return next
 }

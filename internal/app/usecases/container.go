@@ -14,18 +14,15 @@ import (
 type Container struct {
 	Arrow      ArrowUsecase
 	Runtime    RuntimeUsecase
+	Output     OutputUsecase
 	Collection CollectionUsecase
 	Search     SearchUsecase
-	// Discovery is nil when the container was built without a vault or a
-	// manifold, mirroring the repository that has nothing to run.
-	Discovery DiscoveryUsecase
-	Config    ConfigUsecase
-	Auth      AuthUsecase
-	Path      PathUsecase
-	System    SystemUsecase
-	// Home is nil when the container was built without discovery, since there
-	// is nothing to recommend from.
-	Home HomeUsecase
+	Discovery  DiscoveryUsecase
+	Config     ConfigUsecase
+	Auth       AuthUsecase
+	Path       PathUsecase
+	System     SystemUsecase
+	Home       HomeUsecase
 }
 
 func New(
@@ -33,7 +30,7 @@ func New(
 	m manifold.Manifold,
 	v vault.Vault,
 	w wizardPkg.Wizard,
-	stop func(),
+	system SystemUsecase,
 ) (*Container, error) {
 	pairingCodeTTL, err := time.ParseDuration(config.GetAuth().PairingCodeTTL)
 	if err != nil {
@@ -75,13 +72,14 @@ func New(
 	return &Container{
 		Arrow:      arrowUC,
 		Runtime:    runtimeUC,
+		Output:     NewOutputUsecase(runtimeUC, repos.Runtime),
 		Collection: quiverUC,
 		Search:     searchUC,
 		Discovery:  discoveryUC,
 		Config:     NewConfigUsecase(repos.Config),
 		Auth:       NewAuthUsecase(repos.PairingCode, repos.Device, pairingCodeTTL),
 		Path:       NewPathUsecase(w),
-		System:     NewSystemUsecase(stop),
+		System:     system,
 		Home:       homeUC,
 	}, nil
 }

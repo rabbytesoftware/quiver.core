@@ -1,30 +1,23 @@
-// Package strategies defines the port-forwarding strategy interface and its implementations.
 package strategies
 
 import (
 	"context"
+	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 )
 
-// Strategy defines a port forwarding mechanism.
 type Strategy interface {
-	// Name returns a human-readable identifier for logging.
 	Name() string
-
-	// Available probes the network to determine if this strategy can be used.
 	Available(
 		ctx context.Context,
 	) bool
-
-	// Forward opens the given port on the router.
 	Forward(
 		ctx context.Context,
 		port int,
 		protocol netbridge.Protocol,
-	) error
-
-	// Reverse closes the given port on the router.
+		lease time.Duration,
+	) (granted time.Duration, err error)
 	Reverse(
 		ctx context.Context,
 		port int,

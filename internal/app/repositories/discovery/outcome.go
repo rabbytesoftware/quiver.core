@@ -23,18 +23,13 @@ const (
 	PassBrowse   = "browse"
 )
 
-// Outcome summarises one discovery pass. Found counts the deduplicated
-// candidates considered, Verified those that proved to be arrows, and Skipped
-// those that did not.
-//
-// Order is set by a browse pass only: the candidates it kept, as bare
-// namespaces in the order the hosts ranked them.
 type Outcome struct {
 	Found     int
 	Verified  int
 	Skipped   int
 	Providers []ProviderOutcome
 	Order     []domain.Namespace
+	Waits     map[string]time.Duration
 }
 
 // ProviderOutcome is what one host contributed. Every provider failing is a
