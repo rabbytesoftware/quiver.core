@@ -248,7 +248,7 @@ the user has to satisfy before the arrow can be used again.
 The one exception is an `outdated` whose `PendingDepSync` has `AddedDeps`: an
 update recorded that the arrow needs more than is installed, which is a genuine
 reason not to run it. `ArrowRuntime.NeedsDependencies` tells the two apart.
-`RemovedDeps` alone are only waiting to be taken away and hold nothing up.
+`RemovedDeps` alone hold nothing up.
 
 ### Update preserves the prior install
 
@@ -450,10 +450,11 @@ recovered on process restart.
 | `Process`        | `*Process`      | The arrow's own process, kept until it has ended.               |
 | `PendingDepSync` | `*DepSyncInfo`  | The dependencies an update touches, until it is settled.        |
 
-`DepSyncInfo` carries four lists of namespaces: `AddedDeps`, still to be
-installed; `RemovedDeps`, to be taken away if nothing needs them once the update
-is over; `LeftDeps`, which couldn't be taken away yet; and `KeptDeps`, which the
-files on disk may need although no release was committed for them. See
+`DepSyncInfo` carries three lists of namespaces: `AddedDeps`, still to be
+installed; `RemovedDeps`, which an update touches and which are looked at again when
+the arrow is updated or uninstalled; and `KeptDeps`, which the
+files on disk may need although no release was committed for them. What may be
+taken away is marked on the row of the dependency itself (`Dropped`). See
 [commands.md](commands.md#carrying-pendingdepsync).
 
 `Process` is a `Family` and `HasInterface`, and a `Family` is a `ProcessID` with the program it belongs to. A number alone

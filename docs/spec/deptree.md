@@ -260,15 +260,11 @@ a higher-level API to the use cases. Forward queries flow through DepTree:
 | `GetVersionDependents(ctx, ns) ([]Namespace, error)` | Who names this very version, in any case | No — DB query |
 | `SyncDependencies(ctx, ns, arrow)` | Persists the per-arrow direct-dep edges to the `dep_edges` SQLite table when manifests are added/updated | No — DB write |
 | `RemoveDependencies(ctx, ns)` | Deletes what the namespace needs. Who needs it stays, so an arrow that is taken out although others need it is still needed when it is back | No — DB write |
-<<<<<<< HEAD
-| `DiffDeps(old, new)` | Pure in-memory diff of what two manifests declare, by full name | No |
-| `Declared(arrow)` | The rows a manifest's tools and services name on this platform, with their selectors | No |
-=======
 | `LinkExtension(ctx, extension, parent)` | Records in the `graph_extension_links` table which row an extension is installed in; linking again moves it | No — DB write |
 | `UnlinkExtension(ctx, extension)` | Deletes that record | No — DB write |
 | `ExtensionsOf(ctx, parent)`, `ParentOf(ctx, extension)` | Read that table from either side. An extension is never a dependent | No — pure DB query |
-| `DiffDeps(old, new)` | Pure in-memory diff of two manifests' dependency edges by bare namespace | No |
->>>>>>> 0bde1c23
+| `DiffDeps(old, new)` | Pure in-memory diff of what two manifests declare, by full name | No |
+| `Declared(arrow)` | The rows a manifest's tools and services name on this platform, with their selectors | No |
 
 **Reverse-dep queries are app-layer concerns, not DepTree's.** The engine's DepTree exposes
 only the forward DFS — no reverse adjacency, no edge index, no namespace registry. Reverse
@@ -305,22 +301,13 @@ topological order (dependencies before dependents); each dep gets its own
 
 ### 6.3 Uninstall Flow
 
-<<<<<<< HEAD
 Before `_uninstall` begins, the use case rejects with 422 if `lifecycle.Dependents` ([usecases.md §2.4](usecases.md)) lists anyone
-(another arrow still needs this version of the target). When it ended, `reactions.go` in
+(another arrow still needs this version of the target). The arrow's extensions go before it, one after another: they aren't in the plan,
+because an extension is no dependency (see [usecases.md §9.1](usecases.md#91-an-arrow-with-extensions)). When it ended, `reactions.go` in
 `repositories/lifecycle/internal/deps` goes over what `Resolve` lists for the target and over
-what an update of it left (§6.4). A dependency that nobody asked for, and that no installed
-arrow needs in that version, is uninstalled; a running one is stopped first, and uninstalled
+what an update of it left (§6.4). A dependency that nobody asked for, and that nothing
+needs in that version (`keeping.IsNeeded`), is uninstalled; a running one is stopped first, and uninstalled
 when its stop ends.
-=======
-Before `_uninstall` begins, the use case rejects with 422 if `HasDependents` returns true
-(another installed arrow still depends on the target). On success, orphan cleanup uses the
-graph repository's `Orphans` method (which composes `Resolve` + `HasDependents`), then walks
-the orphans in **reverse topological order** (`Unplan` reverses `Resolve`) so leaves are
-uninstalled last. The arrow's extensions go before it, one after another: they aren't in the plan,
-because an extension is no dependency (see [usecases.md §9.1](usecases.md#91-an-arrow-with-extensions)). DepTree's role is the same DFS — orientation is flipped at the call site,
-not inside DepTree.
->>>>>>> 0bde1c23
 
 ```mermaid
 flowchart TD
@@ -337,12 +324,9 @@ flowchart TD
 
 ### 6.4 Dependencies between two versions
 
-`TargetDeps` in `repositories/lifecycle/internal/deps/target_deps.go` answers what another version of an arrow changes in what it needs.
+`Compare(pending, current, target)` in `repositories/lifecycle/internal/deps/changes.go` answers what another version of an arrow changes in what it needs. It lists what the target adds and what only the current one needs, by full name: `java@v17` against `java@v21` is one added and one retired. A target that names either of the two rows, or the arrow without a version, is `ErrInvalidManifest`, since that row is the one being replaced.
 
-- `Compare(current, target)` lists what the target adds and what only the current one needs, by full name: `java@v17` against `java@v21` is one added and one retired. A target that needs either of the two rows, or the arrow without a version, is `ErrInvalidManifest`, since that row is the one being replaced.
-- `Retire(owner, names)` takes dependencies of `owner` away: an installed one is uninstalled, a running one stopped and then uninstalled when the stop ends. One that somebody asked for, that another row needs in that version, or that the manifest `owner` has now declares stays, whatever the edges say. When that manifest can't be read, all stay and are returned. A name without a version stands for every version of it, each judged for itself. One that is gone already is fine, so it can be asked again. The names that couldn't be taken away are returned after the others were tried; one that is installing, updating or running without Quiver is among them.
-
-An update takes away what its target dropped through the same `Retire`, but only once it is settled ([versioning.md §8](manifests/v0/versioning.md)): the target is in place, or the installed release is back. In the second case what the target would have added is taken away. An uninstall looks at what an update left in the same way, and the next start tries once more what couldn't be taken away.
+What a target no longer needs is marked on the dependency's own row (`Dropped`) before the target is staged, and what is installed for it is marked too (`Brought`), by an update and by a switch alike. The mark is the only record of what may go. `lifecycle/internal/dropping` looks at the marked rows once no job installs, and takes away what nothing needs then: not one that somebody asked for, that an installed arrow names, or that a job still wants. A running one is stopped first. What can't be taken away stays marked, and the next look tries again, also after a restart. When an update fails, the installed release needs its dependencies again, so their marks end and what the target would have added goes.
 
 ### 6.5 Vault Interaction
 

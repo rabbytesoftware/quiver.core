@@ -77,7 +77,7 @@ Triggered when the app layer has resolved the selector against the remote, fetch
 
 ### `MarkDropped` / `MarkNeeded` (`arrow.dropped`, `arrow.needed`)
 
-Set and end `Dropped`, which says that an update dropped this dependency, or brought it and isn't recorded yet, and that it may go when nothing needs it ([usecases.md](usecases.md), "The turn of a parent"). The first is sent by the update, the second when something turns out to need the row, or when an installed arrow that names it is added, advanced or stamped as installed (`arrow/internal/cataloguing/dropping.go`). `MarkInstalled` sets `Brought` on a row that is marked already, which tells what an update brought from what it dropped. A row with `UserInstalled` is never marked, and `SetUserInstalled` and `MarkUninstalled` end the mark too.
+Set and end `Dropped`, which says that an update dropped this dependency, or brought it and isn't recorded yet, and that it may go when nothing needs it ([usecases.md](usecases.md), "The turn of a parent"). The first is sent by the update, the second when something turns out to need the row, or when an installed arrow that names it is added, advanced or stamped as installed (`arrow/internal/advance/dropping.go`). `MarkInstalled` sets `Brought` on a row that is marked already, which tells what an update brought from what it dropped. A row with `UserInstalled` is never marked, and `SetUserInstalled` and `MarkUninstalled` end the mark too.
 
 ### `Retarget` (`arrow.retargeted`)
 
@@ -108,11 +108,7 @@ Promotes an existing arrow to user-installed status without mutating any other f
 
 ### `MarkInstalled` / `MarkUninstalled` (`arrow.installed` / `arrow.uninstalled`)
 
-<<<<<<< HEAD
-Stamp and clear `InstalledAt`. Neither names a version: which version is on disk is `Resolved`. Fired from the post-execution hook after a successful `_install` or `_uninstall` run. Validation only requires the aggregate to exist; the lifecycle layer is responsible for ordering. An uninstall also forgets `Usage`, since there is nothing left to measure, and `AppPlaced`, since nothing is placed any more. It leaves everything else: `UserInstalled` records the wish to keep the arrow in the catalog, which an uninstall doesn't take back.
-=======
-Stamp and clear `InstalledAt`. (An adoption stamps it itself, with the `InstalledAt` of its `AddArrow` or `AdvanceArrow`.) Neither names a version: which version is on disk is `Resolved`. Fired from the post-execution hook after a successful `_install` or `_uninstall` run. Validation only requires the aggregate to exist; the lifecycle layer is responsible for ordering. An uninstall also forgets `Usage`, since there is nothing left to measure. It leaves everything else: `UserInstalled` records the wish to keep the arrow in the catalog, which an uninstall doesn't take back.
->>>>>>> 0bde1c23
+Stamp and clear `InstalledAt`. (An adoption stamps it itself, with the `InstalledAt` of its `AddArrow` or `AdvanceArrow`.) Neither names a version: which version is on disk is `Resolved`. Fired from the post-execution hook after a successful `_install` or `_uninstall` run. Validation only requires the aggregate to exist; the lifecycle layer is responsible for ordering. An uninstall also forgets `Usage`, since there is nothing left to measure, and `AppPlaced`, since nothing is placed any more. It leaves everything else: `UserInstalled` records the wish to keep the arrow in the catalog, which an uninstall doesn't take back.
 
 ### `MarkLastUsed` (`arrow.last_used`)
 
@@ -267,7 +263,7 @@ Records which dependencies an update changes, before it installs any. Validation
 
 ### `badge.Clear` (`runtime.outdated_cleared`)
 
-Takes the badge away once nothing newer is ahead. It is refused while dependencies wait to be installed. Dependencies that only wait to be taken away hold nothing up, and stay in `PendingDepSync`.
+Takes the badge away once nothing newer is ahead. It is refused while dependencies wait to be installed. `RemovedDeps` hold nothing up, and stay in `PendingDepSync`.
 
 ### `InheritState` (`runtime.inherited`)
 
@@ -275,20 +271,19 @@ Writes the runtime of the name an arrow was switched to. `Runtime.Inherit(from, 
 
 ### `needs.Settle` (`runtime.deps_settled`)
 
-Sent when an update or a switch is over and what it touched was looked at. Its `Pending` replaces `PendingDepSync`: empty, which clears it, or with what stays: `LeftDeps` that couldn't be taken away yet, and `KeptDeps` when no release was committed.
+Sent when an update or a switch is over. Its `Pending` replaces `PendingDepSync`: empty, which clears it, or with the `KeptDeps` that stay when no release was committed.
 
 ### Carrying `PendingDepSync`
 
-It has four lists:
+It has three lists:
 
 | List | What is in it | When it goes |
 |---|---|---|
 | `AddedDeps` | What the target needs and isn't installed yet | When the update begins |
-| `RemovedDeps` | What to look at once the update is over | When it is settled |
-| `LeftDeps` | What nothing needs and couldn't be taken away yet, such as one that is running without Quiver | When it could be: at the next start of Core, or with the next update or uninstall |
+| `RemovedDeps` | What an update that isn't settled touches. An update that begins before that joins them with its own, and an uninstall looks at them with what the arrow needs | When it is settled |
 | `KeptDeps` | What the files on disk may need, because the steps of an update or a switch succeeded and no release was committed for them. Nothing takes one away while the arrow is installed, a person included ([usecases.md §2.4](usecases.md)) | When an update of the arrow commits, a switch of it is done, or it is installed again |
 
-Every other runtime command keeps `PendingDepSync` as it is, so a crash, a stop or a run in between can't lose it. `BeginInstall` moves all four lists to `RemovedDeps`. A test runs through all of them.
+Every other runtime command keeps `PendingDepSync` as it is, so a crash, a stop or a run in between can't lose it. `BeginInstall` moves all three lists to `RemovedDeps`. A test runs through all of them.
 
 ---
 

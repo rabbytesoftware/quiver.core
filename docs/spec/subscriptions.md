@@ -51,14 +51,9 @@ The arrow repository claims exactly one subscriber per arrow topic (`RegisterRea
 | Pattern | Handler | Callbacks run first | Then |
 |---|---|---|---|
 | `arrow.added.*` | `projectAdded` | `OnArrowAdded` | Read-model write + `hub.BroadcastArrow` (upserted) |
-<<<<<<< HEAD
 | `arrow.retargeted.*` | `projectRetargeted` | `OnArrowAdded` | Read-model write + broadcast (upserted, naming the row it replaces) |
-| `arrow.advanced.*` | `projectUpdated` | `OnArrowUpdated` | Read-model write + broadcast |
-| `arrow.manifest_refreshed.*` | `projectUpdated` | `OnArrowUpdated` | Read-model write + broadcast |
-=======
 | `arrow.advanced.*` | `projectAdvanced` | `OnArrowUpdated` | Read-model write + broadcast. This one, `arrow.added.*` and `arrow.installed.*` then end the `Dropped` mark of what an installed arrow names |
 | `arrow.manifest_refreshed.*` | `projectRefreshed` | `OnArrowUpdated` | Read-model write + broadcast. A staged manifest isn't installed yet, so it ends no mark |
->>>>>>> 0bde1c23
 | `arrow.installed.*` | `projectInstallStamp` | — | Read-model write (stamps `InstalledAt`) + broadcast |
 | `arrow.uninstalled.*` | `projectInstallStamp` | — | Read-model write (clears `InstalledAt`) + broadcast |
 | `arrow.available_checked.*` | `projectVersionCheck` | — | Read-model write (`Available`) + broadcast |
@@ -203,11 +198,7 @@ The hub fans out to all registered API-version `Subscriber`s. The current v0 sub
 |---|---|---|
 | `arrow.added.*`, `arrow.retargeted.*`, `arrow.advanced.*`, `arrow.manifest_refreshed.*` | `/v0/arrow`, `/v0/arrow/:ns` | `dto.ArrowDTO` |
 | `arrow.installed.*`, `arrow.uninstalled.*` | `/v0/arrow`, `/v0/arrow/:ns` | `dto.ArrowDTO` |
-<<<<<<< HEAD
-| `arrow.available_checked.*`, `arrow.app_recorded.*`, `arrow.user_installed.*`, `arrow.last_used.*` | `/v0/arrow`, `/v0/arrow/:ns` | `dto.ArrowDTO` |
-=======
-| `arrow.available_checked.*`, `arrow.user_installed.*`, `arrow.last_used.*`, `arrow.dropped.*`, `arrow.needed.*` | `/v0/arrow`, `/v0/arrow/:ns` | `dto.ArrowDTO` |
->>>>>>> 0bde1c23
+| `arrow.available_checked.*`, `arrow.app_recorded.*`, `arrow.user_installed.*`, `arrow.last_used.*`, `arrow.dropped.*`, `arrow.needed.*` | `/v0/arrow`, `/v0/arrow/:ns` | `dto.ArrowDTO` |
 | Asynx forget on arrow | `/v0/arrow`, `/v0/arrow/:ns` | `dto.ArrowDTO` |
 | `runtime.begun.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
 | `runtime.step_advanced.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |

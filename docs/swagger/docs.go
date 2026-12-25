@@ -2211,11 +2211,7 @@ const docTemplate = `{
         },
         "/runtime/{ns}/{method}": {
             "post": {
-<<<<<<< HEAD
-                "description": "Triggers a lifecycle method on an arrow (install, uninstall, execute, stop, update, or any custom method defined in the manifest). _install, _update, _stop and _uninstall mean the same as without the underscore. Returns 202 Accepted immediately when work started; progress is streamed via WebSocket. An install or an update becomes a job of the download queue: the 202 carries data.job_id, and asking again before that job ends answers with the same one. Returns 200 when there was nothing to do (install of an installed arrow, update of an arrow with nothing newer): no runtime event follows.",
-=======
-                "description": "Triggers a lifecycle method on an arrow (install, uninstall, execute, stop, update, or any custom method defined in the manifest). Returns 202 Accepted immediately when work started; progress is streamed via WebSocket. An install or an update becomes a job of the download queue: the 202 carries data.job_id, and asking again before that job ends answers with the same one. Returns 200 when there was nothing to do (install of an installed arrow, update of an arrow with nothing newer): no runtime event follows. An uninstall removes the arrow's extensions first and answers when the arrow itself begins to uninstall.",
->>>>>>> 0bde1c23
+                "description": "Triggers a lifecycle method on an arrow (install, uninstall, execute, stop, update, or any custom method defined in the manifest). _install, _update, _stop and _uninstall mean the same as without the underscore. Returns 202 Accepted immediately when work started; progress is streamed via WebSocket. An install or an update becomes a job of the download queue: the 202 carries data.job_id, and asking again before that job ends answers with the same one. Returns 200 when there was nothing to do (install of an installed arrow, update of an arrow with nothing newer): no runtime event follows. An uninstall removes the arrow's extensions first and answers when the arrow itself begins to uninstall.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2291,11 +2287,7 @@ const docTemplate = `{
                         }
                     },
                     "422": {
-<<<<<<< HEAD
-                        "description": "State violation, a service of the arrow could not be started, the arrow installed no app to start (no_app), a port number that was asked for is already in use, or download_already_installing: an uninstall while a download job still installs or records the arrow",
-=======
-                        "description": "State violation, a service of the arrow could not be started, a port number that was asked for is already in use, or download_already_installing: an uninstall while a download job still installs or records the arrow. For extensions extension_parent_missing, extension_not_accepted or extension_removal_failed",
->>>>>>> 0bde1c23
+                        "description": "State violation, a service of the arrow could not be started, the arrow installed no app to start (no_app), a port number that was asked for is already in use, or download_already_installing: an uninstall while a download job still installs or records the arrow. For extensions extension_parent_missing, extension_not_accepted or extension_removal_failed",
                         "schema": {
                             "$ref": "#/definitions/libs.ErrResponse"
                         }

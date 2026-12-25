@@ -217,12 +217,8 @@ Everything that changes as versions move lives inside the row:
 | `Resolved` | `Resolved{Ref, Commit, Fingerprint}` | What is installed: the ref name, its full commit, and a fingerprint |
 | `Available` | `*Available{Ref, Commit}` | What the last check found ahead of `Resolved`; `nil` when current |
 | `UserInstalled` | `bool` | Whether a user asked for this row directly (`true`) or it was pulled in as a dependency (`false`) |
-<<<<<<< HEAD
-| `InstalledAt` | `time.Time` | When `_install` last succeeded; zero until then and again after `_uninstall` |
-| `AppPlaced` | `*bool` | Whether the install or update placed an app that can be started; `nil` when not known |
-=======
 | `InstalledAt` | `time.Time` | When what is on disk was put there: `_install` succeeded, or an adoption recorded another commit or version (§10); zero until then and again after `_uninstall` |
->>>>>>> 0bde1c23
+| `AppPlaced` | `*bool` | Whether the install or update placed an app that can be started; `nil` when not known |
 
 - `Resolved` is set when the row is created (from the target the selector pointed at) and
   moved only by an advance (§8) or an adoption (§10). `Fingerprint` is the commit today:
@@ -615,14 +611,10 @@ sequenceDiagram
     U->>A: MarkDropped(each dependency the target doesn't name)
     U->>A: StageTarget(ns, target manifest)
     A-->>U: target manifest staged (arrow.manifest_refreshed)
-<<<<<<< HEAD
-    U->>R: MarkOutdated + install added deps, if the target's deps differ
-=======
     U->>R: YieldNames(each of those that nothing else needs, and the other versions of what is new)
-    U->>R: MarkOutdated + dep sync, if the target's deps differ
+    U->>R: MarkOutdated + install added deps, if the target's deps differ
     Note over U,A: what is installed anew is marked as well
     U->>R: RegainNames(everything the target needs that is installed)
->>>>>>> 0bde1c23
     U->>R: BeginUpdate (target's update: steps, ${REF} = target ref)
     R-->>U: runtime.ended (_update)
     U->>A: TargetUnmoved(ns, target)
@@ -635,7 +627,7 @@ sequenceDiagram
         U->>A: MarkNeeded(each of those that is marked)
         U->>A: StageTarget(ns, installed manifest) (from the job's folder)
     end
-    U->>R: take away the deps nothing needs, SettleDepSync
+    U->>R: SettleDepSync
     U->>R: ReconcileVersionBadge (from the row as it stands)
 ```
 
@@ -673,21 +665,14 @@ sequenceDiagram
    fetched while the arrow is down. It replaces the vault cache and sends `RefreshManifest`
    (`arrow.manifest_refreshed.<ns>`). `Resolved` and `Available` are left alone, so the
    row still says what is installed while the target's own `update:` steps are assembled.
-<<<<<<< HEAD
 5. **Dependencies.** Dependencies the target gained or lost, by full name, are recorded on
-   the runtime (`MarkOutdated`) with what an earlier update left. The gained ones are
-   installed before the update begins, each after what it needs itself; services are started
-   once all are there. The lost ones stay for now: the installed release needs them until the
-   target is in place. A target that gains a dependency on the row itself, or whose dependencies form a cycle the graph sees, is refused as an
-   invalid manifest (422) before anything is installed.
-=======
-5. **Dependencies.** What the target gained is installed before the update begins
-   (`MarkOutdated`, then the sync). What it lost is only marked, on the dependency's own row
+   the runtime (`MarkOutdated`) with what an earlier update left. What the target gained is installed before the update begins,
+   each after what it needs itself. What it lost is only marked, on the dependency's own row
    (`Dropped`), before the target manifest is staged, and stays installed until step 7. So a
    failed update has lost nothing. A changed selector (`lib@v1.*` to `lib@v2.*`) is both: the
    row of the new one is installed and the old row is marked. When the same row answers to both
    declarations, as for one without a selector, nothing changes. A declaration
-   without a selector that is lost means one row (`DependencyEdge.Meant`): the installed one it
+   without a selector that is lost stands for one row (`DependencyEdge.StandsFor`): the installed one it
    resolves to, leaving out what an update brought that isn't recorded yet (`Brought`). The rows the installed version names are worked out once, before
    anything is marked, and kept with its manifest, so a restore knows them after a crash as well.
    A row the user asked for isn't marked. Two updates that drop the same row go one after the
@@ -698,7 +683,6 @@ sequenceDiagram
    ([wizard.md](../../wizard.md#exposure)), so the new version can take one over. A target that
    gains a dependency on the row itself, or whose dependencies form a cycle the graph sees, is
    refused as an invalid manifest (422) before anything is installed.
->>>>>>> 0bde1c23
 6. **Begin.** The target is remembered in memory for this row and `BeginUpdate` runs the
    target manifest's `update:` steps with `${REF}` set to that remembered target's ref
    (§7.1), never to an `Available` a check recorded while the bracket was staging.
@@ -721,20 +705,13 @@ sequenceDiagram
    The badge is re-derived here, once, and not when `_update` ends: until the commit lands
    the row still names the target as available, and reading it then made the runtime go
    `ready → outdated → ready` right after every update.
-<<<<<<< HEAD
-   Just before the badge, the dependencies the update touched are taken away if nothing needs
-   them in that version ([deptree.md §6.4](../../deptree.md)). One that can't be taken away
-   yet is remembered on the runtime, and the next start of Core, or the next update or uninstall
-   of the row, tries again.
+   Once the row is recorded, the marked dependencies are let go, as soon as no job installs
+   (`lifecycle/internal/dropping`, [deptree.md §6.4](../../deptree.md)).
    When the steps succeeded and nothing is stamped (the target moved, the refs can't be read, the
    time ran out), none of them is taken away: the files on disk are the target's, and may need
    what it added, while the row still names what the installed release needs. They stay in
    `KeptDeps` ([commands.md](../../commands.md)) until an update of the row commits. Until then
    no other arrow's stop, uninstall or update takes them away either.
-=======
-   Once the row is recorded, the marked dependencies are let go, as soon as no job installs
-   (`lifecycle/internal/dropping`).
->>>>>>> 0bde1c23
 8. **Failure** stamps nothing: `Resolved` and `Available` stay as they were, and the
    manifest of the installed release is staged on the row again (the one step 3 kept,
    replacing the target manifest step 4 staged), so an install or
