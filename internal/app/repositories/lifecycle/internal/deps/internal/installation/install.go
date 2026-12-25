@@ -14,30 +14,51 @@ func (i *installation) CarryOut(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
+	defer i.dropping.HoldLook()()
 	plan, err := i.graph.Resolve(ctx, job.Namespace)
 	if err != nil {
 		return fmt.Errorf("install: resolve deps: %w", err)
 	}
-	if err := i.installPlan(ctx, job, plan); err != nil {
+	if err := i.installPlan(ctx, job, plan, i.installOneDep); err != nil {
 		return fmt.Errorf("install: %w", err)
 	}
-	if err := i.installAwaited(ctx, order.For(job, job.Namespace, job.Variables)); err != nil {
+	if err := i.installOwn(ctx, job); err != nil {
 		return fmt.Errorf("install: %w", err)
 	}
 	return nil
+}
+
+func (i *installation) installOwn(
+	ctx context.Context,
+	job downloadjob.Job,
+) error {
+	wanted := order.For(job, job.Namespace, job.Variables)
+	refused := i.installAwaited(ctx, wanted, i.open)
+	if !isRefusedByParent(refused) {
+		return refused
+	}
+	if err := i.places.Place(ctx, order.For(downloadjob.Job{}, job.Namespace, job.Variables)); err != nil {
+		return err
+	}
+	return i.installAwaited(ctx, wanted, i.open)
 }
 
 func (i *installation) installPlan(
 	ctx context.Context,
 	job downloadjob.Job,
 	plan models.Plan,
+	install func(
+		ctx context.Context,
+		job downloadjob.Job,
+		ns domain.Namespace,
+	) error,
 ) error {
 	identities, err := i.ensurePlan(ctx, plan)
 	if err != nil {
 		return err
 	}
 	for _, identity := range identities {
-		if err := i.installOneDep(ctx, job, identity); err != nil {
+		if err := install(ctx, job, identity); err != nil {
 			return err
 		}
 	}
@@ -52,7 +73,7 @@ func (i *installation) ensurePlan(
 	for at, entry := range plan {
 		names[at] = entry.Namespace
 	}
-	leave, err := i.gate.EnterNames("install", names...)
+	leave, err := i.entrance.EnterNames("install", names...)
 	if err != nil {
 		return nil, err
 	}

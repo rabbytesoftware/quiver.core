@@ -18,7 +18,6 @@ const (
 
 type Settler interface {
 	Concluding
-	Retiring
 
 	Settling(
 		ns domain.Namespace,
@@ -37,28 +36,15 @@ type Settler interface {
 }
 
 type settler struct {
-<<<<<<< HEAD
 	arrow         Arrow
 	runtime       Runtime
 	targets       Targets
 	commits       Commits
-	deps          TargetDeps
 	manifests     Manifests
+	drops         Drops
 	holds         *badgeHolds
 	results       *outcomes
 	commitTimeout time.Duration
-=======
-	arrow   Arrow
-	runtime Runtime
-	targets Targets
-	commits Commits
-	holds   *badgeHolds
-	results *outcomes
-
-	manifests Manifests
-	drops     Drops
-	adopted   domain.Namespace
->>>>>>> 0bde1c23
 }
 
 func New(
@@ -66,9 +52,8 @@ func New(
 	runtime Runtime,
 	targets Targets,
 	commits Commits,
-	deps TargetDeps,
 	manifests Manifests,
-<<<<<<< HEAD
+	drops Drops,
 	opts ...Option,
 ) Settler {
 	s := &settler{
@@ -76,25 +61,11 @@ func New(
 		runtime:       runtime,
 		targets:       targets,
 		commits:       commits,
-		deps:          deps,
 		manifests:     manifests,
+		drops:         drops,
 		holds:         &badgeHolds{dirty: map[domain.Namespace]bool{}},
 		results:       &outcomes{listeners: map[domain.Namespace]chan error{}},
 		commitTimeout: commitTimeout,
-=======
-	drops Drops,
-) Settler {
-	return &settler{
-		arrow:   arrow,
-		runtime: runtime,
-		targets: targets,
-		commits: commits,
-		holds:   &badgeHolds{dirty: map[domain.Namespace]bool{}},
-		results: &outcomes{listeners: map[domain.Namespace]chan error{}},
-
-		manifests: manifests,
-		drops:     drops,
->>>>>>> 0bde1c23
 	}
 	for _, o := range opts {
 		o(s)
@@ -130,20 +101,15 @@ func (s *settler) RestoreAbandoned(
 	restoreCtx, cancel := s.commits.Bound(context.WithoutCancel(ctx), restoreTimeout)
 	defer cancel()
 	defer s.releaseSettled(restoreCtx, ns)
-	s.restoreAndRetire(restoreCtx, ns)
+	s.restoreInstalled(restoreCtx, ns)
 }
 
 func (s *settler) RestoreInterrupted(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	isRestored, err := s.stageInstalled(ctx, ns)
-	if err != nil {
+	if err := s.stageInstalled(ctx, ns); err != nil {
 		return err
-	}
-	if isRestored {
-		s.retireAfterRestore(ctx, ns)
-		s.forgetInstalled(ctx, ns)
 	}
 	return s.reconciled(ctx, ns)
 }
@@ -221,40 +187,26 @@ func (s *settler) settleUpdate(
 	if failure == nil {
 		failure = s.commitUpdate(ctx, rt.Ref, target)
 	}
-	if failure == nil {
-		s.forgetInstalled(ctx, rt.Ref)
-<<<<<<< HEAD
-=======
-		s.drops.Arm()
-		return nil
->>>>>>> 0bde1c23
-	}
 	closingCtx, cancel, ok := s.afterSettle(ctx)
 	if !ok {
 		return failure
 	}
 	defer cancel()
 	if failure != nil {
-		s.restoreAndRetire(closingCtx, rt.Ref)
+		s.restoreInstalled(closingCtx, rt.Ref)
 		return failure
 	}
-	s.retireAfterCommit(closingCtx, rt.Ref)
+	s.leaveSettled(closingCtx, rt.Ref)
 	return nil
 }
 
-func (s *settler) restoreAndRetire(
+func (s *settler) leaveSettled(
 	ctx context.Context,
 	ns domain.Namespace,
 ) {
-	isRestored, err := s.stageInstalled(ctx, ns)
-	if err != nil {
-		slog.WarnContext(ctx, "update: restore the installed manifest", "ns", ns, "err", err)
-	}
-	if !isRestored {
-		return
-	}
-	s.retireAfterRestore(ctx, ns)
+	s.settleDeps(ctx, ns, domainRuntime.DepSyncInfo{})
 	s.forgetInstalled(ctx, ns)
+	s.drops.Arm()
 }
 
 func runFailure(
@@ -335,32 +287,8 @@ func (s *settler) Record(
 	if err != nil {
 		return fmt.Errorf("update: advance %s: %w", ns, err)
 	}
-	s.retireAfterCommit(ctx, ns)
-	s.forgetInstalled(ctx, ns)
-<<<<<<< HEAD
+	s.leaveSettled(ctx, ns)
 	return s.reconciled(ctx, ns)
-=======
-	s.drops.Arm()
-	if err := s.reconciled(ctx, ns); err != nil {
-		return err
-	}
-	if !isThere && s.isAdopted(ns) {
-		return fmt.Errorf("update of %s: it runs %s and not %s: %w", ns, row.Resolved.Ref, target.Ref, apperrors.ErrInterrupted)
-	}
-	return nil
-}
-
-func (s *settler) Adopted(
-	arrow domain.Namespace,
-) {
-	s.adopted = arrow.BareNamespace()
-}
-
-func (s *settler) isAdopted(
-	ns domain.Namespace,
-) bool {
-	return ns.BareNamespace() == s.adopted
->>>>>>> 0bde1c23
 }
 
 func (s *settler) reconciled(
@@ -390,36 +318,3 @@ func (s *settler) reconcileBadge(
 		slog.ErrorContext(ctx, "update: reconcile version badge", "ns", ns, "err", err)
 	}
 }
-<<<<<<< HEAD
-
-func (s *settler) stageInstalled(
-	ctx context.Context,
-	ns domain.Namespace,
-) (isRestored bool, err error) {
-	row, err := s.arrow.Get(ctx, ns)
-	if errors.Is(err, apperrors.ErrNotFound) {
-		s.forgetInstalled(ctx, ns)
-	}
-	if err != nil {
-		return false, fmt.Errorf("read %s to restore its installed manifest: %w", ns, err)
-	}
-	installed := s.manifests.Installed(ns, domain.Available{Ref: row.Resolved.Ref, Commit: row.Resolved.Commit})
-	if installed == nil {
-		return false, nil
-	}
-	if _, err := s.arrow.StageTarget(ctx, ns, *installed); err != nil {
-		return false, fmt.Errorf("restore the installed manifest of %s: %w", ns, err)
-	}
-	return true, nil
-}
-
-func (s *settler) forgetInstalled(
-	ctx context.Context,
-	ns domain.Namespace,
-) {
-	if err := s.manifests.ForgetInstalled(ns); err != nil {
-		slog.WarnContext(ctx, "update: delete the manifest kept for a restore", "ns", ns, "err", err)
-	}
-}
-=======
->>>>>>> 0bde1c23

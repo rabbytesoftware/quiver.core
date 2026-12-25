@@ -2,12 +2,10 @@ package order
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/kin"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -20,12 +18,16 @@ type Listing interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domainRuntime.RunOrder, error)
+	RequireNoExtension(
+		ctx context.Context,
+		order domainRuntime.RunOrder,
+	) error
 }
 
 type listing struct {
 	arrow   Arrow
 	runtime Runtime
-	plans   kin.Plans
+	graph   Graph
 }
 
 func NewListing(
@@ -40,23 +42,15 @@ func (l *listing) PrepareOrders(
 	ctx context.Context,
 	job downloadjob.Job,
 ) ([]domainRuntime.RunOrder, error) {
-<<<<<<< HEAD:internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/order/listing.go
 	plan, err := l.graph.Resolve(ctx, job.Namespace)
 	if err != nil {
 		return nil, fmt.Errorf("install: resolve deps: %w", err)
 	}
 	orders, err := l.OrdersOf(ctx, job, namespacesOf(plan))
-=======
-	plan, err := o.plans.Resolve(ctx, job.Namespace)
-	if err != nil {
-		return nil, fmt.Errorf("install: resolve deps: %w", err)
-	}
-	orders, err := o.ordersOfThose(ctx, job, namespacesOf(plan), needsFiles)
->>>>>>> 0bde1c23:internal/app/repositories/lifecycle/internal/deps/install_orders.go
 	if err != nil {
 		return nil, fmt.Errorf("install: %w", err)
 	}
-	missing, err := stateIs(ctx, l.runtime, job.Namespace, needsFiles)
+	missing, err := NeedsFiles(ctx, l.runtime, job.Namespace)
 	if err != nil {
 		return nil, fmt.Errorf("install: %w", err)
 	}
@@ -69,51 +63,9 @@ func (l *listing) PrepareOrders(
 func (l *listing) OrdersOf(
 	ctx context.Context,
 	job downloadjob.Job,
-	diff models.DepDiff,
+	declared []domain.Namespace,
 ) ([]domainRuntime.RunOrder, error) {
-<<<<<<< HEAD:internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/order/listing.go
 	return l.ordersOfThose(ctx, job, declared, needsFiles)
-=======
-	gained, err := o.gainedBy(ctx, diff)
-	if err != nil {
-		return nil, err
-	}
-	return o.ordersOfThose(ctx, job, gained, needsFiles)
-}
-
-func (o *installOrders) gainedBy(
-	ctx context.Context,
-	diff models.DepDiff,
-) (gained []domain.Namespace, err error) {
-	for _, edge := range diff.Added {
-		gained = append(gained, edge.Identity())
-	}
-	for _, changed := range diff.Constrained {
-		isMet, err := o.isMet(ctx, changed.After())
-		if err != nil {
-			return nil, err
-		}
-		if isMet {
-			continue
-		}
-		gained = append(gained, changed.After())
-	}
-	return gained, nil
-}
-
-func (o *installOrders) isMet(
-	ctx context.Context,
-	declared domain.Namespace,
-) (bool, error) {
-	if declared.Ref() != "" {
-		return false, nil
-	}
-	_, err := o.arrow.ResolveCatalogued(ctx, declared)
-	if errors.Is(err, apperrors.ErrNotFound) {
-		return false, nil
-	}
-	return err == nil, err
->>>>>>> 0bde1c23:internal/app/repositories/lifecycle/internal/deps/install_orders.go
 }
 
 func (l *listing) Missing(
@@ -180,49 +132,45 @@ func (l *listing) orderIf(
 	if err != nil || !holds {
 		return nil, err
 	}
-	if err := o.requireNoExtension(ctx, order); err != nil {
+	if err := l.RequireNoExtension(ctx, order); err != nil {
 		return nil, err
 	}
 	return []domainRuntime.RunOrder{order}, nil
 }
 
-<<<<<<< HEAD:internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/order/listing.go
-func (l *listing) depOrder(
-=======
-func (o *installOrders) requireNoExtension(
+func (l *listing) RequireNoExtension(
 	ctx context.Context,
 	order domainRuntime.RunOrder,
 ) error {
-	missing, err := stateIs(ctx, o.runtime, order.Namespace, needsFiles)
+	missing, err := NeedsFiles(ctx, l.runtime, order.Namespace)
 	if err != nil || !missing {
 		return err
 	}
-	arrow, err := o.manifestOf(ctx, order)
+	arrow, err := l.manifestOf(ctx, order)
 	if err != nil {
 		return err
 	}
-	if arrow.Extends == nil {
+	if arrow == nil || arrow.Extends == nil {
 		return nil
 	}
 	return apperrors.NewAffectedArrows(apperrors.ErrExtensionParentMissing, []domain.Namespace{arrow.Extends.Arrow})
 }
 
-func (o *installOrders) manifestOf(
+func (l *listing) manifestOf(
 	ctx context.Context,
 	order domainRuntime.RunOrder,
 ) (*domain.Arrow, error) {
 	if order.Manifest != nil {
 		return order.Manifest, nil
 	}
-	row, err := o.arrow.Get(ctx, order.Namespace)
+	row, err := l.arrow.Get(ctx, order.Namespace)
 	if err != nil {
 		return nil, fmt.Errorf("read dep %s: %w", order.Namespace, err)
 	}
 	return row, nil
 }
 
-func (o *installOrders) depOrder(
->>>>>>> 0bde1c23:internal/app/repositories/lifecycle/internal/deps/install_orders.go
+func (l *listing) depOrder(
 	ctx context.Context,
 	job downloadjob.Job,
 	declared domain.Namespace,

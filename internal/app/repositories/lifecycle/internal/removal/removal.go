@@ -18,6 +18,7 @@ type Removal struct {
 	stopper     Stopper
 	uninstaller Uninstaller
 	kinship     Kinship
+	dependents  Dependents
 	turns       Turns
 	withdraw    RowFn
 	mayWait     RowFn
@@ -29,12 +30,13 @@ func New(
 	stopper Stopper,
 	uninstaller Uninstaller,
 	kinship Kinship,
+	dependents Dependents,
 	turns Turns,
 	withdraw RowFn,
 	mayWait RowFn,
 ) *Removal {
 	return &Removal{
-		states: states, stopper: stopper, uninstaller: uninstaller, kinship: kinship,
+		states: states, stopper: stopper, uninstaller: uninstaller, kinship: kinship, dependents: dependents,
 		turns: turns, withdraw: withdraw, mayWait: mayWait, running: shutdown.NewGroup(),
 	}
 }
@@ -216,7 +218,7 @@ func (r *Removal) neededBy(
 		ns domain.Namespace,
 	) bool,
 ) ([]domain.Namespace, error) {
-	dependents, err := r.kinship.GetDependents(ctx, extension)
+	dependents, err := r.dependents.Dependents(ctx, extension)
 	if err != nil {
 		return nil, fmt.Errorf("who needs %s: %w", extension, err)
 	}

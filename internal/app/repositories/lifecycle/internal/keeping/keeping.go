@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"sync"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -13,6 +14,7 @@ type Keeping struct {
 	Sources
 
 	platform domain.OS
+	leaving  sync.Mutex
 }
 
 func New(
@@ -48,7 +50,19 @@ func (k *Keeping) IsNeeded(
 	if k.isAnyHere(ctx, naming, leaving) {
 		return true, nil
 	}
+	kept, err := k.isKept(ctx, arrow.Namespace, leaving)
+	if err != nil || kept {
+		return kept, err
+	}
 	return k.isWanted(ctx, arrow)
+}
+
+func (k *Keeping) HasInstalledDependent(
+	ctx context.Context,
+	ns domain.Namespace,
+) (bool, error) {
+	naming, err := k.naming(ctx, domain.Arrow{Namespace: ns})
+	return err == nil && k.isAnyHere(ctx, naming, ns), err
 }
 
 func (k *Keeping) naming(
@@ -75,9 +89,9 @@ func names(
 	versions []domain.Arrow,
 ) bool {
 	if !arrow.Brought {
-		return target.Needs(arrow.Namespace)
+		return target.Allows(arrow.Namespace)
 	}
-	return slices.Contains(target.Meant(versions), arrow.Namespace)
+	return slices.Contains(target.StandsFor(versions), arrow.Namespace)
 }
 
 func (k *Keeping) isAnyHere(

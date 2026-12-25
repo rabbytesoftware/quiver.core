@@ -35,7 +35,7 @@ func (g *graphService) dependenciesOf(
 	}
 	edges := g.declaredEdges(arrow)
 	for _, edge := range edges {
-		types[dependencyIdentity(edge)] = edge.Type
+		types[edge.Identity()] = edge.Type
 	}
 	return namesOf(edges), nil
 }

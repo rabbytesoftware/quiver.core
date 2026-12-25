@@ -11,8 +11,8 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	arrowrepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
 	collectionrepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/collection"
-	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/extension"
-	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/ranking"
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/extension"
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/ranking"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )

@@ -8,6 +8,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 func (s *settler) restoreInstalled(
@@ -40,9 +41,36 @@ func (s *settler) stageInstalled(
 	if _, err := s.arrow.StageTarget(ctx, ns, *installed); err != nil {
 		return fmt.Errorf("restore the installed manifest of %s: %w", ns, err)
 	}
+	s.settleKept(ctx, ns)
 	s.forgetInstalled(ctx, ns)
 	s.drops.Arm()
 	return nil
+}
+
+func (s *settler) settleKept(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	rt, err := s.runtime.GetRuntime(ctx, ns)
+	if err != nil {
+		slog.WarnContext(ctx, "update: read the dependencies it touched", "ns", ns, "err", err)
+		return
+	}
+	pending := rt.PendingDeps()
+	if len(pending.Unkept()) == 0 {
+		return
+	}
+	s.settleDeps(ctx, ns, domainRuntime.DepSyncInfo{KeptDeps: pending.KeptDeps})
+}
+
+func (s *settler) settleDeps(
+	ctx context.Context,
+	ns domain.Namespace,
+	pending domainRuntime.DepSyncInfo,
+) {
+	if err := s.runtime.SettleDepSync(ctx, ns, pending); err != nil {
+		slog.WarnContext(ctx, "update: settle the dependencies it touched", "ns", ns, "err", err)
+	}
 }
 
 func (s *settler) forgetInstalled(

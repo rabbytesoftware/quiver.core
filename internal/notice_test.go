@@ -51,7 +51,13 @@ func startOn(
 		}
 		return gateway.Dial(ctx, lender.Addr().String())
 	}
+	over := make(chan struct{})
+	t.Cleanup(func() {
+		stop()
+		<-over
+	})
 	go func() {
+		defer close(over)
 		c, err := New(ctx, "v0.0.0-test", "test-build", WithHomeDir(folder), WithStop(stop), WithStartedBy("0f8b"), WithGateway(lender, scheme))
 		if err == nil {
 			err = c.Start(ctx, host)

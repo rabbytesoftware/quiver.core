@@ -1,5 +1,9 @@
 package deps
 
-import "github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/kin"
-
-type Family = kin.Family
+type Family struct {
+	Placing  Placing
+	Keeping  Keeping
+	Leaving  Leaving
+	Removal  Removal
+	Dropping Dropping
+}

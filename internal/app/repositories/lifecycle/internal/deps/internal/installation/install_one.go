@@ -17,21 +17,34 @@ func (i *installation) installOneDep(
 	job downloadjob.Job,
 	depNs domain.Namespace,
 ) error {
-	err := i.installAwaited(ctx, order.For(job, depNs, nil))
-	if err == nil || ctx.Err() != nil {
+	if err := i.AwaitLeaving(ctx, depNs); err != nil {
+		return err
+	}
+	err := i.installAwaited(ctx, order.For(job, depNs, nil), i.openAsDependency)
+	if err == nil || ctx.Err() != nil || isRefusedByParent(err) {
 		return err
 	}
 	failed := apperrors.NewAffectedArrows(apperrors.ErrDependencyFailed, []domain.Namespace{depNs})
 	return fmt.Errorf("%w: %w", failed, err)
 }
 
+func isRefusedByParent(
+	err error,
+) bool {
+	return errors.Is(err, apperrors.ErrExtensionParentMissing) || errors.Is(err, apperrors.ErrExtensionNotAccepted)
+}
+
 func (i *installation) installAwaited(
 	ctx context.Context,
 	wanted domainRuntime.RunOrder,
+	open func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (done func(), err error),
 ) error {
-	err := i.installOnce(ctx, wanted)
+	err := i.installOnce(ctx, wanted, open)
 	if errors.Is(err, apperrors.ErrInterrupted) {
-		return i.installOnce(ctx, wanted)
+		return i.installOnce(ctx, wanted, open)
 	}
 	return err
 }
@@ -39,6 +52,10 @@ func (i *installation) installAwaited(
 func (i *installation) installOnce(
 	ctx context.Context,
 	wanted domainRuntime.RunOrder,
+	open func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (done func(), err error),
 ) error {
 	ended, stop, err := i.runtime.ListenEnded(ctx, wanted.Namespace)
 	if err != nil {
@@ -46,7 +63,7 @@ func (i *installation) installOnce(
 	}
 	defer stop()
 
-	begun, err := i.beginInstall(ctx, wanted)
+	begun, err := i.beginInstall(ctx, wanted, open)
 	if errors.Is(err, apperrors.ErrStateViolation) {
 		return i.AwaitOther(ctx, wanted.Namespace, ended, err)
 	}
@@ -59,17 +76,21 @@ func (i *installation) installOnce(
 func (i *installation) beginInstall(
 	ctx context.Context,
 	wanted domainRuntime.RunOrder,
+	open func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (done func(), err error),
 ) (bool, error) {
 	needed, err := order.NeedsInstall(ctx, i.runtime, wanted.Namespace)
 	if err != nil || !needed {
 		return false, err
 	}
 
-	closeBracket, err := i.brackets.Open(ctx, wanted.Namespace)
+	done, err := open(ctx, wanted.Namespace)
 	if err != nil {
 		return false, err
 	}
-	defer closeBracket()
+	defer done()
 	needed, err = order.NeedsInstall(ctx, i.runtime, wanted.Namespace)
 	if err != nil || !needed {
 		return false, err

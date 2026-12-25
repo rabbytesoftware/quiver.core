@@ -11,11 +11,8 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	runtimerepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
-<<<<<<< HEAD
-	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/switching"
-=======
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/port"
->>>>>>> 0bde1c23
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/switching"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -101,8 +98,6 @@ type ArrowUsecase interface {
 }
 
 type arrowUsecase struct {
-	port.RowRemover
-
 	arrow     arrowrepo.Arrow
 	graph     graph.Graph
 	runtime   runtimerepo.Runtime
@@ -115,12 +110,9 @@ func NewArrowUsecase(
 	graph graph.Graph,
 	runtime runtimerepo.Runtime,
 	lc lifecycle.Lifecycle,
-	rows port.RowRemover,
 	parents port.ParentReader,
 ) ArrowUsecase {
 	return &arrowUsecase{
-		RowRemover: rows,
-
 		arrow:     arrow,
 		graph:     graph,
 		runtime:   runtime,
@@ -144,7 +136,6 @@ func (u *arrowUsecase) AdoptInstalled(
 	return u.arrow.AdoptInstalled(ctx, ns, resolvedRef)
 }
 
-<<<<<<< HEAD
 func (u *arrowUsecase) Remove(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -152,8 +143,6 @@ func (u *arrowUsecase) Remove(
 	return u.lifecycle.Remove(ctx, ns)
 }
 
-=======
->>>>>>> 0bde1c23
 func (u *arrowUsecase) Update(
 	ctx context.Context,
 	ns domain.Namespace,

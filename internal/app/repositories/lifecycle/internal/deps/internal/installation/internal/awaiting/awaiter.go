@@ -31,6 +31,10 @@ type Awaiter interface {
 		order domainRuntime.RunOrder,
 		ended <-chan domainRuntime.ArrowRuntime,
 	) error
+	AwaitLeaving(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 }
 
 type awaiter struct {
@@ -170,4 +174,18 @@ func runFailure(
 		return nil
 	}
 	return fmt.Errorf("run of %s: %w", rt.Ref, apperrors.ErrInterrupted)
+}
+
+func (a *awaiter) AwaitLeaving(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	rt, err := a.runtime.GetRuntime(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("get runtime of %s: %w", ns, err)
+	}
+	if rt == nil || rt.State != domain.ArrowStateUninstalling {
+		return nil
+	}
+	return a.runtime.AwaitUninstalled(ctx, ns)
 }

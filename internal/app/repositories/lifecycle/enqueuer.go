@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/answer"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/holding"
@@ -21,7 +21,7 @@ import (
 type enqueuer struct {
 	arrow   Arrow
 	queue   Queue
-	open    *openJobs
+	answer  *answer.Answer
 	holding holding.Holding
 	deps    deps.Deps
 	updater bracket.Updater
@@ -36,19 +36,15 @@ func (e *enqueuer) Install(
 	if err != nil {
 		return downloadjob.Job{}, false, fmt.Errorf("install: %w", err)
 	}
-	job, queued, err = e.open.answering(ctx, ns, downloadjob.VerbInstall)
+	asked := downloadjob.Job{Namespace: ns, Verb: downloadjob.VerbInstall, Variables: vars}
+	job, isThere, err := e.answer.To(ctx, asked)
 	if err != nil {
 		return downloadjob.Job{}, false, fmt.Errorf("install: %w", err)
 	}
-	if queued {
+	if isThere {
 		return job, true, e.deps.MarkWanted(context.WithoutCancel(ctx), ns)
 	}
-	return e.enqueue(ctx, downloadjob.Job{
-		Namespace: ns, Verb: downloadjob.VerbInstall, Variables: vars,
-<<<<<<< HEAD
-	}, plan.ToTarget(e.deps.PlanInstall))
-=======
-	}, e.planWanted)
+	return e.enqueue(ctx, asked, plan.ToTarget(e.planWanted))
 }
 
 func (e *enqueuer) planWanted(
@@ -61,7 +57,6 @@ func (e *enqueuer) planWanted(
 		return domain.Available{}, false, err
 	}
 	return target, needed, e.deps.MarkWanted(context.WithoutCancel(ctx), ns)
->>>>>>> 0bde1c23
 }
 
 func (e *enqueuer) Update(
@@ -73,20 +68,8 @@ func (e *enqueuer) Update(
 	if err != nil {
 		return downloadjob.Job{}, false, fmt.Errorf("update: %w", err)
 	}
-<<<<<<< HEAD
-=======
-	job, queued, err = e.open.answering(ctx, ns, downloadjob.VerbUpdate)
-	if err != nil {
-		return downloadjob.Job{}, false, fmt.Errorf("update: %w", err)
-	}
-	if queued {
-		return job, true, nil
-	}
-	e.runtime.LookForApps(ctx)
->>>>>>> 0bde1c23
-	return e.enqueue(ctx, downloadjob.Job{
-		Namespace: ns, Verb: downloadjob.VerbUpdate, Variables: vars,
-	}, plan.ToTarget(e.updater.PlanUpdate))
+	asked := downloadjob.Job{Namespace: ns, Verb: downloadjob.VerbUpdate, Variables: vars}
+	return e.enqueue(ctx, asked, plan.ToTarget(e.updater.PlanUpdate))
 }
 
 func (e *enqueuer) enqueue(
@@ -94,77 +77,43 @@ func (e *enqueuer) enqueue(
 	job downloadjob.Job,
 	planned plan.Plan,
 ) (enqueued downloadjob.Job, queued bool, err error) {
-<<<<<<< HEAD
-	current, found, err := e.queue.Find(ctx, job.Namespace)
+	current, isThere, err := e.answer.To(ctx, job)
 	if err != nil {
-		return downloadjob.Job{}, false, err
+		return downloadjob.Job{}, false, fmt.Errorf("%s: %w", job.Verb, err)
 	}
-	if found {
-		return answerWith(current, job)
+	if isThere {
+		return current, true, nil
 	}
 	done := e.holding.Prepare()
 	defer done()
 	job.ID = uuid.NewString()
 	job.Holding = e.holding.Folder(job.Namespace)
 	job, needed, err := planned(ctx, job)
-=======
-	target, needed, err := plan(ctx, job.Namespace, job.Variables)
->>>>>>> 0bde1c23
 	if err != nil || !needed {
 		return downloadjob.Job{}, false, err
 	}
-
-<<<<<<< HEAD
-=======
-	ctx = context.WithoutCancel(ctx)
-	job.ID = uuid.NewString()
-	job.Target = target
-	job.Holding = e.holding.Folder(job.Namespace)
->>>>>>> 0bde1c23
 	job.Stage = downloadjob.StageQueued
 	job.QueuedAt = time.Now().UTC()
-	err = e.queue.Enqueue(ctx, job)
-	if errors.Is(err, apperrors.ErrAlreadyExists) {
-<<<<<<< HEAD
-		return e.answerWithTheOther(ctx, job)
-=======
-		return e.open.answering(ctx, job.Namespace, job.Verb)
->>>>>>> 0bde1c23
+	return e.put(ctx, job)
+}
+
+func (e *enqueuer) put(
+	ctx context.Context,
+	job downloadjob.Job,
+) (enqueued downloadjob.Job, queued bool, err error) {
+	err = e.queue.Enqueue(context.WithoutCancel(ctx), job)
+	if err == nil {
+		return job, true, nil
 	}
+	if !errors.Is(err, apperrors.ErrAlreadyExists) {
+		return downloadjob.Job{}, false, fmt.Errorf("%s: %w", job.Verb, err)
+	}
+	current, isThere, err := e.answer.To(ctx, job)
 	if err != nil {
 		return downloadjob.Job{}, false, fmt.Errorf("%s: %w", job.Verb, err)
 	}
-	return job, true, nil
-}
-
-func (e *enqueuer) answerWithTheOther(
-	ctx context.Context,
-	asked downloadjob.Job,
-) (job downloadjob.Job, queued bool, err error) {
-	current, found, err := e.queue.Find(ctx, asked.Namespace)
-	if err != nil || !found {
-		return downloadjob.Job{}, false, errors.Join(err, apperrors.NewStateViolation(string(asked.Verb), "busy with another job"))
-	}
-	return answerWith(current, asked)
-}
-
-func answerWith(
-	current downloadjob.Job,
-	asked downloadjob.Job,
-) (downloadjob.Job, bool, error) {
-	isSwitch := current.Verb == downloadjob.VerbSwitch || asked.Verb == downloadjob.VerbSwitch
-	isTheSame := current.Verb == asked.Verb && strings.EqualFold(current.SwitchTo.String(), asked.SwitchTo.String())
-	if isSwitch && !isTheSame {
-		return downloadjob.Job{}, false, apperrors.NewStateViolation(string(asked.Verb), waitingFor(current))
+	if !isThere {
+		return downloadjob.Job{}, false, apperrors.NewStateViolation(string(job.Verb), "busy with another job")
 	}
 	return current, true, nil
-}
-
-func waitingFor(
-	job downloadjob.Job,
-) string {
-	if job.SwitchTo == "" {
-		return "waiting for its " + string(job.Verb)
-	}
-	return "waiting for its switch to " + job.SwitchTo.Ref()
 }

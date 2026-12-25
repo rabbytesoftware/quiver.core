@@ -179,7 +179,7 @@ func (a *admission) Compare(
 	if err != nil {
 		return nil, nil, fmt.Errorf("read %s: %w", ns, err)
 	}
-	return a.changes.Compare(rt.PendingDeps(), current, target)
+	return a.changes.Compare(ctx, rt.PendingDeps(), current, target)
 }
 
 func OrderOf(

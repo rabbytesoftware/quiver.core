@@ -1487,7 +1487,6 @@ func TestDiscardCollection_LogsShutdownFailure(t *testing.T) {
 	assert.True(t, called)
 }
 
-<<<<<<< HEAD
 type measuredCatalog struct {
 	ucmocks.MockArrow
 	asked   chan domain.Namespace
@@ -1548,33 +1547,6 @@ func TestWireUsage_PropagatesRegistrationErrors(
 	}
 
 	require.ErrorIs(t, c.WireUsage(), boom)
-=======
-func TestRegisterHubProjections_DownloadsReachTheHub(
-	t *testing.T,
-) {
-	hub := &stubHub{downloads: make(chan apphub.DownloadEvent, 2)}
-	queue := downloadjob.Queue{Paused: true}
-	progress := downloadjob.Progress{Received: 5}
-	c := &repositories.Container{
-		Runtime:    &ucmocks.MockRuntime{},
-		Collection: &ucmocks.MockCollection{},
-		Downloads: &ucmocks.MockDownloadQueue{
-			OnChangedFn: func(react func(context.Context, downloadjob.Queue)) error {
-				react(t.Context(), queue)
-				return nil
-			},
-			OnProgressFn: func(react func(context.Context, string, downloadjob.Progress)) error {
-				react(t.Context(), "job-1", progress)
-				return nil
-			},
-		},
-	}
-
-	require.NoError(t, c.RegisterHubProjections(hub))
-
-	assert.Equal(t, apphub.DownloadEvent{Queue: queue}, <-hub.downloads)
-	assert.Equal(t, apphub.DownloadEvent{JobID: "job-1", Progress: &progress}, <-hub.downloads)
->>>>>>> 0bde1c23
 }
 
 func TestWireLifecycle_ARemovedArrowIsForgottenWithItsKeptManifest(

@@ -16,4 +16,8 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (<-chan domainRuntime.ArrowRuntime, func(), error)
+	AwaitUninstalled(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 }

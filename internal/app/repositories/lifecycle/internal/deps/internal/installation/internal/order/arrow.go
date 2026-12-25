@@ -15,8 +15,5 @@ type Arrow interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (domain.Namespace, error)
-	ResolveManifest(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (*domain.Arrow, error)
+	Manifests
 }

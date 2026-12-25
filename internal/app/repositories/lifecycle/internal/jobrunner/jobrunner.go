@@ -8,11 +8,8 @@ import (
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/conclusion"
-<<<<<<< HEAD
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/steering"
-=======
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/gate"
->>>>>>> 0bde1c23
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/steering"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -36,6 +33,10 @@ type JobRunner interface {
 	Abandon(
 		ns domain.Namespace,
 	)
+	AwaitEnd(
+		ctx context.Context,
+		jobID string,
+	) (isRecorded bool, err error)
 }
 
 type jobRunner struct {
@@ -66,8 +67,7 @@ func New(
 	) (bool, error),
 	settleRows func(
 		ctx context.Context,
-<<<<<<< HEAD
-	) error,
+	) (hasSettled bool, err error),
 	after func(
 		pause time.Duration,
 		then func(),
@@ -75,31 +75,19 @@ func New(
 ) JobRunner {
 	crew := newCrew()
 	ledger := newLedger(queue, crew.wake, after)
-	ending := conclusion.New(queue, runtime, concludersOf(performers))
-	carrier := newCarrier(crew, ledger, queue, runtime, performers, ending)
-=======
-	) (hasSettled bool, err error),
-) JobRunner {
-	crew := newCrew()
-	ledger := newLedger(queue, crew.wake)
 	entrance := gate.New(families)
-	conclude := conclusion.New(queue, finishersOf(performers)).Done
 	families.OnFree(crew.wake)
-	carrier := newCarrier(crew, ledger, queue, runtime, performers, conclude, entrance)
->>>>>>> 0bde1c23
+	ending := conclusion.New(queue, runtime, concludersOf(performers), finishersOf(performers))
+	carrier := newCarrier(crew, ledger, queue, runtime, performers, ending, entrance)
 	sizer := newSizer(crew, ledger, queue, runtime, performers, holding, carrier)
 	return &jobRunner{
 		queue:    queue,
 		holding:  holding,
 		crew:     crew,
 		ledger:   ledger,
-<<<<<<< HEAD
-		recovery: newRecovery(ledger, queue, runtime, performers, holding, lives, ending, carrier),
-=======
-		recovery: newRecovery(ledger, queue, runtime, performers, conclude, entrance, holding, lives),
->>>>>>> 0bde1c23
+		recovery: newRecovery(ledger, queue, runtime, performers, holding, lives, ending, carrier, entrance),
 		sizer:    sizer,
-		fetcher:  newFetcher(crew, ledger, queue, runtime, performers, holding, sizer, carrier),
+		fetcher:  newFetcher(crew, ledger, queue, runtime, performers, holding, sizer, carrier, entrance),
 		carrier:  carrier,
 		gate:     entrance,
 
@@ -107,7 +95,6 @@ func New(
 	}
 }
 
-<<<<<<< HEAD
 func concludersOf(
 	performers map[downloadjob.Verb]Performer,
 ) map[downloadjob.Verb]conclusion.Concluder {
@@ -122,8 +109,6 @@ func concludersOf(
 	return concluders
 }
 
-func (r *jobRunner) Recover(
-=======
 func finishersOf(
 	performers map[downloadjob.Verb]Performer,
 ) map[downloadjob.Verb]conclusion.Finisher {
@@ -138,8 +123,7 @@ func finishersOf(
 	return finishers
 }
 
-func (r *jobRunner) Start(
->>>>>>> 0bde1c23
+func (r *jobRunner) Recover(
 	ctx context.Context,
 ) {
 	queue, err := r.queue.Queue(context.WithoutCancel(ctx))
@@ -188,7 +172,41 @@ func (r *jobRunner) Abandon(
 	ns domain.Namespace,
 ) {
 	r.carrier.abandon(ns)
+	r.ledger.tell()
 	r.Wake()
+}
+
+func (r *jobRunner) AwaitEnd(
+	ctx context.Context,
+	jobID string,
+) (isRecorded bool, err error) {
+	for {
+		written := r.ledger.nextWrite()
+		isRecorded, err := r.isEnded(ctx, jobID)
+		if err != nil || isRecorded {
+			return isRecorded, err
+		}
+		if r.ledger.holds(jobID) || r.ledger.isOver() {
+			return false, nil
+		}
+		select {
+		case <-written:
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	}
+}
+
+func (r *jobRunner) isEnded(
+	ctx context.Context,
+	jobID string,
+) (bool, error) {
+	queue, err := r.queue.Queue(ctx)
+	if err != nil {
+		return false, fmt.Errorf("has the job ended: %w", err)
+	}
+	job, found := queue.Find(jobID)
+	return !found || job.Stage.Finished(), nil
 }
 
 func (r *jobRunner) run(
@@ -227,15 +245,11 @@ func (r *jobRunner) step(
 	ctx context.Context,
 ) error {
 	r.ledger.retry(ctx)
-<<<<<<< HEAD
-	r.recovery.restoreWaiting(ctx)
-	r.recovery.goOn(ctx)
-=======
 	if r.recovery.restoreWaiting(ctx) {
 		r.crew.wake()
 	}
+	r.recovery.goOn(ctx)
 	running := r.fetcher.running()
->>>>>>> 0bde1c23
 	queue, err := r.queue.Queue(context.WithoutCancel(ctx))
 	if err != nil {
 		return err
@@ -245,7 +259,6 @@ func (r *jobRunner) step(
 		r.crew.wake()
 		return nil
 	}
-	r.recovery.goOn(ctx)
 	r.forgetGone(queue)
 	r.takeBack(ctx, queue)
 	next, waits := r.gate.Next(ctx, queue, running)

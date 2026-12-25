@@ -5,13 +5,10 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/admission"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
-<<<<<<< HEAD
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/dropping"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/entrance"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/hold"
-=======
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/dropping"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/keeping"
->>>>>>> 0bde1c23
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parentturn"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/removal"
@@ -37,33 +34,23 @@ func newUC(
 	rt *mocks.MockRuntime,
 	g *mocks.MockGraph,
 ) *harness {
-<<<<<<< HEAD
 	h := &harness{targets: NewTargets().(*targets), commits: mocks.NewCommits(), kept: &mocks.Manifests{}, failures: &mocks.Failures{}}
-	h.settler = settle.New(a, rt, h.targets, h.commits, deps.NewTargetDeps(a, rt, g, withdrawNothing), h.kept)
-	h.deps = deps.New(a, rt, g, h.targets, entrance.New(hold.New(), g), service.New(a, rt, g), withdrawNothing, h.onUpdateEnded)
-	h.updater = NewUpdater(a, rt, g, h.targets, h.settler, h.deps, h.deps, h.kept, h.failures, entrance.New(hold.New(), g))
-=======
-	h := &harness{targets: NewTargets().(*targets), commits: mocks.NewCommits(), kept: &mocks.Manifests{}}
 	turns := parentturn.New(a, g)
 	accepting := admission.New(a, rt, g, turns, domain.CurrentOS())
-	keeps := keeping.New(keeping.Sources{Marker: a, States: rt, Kinship: g, Library: a, HasJob: noJob}, domain.CurrentOS())
-	leaving := removal.New(rt, rt, rt, g, turns, withdrawNothing, withdrawNothing)
-	drops := dropping.New(dropping.Sources{Library: a, Rows: a, Runtime: rt, Names: &mocks.MockRuntimeNames{}, Keeping: keeps, Removal: leaving}, domain.CurrentOS())
+	keeps := keeping.New(keeping.Sources{Marker: a, States: rt, Kinship: g, Library: a, Rows: a, Table: g, HasJob: noJob}, domain.CurrentOS())
+	leaving := removal.New(rt, rt, rt, g, keeps, turns, withdrawNothing, withdrawNothing)
+	drops := dropping.New(dropping.Sources{
+		Library: a, Rows: a, Runtime: rt, Names: &mocks.MockRuntimeNames{}, Keeping: keeps, Removal: leaving, Manifests: h.kept,
+	}, domain.CurrentOS())
+	entered := entrance.New(hold.New(), g)
 	h.settler = settle.New(a, rt, h.targets, h.commits, h.kept, drops)
-	h.deps = deps.New(a, rt, service.New(a, rt, g), deps.Family{
-		Brackets: h.targets,
-		Plans:    g,
-		Needs:    g,
-		Choosing: accepting,
-		Joining:  accepting,
-		Keeping:  keeps,
-		Removal:  leaving,
-		Leaving:  rt,
-		Dropping: drops,
+	h.deps = deps.New(a, rt, g, h.targets.Open, entered, service.New(a, rt, g), deps.Family{
+		Placing: accepting, Keeping: keeps, Leaving: keeps, Removal: leaving, Dropping: drops,
 	}, h.onUpdateEnded)
 	stranding := admission.NewStranding(a, rt, g, domain.CurrentOS())
-	h.updater = NewUpdater(a, rt, g, h.targets, h.settler, h.deps, h.deps, stranding, h.kept, drops, drops)
->>>>>>> 0bde1c23
+	h.updater = NewUpdater(
+		a, rt, g, h.targets, h.settler, h.deps, h.deps, stranding, h.kept, h.failures, entered, drops, drops, drops,
+	)
 	return h
 }
 

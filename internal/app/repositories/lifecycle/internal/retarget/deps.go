@@ -8,13 +8,9 @@ import (
 )
 
 type Deps interface {
-	admission.Dependents
+	admission.Changes
 	Installs
 
-	HasInstalledDependent(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (bool, error)
 	TakeUnneeded(
 		ctx context.Context,
 		ns domain.Namespace,

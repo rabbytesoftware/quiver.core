@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -142,11 +143,20 @@ func (y *Yielding) takers(
 		if err != nil {
 			return nil, err
 		}
-		for _, loc := range claimed {
-			takers[loc] = claim.Workdir
-		}
+		maps.Copy(takers, heldBy(claim.Workdir, claimed))
 	}
 	return takers, nil
+}
+
+func heldBy(
+	workdir string,
+	locations []string,
+) map[string]string {
+	held := make(map[string]string, len(locations))
+	for _, loc := range locations {
+		held[loc] = workdir
+	}
+	return held
 }
 
 func (y *Yielding) giveBackTo(
@@ -168,33 +178,31 @@ func (y *Yielding) giveBackTo(
 func entriesIn(
 	kept string,
 ) (entries []string, err error) {
-	folders, err := namesIn(kept)
+	folders, err := pathsIn(kept)
 	if err != nil {
 		return nil, err
 	}
 	for _, folder := range folders {
-		names, err := namesIn(filepath.Join(kept, folder))
+		inside, err := pathsIn(folder)
 		if err != nil {
 			return nil, err
 		}
-		for _, name := range names {
-			entries = append(entries, filepath.Join(kept, folder, name))
-		}
+		entries = append(entries, inside...)
 	}
 	return entries, nil
 }
 
-func namesIn(
+func pathsIn(
 	folder string,
-) (names []string, err error) {
+) (paths []string, err error) {
 	entries, err := os.ReadDir(folder)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	for _, entry := range entries {
-		names = append(names, entry.Name())
+		paths = append(paths, filepath.Join(folder, entry.Name()))
 	}
-	return names, err
+	return paths, err
 }
 
 func (y *Yielding) giveBack(

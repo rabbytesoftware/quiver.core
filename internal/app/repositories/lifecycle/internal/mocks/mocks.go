@@ -10,26 +10,18 @@ import (
 )
 
 type MockArrow struct {
-<<<<<<< HEAD
 	MockSwitchedArrow
-
-	ListRowsFn func(
-		ctx context.Context,
-	) ([]domain.Namespace, error)
-	ListFn func(
-		ctx context.Context,
-		userInstalled *bool,
-	) ([]models.ArrowView, error)
-	ListRepositoryFn func(
-		ctx context.Context,
-		ns domain.Namespace,
-	) ([]domain.Arrow, error)
-=======
 	MockLibrary
 	MockParentVersions
 	MockNewestAccepted
 
->>>>>>> 0bde1c23
+	ListRowsFn func(
+		ctx context.Context,
+	) ([]domain.Namespace, error)
+	ListRepositoryFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Arrow, error)
 	ResolveCataloguedFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -90,16 +82,6 @@ type MockArrow struct {
 		target domain.Available,
 		known *manifest.Fetched,
 	) error
-}
-
-func (m *MockArrow) List(
-	ctx context.Context,
-	userInstalled *bool,
-) ([]models.ArrowView, error) {
-	if m.ListFn != nil {
-		return m.ListFn(ctx, userInstalled)
-	}
-	return []models.ArrowView{}, nil
 }
 
 func (m *MockArrow) ResolveCatalogued(

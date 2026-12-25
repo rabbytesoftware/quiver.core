@@ -19,12 +19,8 @@ func outputOf(
 	arrow *ucmocks.MockArrow,
 	rt *ucmocks.MockRuntime,
 ) usecases.OutputUsecase {
-<<<<<<< HEAD
-	runtimes := usecases.NewRuntimeUsecase(arrow, rt, lifecycle.New(arrow, rt, &ucmocks.MockGraph{}, nil, nil, &ucmocks.MockDownloadQueue{}, "", nil))
-=======
-	lc, _ := lifecycle.New(arrow, rt, &ucmocks.MockGraph{}, &ucmocks.MockDownloadQueue{}, arrow, &ucmocks.MockRuntimeNames{}, "")
+	lc, _ := lifecycle.New(arrow, rt, &ucmocks.MockGraph{}, nil, nil, &ucmocks.MockDownloadQueue{}, arrow, &ucmocks.MockRuntimeNames{}, "", nil)
 	runtimes := usecases.NewRuntimeUsecase(arrow, rt, lc)
->>>>>>> 0bde1c23
 	return usecases.NewOutputUsecase(runtimes, rt)
 }
 

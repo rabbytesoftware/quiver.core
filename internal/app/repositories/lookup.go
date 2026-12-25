@@ -78,7 +78,7 @@ func isCatalogued(
 	return false, fmt.Errorf("catalog has %s: %w", ns, err)
 }
 
-func Parents(
+func parentsIn(
 	cat repoarrow.Arrow,
 ) discovery.ParentsFn {
 	return func(

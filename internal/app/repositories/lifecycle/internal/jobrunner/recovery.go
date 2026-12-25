@@ -5,15 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-<<<<<<< HEAD
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/conclusion"
-=======
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/gate"
->>>>>>> 0bde1c23
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -24,31 +22,22 @@ type recovery struct {
 	queue      Queue
 	runtime    Runtime
 	performers map[downloadjob.Verb]Performer
-	finishWell func(
-		ctx context.Context,
-		job downloadjob.Job,
-	) error
-	gate    *gate.Gate
-	holding Holding
-	lives   func(
+	holding    Holding
+	lives      func(
 		ctx context.Context,
 		job downloadjob.Job,
 	) (bool, error)
-<<<<<<< HEAD
 	conclusion conclusion.Conclusion
 	carrier    *carrier
-	waiting    []domain.Namespace
+	gate       *gate.Gate
+	unrestored []domain.Namespace
 	done       bool
 
 	mu        sync.Mutex
 	listens   bool
 	postponed []downloadjob.Job
-=======
-	waiting    map[string]downloadjob.Job
-	turns      map[string]func()
-	unrestored []domain.Namespace
-	done       bool
->>>>>>> 0bde1c23
+	waiting   map[string]downloadjob.Job
+	turns     map[string]func()
 }
 
 func newRecovery(
@@ -56,11 +45,6 @@ func newRecovery(
 	queue Queue,
 	runtime Runtime,
 	performers map[downloadjob.Verb]Performer,
-	finishWell func(
-		ctx context.Context,
-		job downloadjob.Job,
-	) error,
-	entrance *gate.Gate,
 	holding Holding,
 	lives func(
 		ctx context.Context,
@@ -68,9 +52,9 @@ func newRecovery(
 	) (bool, error),
 	ending conclusion.Conclusion,
 	carrier *carrier,
+	entrance *gate.Gate,
 ) *recovery {
 	return &recovery{
-<<<<<<< HEAD
 		ledger:     ledger,
 		queue:      queue,
 		runtime:    runtime,
@@ -79,10 +63,9 @@ func newRecovery(
 		lives:      lives,
 		conclusion: ending,
 		carrier:    carrier,
-=======
-		ledger: ledger, queue: queue, runtime: runtime, performers: performers, finishWell: finishWell, gate: entrance,
-		holding: holding, lives: lives, waiting: map[string]downloadjob.Job{}, turns: map[string]func(){},
->>>>>>> 0bde1c23
+		gate:       entrance,
+		waiting:    map[string]downloadjob.Job{},
+		turns:      map[string]func(){},
 	}
 }
 
@@ -159,11 +142,7 @@ func (r *recovery) recoverJob(
 	case downloadjob.StageDownloading:
 		r.write(ctx, job, r.queueAgain)
 	case downloadjob.StageInstalling:
-<<<<<<< HEAD
 		r.concludeOrPostpone(ctx, job)
-=======
-		r.write(ctx, job, r.concludeInTurn)
->>>>>>> 0bde1c23
 	case downloadjob.StageQueued, downloadjob.StageDone, downloadjob.StageFailed, downloadjob.StageCancelled:
 	}
 }
@@ -186,7 +165,6 @@ func (r *recovery) queueAgain(
 	return r.queue.Advance(context.WithoutCancel(ctx), job.ID, downloadjob.StageQueued)
 }
 
-<<<<<<< HEAD
 func (r *recovery) concludeOrPostpone(
 	ctx context.Context,
 	job downloadjob.Job,
@@ -212,13 +190,13 @@ func (r *recovery) concludeOrAwaitArrival(
 ) error {
 	arriving, arrives := r.performers[job.Verb].(conclusion.Arriving)
 	if !arrives || !r.isCutOff(ctx, job) {
-		return r.conclude(ctx, job)
+		return r.concludeInTurn(ctx, job)
 	}
 	err := arriving.Restore(ctx, job)
 	if err == nil && r.postpone(job) {
 		return nil
 	}
-	return r.conclude(ctx, job)
+	return r.concludeInTurn(ctx, job)
 }
 
 func (r *recovery) isCutOff(
@@ -257,6 +235,9 @@ func (r *recovery) goOn(
 	for _, job := range r.takePostponed() {
 		r.write(ctx, job, r.recordAndConclude)
 	}
+	for _, job := range r.takeWaiting(ctx) {
+		r.write(ctx, job, r.concludeInTurn)
+	}
 }
 
 func (r *recovery) takePostponed() []downloadjob.Job {
@@ -270,17 +251,32 @@ func (r *recovery) takePostponed() []downloadjob.Job {
 	return postponed
 }
 
+func (r *recovery) takeWaiting(
+	ctx context.Context,
+) (free []downloadjob.Job) {
+	r.mu.Lock()
+	waiting := slices.Collect(maps.Values(r.waiting))
+	r.mu.Unlock()
+	for _, job := range waiting {
+		if !r.gate.IsFree(ctx, job) {
+			continue
+		}
+		free = append(free, job)
+	}
+	return free
+}
+
 func (r *recovery) recordAndConclude(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
 	if !r.goesApart(job) {
-		return r.conclude(ctx, job)
+		return r.concludeInTurn(ctx, job)
 	}
 	if err := r.recordSteps(ctx, job); err != nil && !errors.Is(err, apperrors.ErrStateUnreadable) {
 		return err
 	}
-	return r.conclude(ctx, job)
+	return r.concludeInTurn(ctx, job)
 }
 
 func (r *recovery) recordSteps(
@@ -294,103 +290,82 @@ func (r *recovery) recordSteps(
 	return r.conclusion.RecordSteps(ctx, job)
 }
 
-func (r *recovery) conclude(
-	ctx context.Context,
-	job downloadjob.Job,
-) error {
-	mayConclude, err := r.isOver(ctx, job)
-	isUnreadable := errors.Is(err, apperrors.ErrStateUnreadable)
-	if err != nil && !isUnreadable {
-		return err
-	}
-	if !isUnreadable && !mayConclude {
-=======
-func (r *recovery) goOn(
-	ctx context.Context,
-) {
-	for jobID, job := range r.waiting {
-		if !r.gate.IsFree(ctx, job) {
-			continue
-		}
-		delete(r.waiting, jobID)
-		r.write(ctx, job, r.concludeInTurn)
-	}
-}
-
 func (r *recovery) concludeInTurn(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
-	leave, entered, err := r.enter(ctx, job)
-	if err != nil {
+	entered, err := r.enter(ctx, job)
+	if err != nil || !entered {
 		return err
 	}
-	if !entered {
-		r.waiting[job.ID] = job
-		return nil
-	}
-	mayLive, err := r.conclude(ctx, job)
-	if mayLive && !isRefusal(err) {
-		r.turns[job.ID] = leave
+	mayGoOn, err := r.conclude(ctx, job)
+	if mayGoOn && !isRefusal(err) {
 		return err
 	}
-	leave()
+	r.leave(job.ID)
 	return err
 }
 
 func (r *recovery) enter(
 	ctx context.Context,
 	job downloadjob.Job,
-) (leave func(), entered bool, err error) {
-	leave, isKept := r.turns[job.ID]
-	if !isKept {
-		return r.gate.Enter(ctx, job)
+) (entered bool, err error) {
+	if r.hasTurn(job.ID) {
+		return true, nil
 	}
-	delete(r.turns, job.ID)
-	return leave, true, nil
+	leave, entered, err := r.gate.Enter(ctx, job)
+	if err != nil {
+		return false, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !entered {
+		r.waiting[job.ID] = job
+		return false, nil
+	}
+	delete(r.waiting, job.ID)
+	r.turns[job.ID] = leave
+	return true, nil
+}
+
+func (r *recovery) hasTurn(
+	jobID string,
+) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.turns[jobID] != nil
+}
+
+func (r *recovery) leave(
+	jobID string,
+) {
+	r.mu.Lock()
+	leave := r.turns[jobID]
+	delete(r.turns, jobID)
+	r.mu.Unlock()
+	leave()
 }
 
 func (r *recovery) conclude(
 	ctx context.Context,
 	job downloadjob.Job,
-) (mayLive bool, err error) {
-	rt, err := r.runtime.GetRuntime(ctx, job.Namespace)
-	if err != nil && !errors.Is(err, apperrors.ErrStateUnreadable) {
-		return true, fmt.Errorf("get runtime of %s: %w", job.Namespace, err)
-	}
-	if err == nil && ranThrough(rt, job.ID) {
-		return false, r.recordDone(ctx, job)
-	}
-	lives, err := r.lives(ctx, job)
-	if errors.Is(err, apperrors.ErrStateUnreadable) {
-		return false, r.giveUp(ctx, job, err)
-	}
-	if err != nil {
+) (mayGoOn bool, err error) {
+	mayConclude, err := r.isOver(ctx, job)
+	isUnreadable := errors.Is(err, apperrors.ErrStateUnreadable)
+	if err != nil && !isUnreadable {
 		return true, err
 	}
-	if lives {
->>>>>>> 0bde1c23
-		r.ledger.await(job.ID, r.concluding(job))
+	if !isUnreadable && !mayConclude {
+		r.ledger.await(job.ID, func(ctx context.Context) error { return r.concludeInTurn(ctx, job) })
 		return true, nil
 	}
-<<<<<<< HEAD
 	if r.goesApart(job) {
-		return r.concludeApart(ctx, job)
+		return true, r.concludeApart(ctx, job)
 	}
 	if isUnreadable {
-		return r.conclusion.GiveUp(ctx, job, err)
+		return false, r.conclusion.GiveUp(ctx, job, err)
 	}
-	return r.conclusion.Conclude(ctx, job, apperrors.ErrInterrupted)
-=======
-	rt, err = r.runtime.GetRuntime(ctx, job.Namespace)
-	if err != nil {
-		return false, fmt.Errorf("get runtime of %s: %w", job.Namespace, err)
-	}
-	if ranThrough(rt, job.ID) {
-		return false, r.recordDone(ctx, job)
-	}
-	return false, r.interrupt(ctx, job)
->>>>>>> 0bde1c23
+	return false, r.conclusion.Conclude(ctx, job, apperrors.ErrInterrupted)
 }
 
 func (r *recovery) isOver(
@@ -404,18 +379,8 @@ func (r *recovery) isOver(
 	if err == nil && endedWell {
 		return true, nil
 	}
-<<<<<<< HEAD
 	lives, err := r.lives(ctx, job)
 	return !lives, err
-=======
-	return r.finishWell(ctx, job)
->>>>>>> 0bde1c23
-}
-
-func (r *recovery) concluding(
-	job downloadjob.Job,
-) func(ctx context.Context) error {
-	return func(ctx context.Context) error { return r.concludeInTurn(ctx, job) }
 }
 
 func (r *recovery) goesApart(
@@ -429,9 +394,10 @@ func (r *recovery) concludeApart(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
-	return r.carrier.spawning(job.ID, func(ctx context.Context) error {
+	leave := func() { r.leave(job.ID) }
+	return r.carrier.spawning(job.ID, thenLeave(leave, func(ctx context.Context) error {
 		return r.conclusion.Conclude(ctx, job, apperrors.ErrInterrupted)
-	})(ctx)
+	}))(ctx)
 }
 
 func (r *recovery) restoreUpdate(

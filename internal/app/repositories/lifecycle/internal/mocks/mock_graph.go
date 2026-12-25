@@ -8,6 +8,8 @@ import (
 )
 
 type MockGraph struct {
+	MockGraphExtensions
+
 	ResolveFn func(
 		ctx context.Context,
 		ns domain.Namespace,

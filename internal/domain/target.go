@@ -13,22 +13,22 @@ type Target struct {
 	Expose       Expose            `json:"expose"`
 }
 
-func (t Target) Needs(
+func (t Target) Allows(
 	ns Namespace,
 ) bool {
-	means := func(edge DependencyEdge) bool { return edge.Means(ns) }
-	return slices.ContainsFunc(t.Tools, means) || slices.ContainsFunc(t.Services, means)
+	allows := func(edge DependencyEdge) bool { return edge.Allows(ns) }
+	return slices.ContainsFunc(t.Tools, allows) || slices.ContainsFunc(t.Services, allows)
 }
 
-func (t Target) Meant(
+func (t Target) StandsFor(
 	versions []Arrow,
-) (meant []Namespace) {
+) (rows []Namespace) {
 	for _, edge := range slices.Concat(t.Tools, t.Services) {
-		ns, found := edge.Meant(versions)
-		if !found || slices.Contains(meant, ns) {
+		ns, found := edge.StandsFor(versions)
+		if !found || slices.Contains(rows, ns) {
 			continue
 		}
-		meant = append(meant, ns)
+		rows = append(rows, ns)
 	}
-	return meant
+	return rows
 }

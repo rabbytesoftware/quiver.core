@@ -44,6 +44,9 @@ func (i *installation) installWithOwnDeps(
 	job downloadjob.Job,
 	ns domain.Namespace,
 ) error {
+	if err := i.AwaitLeaving(ctx, ns); err != nil {
+		return err
+	}
 	needed, err := order.NeedsInstall(ctx, i.runtime, ns)
 	if err != nil {
 		return fmt.Errorf("%s: %w", ns, err)
@@ -55,7 +58,32 @@ func (i *installation) installWithOwnDeps(
 	if err != nil {
 		return fmt.Errorf("resolve deps of %s: %w", ns, err)
 	}
-	if err := i.installPlan(ctx, job, plan); err != nil {
+	if err := i.installPlan(ctx, job, plan, i.bring); err != nil {
+		return err
+	}
+	return i.bring(ctx, job, ns)
+}
+
+func (i *installation) bring(
+	ctx context.Context,
+	job downloadjob.Job,
+	ns domain.Namespace,
+) error {
+	if err := i.AwaitLeaving(ctx, ns); err != nil {
+		return err
+	}
+	isNew, err := order.NeedsInstall(ctx, i.runtime, ns)
+	if err != nil {
+		return fmt.Errorf("%s: %w", ns, err)
+	}
+	if !isNew {
+		return i.installOneDep(ctx, job, ns)
+	}
+	row, err := order.Catalogued(ctx, i.arrow, ns)
+	if err != nil {
+		return err
+	}
+	if err := i.dropping.MarkBrought(ctx, row); err != nil {
 		return err
 	}
 	return i.installOneDep(ctx, job, ns)

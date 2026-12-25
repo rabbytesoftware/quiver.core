@@ -74,7 +74,7 @@ func (d *Dropping) settle(
 	row domain.Arrow,
 	rows []domain.Arrow,
 ) error {
-	isDropped := func(ctx context.Context) (bool, error) { return d.isDropped(ctx, row.Namespace) }
+	isDropped := func(ctx context.Context) (bool, error) { return d.isDropped(ctx, row.Namespace, "") }
 	goes, err := isDropped(ctx)
 	if err != nil {
 		return err
@@ -90,7 +90,7 @@ func (d *Dropping) takersFrom(
 	ns domain.Namespace,
 ) (from []domain.Namespace) {
 	for _, row := range rows {
-		if row.Namespace == ns || !row.Dropped && !row.Targets[d.platform].Needs(ns) {
+		if row.Namespace == ns || !row.Dropped && !row.Targets[d.platform].Allows(ns) {
 			continue
 		}
 		from = append(from, row.Namespace)

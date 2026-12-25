@@ -5,8 +5,7 @@ import (
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories"
-	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/parentage"
-	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/rowremoval"
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/parentage"
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
@@ -49,7 +48,6 @@ func New(
 		repos.Graph,
 		repos.Runtime,
 		repos.Lifecycle,
-		rowremoval.New(repos.Arrow, repos.Graph, repos.Runtime, repos.Lifecycle),
 		parentage.New(repos.Graph),
 	)
 	quiverUC := NewCollectionUsecase(

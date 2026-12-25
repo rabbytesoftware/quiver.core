@@ -142,15 +142,15 @@ func (y *Yielding) takeOver(
 func commandsIn(
 	folder string,
 ) (commands []string, err error) {
-	names, err := namesIn(folder)
+	paths, err := pathsIn(folder)
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range names {
-		if !fsguard.HasSuffixFold(name, models.ExeExt) {
+	for _, path := range paths {
+		if !fsguard.HasSuffixFold(path, models.ExeExt) {
 			continue
 		}
-		commands = append(commands, strings.ToLower(name))
+		commands = append(commands, strings.ToLower(filepath.Base(path)))
 	}
 	return commands, nil
 }

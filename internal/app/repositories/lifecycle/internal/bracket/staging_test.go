@@ -25,10 +25,10 @@ type drops struct {
 
 func (d drops) Mark(
 	_ context.Context,
-	lost []domain.Namespace,
+	ns domain.Namespace,
 	_ domain.Arrow,
 ) ([]domain.Namespace, error) {
-	return lost, d.note("mark", lost)
+	return []domain.Namespace{droppedLibrary}, d.note("mark", []domain.Namespace{ns})
 }
 
 func (d drops) Yield(
@@ -46,14 +46,14 @@ func (d drops) Return(
 	return d.note("return", []domain.Namespace{target.Namespace})
 }
 
-func (d drops) MeantBy(
+func (d drops) NeededBefore(
 	_ context.Context,
-	arrow domain.Arrow,
+	ns domain.Namespace,
 ) ([]domain.Namespace, error) {
-	return []domain.Namespace{droppedLibrary}, d.note("what is meant", []domain.Namespace{arrow.Namespace})
+	return []domain.Namespace{droppedLibrary}, d.note("what is meant", []domain.Namespace{ns})
 }
 
-func (d drops) VersionsOf(
+func (d drops) InstalledVersions(
 	_ context.Context,
 	arrows []domain.Namespace,
 ) ([]domain.Namespace, error) {
@@ -81,7 +81,7 @@ func TestStage_WhatIsDroppedIsMarkedBeforeAndMakesWayAfter(
 	t *testing.T,
 ) {
 	const (
-		marked  = "mark[" + string(droppedLibrary) + "]"
+		marked  = "mark[" + string(rollingRow) + "]"
 		yielded = "yield[" + string(droppedLibrary) + " github.com/acme/library@v2.*]"
 	)
 	testCases := []struct {
@@ -139,7 +139,7 @@ func TestCarryOut_TheLookWaitsUntilTheUpdateHasEnded(
 	f, log := availableFixture(domain.ArrowStateReady), &callLog{}
 	uc := f.usecase()
 	carrying := uc.updater.(*updater)
-	carrying.drops, carrying.look = drops{log: log}, drops{log: log}
+	carrying.drops, carrying.look, carrying.library = drops{log: log}, drops{log: log}, drops{log: log}
 	f.runtime.BeginUpdateFn = func(
 		ctx context.Context,
 		order domainRuntime.RunOrder,
@@ -152,7 +152,7 @@ func TestCarryOut_TheLookWaitsUntilTheUpdateHasEnded(
 
 	require.NoError(t, carrying.CarryOut(t.Context(), updateJob(rollingRow, rollingTarget(), nil)))
 
-	assert.Equal(t, []string{"hold the look", "what is meant[" + string(rollingRow) + "]", "other versions[]", "mark[]", "yield[]", "return[" + string(rollingRow) + "]", "begun", "release the look"}, log.all())
+	assert.Equal(t, []string{"hold the look", "what is meant[" + string(rollingRow) + "]", "other versions[]", "mark[" + string(rollingRow) + "]", "yield[" + string(droppedLibrary) + "]", "return[" + string(rollingRow) + "]", "begun", "release the look"}, log.all())
 }
 
 func TestCarryOut_TheLookGoesOnAfterAFailure(
@@ -165,14 +165,15 @@ func TestCarryOut_TheLookGoesOnAfterAFailure(
 		{"what is meant[" + string(rollingRow) + "]", []string{"hold the look", "what is meant[" + string(rollingRow) + "]", "release the look"}},
 		{"other versions[]", []string{"hold the look", "what is meant[" + string(rollingRow) + "]", "other versions[]", "release the look"}},
 		{"return[" + string(rollingRow) + "]", []string{
-			"hold the look", "what is meant[" + string(rollingRow) + "]", "other versions[]", "mark[]", "yield[]", "return[" + string(rollingRow) + "]", "release the look",
+			"hold the look", "what is meant[" + string(rollingRow) + "]", "other versions[]", "mark[" + string(rollingRow) + "]", "yield[" + string(droppedLibrary) + "]", "return[" + string(rollingRow) + "]", "release the look",
 		}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.refused, func(t *testing.T) {
 			f, log := availableFixture(domain.ArrowStateReady), &callLog{}
 			carrying := f.usecase().updater.(*updater)
-			carrying.drops, carrying.look = drops{log: log, refused: tc.refused}, drops{log: log, refused: tc.refused}
+			noting := drops{log: log, refused: tc.refused}
+			carrying.drops, carrying.look, carrying.library = noting, noting, noting
 
 			require.ErrorIs(t, carrying.CarryOut(t.Context(), updateJob(rollingRow, rollingTarget(), nil)), assert.AnError)
 
@@ -200,7 +201,7 @@ func TestKeepInstalled_KeepsWhatWasNeededAndWhatMakesWay(
 		return nil
 	}
 	keeping := uc.updater.(*updater)
-	keeping.look = drops{log: &callLog{}}
+	keeping.library = drops{log: &callLog{}}
 	keeping.graph = &mocks.MockGraph{DiffDepsFn: func(
 		*domain.Arrow,
 		*domain.Arrow,

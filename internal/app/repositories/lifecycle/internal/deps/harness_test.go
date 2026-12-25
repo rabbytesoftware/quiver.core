@@ -5,18 +5,16 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/admission"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
-<<<<<<< HEAD
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/dropping"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/entrance"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/hold"
-=======
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/dropping"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/keeping"
->>>>>>> 0bde1c23
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parentturn"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/removal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -41,19 +39,13 @@ func (h *harness) withdraw(
 	return h.withdrawErr
 }
 
-<<<<<<< HEAD
 func withdrawNothing(
-=======
-func idle(
->>>>>>> 0bde1c23
 	context.Context,
 	domain.Namespace,
 ) error {
 	return nil
 }
 
-<<<<<<< HEAD
-=======
 func noJob(
 	context.Context,
 	domain.Namespace,
@@ -68,23 +60,15 @@ func (h *harness) updateEnded(
 	h.updatesEnded = append(h.updatesEnded, rt)
 }
 
->>>>>>> 0bde1c23
 func newUC(
 	a *mocks.MockArrow,
 	rt *mocks.MockRuntime,
 	g *mocks.MockGraph,
 ) *harness {
-	h := &harness{arrow: a}
-<<<<<<< HEAD
-	h.deps = New(a, rt, g, bracket.NewTargets(), entrance.New(hold.New(), g), service.New(a, rt, g), h.withdraw, func(_ context.Context, rt domainRuntime.ArrowRuntime) {
-		h.updatesEnded = append(h.updatesEnded, rt)
-	}).(*deps)
-	return h
-}
-
-=======
-	h.targets = bracket.NewTargets()
-	h.deps = New(a, rt, service.New(a, rt, g), h.family(a, rt, g), h.updateEnded).(*deps)
+	h := &harness{arrow: a, targets: bracket.NewTargets()}
+	h.deps = New(
+		a, rt, g, h.targets.Open, entrance.New(hold.New(), g), service.New(a, rt, g), h.family(a, rt, g), h.updateEnded,
+	).(*deps)
 	return h
 }
 
@@ -94,19 +78,16 @@ func (h *harness) family(
 	g *mocks.MockGraph,
 ) Family {
 	h.turns = parentturn.New(a, g)
-	h.removal = removal.New(rt, rt, rt, g, h.turns, h.withdraw, idle)
-	accepting := admission.New(a, rt, g, h.turns, domain.CurrentOS())
-	keeps := keeping.New(keeping.Sources{Marker: a, States: rt, Kinship: g, Library: a, HasJob: noJob}, domain.CurrentOS())
+	keeps := keeping.New(keeping.Sources{Marker: a, States: rt, Kinship: g, Library: a, Rows: a, Table: g, HasJob: noJob}, domain.CurrentOS())
+	h.removal = removal.New(rt, rt, rt, g, keeps, h.turns, h.withdraw, withdrawNothing)
 	return Family{
-		Brackets: h.targets,
-		Plans:    g,
-		Needs:    g,
-		Choosing: accepting,
-		Joining:  accepting,
-		Keeping:  keeps,
-		Removal:  h.removal,
-		Leaving:  rt,
-		Dropping: dropping.New(dropping.Sources{Library: a, Rows: a, Runtime: rt, Names: &mocks.MockRuntimeNames{}, Keeping: keeps, Removal: h.removal}, domain.CurrentOS()),
+		Placing: admission.New(a, rt, g, h.turns, domain.CurrentOS()),
+		Keeping: keeps,
+		Leaving: keeps,
+		Removal: h.removal,
+		Dropping: dropping.New(dropping.Sources{
+			Library: a, Rows: a, Runtime: rt, Names: &mocks.MockRuntimeNames{}, Keeping: keeps, Removal: h.removal, Manifests: &mocks.Manifests{},
+		}, domain.CurrentOS()),
 	}
 }
 
@@ -129,7 +110,6 @@ func (h *harness) Install(
 	return true, nil
 }
 
->>>>>>> 0bde1c23
 func (h *harness) Uninstall(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -166,7 +146,6 @@ type library struct {
 	states  map[domain.Namespace]domain.ArrowState
 }
 
-<<<<<<< HEAD
 func newLibrary() *library {
 	l := &library{arrow: &mocks.MockArrow{}, graph: &mocks.MockGraph{}, states: map[domain.Namespace]domain.ArrowState{}}
 	l.runtime = &mocks.MockRuntime{GetStateFn: func(
@@ -176,13 +155,6 @@ func newLibrary() *library {
 		return l.states[ns], nil
 	}}
 	return l
-=======
-func (h *harness) syncDeps(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	return h.deps.syncDeps(ctx, downloadjob.Job{Namespace: ns}, &domain.Arrow{})
->>>>>>> 0bde1c23
 }
 
 func (l *library) deps() *deps {

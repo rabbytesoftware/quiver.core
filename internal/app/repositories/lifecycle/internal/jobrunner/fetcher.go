@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/gate"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -21,6 +22,7 @@ type fetcher struct {
 	holding    Holding
 	sizer      *sizer
 	carrier    *carrier
+	gate       *gate.Gate
 
 	mu        sync.Mutex
 	fetching  *task
@@ -36,6 +38,7 @@ func newFetcher(
 	holding Holding,
 	sizer *sizer,
 	carrier *carrier,
+	entrance *gate.Gate,
 ) *fetcher {
 	return &fetcher{
 		crew:       crew,
@@ -46,6 +49,7 @@ func newFetcher(
 		holding:    holding,
 		sizer:      sizer,
 		carrier:    carrier,
+		gate:       entrance,
 		refreshed:  map[string]bool{},
 	}
 }
@@ -112,22 +116,11 @@ func (f *fetcher) start(
 	if !sized || f.isTaken(next.ID) {
 		return nil
 	}
-<<<<<<< HEAD
-	if f.isTaken(front.ID) {
-		return nil
-	}
-	known, sized := f.sizer.known(front.ID)
-	if !sized {
-		return nil
-	}
-	isStill, err := f.isStillInFront(ctx, front)
+	isStill, err := f.isStillNext(ctx, next)
 	if err != nil || !isStill {
 		return err
 	}
-	if err := f.enterDownloading(ctx, front); err != nil {
-=======
 	if err := f.enterDownloading(ctx, next); err != nil {
->>>>>>> 0bde1c23
 		return err
 	}
 	fetching, download := newTask(ctx, next)
@@ -140,7 +133,7 @@ func (f *fetcher) start(
 	return nil
 }
 
-func (f *fetcher) isStillInFront(
+func (f *fetcher) isStillNext(
 	ctx context.Context,
 	job downloadjob.Job,
 ) (bool, error) {
@@ -148,9 +141,9 @@ func (f *fetcher) isStillInFront(
 	if err != nil {
 		return false, err
 	}
-	front, waiting := queue.Front()
-	isTheSame := front.ID == job.ID && front.Stage == job.Stage && front.Target == job.Target
-	return waiting && !queue.Paused && isTheSame, nil
+	next, waits := f.gate.Next(ctx, queue, "")
+	isTheSame := next.ID == job.ID && next.Stage == job.Stage && next.Target == job.Target
+	return waits && !queue.Paused && isTheSame, nil
 }
 
 func (f *fetcher) isTaken(

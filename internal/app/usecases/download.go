@@ -6,6 +6,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/mover"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
@@ -38,21 +39,15 @@ type DownloadUsecase interface {
 type downloadUsecase struct {
 	queue     downloadqueue.DownloadQueue
 	lifecycle lifecycle.Lifecycle
-	mover     lifecycle.JobMover
+	mover     mover.Mover
 }
 
 func NewDownloadUsecase(
 	queue downloadqueue.DownloadQueue,
-<<<<<<< HEAD
 	lc lifecycle.Lifecycle,
+	jobs mover.Mover,
 ) DownloadUsecase {
-	return &downloadUsecase{queue: queue, lifecycle: lc}
-=======
-	lifecycle lifecycle.Lifecycle,
-	mover lifecycle.JobMover,
-) DownloadUsecase {
-	return &downloadUsecase{queue: queue, lifecycle: lifecycle, mover: mover}
->>>>>>> 0bde1c23
+	return &downloadUsecase{queue: queue, lifecycle: lc, mover: jobs}
 }
 
 func (u *downloadUsecase) Queue(

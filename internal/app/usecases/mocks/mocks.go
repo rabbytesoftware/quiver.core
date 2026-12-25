@@ -13,14 +13,11 @@ import (
 )
 
 type MockArrow struct {
-<<<<<<< HEAD
+	MockArrowExtensions
+
 	ListRowsFn func(
 		ctx context.Context,
 	) ([]domain.Namespace, error)
-=======
-	MockArrowExtensions
-
->>>>>>> 0bde1c23
 	ListFn func(
 		ctx context.Context,
 		userInstalled *bool,
@@ -562,12 +559,8 @@ type MockRuntime struct {
 	MockRemnant
 	MockResumed
 
-<<<<<<< HEAD
 	MockResting
-=======
-	MockRuntimeOrders
 	MockRuntimeUninstalls
->>>>>>> 0bde1c23
 	MockRunning
 	MockRuntimeOrders
 	MockSwitchedRuntime

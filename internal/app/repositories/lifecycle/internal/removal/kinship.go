@@ -11,8 +11,4 @@ type Kinship interface {
 		ctx context.Context,
 		parent domain.Namespace,
 	) ([]domain.Namespace, error)
-	GetDependents(
-		ctx context.Context,
-		ns domain.Namespace,
-	) ([]domain.Namespace, error)
 }

@@ -120,16 +120,3 @@ func isInstalled(
 		state != domain.ArrowStateAbsent &&
 		state != domain.ArrowStateRemoved
 }
-<<<<<<< HEAD
-=======
-
-func edgesToNs(
-	edges []domain.DependencyEdge,
-) []domain.Namespace {
-	ns := make([]domain.Namespace, 0, len(edges))
-	for _, e := range edges {
-		ns = append(ns, e.Identity())
-	}
-	return ns
-}
->>>>>>> 0bde1c23

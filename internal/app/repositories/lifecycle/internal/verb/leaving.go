@@ -15,7 +15,4 @@ type Leaving interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domain.Namespace, error)
-	RetireLeft(
-		ctx context.Context,
-	)
 }

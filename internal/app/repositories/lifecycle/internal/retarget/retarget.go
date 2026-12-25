@@ -33,6 +33,8 @@ type retarget struct {
 	arrow     Arrow
 	runtime   Runtime
 	deps      Deps
+	needing   Dependents
+	drops     Drops
 	claim     claim.Claim
 	admission admission.Admission
 	moving    moving.Moving
@@ -41,7 +43,6 @@ type retarget struct {
 	stepping  stepping.Stepping
 	names     grip.Names
 	jobs      Jobs
-	waits     Waits
 
 	mu    sync.Mutex
 	begun map[string]bool
@@ -53,10 +54,11 @@ func New(
 	folders moving.Folders,
 	ports moving.Ports,
 	deps Deps,
-	targetDeps TargetDeps,
+	needing Dependents,
+	drops Drops,
+	look stepping.Look,
 	manifests version.Manifests,
 	jobs Jobs,
-	waits Waits,
 	names grip.Names,
 	needs claim.Needs,
 	entrance claim.Entrance,
@@ -68,15 +70,16 @@ func New(
 		arrow:     arrow,
 		runtime:   runtime,
 		deps:      deps,
+		needing:   needing,
+		drops:     drops,
 		claim:     claim.New(entrance, needs),
-		admission: admission.New(arrow, runtime, deps, targetDeps, settling),
-		moving:    moving.New(arrow, runtime, folders, ports, targetDeps),
+		admission: admission.New(arrow, runtime, needing, deps, settling),
+		moving:    moving.New(arrow, runtime, folders, ports),
 		versions:  version.NewReader(arrow, manifests),
 		grip:      grip.New(names),
-		stepping:  stepping.New(),
+		stepping:  stepping.New(look),
 		names:     names,
 		jobs:      jobs,
-		waits:     waits,
 		begun:     map[string]bool{},
 	}
 }
@@ -99,7 +102,7 @@ func (r *retarget) Plan(
 		return downloadjob.Job{}, false, fmt.Errorf("switch: %w", err)
 	}
 	job.Retired = plan.Retired
-	job.Needed, err = r.deps.HasInstalledDependent(ctx, job.Namespace)
+	job.Needed, err = r.needing.HasInstalledDependent(ctx, job.Namespace)
 	if err != nil {
 		return downloadjob.Job{}, false, fmt.Errorf("switch: who needs %s: %w", job.Namespace, err)
 	}
@@ -322,7 +325,13 @@ func (r *retarget) runWith(
 	if err := r.noteAdded(ctx, job.Namespace, added); err != nil {
 		return err
 	}
+	if err := r.drops.MakeWay(ctx, job, *target.Arrow, added); err != nil {
+		return err
+	}
 	if err := r.deps.InstallAdded(ctx, job, added); err != nil {
+		return err
+	}
+	if err := r.drops.Return(ctx, *target.Arrow); err != nil {
 		return err
 	}
 	if err := r.runtime.SettlePorts(ctx, job.Namespace); err != nil {

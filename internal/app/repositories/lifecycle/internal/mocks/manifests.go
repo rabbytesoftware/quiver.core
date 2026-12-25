@@ -75,3 +75,7 @@ func (m *Manifests) Target(
 	}
 	return nil
 }
+
+func (m *Manifests) Unrestored() []domain.Namespace {
+	return nil
+}

@@ -17,7 +17,7 @@ func namesOf(
 ) []domain.Namespace {
 	names := make([]domain.Namespace, 0, len(edges))
 	for _, edge := range edges {
-		names = append(names, dependencyIdentity(edge))
+		names = append(names, edge.Identity())
 	}
 	return names
 }
@@ -51,7 +51,7 @@ func replaceOrAdd(
 	edge domain.DependencyEdge,
 ) []domain.DependencyEdge {
 	i := slices.IndexFunc(edges, func(other domain.DependencyEdge) bool {
-		return dependencyIdentity(other) == dependencyIdentity(edge)
+		return other.Identity() == edge.Identity()
 	})
 	if i < 0 {
 		return append(edges, edge)

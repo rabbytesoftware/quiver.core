@@ -7,6 +7,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/answer"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/hold"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -55,7 +56,7 @@ func (s *ownSwitcher) admit(
 		return manifest.Fetched{}, err
 	}
 	if isWaiting {
-		return manifest.Fetched{}, apperrors.NewStateViolation("switch", waitingFor(current))
+		return manifest.Fetched{}, apperrors.NewStateViolation("switch", answer.WaitingFor(current))
 	}
 	version, err := s.arrow.FetchVersion(ctx, asked.SwitchTo)
 	if err != nil {

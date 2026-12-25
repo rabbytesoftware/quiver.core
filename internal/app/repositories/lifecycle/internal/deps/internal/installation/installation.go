@@ -5,6 +5,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/awaiting"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/order"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/placing"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
@@ -32,32 +33,34 @@ type installation struct {
 	*planner
 	awaiting.Awaiter
 
-	arrow   Arrow
-	runtime Runtime
-	graph   Graph
-	gate    Entrance
+	graph    Graph
+	dropping Dropping
 }
 
 func New(
 	arrow Arrow,
 	runtime Runtime,
 	graph Graph,
-	brackets Brackets,
+	open func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (done func(), err error),
 	entrance Entrance,
+	family placing.Family,
+	dropping Dropping,
 ) Installation {
+	listing := order.NewListing(arrow, runtime, graph)
 	return &installation{
 		planner: &planner{
-			Listing:  order.NewListing(arrow, runtime, graph),
+			Listing:  listing,
 			arrow:    arrow,
 			runtime:  runtime,
-			graph:    graph,
-			brackets: brackets,
+			open:     open,
 			entrance: entrance,
+			places:   placing.New(family, open, arrow, runtime, listing, graph),
 		},
-		Awaiter: awaiting.NewAwaiter(runtime),
-		arrow:   arrow,
-		runtime: runtime,
-		graph:   graph,
-		gate:    entrance,
+		Awaiter:  awaiting.NewAwaiter(runtime),
+		graph:    graph,
+		dropping: dropping,
 	}
 }

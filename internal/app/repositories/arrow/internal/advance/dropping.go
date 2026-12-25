@@ -99,7 +99,7 @@ func (d *Dropping) keepVersions(
 	}
 	failures := []error{}
 	for _, row := range rows {
-		if !row.Dropped || !named.Means(row.Namespace) {
+		if !row.Dropped || !named.Allows(row.Namespace) {
 			continue
 		}
 		failures = append(failures, unlessGone(d.MarkNeeded(ctx, row.Namespace)))

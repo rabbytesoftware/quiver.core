@@ -152,7 +152,7 @@ func TestParents(
 			cat := &ucmocks.MockArrow{ResolveManifestFn: always(hosted, tc.resolveErr)}
 			cat.ParentVersionsFn = always(tc.kept, tc.keptErr)
 
-			got, err := lookup.Parents(cat)(t.Context(), crowbar)
+			got, err := parentsIn(cat)(t.Context(), crowbar)
 
 			require.ErrorIs(t, err, tc.wantErr)
 			assert.Equal(t, tc.want, got)

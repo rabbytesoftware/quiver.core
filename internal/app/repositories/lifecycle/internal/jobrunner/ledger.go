@@ -31,17 +31,13 @@ type ledger struct {
 
 	mu       sync.Mutex
 	open     map[string]func(ctx context.Context) error
-<<<<<<< HEAD
 	paused   map[string]int
 	pauses   map[string]time.Duration
 	begun    int
 	isClosed bool
-=======
-	due      map[string]time.Time
-	pauses   map[string]time.Duration
+	awaited  map[string]bool
 	isCalled bool
-	timer    *time.Timer
->>>>>>> 0bde1c23
+	written  chan struct{}
 }
 
 func newLedger(
@@ -55,6 +51,7 @@ func newLedger(
 	return &ledger{
 		queue: queue, wake: wake, after: after,
 		open: map[string]func(ctx context.Context) error{}, paused: map[string]int{}, pauses: map[string]time.Duration{},
+		awaited: map[string]bool{}, written: make(chan struct{}),
 	}
 }
 
@@ -63,6 +60,7 @@ func (l *ledger) write(
 	jobID string,
 	entry func(ctx context.Context) error,
 ) {
+	defer l.tell()
 	l.forget(jobID)
 	err := entry(ctx)
 	if errors.Is(err, errApart) {
@@ -107,14 +105,12 @@ func (l *ledger) await(
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.open[jobID] = entry
+	l.awaited[jobID] = true
 }
 
 func isRefusal(
 	err error,
 ) bool {
-	if _, isPostponed := errors.AsType[*conclusion.PostponedError](err); isPostponed {
-		return false
-	}
 	return errors.Is(err, apperrors.ErrDownloadNotFound) ||
 		errors.Is(err, apperrors.ErrDownloadFinished) ||
 		errors.Is(err, apperrors.ErrDownloadAlreadyInstalling) ||
@@ -128,6 +124,7 @@ func (l *ledger) forget(
 	defer l.mu.Unlock()
 	delete(l.open, jobID)
 	delete(l.paused, jobID)
+	delete(l.awaited, jobID)
 }
 
 func (l *ledger) startOver(
@@ -204,39 +201,27 @@ func (l *ledger) call() {
 func (l *ledger) retry(
 	ctx context.Context,
 ) {
-<<<<<<< HEAD
-	for jobID, entry := range l.ready() {
-=======
 	for jobID, entry := range l.takeDue() {
->>>>>>> 0bde1c23
 		l.write(ctx, jobID, entry)
 	}
 }
 
-<<<<<<< HEAD
-func (l *ledger) ready() map[string]func(ctx context.Context) error {
-=======
 func (l *ledger) takeDue() map[string]func(ctx context.Context) error {
->>>>>>> 0bde1c23
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	entries := maps.Clone(l.open)
-<<<<<<< HEAD
-	maps.DeleteFunc(entries, func(jobID string, _ func(ctx context.Context) error) bool { return l.isPaused(jobID) })
-=======
 	maps.DeleteFunc(entries, func(jobID string, _ func(ctx context.Context) error) bool { return !l.isNext(jobID) })
 	l.isCalled = false
->>>>>>> 0bde1c23
 	return entries
 }
 
 func (l *ledger) isNext(
 	jobID string,
 ) bool {
-	if _, hasItsTime := l.due[jobID]; hasItsTime {
-		return l.isDue(jobID)
+	if l.awaited[jobID] {
+		return l.isCalled
 	}
-	return l.isCalled
+	return !l.isPaused(jobID)
 }
 
 func (l *ledger) holds(
@@ -248,7 +233,27 @@ func (l *ledger) holds(
 	return held
 }
 
+func (l *ledger) nextWrite() <-chan struct{} {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.written
+}
+
+func (l *ledger) tell() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	close(l.written)
+	l.written = make(chan struct{})
+}
+
+func (l *ledger) isOver() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.isClosed
+}
+
 func (l *ledger) close() {
+	defer l.tell()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.isClosed = true

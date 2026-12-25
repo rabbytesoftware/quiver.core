@@ -63,12 +63,10 @@ type updater struct {
 
 	targets  Targets
 	services Services
-<<<<<<< HEAD
 	failures Failures
-=======
 	drops    Drops
 	look     Look
->>>>>>> 0bde1c23
+	library  Library
 }
 
 func NewUpdater(
@@ -81,31 +79,23 @@ func NewUpdater(
 	services Services,
 	extensions Extensions,
 	manifests Manifests,
-<<<<<<< HEAD
 	failures Failures,
 	entrance Entrance,
-) Updater {
-	return &updater{
-		updatePlanner: &updatePlanner{
-			arrow: arrow, runtime: runtime, graph: graph, settler: settler, deps: deps, manifests: manifests, entrance: entrance,
-		},
-		targets:  targets,
-		services: services,
-		failures: failures,
-=======
 	drops Drops,
 	look Look,
+	library Library,
 ) Updater {
 	return &updater{
 		updatePlanner: &updatePlanner{
 			arrow: arrow, runtime: runtime, graph: graph, settler: settler, deps: deps,
-			extensions: extensions, manifests: manifests,
+			extensions: extensions, manifests: manifests, entrance: entrance,
 		},
 		targets:  targets,
 		services: services,
+		failures: failures,
 		drops:    drops,
 		look:     look,
->>>>>>> 0bde1c23
+		library:  library,
 	}
 }
 
@@ -216,7 +206,6 @@ func (u *updater) begin(
 	if err != nil {
 		return nil, err
 	}
-<<<<<<< HEAD
 	leave, err = u.entrance.EnterNeeds("update", current, target.Arrow)
 	if err != nil {
 		return nil, fmt.Errorf("update: %w", err)
@@ -234,12 +223,8 @@ func (u *updater) change(
 	current *domain.Arrow,
 	target manifest.Fetched,
 ) error {
-	if err := u.keepInstalled(ctx, job.Namespace); err != nil {
-		return err
-=======
 	if err := u.keepInstalled(ctx, current, target); err != nil {
 		return fmt.Errorf("update: %w", err)
->>>>>>> 0bde1c23
 	}
 	began, err := u.stopAndBegin(ctx, job, current, target)
 	if err != nil && !began {
@@ -271,11 +256,11 @@ func (u *updater) keepInstalled(
 	if err != nil {
 		return fmt.Errorf("read what is installed: %w", err)
 	}
-	installed.Needs, err = u.look.MeantBy(ctx, *current)
+	installed.Needs, err = u.library.NeededBefore(ctx, current.Namespace)
 	if err != nil {
 		return fmt.Errorf("what is needed so far: %w", err)
 	}
-	installed.Aside, err = u.look.VersionsOf(ctx, u.graph.DiffDeps(current, target.Arrow).Gained())
+	installed.Aside, err = u.library.InstalledVersions(ctx, u.graph.DiffDeps(current, target.Arrow).Added)
 	if err != nil {
 		return fmt.Errorf("which versions make way: %w", err)
 	}

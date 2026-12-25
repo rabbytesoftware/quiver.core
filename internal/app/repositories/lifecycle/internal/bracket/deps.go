@@ -3,7 +3,6 @@ package bracket
 import (
 	"context"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -14,10 +13,11 @@ type Deps interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	OrdersOf(
+	OrdersToUpdate(
 		ctx context.Context,
 		job downloadjob.Job,
-		diff models.DepDiff,
+		current *domain.Arrow,
+		target *domain.Arrow,
 	) ([]domainRuntime.RunOrder, error)
 	SyncTargetDeps(
 		ctx context.Context,

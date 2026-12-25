@@ -10,11 +10,8 @@ import (
 	"sync"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-<<<<<<< HEAD
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/conclusion"
-=======
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/gate"
->>>>>>> 0bde1c23
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -26,15 +23,8 @@ type carrier struct {
 	queue      Queue
 	runtime    Runtime
 	performers map[downloadjob.Verb]Performer
-<<<<<<< HEAD
 	conclusion conclusion.Conclusion
-=======
-	conclude   func(
-		ctx context.Context,
-		job downloadjob.Job,
-	) error
-	gate *gate.Gate
->>>>>>> 0bde1c23
+	gate       *gate.Gate
 
 	mu        sync.Mutex
 	carried   map[string]*task
@@ -47,15 +37,8 @@ func newCarrier(
 	queue Queue,
 	runtime Runtime,
 	performers map[downloadjob.Verb]Performer,
-<<<<<<< HEAD
 	ending conclusion.Conclusion,
-=======
-	conclude func(
-		ctx context.Context,
-		job downloadjob.Job,
-	) error,
 	entrance *gate.Gate,
->>>>>>> 0bde1c23
 ) *carrier {
 	return &carrier{
 		crew:       crew,
@@ -63,12 +46,8 @@ func newCarrier(
 		queue:      queue,
 		runtime:    runtime,
 		performers: performers,
-<<<<<<< HEAD
 		conclusion: ending,
-=======
-		conclude:   conclude,
 		gate:       entrance,
->>>>>>> 0bde1c23
 		carried:    map[string]*task{},
 		replanned:  map[string]bool{},
 	}
@@ -176,10 +155,7 @@ func (c *carrier) install(
 	carrying, steps := newTask(ctx, job)
 	awaited := c.take(steps, orders)
 	err := c.queue.Advance(context.WithoutCancel(ctx), job.ID, downloadjob.StageInstalling)
-	isCarried := err == nil && c.crew.spawn(ctx, func() {
-		defer leave()
-		c.carryOut(ctx, carrying, job, awaited)
-	})
+	isCarried := err == nil && c.crew.spawn(ctx, func() { c.carryOut(ctx, carrying, job, awaited, leave) })
 	if isCarried {
 		return nil
 	}
@@ -235,60 +211,88 @@ func (c *carrier) carryOut(
 	carrying context.Context,
 	job downloadjob.Job,
 	awaited map[domain.Namespace]<-chan struct{},
+	leave func(),
 ) {
 	defer c.ended(job.ID)
-	conclude := func(ctx context.Context) error { return c.conclude(ctx, job) }
-	err := c.awaitOthers(carrying, awaited)
-	if err == nil {
-		err = c.begin(carrying, job.ID)
-	}
-	if err == nil {
-		err = c.performers[job.Verb].CarryOut(carrying, job)
-	}
-	if err == nil {
-<<<<<<< HEAD
-		c.over(ctx, job)
-=======
-		c.ledger.write(ctx, job.ID, conclude)
->>>>>>> 0bde1c23
+	err := c.perform(carrying, job, awaited)
+	if err != nil && ctx.Err() != nil {
+		leave()
 		return
 	}
-	if ctx.Err() != nil {
-		return
-	}
-	if carrying.Err() != nil {
+	if err != nil && carrying.Err() != nil {
 		err = context.Cause(carrying)
 	}
+	if err == nil {
+		c.over(ctx, job, leave)
+		return
+	}
 	if c.goesOn(ctx, job, err) {
-		c.goOnWith(ctx, job, err)
+		c.goOnWith(ctx, job, err, leave)
 		return
 	}
 	c.ledger.fail(ctx, job, err)
+	leave()
+}
+
+func (c *carrier) perform(
+	carrying context.Context,
+	job downloadjob.Job,
+	awaited map[domain.Namespace]<-chan struct{},
+) error {
+	if err := c.awaitOthers(carrying, awaited); err != nil {
+		return err
+	}
+	if err := c.begin(carrying, job.ID); err != nil {
+		return err
+	}
+	return c.performers[job.Verb].CarryOut(carrying, job)
 }
 
 func (c *carrier) over(
 	ctx context.Context,
 	job downloadjob.Job,
+	leave func(),
 ) {
 	if job.SwitchTo == "" {
-		c.ledger.finish(ctx, job, downloadjob.Ending{Outcome: downloadjob.StageDone})
+		c.ledger.write(ctx, job.ID, func(ctx context.Context) error { return c.conclusion.Done(ctx, job) })
+		leave()
 		return
 	}
-	c.apart(ctx, job.ID, func(ctx context.Context) error {
+	c.apart(ctx, job.ID, thenLeave(leave, func(ctx context.Context) error {
 		if err := c.conclusion.RecordSteps(ctx, job); err != nil {
 			return err
 		}
 		return c.conclusion.Conclude(ctx, job, apperrors.ErrInterrupted)
-	})
+	}))
 }
 
 func (c *carrier) goOnWith(
 	ctx context.Context,
 	job downloadjob.Job,
 	reason error,
+	leave func(),
 ) {
 	slog.WarnContext(ctx, "job runner: a job isn't finished, going on with it", "job", job.ID, "ns", job.Namespace, "err", reason)
-	c.apart(ctx, job.ID, func(ctx context.Context) error { return c.conclusion.Conclude(ctx, job, reason) })
+	c.apart(ctx, job.ID, thenLeave(leave, func(ctx context.Context) error {
+		return c.conclusion.Conclude(ctx, job, reason)
+	}))
+}
+
+func thenLeave(
+	leave func(),
+	entry func(
+		ctx context.Context,
+	) error,
+) func(
+	ctx context.Context,
+) error {
+	return func(ctx context.Context) error {
+		err := entry(ctx)
+		if err == nil || isRefusal(err) {
+			leave()
+		}
+		return err
+	}
 }
 
 func (c *carrier) apart(
@@ -298,6 +302,7 @@ func (c *carrier) apart(
 		ctx context.Context,
 	) error,
 ) {
+	defer c.ledger.tell()
 	err := entry(ctx)
 	if err == nil || isRefusal(err) {
 		c.ledger.startOver(jobID)

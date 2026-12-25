@@ -8,6 +8,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/order"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/placing"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -16,15 +17,14 @@ import (
 type planner struct {
 	order.Listing
 
-<<<<<<< HEAD:internal/app/repositories/lifecycle/internal/deps/internal/installation/planner.go
-	arrow    Arrow
-	runtime  Runtime
-	graph    Graph
-	brackets Brackets
+	arrow   Arrow
+	runtime Runtime
+	open    func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (done func(), err error)
 	entrance Entrance
-=======
-	family Family
->>>>>>> 0bde1c23:internal/app/repositories/lifecycle/internal/deps/install_planner.go
+	places   *placing.Placing
 }
 
 func (p *planner) MarkWanted(
@@ -40,7 +40,7 @@ func (p *planner) MarkWanted(
 	return nil
 }
 
-func (p *installPlanner) requireCatalogued(
+func (p *planner) requireCatalogued(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
@@ -69,74 +69,46 @@ func (p *planner) PlanInstall(
 	if !needed {
 		return p.planMissing(ctx, ns)
 	}
-<<<<<<< HEAD:internal/app/repositories/lifecycle/internal/deps/internal/installation/planner.go
 	if err := p.entrance.RefuseHeld(ctx, "install", []domain.Namespace{ns}); err != nil {
 		return domain.Available{}, false, err
 	}
-	if err := p.requireEnded(ctx, ns); err != nil {
+	if err := p.settle(ctx, order.For(downloadjob.Job{}, ns, vars)); err != nil {
 		return domain.Available{}, false, fmt.Errorf("install: %w", err)
 	}
-	if err := p.runtime.Prepare(ctx, order.For(downloadjob.Job{}, ns, vars)); err != nil {
-		return domain.Available{}, false, fmt.Errorf("install: %w", err)
-=======
-	if err := p.settle(ctx, ns, vars); err != nil {
-		return domain.Available{}, false, fmt.Errorf("install: %w", err)
-	}
-	target, err = p.recordedTarget(context.WithoutCancel(ctx), ns)
+	target, err = p.places.Recorded(context.WithoutCancel(ctx), ns)
 	return target, err == nil, err
 }
 
-func (p *installPlanner) settle(
+func (p *planner) settle(
 	ctx context.Context,
-	ns domain.Namespace,
-	vars map[string]string,
+	wanted domainRuntime.RunOrder,
 ) error {
-	extended, err := extendedBy(ctx, p.arrow, ns)
+	extended, err := p.places.ExtendedBy(ctx, wanted.Namespace)
 	if err != nil {
 		return err
 	}
-	waits, err := stateIs(ctx, p.runtime, ns, needsFiles)
+	waits, err := order.NeedsFiles(ctx, p.runtime, wanted.Namespace)
 	if err != nil {
 		return err
 	}
 	if extended != "" && waits {
-		return p.place(ctx, ns, vars)
+		return p.places.Place(ctx, wanted)
 	}
-	if _, err := p.endedPlan(ctx, ns); err != nil {
+	if err := p.requireEnded(ctx, wanted.Namespace); err != nil {
 		return err
 	}
-	if err := p.runtime.Prepare(ctx, orderFor(downloadjob.Job{}, ns, vars)); err != nil {
+	if err := p.runtime.Prepare(ctx, wanted); err != nil {
 		return err
->>>>>>> 0bde1c23:internal/app/repositories/lifecycle/internal/deps/install_planner.go
 	}
 	if extended != "" {
 		return nil
 	}
-	return p.family.Joining.Leave(context.WithoutCancel(ctx), ns)
+	return p.places.Leave(context.WithoutCancel(ctx), wanted.Namespace)
 }
 
 func (p *planner) requireEnded(
 	ctx context.Context,
 	ns domain.Namespace,
-<<<<<<< HEAD:internal/app/repositories/lifecycle/internal/deps/internal/installation/planner.go
-=======
-) (models.Plan, error) {
-	plan, err := p.plans.Resolve(ctx, ns)
-	if err != nil {
-		return nil, fmt.Errorf("resolve deps: %w", err)
-	}
-	for _, need := range plan {
-		if err := p.requireEnded(ctx, need.Namespace); err != nil {
-			return nil, err
-		}
-	}
-	return plan, nil
-}
-
-func (p *installPlanner) requireEnded(
-	ctx context.Context,
-	declared domain.Namespace,
->>>>>>> 0bde1c23:internal/app/repositories/lifecycle/internal/deps/install_planner.go
 ) error {
 	needs, err := p.Needs(ctx, ns)
 	if err != nil {
@@ -150,11 +122,7 @@ func (p *installPlanner) requireEnded(
 	return nil
 }
 
-<<<<<<< HEAD:internal/app/repositories/lifecycle/internal/deps/internal/installation/planner.go
-func (p *planner) advancedNeedsInstall(
-=======
-func (p *installPlanner) freshNeedsInstall(
->>>>>>> 0bde1c23:internal/app/repositories/lifecycle/internal/deps/install_planner.go
+func (p *planner) freshNeedsInstall(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (bool, error) {
@@ -162,7 +130,7 @@ func (p *installPlanner) freshNeedsInstall(
 	if err != nil || !needed {
 		return false, err
 	}
-	extended, err := extendedBy(ctx, p.arrow, ns)
+	extended, err := p.places.ExtendedBy(ctx, ns)
 	if err != nil || extended != "" {
 		return err == nil, err
 	}
@@ -189,7 +157,7 @@ func (p *planner) planMissing(
 	if err := p.entrance.RefuseHeld(ctx, "install", namesOf(missing)); err != nil {
 		return domain.Available{}, false, err
 	}
-	target, err = p.recordedTarget(ctx, ns)
+	target, err = p.places.Recorded(ctx, ns)
 	return target, err == nil, err
 }
 
@@ -203,22 +171,11 @@ func namesOf(
 	return names
 }
 
-func (p *planner) recordedTarget(
-	ctx context.Context,
-	ns domain.Namespace,
-) (domain.Available, error) {
-	row, err := p.arrow.Get(ctx, ns)
-	if err != nil {
-		return domain.Available{}, fmt.Errorf("install: get row: %w", err)
-	}
-	return domain.Available{Ref: row.Resolved.RefOr(ns.Ref()), Commit: row.Resolved.Commit}, nil
-}
-
 func (p *planner) advanceToAvailable(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	closeBracket, err := p.family.Brackets.Open(ctx, ns)
+	closeBracket, err := p.open(ctx, ns)
 	if err != nil {
 		return err
 	}
@@ -273,19 +230,15 @@ func (p *planner) Judge(
 	if err := p.recheck(ctx, job); err != nil {
 		return domain.Available{}, false, fmt.Errorf("install: %w", err)
 	}
-	target, err = p.recordedTarget(ctx, job.Namespace)
+	target, err = p.places.Recorded(ctx, job.Namespace)
 	return target, target.Commit != job.Target.Commit, err
 }
 
-<<<<<<< HEAD:internal/app/repositories/lifecycle/internal/deps/internal/installation/planner.go
-func (p *planner) recheckTarget(
-=======
-func (p *installPlanner) recheck(
->>>>>>> 0bde1c23:internal/app/repositories/lifecycle/internal/deps/install_planner.go
+func (p *planner) recheck(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
-	extended, err := extendedBy(ctx, p.arrow, job.Namespace)
+	extended, err := p.places.ExtendedBy(ctx, job.Namespace)
 	if err != nil {
 		return err
 	}
@@ -297,7 +250,7 @@ func (p *installPlanner) recheck(
 		return err
 	}
 	if extended != "" {
-		return p.place(ctx, job.Namespace, job.Variables)
+		return p.places.Place(ctx, order.For(downloadjob.Job{}, job.Namespace, job.Variables))
 	}
 	if unmoved {
 		return nil
@@ -305,10 +258,7 @@ func (p *installPlanner) recheck(
 	return p.advanceToAvailable(ctx, job.Namespace)
 }
 
-<<<<<<< HEAD:internal/app/repositories/lifecycle/internal/deps/internal/installation/planner.go
-func (p *planner) Refresh(
-=======
-func (p *installPlanner) isUnmoved(
+func (p *planner) isUnmoved(
 	ctx context.Context,
 	job downloadjob.Job,
 ) bool {
@@ -321,8 +271,7 @@ func (p *installPlanner) isUnmoved(
 	return unmoved
 }
 
-func (p *installPlanner) Refresh(
->>>>>>> 0bde1c23:internal/app/repositories/lifecycle/internal/deps/install_planner.go
+func (p *planner) Refresh(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
@@ -345,10 +294,25 @@ func (p *planner) refreshRow(
 	if wanted.Manifest != nil {
 		return nil
 	}
-	target, err := p.recordedTarget(ctx, wanted.Namespace)
+	target, err := p.places.Recorded(ctx, wanted.Namespace)
 	if err != nil || target.Commit == "" {
 		return err
 	}
 	_, err = p.arrow.RefreshToTarget(ctx, wanted.Namespace, target)
 	return err
+}
+
+func (p *planner) openAsDependency(
+	ctx context.Context,
+	ns domain.Namespace,
+) (done func(), err error) {
+	done, err = p.open(ctx, ns)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.RequireNoExtension(ctx, order.For(downloadjob.Job{}, ns, nil)); err != nil {
+		done()
+		return nil, err
+	}
+	return done, nil
 }

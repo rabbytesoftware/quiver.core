@@ -11,15 +11,10 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	arrowrepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
-<<<<<<< HEAD
-=======
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
->>>>>>> 0bde1c23
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	runtimerepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
-	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/parentage"
-	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/rowremoval"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/parentage"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -31,21 +26,8 @@ func newArrowUC(
 	g *ucmocks.MockGraph,
 	rt *ucmocks.MockRuntime,
 ) ArrowUsecase {
-<<<<<<< HEAD
-	return NewArrowUsecase(a, g, rt, lifecycle.New(a, rt, g, nil, nil, &ucmocks.MockDownloadQueue{}, "", nil))
-=======
-	lc, _ := lifecycle.New(a, rt, g, &ucmocks.MockDownloadQueue{}, a, &ucmocks.MockRuntimeNames{}, "")
-	return arrowUCWith(a, g, rt, lc)
-}
-
-func arrowUCWith(
-	a arrowrepo.Arrow,
-	g graph.Graph,
-	rt runtimerepo.Runtime,
-	lc lifecycle.Lifecycle,
-) ArrowUsecase {
-	return NewArrowUsecase(a, g, rt, lc, rowremoval.New(a, g, rt, lc), parentage.New(g))
->>>>>>> 0bde1c23
+	lc, _ := lifecycle.New(a, rt, g, nil, nil, &ucmocks.MockDownloadQueue{}, a, &ucmocks.MockRuntimeNames{}, "", nil)
+	return NewArrowUsecase(a, g, rt, lc, parentage.New(g))
 }
 
 // --- tests ---
@@ -883,12 +865,8 @@ func checkRemoval(
 	}
 	g, rt := &ucmocks.MockGraph{}, &ucmocks.MockRuntime{}
 
-<<<<<<< HEAD
-	err := NewArrowUsecase(a, g, rt, lifecycle.New(a, rt, g, nil, nil, queue, "", nil)).Remove(t.Context(), ns)
-=======
-	lc, _ := lifecycle.New(a, rt, g, queue, a, &ucmocks.MockRuntimeNames{}, "")
-	err := arrowUCWith(a, g, rt, lc).Remove(t.Context(), ns)
->>>>>>> 0bde1c23
+	lc, _ := lifecycle.New(a, rt, g, nil, nil, queue, a, &ucmocks.MockRuntimeNames{}, "", nil)
+	err := NewArrowUsecase(a, g, rt, lc, parentage.New(g)).Remove(t.Context(), ns)
 
 	require.ErrorIs(t, err, tc.cancelled)
 	assert.Equal(t, []string{"cancel a"}, queue.Calls)

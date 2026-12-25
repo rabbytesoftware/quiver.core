@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
-	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/extension"
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/extension"
 )
 
 func (d *discoveryUsecase) StartExtensions(

@@ -71,7 +71,7 @@ func (w *withdrawer) requireNotInstalling(
 		return fmt.Errorf("find the job of %s: %w", ns, err)
 	}
 	if found && job.Stage == downloadjob.StageInstalling {
-		return fmt.Errorf("job of %s: %w", ns, apperrors.ErrDownloadAlreadyInstalling)
+		return fmt.Errorf("job of %s: %w", ns, w.refuse(ctx, job, apperrors.ErrDownloadAlreadyInstalling))
 	}
 	return nil
 }

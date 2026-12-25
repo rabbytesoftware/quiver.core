@@ -17,9 +17,11 @@ func arrowOptions(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	os domain.OS,
 	versionCheckInterval *time.Duration,
+	parentOf repoarrow.ParentOfFn,
 ) []repoarrow.Option {
 	opts := []repoarrow.Option{
 		repoarrow.WithVersionOutdatedSync(runtime.SetVersionOutdated(axRuntime)),
+		repoarrow.WithParentOf(parentOf),
 	}
 	if versionCheckInterval != nil {
 		opts = append(opts, repoarrow.WithVersionCheckInterval(*versionCheckInterval))

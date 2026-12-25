@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
@@ -23,10 +22,9 @@ type Moving interface {
 			ctx context.Context,
 		) (models.Release, error),
 	) error
-	TakeAway(
+	Settle(
 		ctx context.Context,
 		owner domain.Namespace,
-		names []domain.Namespace,
 		kept []domain.Namespace,
 	) error
 }
@@ -36,7 +34,6 @@ type moving struct {
 	runtime Runtime
 	folders Folders
 	ports   Ports
-	deps    Deps
 }
 
 func New(
@@ -44,9 +41,8 @@ func New(
 	runtime Runtime,
 	folders Folders,
 	ports Ports,
-	deps Deps,
 ) Moving {
-	return &moving{arrow: arrow, runtime: runtime, folders: folders, ports: ports, deps: deps}
+	return &moving{arrow: arrow, runtime: runtime, folders: folders, ports: ports}
 }
 
 func (m *moving) GoOn(
@@ -92,7 +88,7 @@ func (m *moving) leaveOld(
 	if err := m.removeOld(ctx, job.Namespace); err != nil {
 		return fmt.Errorf("remove the old row %s: %w", job.Namespace, err)
 	}
-	return m.TakeAway(ctx, job.SwitchTo, job.Retired, nil)
+	return m.Settle(ctx, job.SwitchTo, nil)
 }
 
 func (m *moving) stay(
@@ -199,31 +195,13 @@ func (m *moving) Rename(
 	return m.removeOld(ctx, from)
 }
 
-func (m *moving) TakeAway(
+func (m *moving) Settle(
 	ctx context.Context,
 	owner domain.Namespace,
-	names []domain.Namespace,
 	kept []domain.Namespace,
 ) error {
-	pending := domainRuntime.DepSyncInfo{LeftDeps: m.retire(ctx, owner, names, kept), KeptDeps: kept}
-	if err := m.runtime.SettleDepSync(ctx, owner, pending); err != nil {
-		return fmt.Errorf("remember what %s left: %w", owner, err)
+	if err := m.runtime.SettleDepSync(ctx, owner, domainRuntime.DepSyncInfo{KeptDeps: kept}); err != nil {
+		return fmt.Errorf("settle what %s needed: %w", owner, err)
 	}
 	return nil
-}
-
-func (m *moving) retire(
-	ctx context.Context,
-	owner domain.Namespace,
-	names []domain.Namespace,
-	kept []domain.Namespace,
-) (left []domain.Namespace) {
-	if len(names) == 0 {
-		return nil
-	}
-	left, err := m.deps.Retire(ctx, owner, names, kept)
-	if err != nil {
-		slog.WarnContext(ctx, "switch: dependencies stay until the next start", "ns", owner, "left", left, "err", err)
-	}
-	return left
 }

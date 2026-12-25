@@ -9,11 +9,12 @@ import (
 type Drops interface {
 	Mark(
 		ctx context.Context,
-		lost []domain.Namespace,
+		ns domain.Namespace,
 		target domain.Arrow,
 	) (dropped []domain.Namespace, err error)
 	Yield(
 		ctx context.Context,
+		owner domain.Namespace,
 		dropped []domain.Namespace,
 		gained []domain.Namespace,
 	) error

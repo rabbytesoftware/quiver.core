@@ -22,27 +22,34 @@ type Stepping interface {
 }
 
 type stepping struct {
+	look Look
+
 	mu   sync.Mutex
 	jobs map[string]running
 }
 
-func New() Stepping {
-	return &stepping{jobs: map[string]running{}}
+func New(
+	look Look,
+) Stepping {
+	return &stepping{look: look, jobs: map[string]running{}}
 }
 
 func (s *stepping) Enter(
 	job downloadjob.Job,
 	stop context.CancelCauseFunc,
 ) (leave func()) {
+	letLook := s.look.HoldLook()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.jobs[job.ID] = running{job: job, stop: stop}
-	return func() { s.leave(job.ID) }
+	return func() { s.leave(job.ID, letLook) }
 }
 
 func (s *stepping) leave(
 	jobID string,
+	letLook func(),
 ) {
+	defer letLook()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.jobs, jobID)

@@ -22,10 +22,6 @@ type Runtime interface {
 		ns domain.Namespace,
 		vars map[string]string,
 	) error
-	Settle(
-		ctx context.Context,
-		ns domain.Namespace,
-	) error
 	TakeNeeds(
 		ctx context.Context,
 		ns domain.Namespace,

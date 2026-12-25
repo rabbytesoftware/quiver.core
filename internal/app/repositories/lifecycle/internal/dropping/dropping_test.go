@@ -198,33 +198,48 @@ func TestMark(
 	bare := library.BareNamespace()
 	testCases := []struct {
 		name    string
-		lost    []domain.Namespace
+		needed  domain.Namespace
 		target  domain.Arrow
 		refused string
 		want    []domain.Namespace
 		err     error
 	}{
-		{"what isn't named any more", []domain.Namespace{gone, library, tools}, domain.Arrow{}, "", []domain.Namespace{library, tools}, nil},
-		{"a changed selector", []domain.Namespace{library}, *naming(newer), "", []domain.Namespace{library}, nil},
-		{"a selector the same row answers to", []domain.Namespace{library}, *naming(bare), "", nil, nil},
-		{"a name without a selector is one row", []domain.Namespace{bare}, domain.Arrow{}, "", []domain.Namespace{library}, nil},
-		{"a name without a selector that has one now", []domain.Namespace{bare}, *naming(newer), "", []domain.Namespace{library}, nil},
-		{"two names of one row", []domain.Namespace{bare, library}, domain.Arrow{}, "", []domain.Namespace{library}, nil},
-		{"a mark that can't be written", []domain.Namespace{library}, domain.Arrow{}, "dropped", nil, assert.AnError},
-		{"a library that can't be read", []domain.Namespace{library}, domain.Arrow{}, "list", nil, assert.AnError},
+		{"what isn't named any more", library, domain.Arrow{}, "", []domain.Namespace{library}, nil},
+		{"what isn't there", gone, domain.Arrow{}, "", nil, nil},
+		{"what a person asked for", asked, domain.Arrow{}, "", nil, nil},
+		{"a changed selector", library, *naming(newer), "", []domain.Namespace{library}, nil},
+		{"a selector the same row answers to", library, *naming(bare), "", nil, nil},
+		{"a name without a selector is one row", bare, domain.Arrow{}, "", []domain.Namespace{library}, nil},
+		{"a name without a selector that has one now", bare, *naming(newer), "", []domain.Namespace{library}, nil},
+		{"a mark that can't be written", library, domain.Arrow{}, "dropped", nil, assert.AnError},
+		{"a library that can't be read", library, domain.Arrow{}, "list", nil, assert.AnError},
+		{"a row that can't be read", library, domain.Arrow{}, "get", nil, assert.AnError},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			now := newShelf()
-			now.rows[newer] = domain.Arrow{Namespace: newer}
+			now.kept = domain.Available{Ref: "none"}
+			now.rows[newer], now.rows[asked] = domain.Arrow{Namespace: newer}, domain.Arrow{Namespace: asked, UserInstalled: true}
+			now.name(app, tc.needed, domain.OSLinuxAMD64)
 			now.refused[tc.refused] = assert.AnError
 
-			dropped, err := now.dropping().Mark(t.Context(), tc.lost, tc.target)
+			dropped, err := now.dropping().Mark(t.Context(), app, tc.target)
 
 			require.ErrorIs(t, err, tc.err)
 			assert.Equal(t, tc.want, dropped)
 		})
 	}
+}
+
+func TestMarkBrought(
+	t *testing.T,
+) {
+	now := newShelf()
+	require.NoError(t, now.dropping().MarkBrought(t.Context(), newer))
+	assert.Equal(t, []string{"dropped " + newer.String()}, now.calls)
+	now.refused["dropped"] = assert.AnError
+
+	require.ErrorIs(t, now.dropping().MarkBrought(t.Context(), newer), assert.AnError)
 }
 
 func TestDroppedBy(
@@ -243,6 +258,9 @@ func TestDroppedBy(
 		{"what was needed before an update that was cut off", downloadjob.VerbUpdate, func(now *shelf) {
 			now.kept, now.needs = domain.Available{Ref: "v1", Commit: "c1"}, []domain.Namespace{newer}
 		}, []domain.Namespace{newer}, nil},
+		{"what a person asked for", downloadjob.VerbUpdate, func(now *shelf) {
+			now.rows[library] = domain.Arrow{Namespace: library, InstalledAt: installedAt, UserInstalled: true}
+		}, nil, nil},
 		{"the row is gone", downloadjob.VerbUpdate, func(now *shelf) { now.refused["get"] = apperrors.ErrNotFound }, nil, nil},
 		{"the row can't be read", downloadjob.VerbUpdate, func(now *shelf) { now.refused["get"] = assert.AnError }, nil, assert.AnError},
 		{"the library can't be read", downloadjob.VerbUpdate, func(now *shelf) { now.refused["list"] = assert.AnError }, nil, assert.AnError},
@@ -252,6 +270,7 @@ func TestDroppedBy(
 			now := newShelf()
 			now.kept, now.target = domain.Available{Ref: "none"}, naming(tools)
 			now.name(app, library.BareNamespace(), domain.OSLinuxAMD64)
+			now.rows[newer] = domain.Arrow{Namespace: newer}
 			tc.change(now)
 
 			dropped, err := now.dropping().DroppedBy(t.Context(), downloadjob.Job{Namespace: app, Verb: tc.verb})
@@ -336,65 +355,10 @@ func TestReturn_WhatTheTargetNeedsHasItsNames(
 	}
 }
 
-func TestRestore_NamesComeBackFromWhatTheUpdateBrought(
-	t *testing.T,
-) {
-	regained, needed := "regain "+library.String(), "needed "+library.String()
-	testCases := []struct {
-		name   string
-		change func(now *shelf)
-		want   []string
-		from   []domain.Namespace
-		err    error
-	}{
-		{"all goes well", func(*shelf) {}, []string{regained, needed}, []domain.Namespace{app, newer, tools}, nil},
-		{"it isn't marked any more", func(now *shelf) {
-			now.rows[library] = domain.Arrow{Namespace: library}
-		}, []string{regained}, []domain.Namespace{app, newer, tools}, nil},
-		{"its names can't be moved", func(now *shelf) { now.refused["regain"] = assert.AnError }, []string{regained}, []domain.Namespace{app, newer, tools}, assert.AnError},
-		{"its mark can't be taken away", func(now *shelf) { now.refused["needed"] = assert.AnError }, []string{regained, needed}, []domain.Namespace{app, newer, tools}, assert.AnError},
-		{"the library can't be read", func(now *shelf) { now.refused["list"] = assert.AnError }, nil, nil, assert.AnError},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			now := newShelf()
-			now.rows[newer], now.rows[asked] = domain.Arrow{Namespace: newer}, domain.Arrow{Namespace: asked}
-			now.name(newer, tools, domain.OSLinuxAMD64)
-			now.name(tools, library, domain.OSLinuxAMD64)
-			tc.change(now)
-			replaced := *naming(newer)
-			replaced.Namespace = app
-
-			require.ErrorIs(t, now.dropping().Restore(t.Context(), replaced, manifest.Fetched{Needs: []domain.Namespace{library}}), tc.err)
-
-			assert.Equal(t, tc.want, now.calls)
-			assert.Equal(t, tc.from, now.from)
-		})
-	}
-}
-
 func naming(
 	ns domain.Namespace,
 ) *domain.Arrow {
 	return &domain.Arrow{Targets: map[domain.OS]domain.Target{domain.OSLinuxAMD64: {Tools: []domain.DependencyEdge{{Namespace: ns}}}}}
-}
-
-func TestRestore_OnlyWhatMadeWayForThisUpdateAndTheNewestFirst(
-	t *testing.T,
-) {
-	now := newShelf()
-	now.rows[library] = domain.Arrow{Namespace: library, InstalledAt: installedAt, Dropped: true}
-	now.rows[newer], now.states[newer] = domain.Arrow{Namespace: newer, InstalledAt: installedAt.Add(time.Hour), Dropped: true}, domain.ArrowStateReady
-	now.rows[asked], now.states[asked] = domain.Arrow{Namespace: asked, InstalledAt: installedAt, Dropped: true}, domain.ArrowStateReady
-	installed := manifest.Fetched{Needs: []domain.Namespace{library}, Aside: []domain.Namespace{library, newer}}
-
-	replaced := *naming(library.BareNamespace())
-	replaced.Namespace = app
-
-	require.NoError(t, now.dropping().Restore(t.Context(), replaced, installed))
-
-	assert.Equal(t, []string{"regain " + newer.String(), "regain " + library.String(), "needed " + library.String()}, now.calls)
-	assert.Equal(t, []domain.Namespace{app, app}, now.from)
 }
 
 func TestReturn_TheNewestVersionFirst(

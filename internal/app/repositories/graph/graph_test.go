@@ -64,7 +64,7 @@ func newGraph(
 	resolveManifest func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error),
 ) graph.Graph {
 	t.Helper()
-	return graph.NewTestable(testOS, edgeStore, resolveManifest)
+	return graph.NewTestable(testOS, edgeStore, resolveManifest, nil)
 }
 
 func arrowWithTools(ns domain.Namespace, deps ...domain.Namespace) *domain.Arrow {
@@ -290,53 +290,6 @@ func TestNew_StoreError(
 	require.Error(t, err)
 }
 
-<<<<<<< HEAD
-=======
-// ─── Unplan: resolve error ────────────────────────────────────────────────────
-
-func TestUnplan_ResolveError(t *testing.T) {
-	resolveManifest := func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) {
-		return nil, errors.New("manifest error")
-	}
-	g := newGraph(t, newTestStore(t), resolveManifest)
-	_, err := g.Unplan(context.Background(), domain.Namespace("github.com/user/pkg@v1"))
-	require.Error(t, err)
-}
-
-// ─── Orphans: HasDependents error ────────────────────────────────────────────
-
-func TestOrphans_HasDependentsError(
-	t *testing.T,
-) {
-	ns := domain.Namespace("github.com/user/pkg@v1")
-	depNs := domain.Namespace("github.com/user/dep@v1")
-
-	resolveManifest := func(_ context.Context, n domain.Namespace) (*domain.Arrow, error) {
-		if n.BareNamespace() == ns.BareNamespace() {
-			return arrowWithTools(n, depNs), nil
-		}
-		return &domain.Arrow{Namespace: n}, nil
-	}
-
-	es := &errStore{edgesToBareErr: errors.New("db error")}
-	g := graph.NewTestable(testOS, es, resolveManifest)
-	_, err := g.Orphans(context.Background(), ns)
-	require.Error(t, err)
-}
-
-// ─── GetDependents: EdgesToBare error ────────────────────────────────────────
-
-func TestGetDependents_EdgesToBareError(t *testing.T) {
-	es := &errStore{edgesToBareErr: errors.New("db error")}
-	g := graph.NewTestable(testOS, es, nil)
-	_, err := g.GetDependents(
-		context.Background(),
-		domain.Namespace("github.com/user/dep@v1"),
-	)
-	require.Error(t, err)
-}
-
->>>>>>> 0bde1c23
 // ─── RemoveDependencies error paths ──────────────────────────────────────────
 
 func TestRemoveDependencies_DeleteFromError(
@@ -384,11 +337,8 @@ func TestDependents_AreAskedBySelector(
 		t.Run(tc.row.String(), func(t *testing.T) {
 			dependents, err := g.GetDependents(t.Context(), tc.row)
 			require.NoError(t, err)
-			others, err := g.HasDependents(t.Context(), tc.row, "github.com/acme/any@stable")
-			require.NoError(t, err)
 
 			assert.ElementsMatch(t, tc.want, dependents)
-			assert.Equal(t, len(tc.want) > 1, others)
 		})
 	}
 }

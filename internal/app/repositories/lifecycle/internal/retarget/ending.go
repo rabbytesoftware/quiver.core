@@ -105,36 +105,34 @@ func (r *retarget) takeBack(
 	ctx context.Context,
 	job downloadjob.Job,
 ) {
-	names, kept, err := r.addedOnlyForIt(ctx, job)
+	if err := r.giveBack(ctx, job); err != nil {
+		slog.WarnContext(ctx, "switch: give back what a dependency exposed", "ns", job.Namespace, "err", err)
+	}
+	rt, err := r.runtime.GetRuntime(ctx, job.Namespace)
 	if err == nil {
-		err = r.moving.TakeAway(ctx, job.Namespace, names, kept)
+		err = r.moving.Settle(ctx, job.Namespace, rt.PendingDeps().KeptDeps)
 	}
 	if err != nil {
-		slog.WarnContext(ctx, "switch: take away what was installed only for it", "ns", job.Namespace, "err", err)
+		slog.WarnContext(ctx, "switch: settle the dependencies it touched", "ns", job.Namespace, "err", err)
 	}
 }
 
-func (r *retarget) addedOnlyForIt(
+func (r *retarget) giveBack(
 	ctx context.Context,
 	job downloadjob.Job,
-) (names, kept []domain.Namespace, err error) {
-	rt, err := r.runtime.GetRuntime(ctx, job.Namespace)
+) error {
+	target, added, _, err := r.compare(ctx, job)
 	if err != nil {
-		return nil, nil, fmt.Errorf("get runtime of %s: %w", job.Namespace, err)
+		return err
 	}
-	if rt != nil {
-		pending := rt.PendingDeps()
-		return pending.Unkept(), pending.KeptDeps, nil
-	}
-	_, names, _, err = r.compare(ctx, job)
-	return names, nil, err
+	return r.drops.GiveBack(ctx, job.Namespace, *target.Arrow, added)
 }
 
 func (r *retarget) Record(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
-	letBack, err := rest.Await(ctx, job, r.grip, r.runtime, r.waits)
+	letBack, err := rest.Await(ctx, job, r.grip, r.runtime, r.jobs)
 	if err != nil {
 		return fmt.Errorf("switch: %w", err)
 	}

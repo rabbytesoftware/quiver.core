@@ -5,5 +5,7 @@ type Sources struct {
 	States  States
 	Kinship Kinship
 	Library Library
+	Rows    Rows
+	Table   Table
 	HasJob  HasJobFn
 }

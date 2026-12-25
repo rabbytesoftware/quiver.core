@@ -60,7 +60,6 @@ func (c *Container) Start(
 	c.repos.RecoverForgetCascade(ctx)
 	c.repos.KeepEdge(ctx)
 	c.Runtime.Start(ctx)
-	c.repos.Lifecycle.RetireLeft(ctx)
 	c.promoteRunningBinary(ctx)
 	c.repos.Lifecycle.RecoverJobs(ctx)
 	channel := selfarrow.Channel(config.GetArrows().SelfUpdateChannel, c.channel)
@@ -219,11 +218,6 @@ func New(
 	db, err := adapterSqlite.OpenDB(filepath.Join(storePath, "arrows.db"))
 	if err != nil {
 		return nil, fmt.Errorf("app container: open db: %w", err)
-	}
-
-	if err != nil {
-		discardDB(db)
-		return nil, err
 	}
 
 	h := hub.NewHub()

@@ -27,6 +27,14 @@ func NeedsInstall(
 	return stateIs(ctx, runtime, ns, needsInstall)
 }
 
+func NeedsFiles(
+	ctx context.Context,
+	runtime Runtime,
+	ns domain.Namespace,
+) (bool, error) {
+	return stateIs(ctx, runtime, ns, needsFiles)
+}
+
 func stateIs(
 	ctx context.Context,
 	runtime Runtime,
@@ -40,19 +48,4 @@ func stateIs(
 		return false, fmt.Errorf("get state: %w", err)
 	}
 	return wanted(state), nil
-}
-
-func isCatalogued(
-	ctx context.Context,
-	arrow Arrow,
-	declared domain.Namespace,
-) (bool, error) {
-	if declared.Ref() == "" {
-		return false, nil
-	}
-	exists, err := arrow.Exists(ctx, declared)
-	if err != nil {
-		return false, fmt.Errorf("check dep %s: %w", declared, err)
-	}
-	return exists, nil
 }

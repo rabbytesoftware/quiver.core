@@ -49,7 +49,7 @@ func (g *Gate) Next(
 ) (next downloadjob.Job, waits bool) {
 	waiting := queue.Waiting()
 	at := slices.IndexFunc(waiting, func(job downloadjob.Job) bool {
-		return job.ID == running || !g.isSentAway(job.ID) && g.mayEnter(ctx, queue, job)
+		return job.ID == running || !g.isSentAway(job.ID) && g.IsFree(ctx, job)
 	})
 	if at < 0 {
 		return downloadjob.Job{}, false
@@ -65,20 +65,12 @@ func (g *Gate) Returning(
 		return nil
 	}
 	for _, job := range queue.Waiting() {
-		if !g.isSentAway(job.ID) || !g.mayEnter(ctx, queue, job) {
+		if !g.isSentAway(job.ID) || !g.IsFree(ctx, job) {
 			continue
 		}
 		jobIDs = append(jobIDs, job.ID)
 	}
 	return jobIDs
-}
-
-func (g *Gate) mayEnter(
-	ctx context.Context,
-	queue downloadjob.Queue,
-	job downloadjob.Job,
-) bool {
-	return !queue.IsBehindAnother(job) && g.IsFree(ctx, job)
 }
 
 func (g *Gate) IsFree(

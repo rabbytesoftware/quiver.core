@@ -28,13 +28,9 @@ type updatePlanner struct {
 	settler Settler
 	deps    Deps
 
-<<<<<<< HEAD
-	manifests Manifests
-	entrance  Entrance
-=======
 	extensions Extensions
 	manifests  Manifests
->>>>>>> 0bde1c23
+	entrance   Entrance
 }
 
 func (p *updatePlanner) PlanUpdate(
@@ -134,12 +130,7 @@ func (p *updatePlanner) PrepareOrders(
 	if err != nil {
 		return nil, err
 	}
-<<<<<<< HEAD
-	gained := p.graph.DiffDeps(current, target.Arrow).Added
-	orders, err := p.deps.OrdersOf(ctx, job, gained)
-=======
-	orders, err := p.deps.OrdersOf(ctx, job, p.graph.DiffDeps(current, target.Arrow))
->>>>>>> 0bde1c23
+	orders, err := p.deps.OrdersToUpdate(ctx, job, current, target.Arrow)
 	if err != nil {
 		return nil, fmt.Errorf("update: %w", err)
 	}
