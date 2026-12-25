@@ -434,13 +434,10 @@ func isUninstalled(
 	return rt.LastReturn != nil && rt.LastReturn.Method == domain.MethodUninstall && rt.LastReturn.Succeeded()
 }
 
-func (l *lifecycle) StartJobs(
+func (l *lifecycle) RecoverJobs(
 	ctx context.Context,
-	adopted domain.Namespace,
-	commit string,
 ) {
-	l.settler.Adopted(adopted, commit)
-	l.jobs.Start(ctx)
+	l.jobs.Recover(ctx)
 }
 
 func (l *lifecycle) GoOnWithJobs(
@@ -461,15 +458,18 @@ func (l *lifecycle) finishRenames(
 	l.retarget.FinishRenames(ctx, queue.Jobs)
 }
 
-func (l *lifecycle) Answered() {
-	l.settler.Answered()
-	l.jobs.Wake()
+func (l *lifecycle) StartJobs(
+	ctx context.Context,
+	concludedLate func(
+		ctx context.Context,
+	),
+) {
+	l.jobs.Start(ctx, concludedLate)
 }
 
 func (l *lifecycle) StopJobs(
 	ctx context.Context,
 ) error {
-	l.settler.Leave()
 	return l.jobs.Stop(ctx)
 }
 

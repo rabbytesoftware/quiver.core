@@ -21,12 +21,6 @@ type Settler interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	IsDecided(
-		ns domain.Namespace,
-	) bool
-	IsAdopted(
-		ns domain.Namespace,
-	) bool
 	Record(
 		ctx context.Context,
 		ns domain.Namespace,

@@ -1,18 +1,17 @@
 package verb
 
-import (
-	"context"
-
-	"github.com/rabbytesoftware/quiver.core/internal/domain"
-)
+import "context"
 
 type Working interface {
+	RecoverJobs(
+		ctx context.Context,
+	)
 	StartJobs(
 		ctx context.Context,
-		adopted domain.Namespace,
-		commit string,
+		concludedLate func(
+			ctx context.Context,
+		),
 	)
-	Answered()
 	GoOnWithJobs(
 		ctx context.Context,
 	)

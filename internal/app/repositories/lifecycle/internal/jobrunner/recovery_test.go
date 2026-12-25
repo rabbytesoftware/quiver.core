@@ -524,36 +524,44 @@ func TestGoOn_ASwitchThatWaitedAndFailsAfterIt_WaitsNoMore(
 	assert.Equal(t, []domain.Namespace{nsOf("a"), ""}, waited)
 }
 
-func TestRecovery_AnUpdateThatCanStillBeTakenBack_IsConcludedOnceItCant(
+func TestRecovery_AJobConcludedLate_IsTold(
 	t *testing.T,
 ) {
-	h := newHarness(t)
-	h.core.runtimes[nsOf("a")] = succeeded("a")
-	h.core.isAdopted = true
-	h.core.isUndecided.Store(true)
-	require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{ID: "a", Namespace: nsOf("a"), Verb: downloadjob.VerbUpdate}))
-	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+	tests := map[string]func(h *harness){
+		"its version can't be recorded yet": func(h *harness) { h.core.recErr = assert.AnError },
+		"its end can't be written yet":      func(h *harness) { h.queue.unwritable.Store(true) },
+		"the queue can't be read yet":       func(h *harness) { h.queue.unreadable.Store(true) },
+	}
+	for name, breaks := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			h := newHarness(t)
+			h.leaveInstalling("a")
+			breaks(h)
 
-	h.start()
-	assert.Equal(t, downloadjob.StageInstalling, h.stages()["a"])
-	assert.Empty(t, h.core.recorded)
-	h.core.isUndecided.Store(false)
-	h.runner.Wake()
+			h.start()
+			assert.Empty(t, h.late)
+			h.core.heal()
+			h.queue.heal()
+			h.endPauses()
 
-	assert.Equal(t, downloadjob.StageDone, h.reach("a", downloadjob.StageDone).Stage)
+			assert.Equal(t, downloadjob.StageDone, h.reach("a", downloadjob.StageDone).Stage)
+			<-h.late
+		})
+	}
 }
 
-func TestRecovery_ARunWhoseEndNobodyWrote_IsToldByWhatRuns(
+func TestRecovery_WhatIsConcludedAtOnce_IsNotTold(
 	t *testing.T,
 ) {
 	h := newHarness(t)
-	h.core.runtimes[nsOf("a")] = &domainRuntime.ArrowRuntime{State: domain.ArrowStateReady}
-	h.core.isAdopted = true
-	require.NoError(t, h.queue.Enqueue(t.Context(), downloadjob.Job{ID: "a", Namespace: nsOf("a"), Verb: downloadjob.VerbUpdate}))
-	require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+	h.leaveInstalling("a")
 
 	h.start()
+	h.enqueue("b")
+	h.next("fetch v1", "b")
 
-	assert.Equal(t, downloadjob.StageDone, h.reach("a", downloadjob.StageDone).Stage)
-	assert.Equal(t, []string{"a"}, h.core.recorded)
+	assert.Equal(t, downloadjob.StageDone, h.stages()["a"])
+	assert.Empty(t, h.late)
 }

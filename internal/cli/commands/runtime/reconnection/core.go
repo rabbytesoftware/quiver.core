@@ -1,4 +1,4 @@
-package runtime
+package reconnection
 
 import (
 	"context"
@@ -7,7 +7,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
 )
 
-type returningCore interface {
+type Core interface {
 	Health(
 		ctx context.Context,
 	) error

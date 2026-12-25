@@ -12,13 +12,7 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-var ErrUndecided = errors.New("what runs isn't decided yet")
-
 type Conclusion interface {
-	ConcludeLeft(
-		ctx context.Context,
-		job downloadjob.Job,
-	) error
 	Conclude(
 		ctx context.Context,
 		job downloadjob.Job,
@@ -84,14 +78,7 @@ func (c *conclusion) Conclude(
 	if err != nil {
 		return err
 	}
-	return c.recordAndFinish(ctx, job)
-}
-
-func (c *conclusion) recordAndFinish(
-	ctx context.Context,
-	job downloadjob.Job,
-) error {
-	err := c.record(ctx, job)
+	err = c.record(ctx, job)
 	if err != nil && !isLasting(err, job) {
 		return &unfinishedError{cause: err}
 	}

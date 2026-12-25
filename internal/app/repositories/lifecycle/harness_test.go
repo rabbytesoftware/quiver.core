@@ -78,7 +78,6 @@ type server struct {
 	*harness
 
 	runtime runtime.Runtime
-	catalog *mocks.MockArrow
 	program *engineMocks.LiveExecution
 	arrow   atomic.Pointer[domain.Arrow]
 }
@@ -108,8 +107,7 @@ func servingBehind(
 	)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s.runtime.Shutdown(context.WithoutCancel(t.Context())) })
-	s.catalog = s.catalogue()
-	s.harness = newLifecycle(t, s.catalog, s.runtime, &mocks.MockGraph{})
+	s.harness = newLifecycle(t, s.catalogue(), s.runtime, &mocks.MockGraph{})
 	require.NoError(t, s.runtime.MarkReady(t.Context(), row))
 	require.NoError(t, s.runtime.BeginExecution(t.Context(), row, domain.MethodExecute, nil))
 	return s

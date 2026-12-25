@@ -8,6 +8,7 @@ import (
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/commands/runtime/internal/progress"
+	"github.com/rabbytesoftware/quiver.core/internal/cli/commands/runtime/reconnection"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/lifecycle"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/output"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/component"
@@ -21,7 +22,7 @@ type following struct {
 	events   <-chan apidto.ArrowRuntimeDTO
 	previous apidto.ArrowRuntimeDTO
 	job      followedJob
-	core     returningCore
+	core     reconnection.Core
 	read     func(
 		ctx context.Context,
 		ns string,
@@ -81,8 +82,8 @@ func (f following) resultOfReturned(
 	steps progress.StepChanges,
 	show progress.Show,
 ) (lifecycle.Result, error) {
-	lost := returning{core: f.core, job: f.job, ns: f.ns}
-	ended, err := lost.untilItEnds(ctx, show)
+	again := reconnection.New(f.core, f.job.subject, f.ns, f.job.following(show), f.job.hasLost, show)
+	ended, err := again.UntilItEnds(ctx)
 	if err != nil {
 		return lifecycle.Result{}, err
 	}
@@ -91,8 +92,7 @@ func (f following) resultOfReturned(
 	if err != nil {
 		return lifecycle.Result{}, err
 	}
-	lost.ns = f.nameAfter(ended)
-	res.Version, err = lost.version(ctx)
+	res.Version, err = again.Version(ctx, f.nameAfter(ended))
 	if err != nil {
 		show(err.Error(), component.StepFailed)
 	}

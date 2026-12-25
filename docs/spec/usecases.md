@@ -459,13 +459,13 @@ The resolved map is attached to the `Begin*` command and flows through to the wi
 
 `RuntimeUsecase.Start(ctx)` — invoked by `app.Container.Start` from the host process — delegates to `runtime.Start(ctx)`, which calls `RecoverTransients` (see §2.2). Recovery is best-effort: per-arrow failures log a warning and continue.
 
-The download queue recovers after it (`lifecycle.StartJobs`, `jobrunner/recovery.go`):
+The download queue recovers after it (`lifecycle.RecoverJobs`, `jobrunner/recovery.go`), for every arrow alike and before the running build adopts its own row ([versioning.md §10.2](manifests/v0/versioning.md)). The runner starts after that (`lifecycle.StartJobs`). When a job had to be put off, it says so once all of them are concluded, and the running build adopts its row once more:
 
 | The job was | On the next start |
 |---|---|
 | `queued` | still queued, in the same place |
 | `downloading` | queued at the front, and continues from its partial file |
-| `installing` | If the arrow's `LastJobReturn` has the job's id and succeeded, an update first records the job's target on the row, with the manifest that was cached for it or kept in the job's folder, without asking the git host, and the job is `done`. Otherwise the manifest of the installed version, which an update keeps in its folder, is put back on the row without asking the git host, the badge is re-derived, and the job is `failed` with the reason written on it (`Reason`), or with `interrupted` when there is none. For the row that this start adopted, the commit of the build that runs decides, and only once Core has answered a health check: the job is `done` when it is the target's, and `interrupted` when it isn't. A build that doesn't know its commit leaves the job as it is ([versioning.md §8.2](manifests/v0/versioning.md)) |
+| `installing` | If the arrow's `LastJobReturn` has the job's id and succeeded, an update first records the job's target on the row, with the manifest that was cached for it or kept in the job's folder, without asking the git host, and the job is `done`. Otherwise the manifest of the installed version, which an update keeps in its folder, is put back on the row without asking the git host, the badge is re-derived, and the job is `failed` with the reason written on it (`Reason`), or with `interrupted` when there is none. |
 | `installing`, of a switch | Both names are held at once, and that its steps ended well is written on the job (`Stepped`) if they did. The job goes on after the server listens (`GoOnWithJobs`), because a folder is never moved while Core starts, or when the same switch is asked again. Before that, renames of rows with nothing installed that were cut off are finished (§8.2). Steps that ended well: the moves of §8.2 are done again from the first. Any other end: what was installed only for the switch is taken away again, the names are let go, and the job is `failed` with its `Reason`, or with `interrupted`. No move had begun |
 | of a verb or a stage this version doesn't know | `failed` |
 

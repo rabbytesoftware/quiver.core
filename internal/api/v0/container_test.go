@@ -58,10 +58,8 @@ func TestNew_WithDiscovery_WiresTheResultStream(t *testing.T) {
 	assert.NotPanics(t, func() { disc.Emit(usecases.StreamItem{JobID: "job-1"}) })
 }
 
-func TestNew_WithoutDiscovery_RegistersNoListener(
-	t *testing.T,
-) {
-	c, err := apiv0.New(&app.Container{Download: &mocks.DownloadService{}})
+func TestNew_WithoutDiscovery_RegistersNoListener(t *testing.T) {
+	c, err := apiv0.New(&app.Container{})
 	require.NoError(t, err)
 
 	r := gin.New()
