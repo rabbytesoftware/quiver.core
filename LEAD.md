@@ -294,3 +294,12 @@ G97. L/dropping/dropping.go:196 `Return` drops `ErrNameTaken` silently: log it, 
 G98. L/deps/sync.go:94 gives `domain.Arrow{}` to say "nobody keeps anything": a method of its own.
 G99. Names: L/bracket/look.go `Look` holds `MeantBy` and `VersionsOf`, which are no look; `Dropping.VersionsOf` answers only installed rows and shares its name with `models.VersionsOf`; usecases/internal/rowremoval/relatives.go:36 `linked` also holds rows that aren't linked.
 A merge of 0bde1c23 with the newest state of the other parts has begun elsewhere; keep the commits from here on small, they are merged after it.
+
+## 03:45Z
+9f0fc6f4, the behaviour: G84, G91, G92 hold. G90 has one hole, and one small one beside it.
+G100. An update that fails leaves the command with the wrong version (L/dropping/dropping.go:227-229):
+ 1. a person installs lib@v2, it owns `tool`; 2. P updates and declares lib@v1: v2 yields, v1 has `tool`; v2 stays with `tool` set aside; 3. P updates and declares lib@v2: v1 is marked and yields, `Return` (:186-200) gives v2 its old entry; 4. the step of that update fails; 5. `takers` leaves out everything in `Needs` or `Aside`, v2 as well, so v1 finds `tool` with one that is no taker: ErrTaken; the look tries for ever and never can.
+ P is back on v1 and `tool` runs v2. What is left out as "made way" must not have taken a name during this very update. In `Restore`: what the staged version needs and the installed one didn't yields again first, then the rows of `Needs` get their names, then the rest of `Aside`. A test with a whole Core with exactly these steps, and one with a restart between 4 and 5.
+G101. An update marks a new dependency Y, Y's install fails, Y stays marked and not installed (L/dropping/look.go:112 returns early). Later R installs Y, it becomes `Brought` (mark_installed.go:48), R's own install fails: Y is taken away, unlike every other dependency of a failed install. The mark of a row that isn't installed ends when the update is put back.
+About two jobs for one arrow (G39): the rule is one job for each arrow, asking again gives the same one. The join takes the second job out and keeps the window mended another way; change nothing there.
+Then G93 to G99, the round, and `CHECKED <hash>`.
