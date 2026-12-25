@@ -87,104 +87,142 @@ func New(
 	opts ...Option,
 ) (*Container, error) {
 	cfg := resolveOpts(opts)
-	cat, err := repoarrow.New(db, axArrow, v, m, hub, arrowOptions(w, axRuntime, os, cfg.versionCheckInterval)...)
-	if err != nil {
-		return nil, fmt.Errorf("repositories: arrow: %w", err)
-	}
-
-	g, err := graph.New(db, os, cat.ResolveManifest)
-	if err != nil {
-		return nil, fmt.Errorf("repositories: graph: %w", err)
+	c := &Container{Config: repoconfig.New(), folders: v}
+	if err := c.openCatalog(db, axArrow, v, m, hub, os, arrowOptions(w, axRuntime, os, cfg.versionCheckInterval)); err != nil {
+		return nil, fmt.Errorf("repositories: %w", err)
 	}
 
 	coll, err := collection.NewFromDBPath(axCollection, collectionDBPath, v, m)
 	if err != nil {
 		return nil, fmt.Errorf("repositories: quiver: %w", err)
 	}
+	c.Collection = coll
 
 	targets, switches := manifestrefresh.NewUpdateTargets(), manifestrefresh.NewSwitches()
-	rt, err := newRuntime(
-		cat, axArrow, axRuntime, w, surfaces, nb, transcript, v, g, os, listRuntimeAggregates, targets.Lookup, switches,
-		cfg.appWatchInterval,
+	runs := func() (runtime.Runtime, error) {
+		return newRuntime(
+			c.Arrow, axArrow, axRuntime, w, surfaces, nb, transcript, v, c.Graph, os, listRuntimeAggregates, targets.Lookup,
+			switches, cfg.appWatchInterval,
+		)
+	}
+	err = inOrder(
+		func() error { return c.openRuntime(db, runs) },
+		func() error { return c.openSearch(db, providers, m, v) },
+		func() error { return c.openAuth(axPairingCode, axDevice, deviceDB) },
+		func() error { return c.openLifecycle(axDownload, downloadsRoot, v, nb, cfg.build) },
 	)
 	if err != nil {
 		discardCollection(coll)
-		return nil, fmt.Errorf("repositories: runtime: %w", err)
-	}
-
-	fc, err := cascade.New(db, rt.Forget)
-	if err != nil {
-		discardCollection(coll)
-		return nil, fmt.Errorf("repositories: cascade: %w", err)
-	}
-
-	disc, err := newDiscovery(providers, m, v, cat)
-	if err != nil {
-		discardCollection(coll)
-		return nil, fmt.Errorf("repositories: discovery: %w", err)
-	}
-
-	rec, err := newRecommendation(db, disc, v, cat)
-	if err != nil {
-		discardCollection(coll)
-		return nil, fmt.Errorf("repositories: recommendation: %w", err)
-	}
-
-	pc, dev, err := newAuth(axPairingCode, axDevice, deviceDB)
-	if err != nil {
-		discardCollection(coll)
 		return nil, fmt.Errorf("repositories: %w", err)
 	}
 
-	downloads, err := downloadqueue.New(axDownload)
-	if err != nil {
-		discardCollection(coll)
-		return nil, fmt.Errorf("repositories: %w", err)
-	}
-
-	settings := repoconfig.New()
-	lc := lifecycle.New(cat, rt, g, v, nb, downloads, downloadsRoot, selfarrow.NewFollower(cat, rt, settings, cfg.build))
-	targets.Set(lc.UpdateTarget)
-	switches.Set(lc.RefreshSwitch)
-
-	c := &Container{
-		Arrow:          cat,
-		Runtime:        rt,
-		Collection:     coll,
-		Graph:          g,
-		Lifecycle:      lc,
-		Cascade:        fc,
-		Discovery:      disc,
-		Recommendation: rec,
-		Config:         settings,
-		PairingCode:    pc,
-		Device:         dev,
-		folders:        v,
-		Downloads:      downloads,
-	}
-
+	targets.Set(c.Lifecycle.UpdateTarget)
+	switches.Set(c.Lifecycle.RefreshSwitch)
 	if err := c.wire(); err != nil {
 		discardCollection(coll)
 		return nil, err
 	}
-
 	return c, nil
 }
 
-func newAuth(
+func inOrder(
+	steps ...func() error,
+) error {
+	for _, step := range steps {
+		if err := step(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Container) openCatalog(
+	db *gormdb.DB,
+	axArrow asynx.Asynx[domain.Arrow],
+	v vault.Vault,
+	m manifold.Manifold,
+	hub apphub.WebSocketHub,
+	os domain.OS,
+	opts []repoarrow.Option,
+) error {
+	cat, err := repoarrow.New(db, axArrow, v, m, hub, opts...)
+	if err != nil {
+		return fmt.Errorf("arrow: %w", err)
+	}
+	g, err := graph.New(db, os, cat.ResolveManifest)
+	if err != nil {
+		return fmt.Errorf("graph: %w", err)
+	}
+	c.Arrow, c.Graph = cat, g
+	return nil
+}
+
+func (c *Container) openRuntime(
+	db *gormdb.DB,
+	runs func() (runtime.Runtime, error),
+) error {
+	rt, err := runs()
+	if err != nil {
+		return fmt.Errorf("runtime: %w", err)
+	}
+	fc, err := cascade.New(db, rt.Forget)
+	if err != nil {
+		return fmt.Errorf("cascade: %w", err)
+	}
+	c.Runtime, c.Cascade = rt, fc
+	return nil
+}
+
+func (c *Container) openSearch(
+	db *gormdb.DB,
+	providers []provider.Provider,
+	m manifold.Manifold,
+	v vault.Vault,
+) error {
+	disc, err := newDiscovery(providers, m, v, c.Arrow)
+	if err != nil {
+		return fmt.Errorf("discovery: %w", err)
+	}
+	rec, err := newRecommendation(db, disc, v, c.Arrow)
+	if err != nil {
+		return fmt.Errorf("recommendation: %w", err)
+	}
+	c.Discovery, c.Recommendation = disc, rec
+	return nil
+}
+
+func (c *Container) openLifecycle(
+	axDownload asynx.Asynx[downloadjob.Queue],
+	downloadsRoot string,
+	v vault.Vault,
+	nb netbridge.Netbridge,
+	build selfarrow.Build,
+) error {
+	downloads, err := downloadqueue.New(axDownload)
+	if err != nil {
+		return err
+	}
+	c.Downloads = downloads
+	follower := selfarrow.NewFollower(c.Arrow, c.Runtime, c.Config, build)
+	c.Lifecycle = lifecycle.New(c.Arrow, c.Runtime, c.Graph, v, nb, downloads, downloadsRoot, follower)
+	return nil
+}
+
+func (c *Container) openAuth(
 	axPairingCode asynx.Asynx[authdomain.PairingCode],
 	axDevice asynx.Asynx[authdomain.Device],
 	deviceDB *gormdb.DB,
-) (pc pairingcode.PairingCode, dev device.Device, err error) {
-	pc, err = pairingcode.New(axPairingCode)
+) error {
+	pc, err := pairingcode.New(axPairingCode)
 	if err != nil {
-		return nil, nil, fmt.Errorf("pairingcode: %w", err)
+		return fmt.Errorf("pairingcode: %w", err)
 	}
-	dev, err = device.New(deviceDB, axDevice)
+	dev, err := device.New(deviceDB, axDevice)
 	if err != nil {
-		return nil, nil, fmt.Errorf("device: %w", err)
+		return fmt.Errorf("device: %w", err)
 	}
-	return pc, dev, nil
+	c.PairingCode, c.Device = pc, dev
+	return nil
 }
 
 func newRuntime(

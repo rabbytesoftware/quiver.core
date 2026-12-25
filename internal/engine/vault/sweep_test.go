@@ -322,7 +322,9 @@ func TestSweep_RowExpiryRemovesIndexRow(t *testing.T) {
 	require.Empty(t, rows)
 }
 
-func TestSweep_IndexEvictionError_DoesNotPanic(t *testing.T) {
+func TestSweep_IndexEvictionError_DoesNotPanic(
+	t *testing.T,
+) {
 	v, err := NewWithClock(t.TempDir(), t.TempDir(), time.Hour, time.Now)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = v.Close() })

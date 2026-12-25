@@ -177,8 +177,6 @@ func TestHelperPutArrowNotFound_WritesNoManifestFile(t *testing.T) {
 
 func TestHelperPutArrowNotFound_MkdirError(t *testing.T) {
 	s := newTestStore(t)
-	// Block MkdirAll by writing a file where vaultPath would be, same
-	// technique TestHelperPutArrow_MkdirError already uses.
 	s.vaultPath = filepath.Join(t.TempDir(), "blocked")
 	require.NoError(t, os.WriteFile(s.vaultPath, []byte("block"), 0o644))
 
@@ -271,7 +269,6 @@ func TestHelperPutArrow_SetsMetadata(t *testing.T) {
 
 func TestHelperPutArrow_MkdirError(t *testing.T) {
 	s := newTestStore(t)
-	// Block MkdirAll by writing a file where vaultPath would be
 	s.vaultPath = filepath.Join(t.TempDir(), "blocked")
 	require.NoError(t, os.WriteFile(s.vaultPath, []byte("block"), 0o644))
 
@@ -448,7 +445,9 @@ func TestHelperGetCollection_NotCached(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNotCached)
 }
 
-func TestHelperGetCollection_Fresh(t *testing.T) {
+func TestHelperGetCollection_Fresh(
+	t *testing.T,
+) {
 	s := newTestStore(t)
 	ns := mocks.Namespace()
 	manifest := &domain.Collection{Meta: domain.CollectionMeta{Name: "test-quiver"}}
@@ -512,7 +511,9 @@ func TestHelperGetCollection_ReadPermissionError(t *testing.T) {
 
 // putQuiver tests
 
-func TestHelperPutCollection_CreatesFile(t *testing.T) {
+func TestHelperPutCollection_CreatesFile(
+	t *testing.T,
+) {
 	s := newTestStore(t)
 	ns := mocks.Namespace()
 	manifest := &domain.Collection{Meta: domain.CollectionMeta{Name: "test-quiver"}}
@@ -525,7 +526,9 @@ func TestHelperPutCollection_CreatesFile(t *testing.T) {
 	assert.NoError(t, statErr)
 }
 
-func TestHelperPutCollection_OverwritesExisting(t *testing.T) {
+func TestHelperPutCollection_OverwritesExisting(
+	t *testing.T,
+) {
 	s := newTestStore(t)
 	ns := mocks.Namespace()
 
@@ -540,7 +543,9 @@ func TestHelperPutCollection_OverwritesExisting(t *testing.T) {
 	assert.Equal(t, "second", got.Collection.Meta.Name)
 }
 
-func TestHelperPutCollection_SetsMetadata(t *testing.T) {
+func TestHelperPutCollection_SetsMetadata(
+	t *testing.T,
+) {
 	s := newTestStore(t)
 	ns := mocks.Namespace()
 	manifest := &domain.Collection{Meta: domain.CollectionMeta{Name: "meta-quiver"}}
@@ -560,11 +565,12 @@ func TestHelperPutCollection_SetsMetadata(t *testing.T) {
 	assert.Equal(t, manifest.Meta.Name, entry.Collection.Meta.Name)
 }
 
-func TestHelperPutCollection_MkdirError(t *testing.T) {
+func TestHelperPutCollection_MkdirError(
+	t *testing.T,
+) {
 	s := newTestStore(t)
 	ns := mocks.Namespace()
 
-	// Block MkdirAll by writing a file where the first path component would be.
 	firstComponent := strings.SplitN(ns.String(), "/", 2)[0]
 	require.NoError(t, os.WriteFile(filepath.Join(s.namespacesPath, firstComponent), []byte("block"), 0o644))
 
@@ -573,7 +579,9 @@ func TestHelperPutCollection_MkdirError(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestHelperPutCollection_WriteError(t *testing.T) {
+func TestHelperPutCollection_WriteError(
+	t *testing.T,
+) {
 	if os.Getuid() == 0 || runtime.GOOS == "windows" {
 		t.Skip("skipping: file permission restrictions do not apply for root or on Windows")
 	}
@@ -590,7 +598,9 @@ func TestHelperPutCollection_WriteError(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestHelperPutCollection_CreateTempError(t *testing.T) {
+func TestHelperPutCollection_CreateTempError(
+	t *testing.T,
+) {
 	if os.Getuid() == 0 || runtime.GOOS == "windows" {
 		t.Skip("skipping: file permission restrictions do not apply for root or on Windows")
 	}
@@ -607,7 +617,9 @@ func TestHelperPutCollection_CreateTempError(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestHelperPutCollection_RenameError(t *testing.T) {
+func TestHelperPutCollection_RenameError(
+	t *testing.T,
+) {
 	s := newTestStore(t)
 	ns := mocks.Namespace()
 	nsDir := filepath.Join(s.namespacesPath, ns.String())
@@ -619,7 +631,9 @@ func TestHelperPutCollection_RenameError(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestHelperPutCollection_MultipleOverwrites(t *testing.T) {
+func TestHelperPutCollection_MultipleOverwrites(
+	t *testing.T,
+) {
 	s := newTestStore(t)
 	ns := mocks.Namespace()
 
@@ -636,7 +650,9 @@ func TestHelperPutCollection_MultipleOverwrites(t *testing.T) {
 
 // deleteQuiver tests
 
-func TestHelperDeleteCollection_RemovesFile(t *testing.T) {
+func TestHelperDeleteCollection_RemovesFile(
+	t *testing.T,
+) {
 	s := newTestStore(t)
 	ns := mocks.Namespace()
 
@@ -736,7 +752,9 @@ func TestHelperPutArrow_DoesNotUseAcquireNamespace(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-func TestHelperPutCollection_AcquireNamespaceError(t *testing.T) {
+func TestHelperPutCollection_AcquireNamespaceError(
+	t *testing.T,
+) {
 	s := newTestStore(t)
 
 	ns := domain.Namespace("../../../etc/passwd")
@@ -867,7 +885,9 @@ func TestHelperGetArrow_JustBeforeStale(t *testing.T) {
 	assert.NotNil(t, got.Content)
 }
 
-func TestHelperGetCollection_JustBeforeStale(t *testing.T) {
+func TestHelperGetCollection_JustBeforeStale(
+	t *testing.T,
+) {
 	s := newTestStore(t)
 	s.ttl = 100 * time.Millisecond
 	ns := mocks.Namespace()
@@ -902,7 +922,9 @@ func TestHelperGetArrow_MetadataTimestampPrecision(t *testing.T) {
 	assert.True(t, !meta.CachedAt.After(afterPut) || meta.CachedAt.Equal(afterPut))
 }
 
-func TestHelperGetCollection_MetadataTimestampPrecision(t *testing.T) {
+func TestHelperGetCollection_MetadataTimestampPrecision(
+	t *testing.T,
+) {
 	s := newTestStore(t)
 	ns := mocks.Namespace()
 	manifest := &domain.Collection{Meta: domain.CollectionMeta{Name: "precise"}}
@@ -951,7 +973,9 @@ func TestHelperPutArrow_MultipleWritesWithoutCloseErrors(t *testing.T) {
 	}
 }
 
-func TestHelperPutCollection_MultipleWritesWithoutCloseErrors(t *testing.T) {
+func TestHelperPutCollection_MultipleWritesWithoutCloseErrors(
+	t *testing.T,
+) {
 	s := newTestStore(t)
 	ns := mocks.Namespace()
 
@@ -970,7 +994,9 @@ func TestHelperPutCollection_MultipleWritesWithoutCloseErrors(t *testing.T) {
 	}
 }
 
-func TestHelperGetCollection_MetadataPreservation(t *testing.T) {
+func TestHelperGetCollection_MetadataPreservation(
+	t *testing.T,
+) {
 	s := newTestStore(t)
 	ns := mocks.Namespace()
 	manifest := &domain.Collection{Meta: domain.CollectionMeta{Name: "special"}}
@@ -1088,8 +1114,9 @@ func TestHelperPutArrow_MetaAtomicWriteError(t *testing.T) {
 
 // putQuiver atomicWrite error path
 
-func TestHelperPutCollection_AtomicWriteRenameError(t *testing.T) {
-	// quiverFilename target is a directory so rename into it fails.
+func TestHelperPutCollection_AtomicWriteRenameError(
+	t *testing.T,
+) {
 	s := newTestStore(t)
 	ns := mocks.Namespace()
 	nsDir := filepath.Join(s.namespacesPath, ns.String())

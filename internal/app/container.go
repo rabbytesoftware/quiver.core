@@ -26,8 +26,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	authdomain "github.com/rabbytesoftware/quiver.core/internal/domain/auth"
-	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine"
 )
 
@@ -212,19 +210,9 @@ func New(
 		return nil, fmt.Errorf("app container: store path: %w", err)
 	}
 
-	axArrow, err := newAsynx[domain.Arrow](adapters.Arrow)
+	facts, err := openFacts(adapters)
 	if err != nil {
-		return nil, fmt.Errorf("app container: asynx arrow: %w", err)
-	}
-
-	axRuntime, err := newAsynx[domainRuntime.ArrowRuntime](adapters.Runtime)
-	if err != nil {
-		return nil, fmt.Errorf("app container: asynx runtime: %w", err)
-	}
-
-	axCollection, err := newAsynx[domain.Collection](adapters.Quiver)
-	if err != nil {
-		return nil, fmt.Errorf("app container: asynx quiver: %w", err)
+		return nil, fmt.Errorf("app container: %w", err)
 	}
 
 	axDownload, downloadsRoot, err := newDownloads(adapters, cfg.homeDir)
@@ -237,7 +225,7 @@ func New(
 		return nil, fmt.Errorf("app container: open db: %w", err)
 	}
 
-	axPairingCode, axDevice, deviceDB, err := newAuthStores(adapters, storePath)
+	deviceDB, err := legacydevice.Open(storePath)
 	if err != nil {
 		readmodel.Discard(db)
 		return nil, err
@@ -247,9 +235,9 @@ func New(
 
 	repos, err := repositories.New(
 		db,
-		axArrow,
-		axRuntime,
-		axCollection,
+		facts.arrow,
+		facts.runtime,
+		facts.collection,
 		filepath.Join(storePath, "collections.db"),
 		engines.Vault,
 		engines.Manifold,
@@ -261,8 +249,8 @@ func New(
 		h,
 		engines.Providers,
 		listRuntimeAggregates(adapters.Runtime.Events),
-		axPairingCode,
-		axDevice,
+		facts.pairingCode,
+		facts.device,
 		deviceDB,
 		axDownload,
 		downloadsRoot,
@@ -287,11 +275,7 @@ func New(
 		return nil, fmt.Errorf("app container: usecases: %w", err)
 	}
 
-	axArrow.Ready()
-	axRuntime.Ready()
-	axCollection.Ready()
-	axPairingCode.Ready()
-	axDevice.Ready()
+	facts.ready()
 	axDownload.Ready()
 
 	container := assemble(cfg, uc, h, repos, db, deviceDB)
@@ -358,28 +342,6 @@ func listRuntimeAggregates(
 		}
 		return out, nil
 	}
-}
-
-func newAuthStores(
-	adapters *adapter.Container,
-	storePath string,
-) (bind.Bound[authdomain.PairingCode], bind.Bound[authdomain.Device], *gormdb.DB, error) {
-	axPairingCode, err := newAsynx[authdomain.PairingCode](adapters.PairingCode)
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("app container: asynx pairingcode: %w", err)
-	}
-
-	axDevice, err := newAsynx[authdomain.Device](adapters.Device)
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("app container: asynx device: %w", err)
-	}
-
-	deviceDB, err := legacydevice.Open(storePath)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-
-	return axPairingCode, axDevice, deviceDB, nil
 }
 
 func newAsynx[T any](

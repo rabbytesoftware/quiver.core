@@ -615,7 +615,9 @@ func TestVault_PutArrow_WithoutMeta_IsNotIndexed(t *testing.T) {
 	require.Equal(t, []byte("x"), got.Content, "bytes must still be cached")
 }
 
-func TestVault_PutArrow_IndexWriteError(t *testing.T) {
+func TestVault_PutArrow_IndexWriteError(
+	t *testing.T,
+) {
 	dir := t.TempDir()
 	v, err := New(filepath.Join(dir, "vault"), filepath.Join(dir, "ns"), 24*time.Hour)
 	require.NoError(t, err)
@@ -715,7 +717,9 @@ func dropTable(
 	require.NoError(t, adapterSQLite.CloseDB(db))
 }
 
-func TestVault_SearchArrows_Error(t *testing.T) {
+func TestVault_SearchArrows_Error(
+	t *testing.T,
+) {
 	v := newTestVault(t)
 	dropTable(t, v.(*store), "vault_arrows_fts")
 

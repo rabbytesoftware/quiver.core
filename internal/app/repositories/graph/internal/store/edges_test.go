@@ -15,7 +15,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph/internal/store"
 )
 
-func newTestStore(t *testing.T) store.DepEdgeStore {
+func newTestStore(
+	t *testing.T,
+) store.DepEdgeStore {
 	t.Helper()
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)

@@ -284,6 +284,15 @@ func TestResolveInstall_Cache(t *testing.T) {
 	}
 }
 
+func vaultOr(
+	v *mocks.Vault,
+) vault.Vault {
+	if v == nil {
+		return nil
+	}
+	return v
+}
+
 func TestResolveInstall_Errors(
 	t *testing.T,
 ) {
@@ -408,11 +417,7 @@ func TestResolveInstall_Errors(
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			var v vault.Vault
-			if tc.v != nil {
-				v = tc.v
-			}
-			r := newTestReaderWithVaultManifold(t, v, tc.m)
+			r := newTestReaderWithVaultManifold(t, vaultOr(tc.v), tc.m)
 
 			_, arrow, err := r.ResolveInstall(context.Background(), tc.ns, store.CacheWhenAbsent(absent))
 			require.ErrorIs(t, err, tc.wantErr)

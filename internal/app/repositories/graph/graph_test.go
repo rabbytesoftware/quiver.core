@@ -15,17 +15,21 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-// ─── errStore: mock DepEdgeStore that returns errors ─────────────────────────
-
 type errStore struct {
 	saveErr        error
 	deleteFromErr  error
 	edgesToBareErr error
 }
 
-func (e *errStore) Save(_ context.Context, _, _ string, _ []store.DepEdgeRow) error {
+func (e *errStore) Save(
+	context.Context,
+	string,
+	string,
+	[]store.DepEdgeRow,
+) error {
 	return e.saveErr
 }
+
 func (e *errStore) DeleteFrom(
 	context.Context,
 	string,
@@ -33,13 +37,19 @@ func (e *errStore) DeleteFrom(
 ) error {
 	return e.deleteFromErr
 }
-func (e *errStore) EdgesToBare(_ context.Context, _ string) ([]store.DepEdgeRow, error) {
+
+func (e *errStore) EdgesToBare(
+	context.Context,
+	string,
+) ([]store.DepEdgeRow, error) {
 	return nil, e.edgesToBareErr
 }
 
 var testOS = domain.OSDarwinARM64
 
-func newTestStore(t *testing.T) store.DepEdgeStore {
+func newTestStore(
+	t *testing.T,
+) store.DepEdgeStore {
 	t.Helper()
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)

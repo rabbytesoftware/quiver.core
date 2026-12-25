@@ -248,10 +248,8 @@ func TestRuntimeOnUninstallEnded_DepHasOtherRunningParent_NoAction(
 	rt := &mocks.MockRuntime{
 		GetStateFn: func(_ context.Context, ns domain.Namespace) (domain.ArrowState, error) {
 			switch ns {
-			case depNs:
+			case depNs, otherParent:
 				return domain.ArrowStateRunning, nil
-			case otherParent:
-				return domain.ArrowStateRunning, nil // still running
 			}
 			return domain.ArrowStateAbsent, nil
 		},
