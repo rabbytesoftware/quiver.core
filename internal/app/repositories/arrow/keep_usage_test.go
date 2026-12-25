@@ -1,4 +1,4 @@
-package keepusage_test
+package arrow_test
 
 import (
 	"context"
@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/keepusage"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -73,7 +73,9 @@ func TestAfterRun_RecordsOnlyWhatChangedItsFolder(
 		{name: "a start", run: endedRun(domain.MethodExecute, domainRuntime.ExecutionOutcomeSuccess)},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
 			synctest.Test(t, recordsAfter(tc.run, tc.err, tc.want))
 		})
 	}
@@ -83,11 +85,15 @@ func recordsAfter(
 	run domainRuntime.ArrowRuntime,
 	refusal error,
 	want []domain.Namespace,
-) func(*testing.T) {
-	return func(t *testing.T) {
+) func(
+	t *testing.T,
+) {
+	return func(
+		t *testing.T,
+	) {
 		cat := &catalog{err: refusal}
 
-		keepusage.New(cat).AfterRun(context.Background(), run)
+		arrow.NewKeepUsage(cat).AfterRun(context.Background(), run)
 		synctest.Wait()
 
 		assert.Equal(t, want, cat.recorded)
@@ -97,9 +103,11 @@ func recordsAfter(
 func TestShutdown_EndsWhatIsBeingRecordedAndStartsNoOther(
 	t *testing.T,
 ) {
-	synctest.Test(t, func(t *testing.T) {
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
 		cat := &heldCatalog{asked: make(chan struct{}, 2), ended: make(chan error, 1)}
-		usage := keepusage.New(cat)
+		usage := arrow.NewKeepUsage(cat)
 		usage.AfterRun(context.Background(), endedRun(domain.MethodInstall, domainRuntime.ExecutionOutcomeSuccess))
 		<-cat.asked
 

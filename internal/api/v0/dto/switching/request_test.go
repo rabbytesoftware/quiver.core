@@ -3,8 +3,8 @@ package switching_test
 import (
 	"testing"
 
-	"github.com/rabbytesoftware/quiver.core/internal/api/internal/contractexample"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/switching"
+	"github.com/rabbytesoftware/quiver.core/tests/contractexample"
 )
 
 func TestRequestDTO_Body_MatchesContract(

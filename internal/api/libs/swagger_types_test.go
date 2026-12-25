@@ -3,8 +3,8 @@ package libs_test
 import (
 	"testing"
 
-	"github.com/rabbytesoftware/quiver.core/internal/api/internal/contractexample"
 	"github.com/rabbytesoftware/quiver.core/internal/api/libs"
+	"github.com/rabbytesoftware/quiver.core/tests/contractexample"
 )
 
 func TestErrResponse_MatchesContract(

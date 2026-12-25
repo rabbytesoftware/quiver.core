@@ -14,7 +14,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/adapter"
 	"github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
-	"github.com/rabbytesoftware/quiver.core/internal/app/internal/readmodel"
+	adapterSqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
@@ -199,7 +199,9 @@ func TestContainer_Shutdown_ClosesArrowsReadModel(t *testing.T) {
 		"arrows.db must be closed once every aggregate has drained")
 }
 
-func TestDiscardRepos_ReleasesArrowsHandleAndRepositories(t *testing.T) {
+func TestDiscardRepos_ReleasesArrowsHandleAndRepositories(
+	t *testing.T,
+) {
 	home := t.TempDir()
 
 	engines, err := engine.New(context.Background(), engine.WithHomeDir(home))
@@ -217,7 +219,7 @@ func TestDiscardRepos_ReleasesArrowsHandleAndRepositories(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, sqlDB.PingContext(context.Background()))
 
-	discardRepos(c.repos, c.arrowsDB, c.deviceDB)
+	discardRepos(c.repos, c.arrowsDB)
 
 	assert.Error(t, sqlDB.PingContext(context.Background()),
 		"a failed construction must release the arrows handle")
@@ -225,8 +227,7 @@ func TestDiscardRepos_ReleasesArrowsHandleAndRepositories(t *testing.T) {
 		c.repos.Collection.Follow(context.Background(), "github.com/org/repo", &domain.Collection{}, nil),
 		"a failed construction must release the repositories it already built")
 
-	// Releasing what is already released reports rather than panics.
-	discardRepos(c.repos, c.arrowsDB, c.deviceDB)
+	discardRepos(c.repos, c.arrowsDB)
 }
 
 func TestNew_CollectionStoreUnopenable_ReturnsError(t *testing.T) {
@@ -412,7 +413,7 @@ func TestContainer_Start_SelfRegistrationFails_LogsAndContinues(
 ) {
 	c := newContainer(t)
 	c.version = "stable-25.9.2-test"
-	require.NoError(t, readmodel.Close(c.arrowsDB))
+	require.NoError(t, adapterSqlite.CloseDB(c.arrowsDB))
 
 	assert.NotPanics(t, func() { c.Start(context.Background()) })
 }

@@ -1,19 +1,18 @@
-package shelfconfig_test
+package recommendation_test
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/shelfconfig"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/recommendation"
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
 )
 
-func TestShelfConfig_HandsOverEverySetting(
+func TestConfigFrom_HandsOverEverySetting(
 	t *testing.T,
 ) {
-	got := shelfconfig.ShelfConfig(config.Recommendation{
+	got := recommendation.ConfigFrom(config.Recommendation{
 		Enabled:         true,
 		RefreshInterval: "6h",
 		CandidateBudget: 40,

@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/rabbytesoftware/quiver.core/internal/api/internal/contractexample"
+	"github.com/rabbytesoftware/quiver.core/tests/contractexample"
 )
 
 type body struct {
@@ -65,7 +65,9 @@ func TestContractExample_Compares(
 		{"a value json cannot hold fails", "{}\n", make(chan int), true},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
 			t.Setenv(contractexample.RewriteVariable, "")
 			path := filepath.Join(t.TempDir(), "example.json")
 			require.NoError(t, os.WriteFile(path, []byte(tc.example), 0o600))

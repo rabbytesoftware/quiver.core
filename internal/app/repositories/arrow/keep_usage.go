@@ -1,4 +1,4 @@
-package keepusage
+package arrow
 
 import (
 	"context"
@@ -20,12 +20,12 @@ type KeepUsage interface {
 }
 
 type keepUsage struct {
-	cat     Catalog
+	cat     UsageCatalog
 	running shutdown.Group
 }
 
-func New(
-	cat Catalog,
+func NewKeepUsage(
+	cat UsageCatalog,
 ) KeepUsage {
 	return &keepUsage{cat: cat, running: shutdown.NewGroup()}
 }
@@ -37,7 +37,9 @@ func (k *keepUsage) AfterRun(
 	if !changedItsFolder(ended.LastReturn) {
 		return
 	}
-	k.running.Go(context.WithoutCancel(ctx), func(ctx context.Context) {
+	k.running.Go(context.WithoutCancel(ctx), func(
+		ctx context.Context,
+	) {
 		k.record(ctx, ended.Ref)
 	})
 }

@@ -1,26 +1,29 @@
-package manifestrefresh
+package runtime
 
 import (
 	"context"
 	"fmt"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
 func ManifestRefresh(
-	cat Catalog,
+	cat ManifestCatalog,
 	updateTarget func(domain.Namespace) (domain.Available, bool),
-) runtime.RefreshManifestFn {
-	return func(ctx context.Context, ns domain.Namespace, method string) error {
-		return refresh(ctx, cat, updateTarget, ns, method)
+) RefreshManifestFn {
+	return func(
+		ctx context.Context,
+		ns domain.Namespace,
+		method string,
+	) error {
+		return refreshManifest(ctx, cat, updateTarget, ns, method)
 	}
 }
 
-func refresh(
+func refreshManifest(
 	ctx context.Context,
-	cat Catalog,
+	cat ManifestCatalog,
 	updateTarget func(domain.Namespace) (domain.Available, bool),
 	ns domain.Namespace,
 	method string,

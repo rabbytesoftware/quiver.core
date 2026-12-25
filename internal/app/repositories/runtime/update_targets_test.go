@@ -1,18 +1,18 @@
-package manifestrefresh_test
+package runtime_test
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/manifestrefresh"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
 func TestUpdateTargets_AnswerOnlyOnceTheLifecycleIsSet(
 	t *testing.T,
 ) {
-	targets := manifestrefresh.NewUpdateTargets()
+	targets := runtime.NewUpdateTargets()
 	target := domain.Available{Ref: "v1.1.0", Commit: "c2"}
 
 	_, ok := targets.Lookup("github.com/u/r@stable")

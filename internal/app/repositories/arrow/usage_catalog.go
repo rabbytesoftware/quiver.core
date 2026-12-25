@@ -1,4 +1,4 @@
-package keepusage
+package arrow
 
 import (
 	"context"
@@ -6,7 +6,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-type Catalog interface {
+type UsageCatalog interface {
 	RecordUsage(
 		ctx context.Context,
 		ns domain.Namespace,

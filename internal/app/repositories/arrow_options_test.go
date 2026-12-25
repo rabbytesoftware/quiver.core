@@ -1,9 +1,10 @@
-package preinstalled_test
+package repositories
 
 import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/char2cs/asynx"
 	"github.com/stretchr/testify/assert"
@@ -12,7 +13,6 @@ import (
 	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	adapterSQLite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
 	repoarrow "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/internal/preinstalled"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
@@ -66,13 +66,16 @@ func detectableManifest() []byte {
 	))
 }
 
-func TestPreinstalled_WithoutAWizard_DetectsNothing(
+func TestArrowOptions_WithoutAWizard_DetectNothing(
 	t *testing.T,
 ) {
-	assert.Empty(t, preinstalled.Preinstalled(nil, nil, domain.CurrentOS()))
+	interval := time.Hour
+
+	assert.Len(t, arrowOptions(nil, nil, domain.CurrentOS(), nil), 1)
+	assert.Len(t, arrowOptions(nil, nil, domain.CurrentOS(), &interval), 2)
 }
 
-func TestPreinstalled_TheWizardsAnswerDecidesTheState(
+func TestArrowOptions_TheWizardsAnswerDecidesTheState(
 	t *testing.T,
 ) {
 	testCases := []struct {
@@ -86,7 +89,9 @@ func TestPreinstalled_TheWizardsAnswerDecidesTheState(
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
 			ctx := context.Background()
 			ns := domain.Namespace("github.com/user/repo@v1.0.0")
 			db, err := adapterSQLite.OpenDB(":memory:")
@@ -98,7 +103,7 @@ func TestPreinstalled_TheWizardsAnswerDecidesTheState(
 				Snapshot:  domain.RefSnapshot{Head: "main", Tags: map[string]string{"v1.0.0": "c1"}},
 			}
 			cat, err := repoarrow.New(db, newAsynx[domain.Arrow](t), &mocks.Vault{}, host.Manifold(), nil,
-				preinstalled.Preinstalled(w, axRuntime, domain.CurrentOS())...)
+				arrowOptions(w, axRuntime, domain.CurrentOS(), nil)...)
 			require.NoError(t, err)
 
 			require.NoError(t, cat.Add(ctx, ns))

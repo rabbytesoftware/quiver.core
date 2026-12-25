@@ -22,10 +22,8 @@ The full package is `internal/app/`:
 | `hub/` | `WebSocketHub` interface plus a default `Hub` fan-out implementation. Defined in the app layer so app builders can broadcast without importing `internal/api/`. |
 | `errors/` | Shared sentinel errors (`ErrNotFound`, `ErrAlreadyExists`, `ErrStateViolation`, `ErrDependentsExist`, `ErrInvalidNamespace`, `ErrInvalidManifest`, `ErrPlatformNotSupported`, `ErrMissingVariable`, `ErrMethodNotFound`, `ErrFetchFailed`). The HTTP layer maps these to status codes. |
 | `mocks/` | Cross-cutting test doubles (Asynx aggregates, hub). |
-| `container.go` | Top-level dependency-injection wiring (engines + adapters → repositories → use cases). |
+| `container.go` | Top-level dependency-injection wiring (engines + adapters → repositories → use cases). It closes the `arrows.db` handle it opened on shutdown, and when `New` fails after opening it, so a half-built container leaves no file open. |
 | `option.go` | The `With*` options `New` takes. |
-| `internal/readmodel/` | Closes the SQLite handles the container opened: on shutdown, and when `New` fails after opening them, so a half-built container leaves no file open. |
-| `internal/legacydevice/` | Opens the `device_store.db` older daemons wrote, when there is one, and closes it and sets it aside once its rows are taken over. |
 
 Inside each repository the layout is:
 
@@ -91,7 +89,7 @@ Four methods watch the versions of installed rows:
 
 `CheckAvailable` answers nil when the row is current. `MarkUserInstalled` does nothing when the row already is user-installed; it is what keeps the orphan clean-up of a parent's uninstall away from an arrow somebody asked for. `OnArrowUpdated` hands over the whole arrow, so the dependency graph can be synced without reading it again.
 
-`MeasureUsage` counts an installed arrow's folder and stores nothing, and clients that ask at the same time share one count. `RecordUsage` counts by itself and stores the number when it changed. The container has it called after an `_install` or `_update` that succeeded (`internal/keepusage`).
+`MeasureUsage` counts an installed arrow's folder and stores nothing, and clients that ask at the same time share one count. `RecordUsage` counts by itself and stores the number when it changed. The container has it called after an `_install` or `_update` that succeeded (`arrow.KeepUsage`).
 
 ### 2.2 Runtime repository
 
@@ -421,15 +419,15 @@ See [subscriptions.md](subscriptions.md) for the broader coordinator/subscriptio
 
 1. Resolves the home dir (default or via `WithHomeDir`) and computes the store path under it.
 2. Builds three Asynx instances (`Arrow`, `ArrowRuntime`, `Collection`), each with `8` shards and a `1000`-deep queue, backed by the adapter event stores.
-3. Opens the shared GORM DB at `<store>/arrows.db` and prepares the Bolt path at `<store>/collections.db`.
+3. Opens the shared GORM DB at `<store>/arrows.db` and names the files an earlier release kept collections and devices in (`<store>/collections.db`, `<store>/device_store.db`). Each repository copies its own over and sets the file aside.
 4. Creates an in-process `Hub`.
 5. Builds `repositories.Container` (`Arrow`, `Runtime`, `Collection`, `Graph`) and wires their cross-callbacks (`OnArrowAdded` / `OnArrowUpdated` → `Graph.SyncDependencies`; `OnArrowRemoved` → `Graph.RemoveDependencies` + `Runtime.Forget`).
    - The graph gets `Arrow.ResolveManifest`, the vault-aware resolver every other read goes through, so a manifest fetched once also serves the dependency walk.
-   - `internal/lookup` holds the questions other repositories are handed instead of the repository or aggregate that answers them: read one arrow, list the catalog, whether it has an arrow, whether anything still depends on one. A catalog that can't be read answers with its error, never with "not known".
-   - The arrow and runtime repositories each need something of the other, so each gets functions. `internal/preinstalled` gives the arrow repository its probe and the two runtime marks. It is a call on `Add`'s own goroutine and not a reaction to `arrow.added`, which would have to probe inside an asynx worker and could wait on the other instance in a circle.
-   - `internal/keepusage` is the reaction that measures an arrow's folder after a run that changed it. It works in the background, because a walk may take long and stores its result on the arrow aggregate, and it is stopped before the arrow store closes.
-   - `internal/manifestrefresh` gives the runtime its `RefreshManifest` hook. The lifecycle that remembers an update's target is built after the runtime, so `UpdateTargets` answers "none" until it is set.
-   - Discovery needs a manifold to parse with and a vault to write to, and recommendation needs discovery. Without them the field is `nil`, never a half-built one. `internal/shelfconfig` turns the settings into what recommendation takes. Both read their settings once.
+   - `repositories/lookup.go` holds the questions other repositories are handed instead of the repository or aggregate that answers them: read one arrow, list the catalog, whether it has an arrow, whether anything still depends on one. A catalog that can't be read answers with its error, never with "not known".
+   - The arrow and runtime repositories each need something of the other, so each gets functions. `repositories/arrow_options.go` gives the arrow repository its probe (`arrow.ProbeWith`) and the two runtime marks. It is a call on `Add`'s own goroutine and not a reaction to `arrow.added`, which would have to probe inside an asynx worker and could wait on the other instance in a circle.
+   - `arrow.KeepUsage` is the reaction that measures an arrow's folder after a run that changed it. It works in the background, because a walk may take long and stores its result on the arrow aggregate, and it is stopped before the arrow store closes.
+   - `runtime.ManifestRefresh` is the runtime's `RefreshManifest` hook, made from the arrow catalog. The lifecycle that remembers an update's target is built after the runtime, so `runtime.UpdateTargets` answers "none" until it is set.
+   - Discovery needs a manifold to parse with and a vault to write to, and recommendation needs discovery. Without them the field is `nil`, never a half-built one. `recommendation.ConfigFrom` turns the settings into what recommendation takes. Both read their settings once.
 6. Calls `repos.RegisterHubProjections(hub)`.
    It also builds `lifecycle` over the arrow, runtime and graph repositories and wires it (`wireLifecycle`): the arrow repository's version check asks it whether to hold a settling row's badge, and its `OnRuntimeEnded` reaction is subscribed.
 7. Builds `usecases.Container` (`Arrow`, `Runtime`, `Collection`, …) over the repositories, `Lifecycle` included. It wires nothing.
@@ -474,7 +472,7 @@ flowchart TB
 
 - **Recommendation**, then **cascade**. The cascade's background work calls `Runtime.Forget`, so it ends before the runtime does.
 - **Runtime** before **arrow**. When an install ends, `MarkInstalled` is written first and `EndExecution` after it. With the arrow store closed first, the runtime would become `ready` for an arrow that carries no installed ref, and nothing repairs that. This way it is `EndExecution` that can fail, and the runtime stays in `installing`, which the next start recovers.
-- **Usage** (`internal/keepusage`) between them: no run ends any more, and what is still being measured is ended and waited for before the arrow store closes.
+- **Usage** (`arrow.KeepUsage`) between them: no run ends any more, and what is still being measured is ended and waited for before the arrow store closes.
 - **Collection** after usage and before arrow. It writes to neither of them.
 - **Pairing codes** and **devices** last.
 

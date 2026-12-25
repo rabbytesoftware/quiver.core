@@ -1,14 +1,13 @@
-package shelfconfig
+package recommendation
 
 import (
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/recommendation"
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
 )
 
-func ShelfConfig(
+func ConfigFrom(
 	settings config.Recommendation,
-) recommendation.Config {
-	return recommendation.Config{
+) Config {
+	return Config{
 		Enabled:         settings.Enabled,
 		RefreshInterval: settings.RefreshInterval,
 		CandidateBudget: settings.CandidateBudget,
@@ -19,10 +18,10 @@ func ShelfConfig(
 
 func shelves(
 	configured []config.RecommendationShelf,
-) []recommendation.ShelfConfig {
-	converted := make([]recommendation.ShelfConfig, 0, len(configured))
+) []ShelfConfig {
+	converted := make([]ShelfConfig, 0, len(configured))
 	for _, shelf := range configured {
-		converted = append(converted, recommendation.ShelfConfig{
+		converted = append(converted, ShelfConfig{
 			ID:      shelf.ID,
 			Title:   shelf.Title,
 			Limit:   shelf.Limit,
@@ -34,10 +33,10 @@ func shelves(
 
 func sources(
 	configured []config.RecommendationSource,
-) []recommendation.SourceConfig {
-	converted := make([]recommendation.SourceConfig, 0, len(configured))
+) []SourceConfig {
+	converted := make([]SourceConfig, 0, len(configured))
 	for _, source := range configured {
-		converted = append(converted, recommendation.SourceConfig{
+		converted = append(converted, SourceConfig{
 			Host:         source.Host,
 			Sort:         source.Sort,
 			MinStars:     source.MinStars,

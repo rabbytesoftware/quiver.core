@@ -1,7 +1,9 @@
 package repositories
 
 import (
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/collection"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 )
 
 // WireCallbacks exposes wireCallbacks for unit tests.
@@ -23,4 +25,10 @@ func (c *Container) WireLifecycle() error {
 
 func (c *Container) WireUsage() error {
 	return c.wireUsage()
+}
+
+func KnownTo(
+	cat arrow.Arrow,
+) discovery.KnownFn {
+	return knownTo(cat)
 }
