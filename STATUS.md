@@ -1,5 +1,5 @@
-WORKING switching joined 42d87223, its full checks run
-2026-12-25T00:26:28Z
+WORKING switching at a37fccc7, claude/atlantis-corejoin-switch; coverage of 42d87223 runs
+2026-12-25T00:41:53Z
 
 Report, code only.
 
@@ -35,7 +35,7 @@ Checks on 526aa11d
 - The same static checks: clean. go test ./...: 306 packages passed, engine/netbridge failed for want of IPv6. go test -race on 97 packages and tests/integration (24) passed. test-coverage as above: 97.1 %.
 
 Join: switching, on claude/atlantis-corejoin-switch
-0d4b9d51 merged on 526aa11d as 062a4f4a, 46968410 as 42d87223. No checked state yet; a second reader reads it now.
+0d4b9d51 merged on 526aa11d as 062a4f4a, 46968410 as 42d87223. The downloads at 455d62ae (dcc9cbb0 and the output at eaf96e86) as c61d9cda; a37fccc7 on top.
 
 Decided
 - One owner each: how a job whose steps ended is finished is the switching's `conclusion`; whether a step of the last Core still lives is asked before it by the downloads' `leftover`, for a switch under both its names. The question is asked by the runner's own loop and only the conclusion runs beside it, else a switch whose old step still lives would wake the runner again and again.
@@ -45,7 +45,7 @@ Decided
 - A run is begun in the turn of its job, and the begin itself isn't cut off with its caller. A cancel that comes before the turn begins nothing.
 - A switch whose row nobody can decode is undone and ends as `state_unreadable`; a cancel lets its names go. Before, it would have been asked again for ever with both names held.
 - A switch moves nothing while a program that couldn't be ended still lives (`program_left`); it is tried again.
-- A removal goes through the switching's one rule about who needs a version, and keeps the downloads' exception for a row nobody can read. Asking who keeps a dependency reads every row, so while one can't be read an uninstall of another arrow is refused and names it; that one can be removed.
+- A removal goes through the switching's one rule about who needs a version, and keeps the downloads' exception for a row nobody can read.
 - What an uninstalled arrow needed stays noted until it is really gone, also what an update had left.
 - An update keeps the installed manifest until the dependencies are settled too. A detached arrow keeps what an update touched.
 - `AppPlaced` goes to the new name with a switch.
@@ -53,10 +53,28 @@ Decided
 - Runtime repository and commands were over 15 files: `heritage`, `jobend`, `rest` and `commands/needs` are folders of their own. No new folder of a whole layer.
 - No test of either side is lost; some moved with their source or were folded into tables. The three tests that nested four levels are flat.
 
+Checks on 42d87223
+- gofmt, build, vet for the three systems and the integration tag, build-docs (no difference): clean. golangci-lint from 62dbe360: 4 findings (imports, an unused file); none any more since 838404f9.
+- go test ./...: 339 packages passed, engine/netbridge failed for want of IPv6. go test -race on 97 packages: passed. tests/integration with -race: 25 passed. test-coverage runs.
+
+A second reader read both merges; mended since
+- An arrow nobody can decode kept every other arrow from being uninstalled, and dependencies from being taken away. It keeps nothing now: it can't run, only be removed (908e027f).
+- A switch whose row nobody can decode was put back on the runner's loop. It is done beside the loop now, as every other end of a switch (c61d9cda, test in a37fccc7).
+- A dependency whose install a switch's hold refused only said that it was interrupted; the refusal is named too (e80f8586).
+- From the switching itself, small: moves that were taken back ran in reverse, so forgetting the new name gave up its ports and its output before they were moved. They are undone in the order they were made, the state last (9613d3be).
+- usecases.md named an option that is gone, and left out that a job ends with its written reason.
+- Not mended: a cancel of a switch looks only at its old name when it asks whether nobody can read the row. When only the new name can't be decoded it answers 422. The runner ends such a job by itself first.
+
+The downloads at dcc9cbb0 in the switching (c61d9cda)
+- They were in before the note of 00:40Z. Places that hold how Core's own update is concluded and go again with point 69: settle/handover.go, adoption.go and the parts of settler.go that ask it; `conclusion.ConcludeLeft`, `Adopter` and `ErrUndecided` (left.go, adopter.go) with their one use in jobrunner/recovery.go; `IsAdopted` and `IsDecided` in bracket/updater.go; `Answered` in verb/working.go. The switching needs none of them.
+- The CLI waits for Core with the downloads' `returning`, in the switching's `progress` package, and reads the version under the name the arrow has afterwards.
+- A turn of a job is a package of its own, lifecycle/internal/turn: the folder had 16 files.
+- Full checks of a37fccc7 follow. 455d62ae on claude/atlantis-corejoin-downloads isn't checked: its next state replaces it.
+
 The ledger, by the corrected note of 23:43Z, read at 526aa11d
 - The loop starts the sizer or the fetcher only for a job with nothing owed (`ledger.holds`) that nobody carries out; the fetcher only once the sizer is through; recovery writes before either begins. A writer whose entry was postponed returns without another write.
-- One gap, from the downloads themselves: fetcher.go, `planAgain`. When `refresh` fails after a wrong checksum, `f.sizer.askAgain(job.ID)` runs before `download` writes the failure with `ledger.fail`. If the loop wakes in between, the sizer starts for the same job, and with no files left to fetch it can write `installing` beside the failure. I'd return the error of `refresh` before `askAgain`. Found by reading, never seen; not mended here, because that part has a last small state to come and a test needs a hook in its harness.
-- The extensions' and the switching's ways are checked when they are joined.
+- The gap in fetcher.go, `planAgain`, is mended by the downloads (4bd7b0c2).
+- The extensions' ways are checked when they are joined.
 
 Not done or not certain
 - Files over 500 lines that came with the downloads (among them recoverer_test.go, drain_test.go, harness_test.go in runtime/internal) aren't split.
