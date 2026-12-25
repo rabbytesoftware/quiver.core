@@ -38,6 +38,14 @@ func write(
 	require.NoError(t, err)
 }
 
+func emptyByPath(
+	t *testing.T,
+	rec recording.Recording,
+) {
+	t.Helper()
+	require.NoError(t, os.Truncate(filepath.Join(rec.Folder(), "one.log"), 0))
+}
+
 func last(
 	t *testing.T,
 	rec recording.Recording,
