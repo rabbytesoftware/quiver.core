@@ -164,24 +164,6 @@ func (l *library) deps() *deps {
 	return newUC(l.arrow, l.runtime, l.graph).deps
 }
 
-func libraryOf(
-	rows ...domain.Namespace,
-) func(
-	ctx context.Context,
-	userInstalled *bool,
-) ([]models.ArrowView, error) {
-	views := make([]models.ArrowView, len(rows))
-	for i, ns := range rows {
-		views[i] = models.ArrowView{Versions: []models.VersionView{{Namespace: ns}}}
-	}
-	return func(
-		context.Context,
-		*bool,
-	) ([]models.ArrowView, error) {
-		return views, nil
-	}
-}
-
 func neededBy(
 	parent domain.Namespace,
 	dependency domain.Namespace,
