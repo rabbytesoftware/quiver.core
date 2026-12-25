@@ -1,5 +1,5 @@
-WORKING W0 to W3 done and the chain is up: claude/atlantis-corejoin-switch 6b7392ab, claude/atlantis-up-internet 2083536b, claude/atlantis-corejoin 2acfde22; the full checks run
-2026-12-25T02:51:34Z
+WORKING joined misc on the whole chain, full checks passed: claude/atlantis-corejoin-switch 6b7392ab, claude/atlantis-up-internet 2083536b, claude/atlantis-corejoin 2acfde22; waiting for the next hashes
+2026-12-25T03:19:18Z
 
 Report, code only.
 
@@ -258,7 +258,6 @@ Decided
 Checks
 - On the merge: make fmt, vet, the whole lint, gosec: clean. go test of internal, cmd and tests/contractexample: 331 packages passed, engine/netbridge failed for want of IPv6.
 - tests/integration with -race: advance and crash passed on 2c0c328d, edge on 6d3b2602.
-- Full checks of 6b7392ab: not run yet, they follow those of claude/atlantis-corejoin.
 - 0d8531c9: go test -race passed on every changed package that has files for this system; its integration and coverage runs go on.
 
 Full checks on claude/atlantis-corejoin 0d8531c9; 2acfde22 changes one integration test on top
@@ -268,4 +267,12 @@ Full checks on claude/atlantis-corejoin 0d8531c9; 2acfde22 changes one integrati
 - tests/integration with -race: 22 packages passed, advance failed with the one test W0 mends; on 2acfde22 advance passed.
 - test-coverage in golang:1.26-alpine as root: 280 packages passed, netbridge failed for want of IPv6; 96.9 % in all.
 - Not run on Windows or macOS.
-- The full checks of claude/atlantis-corejoin-switch 6b7392ab run now.
+- The full checks of claude/atlantis-corejoin-switch 6b7392ab are below.
+
+Full checks on claude/atlantis-corejoin-switch 6b7392ab
+- make fmt (no difference), build, vet for the three systems and the integration tag, the whole lint (0), gosec (0), build-docs (no difference): clean.
+- go test ./...: 333 packages passed, engine/netbridge failed with TestIsListenedOn and TestIsAnswered for want of IPv6.
+- go test -race on the packages changed since 526aa11d: 137 passed, 0 failed; the job package of the wizard has only Windows files.
+- tests/integration with -race: 25 packages passed, none from the cache.
+- test-coverage in golang:1.26-alpine as root: 333 packages passed, netbridge failed for want of IPv6; 97.1 % in all.
+- Not run on Windows or macOS: whether the five Windows tests pass now is for CI to say.
