@@ -1,5 +1,5 @@
-WORKING switching at a37fccc7, claude/atlantis-corejoin-switch; coverage of 42d87223 runs
-2026-12-25T00:41:53Z
+WORKING checked: 42d87223 claude/atlantis-corejoin-switch; the checks of a37fccc7 there run
+2026-12-25T00:51:14Z
 
 Report, code only.
 
@@ -55,7 +55,7 @@ Decided
 
 Checks on 42d87223
 - gofmt, build, vet for the three systems and the integration tag, build-docs (no difference): clean. golangci-lint from 62dbe360: 4 findings (imports, an unused file); none any more since 838404f9.
-- go test ./...: 339 packages passed, engine/netbridge failed for want of IPv6. go test -race on 97 packages: passed. tests/integration with -race: 25 passed. test-coverage runs.
+- go test ./...: 339 packages passed, engine/netbridge failed for want of IPv6. go test -race on 97 packages: passed. tests/integration with -race: 25 passed. test-coverage in golang:1.26-alpine as root: 339 packages passed, the same one failed; 97.1 % in all.
 
 A second reader read both merges; mended since
 - An arrow nobody can decode kept every other arrow from being uninstalled, and dependencies from being taken away. It keeps nothing now: it can't run, only be removed (908e027f).
