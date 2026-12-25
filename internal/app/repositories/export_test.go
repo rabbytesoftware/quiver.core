@@ -32,3 +32,7 @@ func KnownTo(
 func (c *Container) WireUsage() error {
 	return c.wireUsage()
 }
+
+func (c *Container) Library() library {
+	return c.library
+}

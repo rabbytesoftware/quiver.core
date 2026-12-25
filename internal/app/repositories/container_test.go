@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync/atomic"
+	"sync"
 	"testing"
 	"time"
 
@@ -1203,21 +1204,43 @@ type refusingRuntime struct {
 	watched domain.Namespace
 	pending domainRuntime.DepSyncInfo
 	refusal error
-	log     []string
+	retired chan string
+	isNew   sync.Map
 }
 
 func (r *refusingRuntime) GetState(
-	context.Context,
-	domain.Namespace,
+	_ context.Context,
+	ns domain.Namespace,
 ) (domain.ArrowState, error) {
+	if _, isNew := r.isNew.Load(ns); isNew {
+		return domain.ArrowStateAbsent, nil
+	}
 	return domain.ArrowStateReady, nil
 }
 
 func (r *refusingRuntime) GetRuntime(
-	context.Context,
-	domain.Namespace,
+	ctx context.Context,
+	ns domain.Namespace,
 ) (*domainRuntime.ArrowRuntime, error) {
-	return &domainRuntime.ArrowRuntime{PendingDepSync: &r.pending}, nil
+	state, err := r.GetState(ctx, ns)
+	return &domainRuntime.ArrowRuntime{Ref: ns, State: state, PendingDepSync: &r.pending}, err
+}
+
+func (r *refusingRuntime) BeginInstall(
+	_ context.Context,
+	order domainRuntime.RunOrder,
+) error {
+	r.isNew.Delete(order.Namespace)
+	return nil
+}
+
+func (r *refusingRuntime) ListenEnded(
+	_ context.Context,
+	ns domain.Namespace,
+) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+	ended := make(chan domainRuntime.ArrowRuntime, 1)
+	ended <- domainRuntime.ArrowRuntime{Ref: ns, State: domain.ArrowStateReady}
+	return ended, func() {}, nil
 }
 
 func (r *refusingRuntime) MarkOutdated(
@@ -1243,7 +1266,7 @@ func (r *refusingRuntime) BeginUninstall(
 	_ map[string]string,
 ) error {
 	dependents, err := r.graph.GetDependents(ctx, r.watched)
-	r.log = append(r.log, fmt.Sprintf("uninstall %s while %v need %s", ns, dependents, r.watched))
+	r.retired <- fmt.Sprintf("uninstall %s while %v need %s", ns, dependents, r.watched)
 	return err
 }
 
@@ -1277,12 +1300,13 @@ func TestUpdate_ThatNeverBegins_PutsTheEdgesBackBeforeItRetires(
 	require.NoError(t, c.Arrow.Adopt(ctx, game, domain.SelectorPin, domain.Resolved{Ref: "v1", Commit: "c1"}, []byte("manifest"), "ARROW.md"))
 	_, err := c.Arrow.AddDependency(ctx, javaOld)
 	require.NoError(t, err)
-	runtime := &refusingRuntime{graph: c.Graph, watched: javaOld, refusal: refusal}
+	runtime := &refusingRuntime{graph: c.Graph, watched: javaOld, refusal: refusal, retired: make(chan string, 2)}
+	runtime.isNew.Store(javaNew, true)
 	ahead := &aheadArrow{Arrow: c.Arrow, available: domain.Available{Ref: "v1", Commit: "c2"}}
 
 	jobs, _ := lifecycle.New(
 		ahead, runtime, c.Graph, nil, nil, c.Downloads,
-		&ucmocks.MockArrow{}, &ucmocks.MockRuntimeNames{}, t.TempDir(), nil,
+		c.Library(), &ucmocks.MockRuntimeNames{}, t.TempDir(), nil,
 	)
 	job, queued, err := jobs.Update(ctx, game, nil)
 	require.NoError(t, err)
@@ -1291,9 +1315,10 @@ func TestUpdate_ThatNeverBegins_PutsTheEdgesBackBeforeItRetires(
 	jobs.RecoverJobs(ctx)
 	jobs.StartJobs(ctx)
 	require.Equal(t, downloadjob.StageFailed, <-ended)
-	require.NoError(t, jobs.StopJobs(ctx))
 
-	assert.Equal(t, []string{"uninstall github.com/user/java@v21 while [github.com/user/game@v1] need github.com/user/java@v17"}, runtime.log)
+	assert.Equal(t, "uninstall github.com/user/java@v21 while [github.com/user/game@v1] need github.com/user/java@v17", <-runtime.retired)
+	require.NoError(t, jobs.StopJobs(ctx))
+	assert.Empty(t, runtime.retired)
 	requireDependents(t, c, javaNew)
 }
 
