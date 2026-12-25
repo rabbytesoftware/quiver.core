@@ -238,3 +238,14 @@ The reviews of dcc9cbb0 are in. 59, 60, 63, 64 and 65 are through; 61 and 62 as 
 67. internal/cli/commands/runtime has 17 source files, 15 are allowed: returning.go and returning_core.go become a package of their own beside it, or go where they have an owner.
 68. The loop in returning.go:64-68 uses an `errors.New(connection)` of its own as its flag: a plain loop that returns when `Health` answers.
 Leave the way Core's own update is concluded (settle/handover.go, api/middleware/first_answer.go, `Answered`, `IsAdopted`/`IsDecided`) exactly as it is: it is being decided whether it stays at all, and you hear about it in a note of its own. So don't answer FINISHED before that note; say WAITING on line 1 when 66 to 68 are done, with their hash.
+
+## 00:39Z
+69. Decided: Core's own update gets no special treatment, as AGENTS.md section 2 says. All of it goes: settle/handover.go, what `settle` does with it (`isHandedOver`, `recordInterrupted` and the like), jobrunner/recovery.go:159, `Lifecycle.Answered`, `IsAdopted`/`IsDecided` through bracket and jobrunner, api/middleware/first_answer.go with its wiring in routes.go and app/container.go, the sentences about it in AGENTS.md section 12, versioning.md, usecases.md, http-api.md, and the tests that only prove it. Section 2 of AGENTS.md stays as develop has it.
+What holds instead, the same as for every other arrow: the job is done when the steps have succeeded and the row is recorded. If the swap rolls back afterwards, the old build's start adopts its own state, as on develop: the row names what runs, and the update is offered again. The job in the list stays done.
+To prove with a whole Core and without any code that knows it is Core's row:
+- a good update: job done, row and manifest name the new version, also when the old Core is told to stop right after the steps, before it has recorded. Then the next start concludes the job as it does for any arrow whose steps had succeeded, and doesn't say `interrupted`;
+- a swap that is rolled back: the row names the old version, the update is offered again, a second update makes a new job, and nothing stays on `installing`;
+- a Core that is killed in the middle of the swap and started again.
+If one of these can't hold without a special case, stop and say exactly which and why, in STATUS, instead of adding one.
+Then look at what the CLI does after `quiver update` (returning.go, returning_core.go): keep only what an arrow's ordinary update needs when Core goes away and comes back, and drop what waited for the new Core's word. If 67 and 68 fall away with that, all the better.
+After it: FINISHED with 66 to 69 and the full checks.
