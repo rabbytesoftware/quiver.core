@@ -1,16 +1,26 @@
-WORKING integration tests of the merge
-2026-12-25T23:09:38Z
+WORKING point 3, the links of an extension follow a switched name
+2026-12-25T23:14:17Z
 
-Report, code only. The merge of claude/atlantis-ext-lifecycle 0bde1c23 on claude/atlantis-corejoin-ext goes on from 86b5b249.
+Report, code only. The merge of claude/atlantis-ext-lifecycle on claude/atlantis-corejoin-ext goes on from 86b5b249.
 
-State: all sources are settled, `go build ./...` passes. `go vet ./...` and `go test ./...` pass (only TestIsListenedOn and TestIsAnswered fail, no IPv6 here). No file has conflict marks any more. tests/integration with -race runs.
+State
+- Point 1 is done: no file has conflict marks, `go build`, `go vet` (also with the integration tag) and `go test ./...` pass (only TestIsListenedOn and TestIsAnswered fail, no IPv6 here), golangci-lint has 0 findings, docs/swagger is generated anew. tests/integration with -race runs over it now.
+- Point 2 is done: 2b1ac981 is merged (8d775c10).
+- G102: the merge gives `DepSyncInfo.RemovedDeps` readers, so it stays: `deps/changes.go` (`changeOf`, what an earlier update that isn't settled touched), `deps/reactions.go` (`retireNeeds`, what an uninstall looks at), `runtime/internal/commands/internal/row/pending.go` (`TouchedByUpdate`) and `settle/restoring.go` (`Unkept`).
+- G103 is done: what both versions need, also through others, keeps its names; test with a library shared through another dependency.
+- G104 is done: `bracket.Standing`; the log text is put right.
+- G105 is done: a row that was never installed gives up what it placed, with tests over the real shelf for a row without a work folder and with half of one. Not as in the steps given: an `expose` entry that is refused fails its step and never the run (`runner/run.go`, `docs/spec/wizard.md`), so lib@v2 does count as installed there, and the whole-Core test of exactly these steps passed before the change too. What reaches the hole is a run that is cancelled or cut off between the exposing and the end. Both whole-Core tests are in `tests/integration/extensions/half_exposed_test.go`.
+- G106 is done: the rows set aside may take their names from the replaced version too, with a test.
+- Next: point 3.
+
+Not certain
+- A row that gets its names back may take them from the replaced version (G106, and what is needed before that). When the version before the update held such a name rightly already, from an earlier update, the failed update takes it from that one. Nothing records which names a version held before an update.
 
 Decided
 - Q1: the mark on the dependency's row is the one owner. `Retire`, `RetireLeft`, settle/retire*.go, `unneeded.go` and `LeftDeps` are gone. `KeptDeps` is asked by `keeping.IsNeeded`. A switch marks what is in `Retired` before its steps, and what gives way gives its names away as in an update; a switch that fails gives them back.
 - Q2: who needs a version, for a person, is in `keeping` too (`Dependents`), beside `IsNeeded`.
 - Q3: `internal/answer` decides whether the job there is answers a request. When the steps of that job are over, the request waits until the job runner has recorded its end (`AwaitEnd`) and then makes its own. When that can't be written at the moment, it is refused with state_violation and the words of `waitingFor`.
 - Removing a row is `lifecycle/internal/rowremoval`, reached by `lifecycle.Remove`; the use case only hands it on.
-- The four small commits up to 2b1ac981 are taken for the sources of `dropping` and `domain` already, because the join stands on them; they are merged properly afterwards.
 
 # Report of the session before
 
