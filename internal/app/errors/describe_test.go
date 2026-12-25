@@ -209,6 +209,11 @@ func TestDescribe_WrappedErrors(
 			},
 		},
 		{
+			"a missing variable is named",
+			fmt.Errorf("start: %w: %q", apperrors.ErrMissingVariable, "SERVER_NAME"),
+			description{code: "missing_variable", sentence: `start: required variable not provided: "SERVER_NAME"`},
+		},
+		{
 			"a channel is named",
 			fmt.Errorf("switch channel: channel foo: %w", apperrors.ErrChannelNotFound),
 			description{
