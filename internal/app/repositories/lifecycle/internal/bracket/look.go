@@ -12,4 +12,8 @@ type Look interface {
 		ctx context.Context,
 		arrow domain.Arrow,
 	) ([]domain.Namespace, error)
+	VersionsOf(
+		ctx context.Context,
+		arrows []domain.Namespace,
+	) ([]domain.Namespace, error)
 }

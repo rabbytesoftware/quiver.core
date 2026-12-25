@@ -27,7 +27,7 @@ func (d *Dropping) Look(
 		d.isArmed.Store(true)
 		return err
 	}
-	for _, row := range rows {
+	for _, row := range newestFirst(rows) {
 		d.lookAt(ctx, row, rows)
 	}
 	return nil

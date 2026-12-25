@@ -53,6 +53,13 @@ func (d drops) MeantBy(
 	return []domain.Namespace{droppedLibrary}, d.note("what is meant", []domain.Namespace{arrow.Namespace})
 }
 
+func (d drops) VersionsOf(
+	_ context.Context,
+	arrows []domain.Namespace,
+) ([]domain.Namespace, error) {
+	return arrows, d.note("other versions", arrows)
+}
+
 func (d drops) HoldLook() (release func()) {
 	d.log.add("hold the look")
 	return func() { d.log.add("release the look") }
@@ -145,7 +152,7 @@ func TestCarryOut_TheLookWaitsUntilTheUpdateHasEnded(
 
 	require.NoError(t, carrying.CarryOut(t.Context(), updateJob(rollingRow, rollingTarget(), nil)))
 
-	assert.Equal(t, []string{"hold the look", "what is meant[" + string(rollingRow) + "]", "mark[]", "yield[]", "return[" + string(rollingRow) + "]", "begun", "release the look"}, log.all())
+	assert.Equal(t, []string{"hold the look", "what is meant[" + string(rollingRow) + "]", "other versions[]", "mark[]", "yield[]", "return[" + string(rollingRow) + "]", "begun", "release the look"}, log.all())
 }
 
 func TestCarryOut_TheLookGoesOnAfterAFailure(
@@ -156,8 +163,9 @@ func TestCarryOut_TheLookGoesOnAfterAFailure(
 		want    []string
 	}{
 		{"what is meant[" + string(rollingRow) + "]", []string{"hold the look", "what is meant[" + string(rollingRow) + "]", "release the look"}},
+		{"other versions[]", []string{"hold the look", "what is meant[" + string(rollingRow) + "]", "other versions[]", "release the look"}},
 		{"return[" + string(rollingRow) + "]", []string{
-			"hold the look", "what is meant[" + string(rollingRow) + "]", "mark[]", "yield[]", "return[" + string(rollingRow) + "]", "release the look",
+			"hold the look", "what is meant[" + string(rollingRow) + "]", "other versions[]", "mark[]", "yield[]", "return[" + string(rollingRow) + "]", "release the look",
 		}},
 	}
 	for _, tc := range testCases {

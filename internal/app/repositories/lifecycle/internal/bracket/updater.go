@@ -175,7 +175,7 @@ func (u *updater) begin(
 	if err != nil {
 		return err
 	}
-	if err := u.keepInstalled(ctx, *current); err != nil {
+	if err := u.keepInstalled(ctx, current, target); err != nil {
 		return fmt.Errorf("update: %w", err)
 	}
 	began, err := u.stopAndBegin(ctx, job, current, target)
@@ -187,15 +187,20 @@ func (u *updater) begin(
 
 func (u *updater) keepInstalled(
 	ctx context.Context,
-	current domain.Arrow,
+	current *domain.Arrow,
+	target manifest.Fetched,
 ) error {
 	installed, err := u.arrow.InstalledManifest(ctx, current.Namespace)
 	if err != nil {
 		return fmt.Errorf("read what is installed: %w", err)
 	}
-	installed.Needs, err = u.look.MeantBy(ctx, current)
+	installed.Needs, err = u.look.MeantBy(ctx, *current)
 	if err != nil {
 		return fmt.Errorf("what is needed so far: %w", err)
+	}
+	installed.Aside, err = u.look.VersionsOf(ctx, u.graph.DiffDeps(current, target.Arrow).Gained())
+	if err != nil {
+		return fmt.Errorf("which versions make way: %w", err)
 	}
 	if err := u.manifests.KeepInstalled(current.Namespace, installed); err != nil {
 		return fmt.Errorf("keep what is installed: %w", err)

@@ -365,7 +365,7 @@ func TestRestore_NamesComeBackFromWhatTheUpdateBrought(
 			replaced := *naming(newer)
 			replaced.Namespace = app
 
-			require.ErrorIs(t, now.dropping().Restore(t.Context(), replaced, []domain.Namespace{library}), tc.err)
+			require.ErrorIs(t, now.dropping().Restore(t.Context(), replaced, manifest.Fetched{Needs: []domain.Namespace{library}}), tc.err)
 
 			assert.Equal(t, tc.want, now.calls)
 			assert.Equal(t, tc.from, now.from)
@@ -379,15 +379,16 @@ func naming(
 	return &domain.Arrow{Targets: map[domain.OS]domain.Target{domain.OSLinuxAMD64: {Tools: []domain.DependencyEdge{{Namespace: ns}}}}}
 }
 
-func TestRestore_AnotherVersionHasItsNamesBackToo(
+func TestRestore_OnlyWhatMadeWayForThisUpdateAndTheNewestFirst(
 	t *testing.T,
 ) {
 	now := newShelf()
-	now.rows[asked], now.states[asked] = domain.Arrow{Namespace: asked, Dropped: true}, domain.ArrowStateReady
-	replaced := *naming(tools)
-	replaced.Namespace = app
+	now.rows[library] = domain.Arrow{Namespace: library, InstalledAt: installedAt, Dropped: true}
+	now.rows[newer], now.states[newer] = domain.Arrow{Namespace: newer, InstalledAt: installedAt.Add(time.Hour), Dropped: true}, domain.ArrowStateReady
+	now.rows[asked], now.states[asked] = domain.Arrow{Namespace: asked, InstalledAt: installedAt, Dropped: true}, domain.ArrowStateReady
+	installed := manifest.Fetched{Needs: []domain.Namespace{library}, Aside: []domain.Namespace{library, newer}}
 
-	require.NoError(t, now.dropping().Restore(t.Context(), replaced, []domain.Namespace{library}))
+	require.NoError(t, now.dropping().Restore(t.Context(), domain.Arrow{Namespace: app}, installed))
 
-	assert.Equal(t, []string{"regain " + library.String(), "needed " + library.String(), "regain " + asked.String()}, now.calls)
+	assert.Equal(t, []string{"regain " + newer.String(), "regain " + library.String(), "needed " + library.String()}, now.calls)
 }

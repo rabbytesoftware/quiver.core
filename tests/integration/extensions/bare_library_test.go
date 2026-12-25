@@ -96,3 +96,21 @@ func (s *ExtensionsSuite) TestExtensions_ALibraryAnUpdateBringsBesideAnotherVers
 	s.Equal(string(domain.ArrowStateReady), s.detail(brought).State)
 	s.Equal(string(domain.ArrowStateReady), s.detail(pinned).State)
 }
+
+func (s *ExtensionsSuite) TestExtensions_AFailedUpdateGivesACommandBackToTheVersionThatHadItLast() {
+	r, newer := s.appWithBareLibrary()
+	another := s.publish("ext-another", toolManifest{needs: []string{string(domain.Namespace(r.library).BareNamespace())}}.text())
+	s.add(another)
+	s.finish(another, "install")
+	s.Equal("done", s.updateSaying(r, goOn))
+	s.Require().Equal("newer", s.toolSays(r.home))
+	newest := kit.NSFor("quiver-test/ext-library", "v3.*")
+	s.release("ext-library", "v3.0.0", toolManifest{says: "newest"}.text())
+	s.release("ext-app", "v1.2.0", toolManifest{needs: []string{newest}, updateGate: r.gate}.text())
+
+	s.Equal("failed", s.updateSaying(r, fail))
+	s.env.WaitForState(s.T(), newest, domain.ArrowStateAbsent, stateDeadline)
+
+	s.Equal("newer", s.toolSays(r.home))
+	s.NotContains(s.env.StateHistory(newer), string(domain.ArrowStateUninstalling))
+}

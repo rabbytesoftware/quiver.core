@@ -587,7 +587,7 @@ sequenceDiagram
     U->>A: MarkDropped(each dependency the target doesn't name)
     U->>A: StageTarget(ns, target manifest)
     A-->>U: target manifest staged (arrow.manifest_refreshed)
-    U->>R: YieldNames(each of those that nothing else needs)
+    U->>R: YieldNames(each of those that nothing else needs, and the other versions of what is new)
     U->>R: MarkOutdated + dep sync, if the target's deps differ
     Note over U,A: what is installed anew is marked as well
     U->>R: RegainNames(everything the target needs that is installed)
@@ -599,7 +599,7 @@ sequenceDiagram
         U->>A: Advance(ns, target) (arrow.advanced)
         U->>U: look at what is marked, once no job installs
     else target moved during the update
-        U->>R: RegainNames(each dependency the installed manifest names)
+        U->>R: RegainNames(whatever made way for this update, the newest first)
         U->>A: MarkNeeded(each of those that is marked)
         U->>A: StageTarget(ns, installed manifest) (from the job's folder)
     end
@@ -686,7 +686,8 @@ sequenceDiagram
    replacing the target manifest step 4 staged), so an install or
    execution that follows runs the installed release's own steps for its own `${REF}`. The
    same restore follows a commit that stamps nothing because the target moved (step 7). It begins
-   by giving the marked dependencies their names back and ending the marks of step 5; a name that
+   by giving whatever made way for this update its names back, and ending the marks of what the installed
+   version names; a name that
    can't be moved is logged and doesn't keep the manifest from being put back. What was installed for
    the target alone goes again; what was there before, or what something else needs by then, stays. The
    host has no part in it, so it also works when the host doesn't answer. When Core ends in

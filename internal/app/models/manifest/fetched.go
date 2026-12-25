@@ -8,4 +8,5 @@ type Fetched struct {
 	Filename string
 	Release  domain.Available
 	Needs    []domain.Namespace
+	Aside    []domain.Namespace
 }

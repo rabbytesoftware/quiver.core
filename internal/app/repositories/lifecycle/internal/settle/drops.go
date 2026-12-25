@@ -3,6 +3,7 @@ package settle
 import (
 	"context"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -11,6 +12,6 @@ type Drops interface {
 	Restore(
 		ctx context.Context,
 		replaced domain.Arrow,
-		needed []domain.Namespace,
+		installed manifest.Fetched,
 	) error
 }

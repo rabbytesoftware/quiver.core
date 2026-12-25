@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -26,9 +27,9 @@ func (d *drops) Arm() {
 func (d *drops) Restore(
 	_ context.Context,
 	replaced domain.Arrow,
-	needed []domain.Namespace,
+	installed manifest.Fetched,
 ) error {
-	d.log.add("give names back to " + fmt.Sprint(needed) + ", from " + replaced.Namespace.String())
+	d.log.add("give names back to " + fmt.Sprint(installed.Needs) + ", from " + replaced.Namespace.String())
 	return d.refused
 }
 

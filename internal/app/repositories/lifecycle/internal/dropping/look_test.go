@@ -2,6 +2,7 @@ package dropping
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -121,7 +122,7 @@ func TestLook_NamesAreTakenBackFromWhoGoesAndFromWhoNeedsIt(
 	t *testing.T,
 ) {
 	now := newShelf()
-	now.rows[library], now.needed = domain.Arrow{Namespace: library}, []domain.Namespace{library}
+	now.rows[library], now.needed = domain.Arrow{Namespace: library, InstalledAt: installedAt.Add(time.Hour)}, []domain.Namespace{library}
 	now.rows[asked] = domain.Arrow{Namespace: asked}
 	now.name(app, library, domain.OSLinuxAMD64)
 

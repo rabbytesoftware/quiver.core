@@ -10,6 +10,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
@@ -135,19 +136,33 @@ func (d *Dropping) Yield(
 			return fmt.Errorf("make way for what replaces %s: %w", ns, err)
 		}
 	}
-	rows, err := d.rows(ctx)
+	others, err := d.VersionsOf(ctx, gained)
 	if err != nil {
 		return err
 	}
-	for _, row := range rows {
-		if row.InstalledAt.IsZero() || !isVersionOfAny(row.Namespace, gained) {
-			continue
-		}
-		if err := d.Names.YieldNames(ctx, row.Namespace); err != nil {
-			return fmt.Errorf("make way for another version of %s: %w", row.Namespace, err)
+	for _, ns := range others {
+		if err := d.Names.YieldNames(ctx, ns); err != nil {
+			return fmt.Errorf("make way for another version of %s: %w", ns, err)
 		}
 	}
 	return nil
+}
+
+func (d *Dropping) VersionsOf(
+	ctx context.Context,
+	arrows []domain.Namespace,
+) (installed []domain.Namespace, err error) {
+	rows, err := d.rows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if row.InstalledAt.IsZero() || !isVersionOfAny(row.Namespace, arrows) {
+			continue
+		}
+		installed = append(installed, row.Namespace)
+	}
+	return installed, nil
 }
 
 func isVersionOfAny(
@@ -176,7 +191,7 @@ func (d *Dropping) Return(
 	if err != nil {
 		return err
 	}
-	for _, ns := range d.neededBy(target, rows) {
+	for _, ns := range d.neededBy(target, newestFirst(rows)) {
 		err := d.keep(ctx, ns, nil)
 		if err != nil && !errors.Is(err, wizard.ErrNameTaken) {
 			return fmt.Errorf("let %s take the place of what is dropped: %w", ns, err)
@@ -203,20 +218,17 @@ func (d *Dropping) keep(
 func (d *Dropping) Restore(
 	ctx context.Context,
 	replaced domain.Arrow,
-	needed []domain.Namespace,
+	installed manifest.Fetched,
 ) error {
 	rows, err := d.rows(ctx)
 	if err != nil {
 		return err
 	}
 	takers := append([]domain.Namespace{replaced.Namespace}, d.neededBy(replaced, rows)...)
-	takers = slices.DeleteFunc(takers, func(ns domain.Namespace) bool { return slices.Contains(needed, ns) })
+	takers = slices.DeleteFunc(takers, func(ns domain.Namespace) bool { return slices.Contains(installed.Needs, ns) })
 	failures := []error{}
-	for _, row := range rows {
-		if slices.Contains(takers, row.Namespace) {
-			continue
-		}
-		failures = append(failures, d.restore(ctx, row, needed, takers))
+	for _, row := range newestFirst(rows) {
+		failures = append(failures, d.restore(ctx, row, installed, takers))
 	}
 	return errors.Join(failures...)
 }
@@ -224,13 +236,29 @@ func (d *Dropping) Restore(
 func (d *Dropping) restore(
 	ctx context.Context,
 	row domain.Arrow,
-	needed []domain.Namespace,
+	installed manifest.Fetched,
 	takers []domain.Namespace,
 ) error {
-	if !slices.Contains(needed, row.Namespace) {
-		return d.keep(ctx, row.Namespace, takers)
+	if slices.Contains(installed.Needs, row.Namespace) {
+		return d.takeBack(ctx, row, takers)
 	}
-	return d.takeBack(ctx, row, takers)
+	if !slices.Contains(installed.Aside, row.Namespace) {
+		return nil
+	}
+	return d.keep(ctx, row.Namespace, takers)
+}
+
+func newestFirst(
+	rows []domain.Arrow,
+) []domain.Arrow {
+	return slices.SortedStableFunc(slices.Values(rows), byInstallDescending)
+}
+
+func byInstallDescending(
+	one domain.Arrow,
+	other domain.Arrow,
+) int {
+	return other.InstalledAt.Compare(one.InstalledAt)
 }
 
 func (d *Dropping) takeBack(
