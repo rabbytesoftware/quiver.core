@@ -13,7 +13,6 @@ type Installation interface {
 	Planning
 	order.Ordering
 	Adding
-	Needing
 
 	Judge(
 		ctx context.Context,

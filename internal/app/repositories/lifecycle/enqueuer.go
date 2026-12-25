@@ -7,14 +7,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/plan"
-
 	"github.com/google/uuid"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/holding"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/plan"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )

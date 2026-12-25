@@ -25,7 +25,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
@@ -1487,8 +1486,8 @@ func TestEndRuns_EndsWhatTheJobRuns(
 	h.be(t, domain.ArrowStateAbsent, nil)
 	h.wizard.StartFn = func(
 		ctx context.Context,
-		_ wizard.RunRequest,
-	) wizard.Execution {
+		_ wizardPkg.RunRequest,
+	) wizardPkg.Execution {
 		run := mocks.NewLiveExecution()
 		context.AfterFunc(ctx, func() { run.End(domainRuntime.ExecutionOutcomeCancelled) })
 		return run

@@ -17,10 +17,6 @@ type Listing interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domainRuntime.RunOrder, error)
-	Needs(
-		ctx context.Context,
-		ns domain.Namespace,
-	) ([]domain.Namespace, error)
 }
 
 type listing struct {

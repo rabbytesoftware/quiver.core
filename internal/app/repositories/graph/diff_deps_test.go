@@ -3,10 +3,9 @@ package graph_test
 import (
 	"testing"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/models"
-
 	"github.com/stretchr/testify/assert"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 

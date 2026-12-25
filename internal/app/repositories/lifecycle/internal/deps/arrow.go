@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/installation"
-
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 

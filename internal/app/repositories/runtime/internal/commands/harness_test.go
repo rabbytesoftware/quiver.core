@@ -47,13 +47,6 @@ func shellSteps() []domainRuntime.StepProgress {
 	return []domainRuntime.StepProgress{{Step: domainStep.NewRunStep("Go", "go", false, "", true), Status: domainRuntime.StepStatusPending}}
 }
 
-func withSurface(
-	row domainRuntime.ArrowRuntime,
-) domainRuntime.ArrowRuntime {
-	row.Execution.Surface = &domainRuntime.Surface{Mode: "bridge"}
-	return row
-}
-
 func isMethodRunning(
 	err error,
 	method string,

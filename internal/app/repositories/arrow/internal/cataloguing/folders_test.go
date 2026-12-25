@@ -4,8 +4,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -13,6 +11,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/cataloguing"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/door"
 	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 

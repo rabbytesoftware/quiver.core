@@ -5,12 +5,11 @@ import (
 	"errors"
 	"fmt"
 
-	badgecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/badge"
-
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	badgecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/badge"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )

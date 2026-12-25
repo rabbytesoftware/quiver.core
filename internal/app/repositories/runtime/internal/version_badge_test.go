@@ -5,8 +5,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	badgecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/badge"
-
 	"github.com/char2cs/asynx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -14,6 +12,7 @@ import (
 	repoRuntime "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	badgecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/badge"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"

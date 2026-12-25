@@ -1607,6 +1607,7 @@ func registering(
 		return refused
 	}
 }
+
 func TestGoOnWithJobs_ARenameThatWasCutOff(
 	t *testing.T,
 ) {

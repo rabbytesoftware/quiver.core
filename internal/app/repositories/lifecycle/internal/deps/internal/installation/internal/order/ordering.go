@@ -18,4 +18,8 @@ type Ordering interface {
 		job downloadjob.Job,
 		declared []domain.Namespace,
 	) ([]domainRuntime.RunOrder, error)
+	Needs(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Namespace, error)
 }

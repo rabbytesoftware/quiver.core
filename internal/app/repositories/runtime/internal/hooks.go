@@ -7,9 +7,8 @@ import (
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/heritage"
-
 	"github.com/rabbytesoftware/quiver.core/internal/app/bind"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/heritage"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 

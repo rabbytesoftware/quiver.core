@@ -3,11 +3,9 @@ package runtime
 import (
 	"context"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/needs"
-
-	"github.com/rabbytesoftware/quiver.core/internal/domain"
-
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/needs"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
 type Resumed interface {

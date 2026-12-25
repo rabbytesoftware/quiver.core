@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
