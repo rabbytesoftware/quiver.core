@@ -13,11 +13,12 @@ import (
 
 type MockCQRS struct {
 	ListFn                 func(ctx context.Context, userInstalled *bool) ([]models.ArrowView, error)
-	ListRepositoryFn       func(ctx context.Context, ns domain.Namespace) ([]domain.Arrow, error)
 	GetFn                  func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
 	GetDetailFn            func(ctx context.Context, ns domain.Namespace) (*models.ArrowDetailView, error)
 	GetManifestFn          func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
 	ResolveManifestFn      func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
+	KnownStarsFn           func(ctx context.Context, ns domain.Namespace) (*int, time.Time)
+	ListRepositoryFn       func(ctx context.Context, ns domain.Namespace) ([]domain.Arrow, error)
 	ResolveFoundManifestFn func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
 	ResolveCataloguedFn    func(ctx context.Context, ns domain.Namespace) (domain.Namespace, error)
 	SearchFn               func(ctx context.Context, q models.SearchQuery) ([]models.CatalogHit, error)
@@ -39,16 +40,6 @@ func (m *MockCQRS) List(
 ) ([]models.ArrowView, error) {
 	if m.ListFn != nil {
 		return m.ListFn(ctx, userInstalled)
-	}
-	return nil, nil
-}
-
-func (m *MockCQRS) ListRepository(
-	ctx context.Context,
-	ns domain.Namespace,
-) ([]domain.Arrow, error) {
-	if m.ListRepositoryFn != nil {
-		return m.ListRepositoryFn(ctx, ns)
 	}
 	return nil, nil
 }
@@ -228,4 +219,24 @@ func (m *MockCQRS) RecordAbsent(
 	target domain.Available,
 ) {
 	m.RecordAbsentCalls = append(m.RecordAbsentCalls, target)
+}
+
+func (m *MockCQRS) KnownStars(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*int, time.Time) {
+	if m.KnownStarsFn != nil {
+		return m.KnownStarsFn(ctx, ns)
+	}
+	return nil, time.Time{}
+}
+
+func (m *MockCQRS) ListRepository(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domain.Arrow, error) {
+	if m.ListRepositoryFn != nil {
+		return m.ListRepositoryFn(ctx, ns)
+	}
+	return nil, nil
 }

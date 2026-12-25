@@ -15,6 +15,10 @@ type HeldStep struct {
 	letGo string
 }
 
+func NotHeld() HeldStep {
+	return HeldStep{begun: os.DevNull, letGo: os.DevNull}
+}
+
 func (h HeldStep) Vars() map[string]string {
 	return map[string]string{"BEGUN": h.begun, "LET_GO": h.letGo}
 }

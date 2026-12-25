@@ -51,6 +51,10 @@ type Store interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Arrow, error)
+	KnownStars(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (stars *int, checkedAt time.Time)
 	// ResolveInstall settles the identity a namespace is installed under and
 	// what that identity resolves to right now: a refless namespace follows
 	// its repository's default channel, any other keeps its ref as the

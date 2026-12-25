@@ -28,10 +28,7 @@ type deviceRow struct {
 
 func (deviceRow) TableName() string { return "auth_devices" }
 
-// Store is the read model kept in step with the device aggregate.
 type Store interface {
-	// Upsert writes the full current state of one device, creating it on
-	// first pairing and overwriting on every later change.
 	Upsert(
 		ctx context.Context,
 		d auth.Device,
@@ -40,8 +37,6 @@ type Store interface {
 		ctx context.Context,
 		deviceID string,
 	) (auth.Device, error)
-	// GetByTokenHash is the hot path: every authenticated tcp:// request looks
-	// a device up by its bearer token's hash.
 	GetByTokenHash(
 		ctx context.Context,
 		tokenHash string,
