@@ -1,5 +1,5 @@
-WORKING points 28 to 32 are in; last round on 8da8872a and 97252950
-2026-12-25T00:43:58Z
+WORKING CHECKED 8da8872a, green (numbers under Checks). Points 30, 33 and 34 are pushed as ed8370c1, their round is running
+2026-12-25T01:51:54Z
 
 Hashes: claude/atlantis-pr-misc-runaway 8da8872a (on 1414726d), merged back into claude/atlantis-runaway 97252950.
 
@@ -114,7 +114,17 @@ Looked at, none goes on at once after an error that stays: filelock `Hold`; gate
 
 ## Checks
 
-Lint, vet for three systems, docs and gosec are clean on both hashes above; the rest is running and nothing is claimed for it yet.
+CHECKED 8da8872a (claude/atlantis-pr-misc-runaway): green.
+
+- `make fmt` (gofumpt 0.12, goimports) and `make build-docs`: no difference. `golangci-lint` over everything: 0 issues. gosec: 0. `go vet` for linux, windows and darwin: clean.
+- The job `test-coverage` in golang:1.26-alpine, with -race, -p 1 and -parallel 1, its packages dealt to three containers side by side: 239 packages, 0 failures, 96.9 % (90 % needed).
+- `go test ./...`: 239 packages, 0 failures. Integration tests with -race: 19 packages, 0 failures.
+- The three crash tests side by side: 336 runs, 0 failures. `TestNew_ConsoleLogs…`: 3,200 runs, 0 failures (13 and 16 before).
+- 3,200 pairs of Cores under load: 0 failures, no process left behind. 500 pairs on claude/atlantis-runaway at 97252950: the same.
+- Raw host blocked, limit of 4 GB, 75 s: 2.1 s of processor, 91 MB, nothing after the first 21 s. Answering 429 with 30 s: 0.3 s, 105 MB, asked again after a minute.
+- 97252950 beside it: lint, docs, vet and gosec clean, integration 23 packages without a failure, unit tests with only TestIsListenedOn and TestIsAnswered failing (no IPv6 here).
+
+The commits after it, points 30, 33 and 34, are being checked.
 
 ## Not done or not certain
 
