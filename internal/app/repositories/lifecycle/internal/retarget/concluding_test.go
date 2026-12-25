@@ -15,7 +15,7 @@ import (
 func TestRecord_CoreEndedAtAnyMove_TheNextStartGoesOn(
 	t *testing.T,
 ) {
-	moves := []string{"folder", "ports", "output", "inherit", "retarget", "remove", "retire for nightly"}
+	moves := []string{"folder", "ports", "output", "inherit", "retarget", "remove", "settle nightly"}
 	for _, move := range moves {
 		t.Run("before "+move, func(t *testing.T) {
 			w := droppingRedis()
@@ -51,20 +51,6 @@ func TestRecord_Again_ChangesNothing(
 	assert.Equal(t, afterTheSwitch(), w.result())
 }
 
-func TestRecord_ADependencyThatCannotGo_IsLeftToTheNextStart(
-	t *testing.T,
-) {
-	w := droppingRedis()
-	w.cannotGo = []domain.Namespace{redis}
-	job := switchJob()
-	job.Retired = w.retired
-
-	require.NoError(t, switchOver(t, w.retarget(), job))
-
-	assert.Equal(t, &domainRuntime.DepSyncInfo{LeftDeps: []domain.Namespace{redis}}, w.runtimes[nightly].PendingDepSync)
-	assert.Equal(t, []domain.Namespace{redis, java}, w.installs)
-}
-
 func TestRecord_TheVersionCannotBeRead_NothingMoves(
 	t *testing.T,
 ) {
@@ -98,7 +84,7 @@ func TestRecord_AMoveThatCanNeverPass_LeavesTheFilesWhatTheyNeed(
 
 			require.ErrorIs(t, err, cause)
 			assert.Equal(t, map[domain.Namespace]string{stable: "saves"}, w.folders)
-			assert.Equal(t, []domain.Namespace{redis, java}, w.installs)
+			assert.Equal(t, []domain.Namespace{redis, java}, w.staying())
 			assert.Equal(t, &domainRuntime.DepSyncInfo{KeptDeps: []domain.Namespace{java}}, w.runtimes[stable].PendingDepSync)
 			assert.NotNil(t, w.rows[stable])
 			assert.True(t, w.names.areFree())
@@ -188,7 +174,7 @@ func TestRecord_TheStateIsGone_MovesNothingAndTakesBackWhatItAdded(
 	assert.Equal(t, map[domain.Namespace]string{stable: "saves"}, w.folders)
 	assert.NotNil(t, w.rows[stable])
 	assert.Nil(t, w.rows[nightly])
-	assert.Equal(t, []domain.Namespace{redis}, w.installs)
+	assert.Equal(t, []domain.Namespace{redis}, w.staying())
 	assert.True(t, w.names.areFree())
 }
 

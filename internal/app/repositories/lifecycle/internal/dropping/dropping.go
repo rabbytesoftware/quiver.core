@@ -165,7 +165,10 @@ func (d *Dropping) Mark(
 	if err != nil {
 		return nil, err
 	}
-	return dropped, d.markEach(ctx, dropped)
+	if err := d.markEach(ctx, dropped); err != nil {
+		return nil, err
+	}
+	return dropped, nil
 }
 
 func (d *Dropping) markEach(

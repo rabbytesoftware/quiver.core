@@ -81,7 +81,7 @@ func TestRunWithServices_ArrowThatStillKeepsWhatAnUpdateDropped_Starts(
 	w := newServicesWorld(names{shop: {database}})
 	w.rows[shop] = domainRuntime.ArrowRuntime{
 		State:          domain.ArrowStateOutdated,
-		PendingDepSync: &domainRuntime.DepSyncInfo{KeptDeps: []domain.Namespace{disk}, LeftDeps: []domain.Namespace{cache}},
+		PendingDepSync: &domainRuntime.DepSyncInfo{KeptDeps: []domain.Namespace{disk}, RemovedDeps: []domain.Namespace{cache}},
 	}
 
 	require.NoError(t, w.run(t, shop))

@@ -2,6 +2,7 @@ package retarget
 
 import (
 	"context"
+	"errors"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -95,7 +96,7 @@ func (w *world) SettleDepSync(
 		return nil
 	}
 	w.runtimes[ns].PendingDepSync = pendingOrNone(pending)
-	return w.failing["settle"]
+	return errors.Join(w.failing["settle"], w.failing["settle "+ns.Ref()])
 }
 
 func (w *world) ReconcileVersionBadge(

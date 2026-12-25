@@ -23,7 +23,6 @@ func TestPendingDepSync_IsCarriedThroughEveryCommand(
 	const (
 		added   = domain.Namespace("github.com/org/added@v1")
 		kept    = domain.Namespace("github.com/org/kept@v1")
-		left    = domain.Namespace("github.com/org/left@v1")
 		removed = domain.Namespace("github.com/org/removed@v1")
 	)
 	ns := domain.Namespace("github.com/org/repo@v1")
@@ -31,10 +30,9 @@ func TestPendingDepSync_IsCarriedThroughEveryCommand(
 	pending := &domainRuntime.DepSyncInfo{
 		AddedDeps:   []domain.Namespace{added},
 		RemovedDeps: []domain.Namespace{removed},
-		LeftDeps:    []domain.Namespace{left},
 		KeptDeps:    []domain.Namespace{kept},
 	}
-	all := []domain.Namespace{added, kept, left, removed}
+	all := []domain.Namespace{added, kept, removed}
 	tests := []struct {
 		name    string
 		method  string
@@ -72,14 +70,14 @@ func TestPendingDepSync_IsCarriedThroughEveryCommand(
 		{name: "recover after a crash", command: runtimecmds.RecoverInterrupted{Namespace: ns}, want: pending},
 		{
 			name:    "find another change",
-			command: runtimecmds.MarkOutdated{Namespace: ns, RemovedDeps: []domain.Namespace{left}},
-			want:    &domainRuntime.DepSyncInfo{RemovedDeps: []domain.Namespace{left}, KeptDeps: []domain.Namespace{kept}},
+			command: runtimecmds.MarkOutdated{Namespace: ns, RemovedDeps: []domain.Namespace{added}},
+			want:    &domainRuntime.DepSyncInfo{RemovedDeps: []domain.Namespace{added}, KeptDeps: []domain.Namespace{kept}},
 		},
 		{
 			name:    "begin an update",
 			command: runtimecmds.BeginUpdate{Namespace: ns},
 			want: &domainRuntime.DepSyncInfo{
-				RemovedDeps: []domain.Namespace{added, left, removed},
+				RemovedDeps: []domain.Namespace{added, removed},
 				KeptDeps:    []domain.Namespace{kept},
 			},
 		},

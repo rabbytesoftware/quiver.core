@@ -220,7 +220,7 @@ func TestInstallAwaited_AnotherJobInstallsIt(
 		return &domainRuntime.ArrowRuntime{State: domain.ArrowStateInstalling, Execution: &domainRuntime.Execution{JobID: "job-2"}}, nil
 	}
 
-	assert.NoError(t, l.installation().installAwaited(t.Context(), domainRuntime.RunOrder{Namespace: knownDep, JobID: "job-1"}))
+	assert.NoError(t, l.installAwaited(t, domainRuntime.RunOrder{Namespace: knownDep, JobID: "job-1"}))
 	assert.Empty(t, ended)
 }
 
@@ -232,7 +232,7 @@ func TestInstallAwaited_ItsEndCannotBeHeard(
 		return nil, nil, assert.AnError
 	}
 
-	assert.ErrorIs(t, l.installation().installAwaited(t.Context(), domainRuntime.RunOrder{Namespace: knownDep}), assert.AnError)
+	assert.ErrorIs(t, l.installAwaited(t, domainRuntime.RunOrder{Namespace: knownDep}), assert.AnError)
 }
 
 func TestCarryOut_WhatItNeedsIsHeldByNow_ListsNothing(
@@ -240,7 +240,7 @@ func TestCarryOut_WhatItNeedsIsHeldByNow_ListsNothing(
 ) {
 	l := newLibrary()
 	i := l.installation()
-	i.gate = shutGate{}
+	i.entrance = shutGate{}
 	l.arrow.AddDependencyFn = func(context.Context, domain.Namespace) (domain.Namespace, error) {
 		t.Error("a row was written")
 		return "", nil
@@ -280,7 +280,16 @@ func TestInstallAwaited_WhatTheLastCoreLeftHasEnded_InstallsItAnew(
 		return refused
 	}
 
-	require.NoError(t, l.installation().installAwaited(t.Context(), order.For(installJob(), knownDep, nil)))
+	require.NoError(t, l.installAwaited(t, order.For(installJob(), knownDep, nil)))
 
 	assert.Equal(t, []domain.Namespace{knownDep, knownDep}, begun)
+}
+
+func (l *library) installAwaited(
+	t *testing.T,
+	wanted domainRuntime.RunOrder,
+) error {
+	t.Helper()
+	i := l.installation()
+	return i.installAwaited(t.Context(), wanted, i.openAsDependency)
 }

@@ -41,7 +41,7 @@ type world struct {
 	needing    []domain.Namespace
 	added      []domain.Namespace
 	retired    []domain.Namespace
-	cannotGo   []domain.Namespace
+	marked     []domain.Namespace
 	needed     []domain.Namespace
 	isSettling bool
 	isNeeded   bool
@@ -72,7 +72,7 @@ func newWorld() *world {
 }
 
 func (w *world) retarget() *retarget {
-	return New(w, w, w, w, w, w, w, w, w, w.names, w, w, func(domain.Namespace) bool { return w.isSettling }).(*retarget)
+	return New(w, w, w, w, w, w, w, w, w, w, w.names, w, w, func(domain.Namespace) bool { return w.isSettling }).(*retarget)
 }
 
 func switchOver(
@@ -325,8 +325,8 @@ func TestCarryOut_WhatFailsBeforeTheMoves_TakesBackWhatItAdded(
 			require.ErrorIs(t, err, tt.want)
 			assert.Equal(t, map[domain.Namespace]*domain.Arrow{stable: &before}, w.rows)
 			assert.Equal(t, map[domain.Namespace]string{stable: "saves"}, w.folders)
-			assert.Equal(t, []domain.Namespace{redis}, w.installs)
-			assert.Equal(t, []string{"record failure", "retire for stable", "badge stable"}, w.calls[len(w.calls)-3:])
+			assert.Equal(t, []domain.Namespace{redis}, w.staying())
+			assert.Equal(t, []string{"record failure", "give back to stable", "badge stable"}, w.calls[len(w.calls)-3:])
 			require.Len(t, w.reasons, 1)
 			require.ErrorIs(t, w.reasons[0], tt.want)
 			assert.True(t, w.names.areFree())
@@ -359,7 +359,7 @@ func TestCarryOut_CoreStopsWhileItRuns_LeavesTheRestToTheNextStart(
 
 	require.Error(t, w.retarget().CarryOut(ctx, switchJob()))
 
-	assert.NotContains(t, w.calls, "retire for stable")
+	assert.NotContains(t, w.calls, "give back to stable")
 	assert.Equal(t, []domain.Namespace{redis, java}, w.installs)
 	assert.False(t, w.names.areFree())
 }

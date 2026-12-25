@@ -33,6 +33,7 @@ func (d drops) Mark(
 
 func (d drops) Yield(
 	_ context.Context,
+	_ domain.Namespace,
 	dropped []domain.Namespace,
 	gained []domain.Namespace,
 ) error {
@@ -50,7 +51,7 @@ func (d drops) NeededBefore(
 	_ context.Context,
 	ns domain.Namespace,
 ) ([]domain.Namespace, error) {
-	return []domain.Namespace{droppedLibrary}, d.note("what is meant", []domain.Namespace{ns})
+	return []domain.Namespace{droppedLibrary}, d.note("needed before", []domain.Namespace{ns})
 }
 
 func (d drops) InstalledVersions(
@@ -126,9 +127,7 @@ func stagingWith(
 		*domain.Arrow,
 		*domain.Arrow,
 	) models.DepDiff {
-		return models.DepDiff{Constrained: []models.ConstrainedDep{{
-			Namespace: droppedLibrary.BareNamespace(), OldConstraint: "v1.*", NewConstraint: "v2.*",
-		}}}
+		return models.DepDiff{Added: []domain.Namespace{droppedLibrary.WithRef("v2.*")}}
 	}}
 	return &updater{updatePlanner: &updatePlanner{arrow: arrow, graph: graph}, drops: drops{log: log, refused: refused}}
 }
@@ -139,7 +138,7 @@ func TestCarryOut_TheLookWaitsUntilTheUpdateHasEnded(
 	f, log := availableFixture(domain.ArrowStateReady), &callLog{}
 	uc := f.usecase()
 	carrying := uc.updater.(*updater)
-	carrying.drops, carrying.look, carrying.library = drops{log: log}, drops{log: log}, drops{log: log}
+	carrying.drops, carrying.look, carrying.standing = drops{log: log}, drops{log: log}, drops{log: log}
 	f.runtime.BeginUpdateFn = func(
 		ctx context.Context,
 		order domainRuntime.RunOrder,
@@ -152,7 +151,7 @@ func TestCarryOut_TheLookWaitsUntilTheUpdateHasEnded(
 
 	require.NoError(t, carrying.CarryOut(t.Context(), updateJob(rollingRow, rollingTarget(), nil)))
 
-	assert.Equal(t, []string{"hold the look", "what is meant[" + string(rollingRow) + "]", "other versions[]", "mark[" + string(rollingRow) + "]", "yield[" + string(droppedLibrary) + "]", "return[" + string(rollingRow) + "]", "begun", "release the look"}, log.all())
+	assert.Equal(t, []string{"hold the look", "needed before[" + string(rollingRow) + "]", "other versions[]", "mark[" + string(rollingRow) + "]", "yield[" + string(droppedLibrary) + "]", "return[" + string(rollingRow) + "]", "begun", "release the look"}, log.all())
 }
 
 func TestCarryOut_TheLookGoesOnAfterAFailure(
@@ -162,10 +161,10 @@ func TestCarryOut_TheLookGoesOnAfterAFailure(
 		refused string
 		want    []string
 	}{
-		{"what is meant[" + string(rollingRow) + "]", []string{"hold the look", "what is meant[" + string(rollingRow) + "]", "release the look"}},
-		{"other versions[]", []string{"hold the look", "what is meant[" + string(rollingRow) + "]", "other versions[]", "release the look"}},
+		{"needed before[" + string(rollingRow) + "]", []string{"hold the look", "needed before[" + string(rollingRow) + "]", "release the look"}},
+		{"other versions[]", []string{"hold the look", "needed before[" + string(rollingRow) + "]", "other versions[]", "release the look"}},
 		{"return[" + string(rollingRow) + "]", []string{
-			"hold the look", "what is meant[" + string(rollingRow) + "]", "other versions[]", "mark[" + string(rollingRow) + "]", "yield[" + string(droppedLibrary) + "]", "return[" + string(rollingRow) + "]", "release the look",
+			"hold the look", "needed before[" + string(rollingRow) + "]", "other versions[]", "mark[" + string(rollingRow) + "]", "yield[" + string(droppedLibrary) + "]", "return[" + string(rollingRow) + "]", "release the look",
 		}},
 	}
 	for _, tc := range testCases {
@@ -173,7 +172,7 @@ func TestCarryOut_TheLookGoesOnAfterAFailure(
 			f, log := availableFixture(domain.ArrowStateReady), &callLog{}
 			carrying := f.usecase().updater.(*updater)
 			noting := drops{log: log, refused: tc.refused}
-			carrying.drops, carrying.look, carrying.library = noting, noting, noting
+			carrying.drops, carrying.look, carrying.standing = noting, noting, noting
 
 			require.ErrorIs(t, carrying.CarryOut(t.Context(), updateJob(rollingRow, rollingTarget(), nil)), assert.AnError)
 
@@ -201,12 +200,12 @@ func TestKeepInstalled_KeepsWhatWasNeededAndWhatMakesWay(
 		return nil
 	}
 	keeping := uc.updater.(*updater)
-	keeping.library = drops{log: &callLog{}}
+	keeping.standing = drops{log: &callLog{}}
 	keeping.graph = &mocks.MockGraph{DiffDepsFn: func(
 		*domain.Arrow,
 		*domain.Arrow,
 	) models.DepDiff {
-		return models.DepDiff{Added: []domain.DependencyEdge{{Namespace: droppedLibrary}}}
+		return models.DepDiff{Added: []domain.Namespace{droppedLibrary}}
 	}}
 
 	require.NoError(t, keeping.keepInstalled(t.Context(), &domain.Arrow{Namespace: rollingRow}, manifest.Fetched{Arrow: &domain.Arrow{}}))

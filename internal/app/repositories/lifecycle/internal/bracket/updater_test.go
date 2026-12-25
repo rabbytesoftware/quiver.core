@@ -360,6 +360,20 @@ func TestRuntimeExecute_Update_Failures(
 			wantLog: []string{"check available", "settle ports", "stage c2"},
 		},
 		{
+			name: "what it needs so far cannot be read",
+			arrange: func(f *bracketFixture) {
+				f.runtime.GetRuntimeFn = failsAfterReads(readsBeforeAnyChange, boom)
+			},
+			wantLog: []string{"check available"},
+		},
+		{
+			name: "what an earlier update left cannot be read when it marks what goes",
+			arrange: func(f *bracketFixture) {
+				f.runtime.GetRuntimeFn = failsAfterReads(readsBeforeTheMark, boom)
+			},
+			wantLog: []string{"check available", "settle ports"},
+		},
+		{
 			name: "pending dependencies cannot be synced",
 			arrange: func(f *bracketFixture) {
 				f.setState(domain.ArrowStateOutdated)
@@ -1281,14 +1295,9 @@ func TestUpdater_CarryOut_WhatIsInstalledIsKeptBeforeTheAppIsStopped(
 		return nil
 	}
 
-<<<<<<< HEAD
 	leave, err := uc.updater.(*updater).begin(t.Context(), updateJob(rollingRow, rollingTarget(), nil))
 	require.NoError(t, err)
 	leave()
-=======
-	err := uc.updater.(*updater).begin(t.Context(), updateJob(rollingRow, rollingTarget(), nil))
-	require.NoError(t, err)
->>>>>>> 0bde1c23
 
 	assert.Equal(t, []string{"keep installed", "stop", "settle ports", "stage c2", "begin update"}, f.log.all())
 }
@@ -1337,7 +1346,11 @@ func TestRestore_PutsBackWhatTheJobReplaced(
 	assert.Equal(t, []string{"restore c1"}, f.log.all())
 }
 
-const readsBeforeTheSync = 2
+const (
+	readsBeforeAnyChange = 2
+	readsBeforeTheMark   = 3
+	readsBeforeTheSync   = 4
+)
 
 func failsAfterReads(
 	allowed int32,

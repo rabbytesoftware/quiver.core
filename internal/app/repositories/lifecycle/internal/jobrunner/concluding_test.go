@@ -49,7 +49,7 @@ func finishingHarness(
 	for _, err := range errs {
 		core.errs <- err
 	}
-	h.runner = jobrunner.New(h.queue, h.core, map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: core}, h.held, h.turns, h.core.Lives, h.core.SettleRows)
+	h.runner = jobrunner.New(h.queue, h.core, map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: core}, h.held, h.turns, h.core.Lives, h.core.SettleRows, h.after)
 	h.enqueue("a")
 	return h, core
 }
@@ -70,6 +70,7 @@ func TestJobRunner_ConcludesOfARunThatEndedBeforeARestart(
 			h, core := finishingHarness(t, tc.errs...)
 			h.core.runtimes[nsOf("a")] = succeeded("a")
 			require.NoError(t, h.queue.Advance(t.Context(), "a", downloadjob.StageInstalling))
+			h.endPauses()
 
 			h.start()
 
@@ -83,6 +84,7 @@ func TestJobRunner_ConcludesOfARunThatWasCarriedOut(
 	t *testing.T,
 ) {
 	h, core := finishingHarness(t, assert.AnError, nil)
+	h.endPauses()
 	h.start()
 	h.next("fetch v1", "a").end <- nil
 

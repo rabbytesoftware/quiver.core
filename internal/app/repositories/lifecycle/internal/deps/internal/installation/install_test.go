@@ -63,7 +63,7 @@ func checkRefusedBracket(
 	}
 	g := &mocks.MockGraph{ResolveFn: func(context.Context, domain.Namespace) (models.Plan, error) { return tc.plan, nil }}
 	uc := newUC(a, rt, g)
-	uc.brackets = refusedBrackets{err: boom}
+	uc.open = refusedBrackets{err: boom}.Open
 
 	_, err := uc.Install(context.Background(), rollingRow, nil)
 

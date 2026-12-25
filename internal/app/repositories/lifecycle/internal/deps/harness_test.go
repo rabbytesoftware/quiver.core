@@ -3,6 +3,9 @@ package deps
 import (
 	"context"
 
+	"github.com/stretchr/testify/assert"
+
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/admission"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/dropping"
@@ -159,4 +162,69 @@ func newLibrary() *library {
 
 func (l *library) deps() *deps {
 	return newUC(l.arrow, l.runtime, l.graph).deps
+}
+
+func libraryOf(
+	rows ...domain.Namespace,
+) func(
+	ctx context.Context,
+	userInstalled *bool,
+) ([]models.ArrowView, error) {
+	views := make([]models.ArrowView, len(rows))
+	for i, ns := range rows {
+		views[i] = models.ArrowView{Versions: []models.VersionView{{Namespace: ns}}}
+	}
+	return func(
+		context.Context,
+		*bool,
+	) ([]models.ArrowView, error) {
+		return views, nil
+	}
+}
+
+func neededBy(
+	parent domain.Namespace,
+	dependency domain.Namespace,
+) mocks.MockLibrary {
+	needing := domain.Arrow{Targets: map[domain.OS]domain.Target{
+		domain.CurrentOS(): {Tools: []domain.DependencyEdge{{Namespace: dependency}}},
+	}}
+	return mocks.MockLibrary{ListFn: func(
+		context.Context,
+		*bool,
+	) ([]models.ArrowView, error) {
+		return []models.ArrowView{
+			{Versions: []models.VersionView{{Namespace: dependency}}},
+			{Versions: []models.VersionView{{Namespace: parent, Metadata: needing}}},
+		}, nil
+	}}
+}
+
+func unreadableLibrary(
+	context.Context,
+	*bool,
+) ([]models.ArrowView, error) {
+	return nil, assert.AnError
+}
+
+func libraryNaming(
+	dependents map[domain.Namespace][]domain.Namespace,
+) mocks.MockLibrary {
+	named := map[domain.Namespace][]domain.DependencyEdge{}
+	for dependency, parents := range dependents {
+		for _, parent := range parents {
+			named[parent] = append(named[parent], domain.DependencyEdge{Namespace: dependency})
+		}
+	}
+	views := []models.ArrowView{}
+	for parent, edges := range named {
+		row := domain.Arrow{Targets: map[domain.OS]domain.Target{domain.CurrentOS(): {Tools: edges}}}
+		views = append(views, models.ArrowView{Versions: []models.VersionView{{Namespace: parent, Metadata: row}}})
+	}
+	return mocks.MockLibrary{ListFn: func(
+		context.Context,
+		*bool,
+	) ([]models.ArrowView, error) {
+		return views, nil
+	}}
 }

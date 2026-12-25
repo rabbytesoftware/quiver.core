@@ -129,36 +129,11 @@ func TestAwaitOther(
 			l.reading(tc.reading...)
 			ended := l.ending(tc.ending...)
 
-<<<<<<< HEAD:internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/awaiting/awaiter_test.go
 			require.ErrorIs(t, l.awaiter().AwaitOther(t.Context(), knownDep, ended, apperrors.ErrStateViolation), tc.want)
-=======
-			require.ErrorIs(t, l.awaitDependency(t.Context()), tc.want)
->>>>>>> 0bde1c23:internal/app/repositories/lifecycle/internal/deps/install_awaiter_test.go
 		})
 	}
 }
 
-<<<<<<< HEAD:internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/awaiting/awaiter_test.go
-=======
-func refusingInstall(
-	context.Context,
-	domainRuntime.RunOrder,
-) error {
-	return apperrors.ErrStateViolation
-}
-
-func TestInstallAwaited_StopsWithItsContext(
-	t *testing.T,
-) {
-	l := newLibrary()
-	l.ending()
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-
-	require.ErrorIs(t, l.awaitDependency(ctx), context.Canceled)
-}
-
->>>>>>> 0bde1c23:internal/app/repositories/lifecycle/internal/deps/install_awaiter_test.go
 func TestAwaitNextEnd_Unreadable(
 	t *testing.T,
 ) {
@@ -176,7 +151,6 @@ func TestAwaitNextEnd_Unreadable(
 	require.ErrorIs(t, l.awaiter().awaitNextEnd(t.Context(), installOf(knownDep, "job-1")), assert.AnError)
 }
 
-<<<<<<< HEAD:internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/awaiting/awaiter_test.go
 func noting(
 	begun *[]domainRuntime.RunOrder,
 	err error,
@@ -185,39 +159,12 @@ func noting(
 	order domainRuntime.RunOrder,
 ) error {
 	return func(
-=======
-func (l *library) awaitDependency(
-	ctx context.Context,
-) error {
-	d := l.deps()
-	return d.installAwaited(ctx, orderFor(installJob(), knownDep, nil), d.openDependency)
-}
-
-func TestInstallAwaited_WhatTheLastCoreLeftHasEnded_InstallsItAnew(
-	t *testing.T,
-) {
-	l := newLibrary()
-	l.reading(installingFor("job-0"))
-	l.ending(
-		domainRuntime.ArrowRuntime{Ref: knownDep, State: domain.ArrowStateAbsent},
-		installEnded(installJob().ID, domainRuntime.ExecutionOutcomeSuccess),
-	)
-	refusals, begun := []error{apperrors.ErrStateViolation, nil}, []domain.Namespace{}
-	l.runtime.BeginInstallFn = func(
->>>>>>> 0bde1c23:internal/app/repositories/lifecycle/internal/deps/install_awaiter_test.go
 		_ context.Context,
 		order domainRuntime.RunOrder,
 	) error {
 		*begun = append(*begun, order)
 		return err
 	}
-<<<<<<< HEAD:internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/awaiting/awaiter_test.go
-=======
-
-	require.NoError(t, l.awaitDependency(t.Context()))
-
-	assert.Equal(t, []domain.Namespace{knownDep, knownDep}, begun)
->>>>>>> 0bde1c23:internal/app/repositories/lifecycle/internal/deps/install_awaiter_test.go
 }
 
 func TestRunAwaited(
@@ -321,6 +268,42 @@ func TestRunFailure_OnlyThatInstallsRunSaysThatItFailed(
 			err := runFailure(domainRuntime.ArrowRuntime{Ref: knownDep, State: tc.state, LastReturn: tc.last}, installOf(knownDep, "job-1"))
 
 			require.ErrorIs(t, err, tc.want)
+		})
+	}
+}
+
+func TestAwaitLeaving_OnlyOneThatIsLeavingIsWaitedFor(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name    string
+		rt      *domainRuntime.ArrowRuntime
+		readErr error
+		waitErr error
+		waited  int
+		want    error
+	}{
+		{"nothing is known of it", nil, nil, nil, 0, nil},
+		{"it is there", &domainRuntime.ArrowRuntime{State: domain.ArrowStateReady}, nil, nil, 0, nil},
+		{"it is leaving", &domainRuntime.ArrowRuntime{State: domain.ArrowStateUninstalling}, nil, nil, 1, nil},
+		{"the wait is given up", &domainRuntime.ArrowRuntime{State: domain.ArrowStateUninstalling}, nil, context.Canceled, 1, context.Canceled},
+		{"its state can't be read", nil, assert.AnError, nil, 0, assert.AnError},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			waited := 0
+			runtime := &mocks.MockRuntime{GetRuntimeFn: func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+				return tc.rt, tc.readErr
+			}}
+			runtime.AwaitUninstalledFn = func(context.Context, domain.Namespace) error {
+				waited++
+				return tc.waitErr
+			}
+
+			err := NewAwaiter(runtime).AwaitLeaving(t.Context(), knownDep)
+
+			require.ErrorIs(t, err, tc.want)
+			assert.Equal(t, tc.waited, waited)
 		})
 	}
 }

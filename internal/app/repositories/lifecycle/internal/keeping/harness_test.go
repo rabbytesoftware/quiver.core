@@ -5,6 +5,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 const (
@@ -21,6 +22,9 @@ type family struct {
 	rows    []domain.Arrow
 	errors  map[string]error
 	calls   []string
+	kept    map[domain.Namespace][]domain.Namespace
+
+	dependents []domain.Namespace
 }
 
 func newFamily() *family {
@@ -71,6 +75,48 @@ func (f *family) GetState(
 	return f.states[ns], f.errors["state"]
 }
 
+func (f *family) GetRuntime(
+	_ context.Context,
+	ns domain.Namespace,
+) (*domainRuntime.ArrowRuntime, error) {
+	return &domainRuntime.ArrowRuntime{
+		Ref: ns, State: f.states[ns], PendingDepSync: &domainRuntime.DepSyncInfo{KeptDeps: f.kept[ns]},
+	}, f.errors["runtime"]
+}
+
+func (f *family) ListRows(
+	context.Context,
+) (rows []domain.Namespace, err error) {
+	for _, ns := range []domain.Namespace{server, maps, idle} {
+		if _, isThere := f.states[ns]; !isThere {
+			continue
+		}
+		rows = append(rows, ns)
+	}
+	return rows, f.errors["rows"]
+}
+
+func (f *family) ListRepository(
+	context.Context,
+	domain.Namespace,
+) ([]domain.Arrow, error) {
+	return f.rows, f.errors["versions"]
+}
+
+func (f *family) GetDependents(
+	context.Context,
+	domain.Namespace,
+) ([]domain.Namespace, error) {
+	return f.dependents, f.errors["dependents"]
+}
+
+func (f *family) GetVersionDependents(
+	context.Context,
+	domain.Namespace,
+) ([]domain.Namespace, error) {
+	return f.dependents, f.errors["dependents"]
+}
+
 func (f *family) record(
 	call string,
 ) error {
@@ -79,7 +125,7 @@ func (f *family) record(
 }
 
 func (f *family) keeping() *Keeping {
-	return New(Sources{Marker: f, States: f, Kinship: f, Library: f, HasJob: f.hasJob}, domain.OSLinuxAMD64)
+	return New(Sources{Marker: f, States: f, Kinship: f, Library: f, Rows: f, Table: f, HasJob: f.hasJob}, domain.OSLinuxAMD64)
 }
 
 func (f *family) List(

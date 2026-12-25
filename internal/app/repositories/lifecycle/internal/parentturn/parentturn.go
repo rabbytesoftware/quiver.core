@@ -450,7 +450,7 @@ func (p *ParentTurn) memberOf(
 		return Holder{}, false, fmt.Errorf("whom %s extends: %w", job.Namespace, err)
 	}
 	if row == nil || row.Extends == nil {
-		return by, job.Verb == downloadjob.VerbUpdate, nil
+		return by, job.Verb != downloadjob.VerbInstall, nil
 	}
 	by.Extended = row.Extends.Arrow
 	return by, true, nil
@@ -459,8 +459,8 @@ func (p *ParentTurn) memberOf(
 func stateDuring(
 	verb downloadjob.Verb,
 ) domain.ArrowState {
-	if verb == downloadjob.VerbUpdate {
-		return domain.ArrowStateUpdating
+	if verb == downloadjob.VerbInstall {
+		return domain.ArrowStateInstalling
 	}
-	return domain.ArrowStateInstalling
+	return domain.ArrowStateUpdating
 }

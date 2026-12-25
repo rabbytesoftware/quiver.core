@@ -8,10 +8,17 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+)
+
+const (
+	javaOld    = domain.Namespace("github.com/u/java@v17")
+	javaNew    = domain.Namespace("github.com/u/java@v21")
+	redis      = domain.Namespace("github.com/u/redis@stable")
+	stableRow  = domain.Namespace("github.com/char2cs/crowbar@stable")
+	nightlyRow = domain.Namespace("github.com/char2cs/crowbar@nightly")
 )
 
 type needing struct {
@@ -23,10 +30,9 @@ type needing struct {
 	versionsErr error
 	stateErr    error
 	neededErr   error
-	begun       []domain.Namespace
 }
 
-func (n *needing) deps() Deps {
+func (n *needing) keeping() *Keeping {
 	arrow := &mocks.MockArrow{
 		ListRowsFn: func(context.Context) ([]domain.Namespace, error) { return n.rows, n.catalogErr },
 		ListRepositoryFn: func(context.Context, domain.Namespace) ([]domain.Arrow, error) {
@@ -47,10 +53,6 @@ func (n *needing) deps() Deps {
 			}
 			return n.runtimes[ns].State, n.stateErr
 		},
-		BeginUninstallFn: func(_ context.Context, ns domain.Namespace, _ map[string]string) error {
-			n.begun = append(n.begun, ns)
-			return nil
-		},
 	}
 	graph := &mocks.MockGraph{
 		GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
@@ -60,13 +62,20 @@ func (n *needing) deps() Deps {
 			return n.pinned, n.neededErr
 		},
 	}
-	return New(arrow, runtime, graph, nil, nil, nil, withdrawNothing, nil)
+	return New(Sources{Rows: arrow, States: runtime, Table: graph}, domain.OSLinuxAMD64)
 }
 
 func inState(
 	state domain.ArrowState,
 ) *domainRuntime.ArrowRuntime {
 	return &domainRuntime.ArrowRuntime{State: state}
+}
+
+func keeperOf(
+	state domain.ArrowState,
+	kept ...domain.Namespace,
+) *domainRuntime.ArrowRuntime {
+	return &domainRuntime.ArrowRuntime{State: state, PendingDepSync: &domainRuntime.DepSyncInfo{KeptDeps: kept}}
 }
 
 func TestDependents(
@@ -178,29 +187,12 @@ func TestDependents(
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := tt.given.deps().Dependents(context.Background(), javaOld)
+			got, err := tt.given.keeping().Dependents(context.Background(), javaOld)
 
 			require.ErrorIs(t, err, tt.wantErr)
 			assert.ElementsMatch(t, tt.want, got)
 		})
 	}
-}
-
-func TestUninstall_KeptForTheFilesOfAnotherArrow_IsRefused(
-	t *testing.T,
-) {
-	given := needing{
-		rows:     []domain.Namespace{javaOld, stableRow},
-		runtimes: map[domain.Namespace]*domainRuntime.ArrowRuntime{stableRow: keeperOf(domain.ArrowStateReady, javaOld)},
-	}
-
-	err := given.deps().Uninstall(context.Background(), javaOld, nil)
-
-	require.ErrorIs(t, err, apperrors.ErrDependentsExist)
-	var affected *apperrors.AffectedArrowsError
-	require.ErrorAs(t, err, &affected)
-	assert.Equal(t, map[string]any{"namespaces": []string{stableRow.String()}}, affected.Detail())
-	assert.Empty(t, given.begun)
 }
 
 func TestVersionDependents_OnlyThoseThatNameIt(
@@ -217,12 +209,12 @@ func TestVersionDependents_OnlyThoseThatNameIt(
 		runtimes: map[domain.Namespace]*domainRuntime.ArrowRuntime{redis: kept},
 	}
 
-	got, err := given.deps().VersionDependents(t.Context(), javaOld)
+	got, err := given.keeping().VersionDependents(t.Context(), javaOld)
 
 	require.NoError(t, err)
 	assert.Equal(t, []domain.Namespace{stableRow, redis}, got)
 
 	given.neededErr = errors.New("disk full")
-	_, err = given.deps().VersionDependents(t.Context(), javaOld)
+	_, err = given.keeping().VersionDependents(t.Context(), javaOld)
 	assert.ErrorIs(t, err, given.neededErr)
 }

@@ -68,10 +68,6 @@ func (v *twoVersions) deps() Deps {
 		ListRepositoryFn: func(context.Context, domain.Namespace) ([]domain.Arrow, error) {
 			return []domain.Arrow{{Namespace: javaOld}, {Namespace: javaNew}}, nil
 		},
-		RemoveFn: func(_ context.Context, ns domain.Namespace) error {
-			v.setState(ns, domain.ArrowStateAbsent)
-			return nil
-		},
 	}
 	runtime := &mocks.MockRuntime{
 		GetStateFn: v.stateOf,
@@ -85,89 +81,18 @@ func (v *twoVersions) deps() Deps {
 			return []domain.Namespace{stableRow}, nil
 		},
 	}
-	return New(arrow, runtime, graph, nil, nil, nil, withdrawNothing, nil)
+	return newUC(arrow, runtime, graph).deps
 }
 
 func TestLeaving_TheLastTwoVersionsAtOnce_OneStays(
 	t *testing.T,
 ) {
 	uninstall := func(d Deps, ns domain.Namespace) error { return d.Uninstall(context.Background(), ns, nil) }
-	remove := func(d Deps, ns domain.Namespace) error { return d.Remove(context.Background(), ns) }
-	tests := []struct {
-		name   string
-		first  leaving
-		second leaving
-	}{
-		{name: "both uninstalled", first: uninstall, second: uninstall},
-		{name: "one uninstalled, one removed", first: uninstall, second: remove},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			errs := bothAtOnce(bothReady().deps(), tt.first, tt.second)
 
-			assert.True(t, (errs[0] == nil) != (errs[1] == nil))
-			assert.ErrorIs(t, errors.Join(errs...), apperrors.ErrDependentsExist)
-		})
-	}
-}
+	errs := bothAtOnce(bothReady().deps(), uninstall, uninstall)
 
-type removal struct {
-	catalogErr error
-	readErr    error
-	row        *domainRuntime.ArrowRuntime
-	dependents []domain.Namespace
-	removed    []domain.Namespace
-}
-
-func (r *removal) deps() Deps {
-	arrow := &mocks.MockArrow{
-		ResolveCataloguedFn: func(context.Context, domain.Namespace) (domain.Namespace, error) {
-			return javaOld, r.catalogErr
-		},
-		RemoveFn: func(_ context.Context, ns domain.Namespace) error {
-			r.removed = append(r.removed, ns)
-			return nil
-		},
-	}
-	runtime := &mocks.MockRuntime{
-		GetRuntimeFn: func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
-			return r.row, r.readErr
-		},
-	}
-	graph := &mocks.MockGraph{
-		GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) { return r.dependents, nil },
-	}
-	return New(arrow, runtime, graph, nil, nil, nil, withdrawNothing, nil)
-}
-
-func TestRemove(
-	t *testing.T,
-) {
-	broken := errors.New("disk full")
-	rest := &domainRuntime.ArrowRuntime{State: domain.ArrowStateReady}
-	running := &domainRuntime.ArrowRuntime{State: domain.ArrowStateRunning}
-	beside := &domainRuntime.ArrowRuntime{State: domain.ArrowStateReady, SideRun: &domainRuntime.Execution{Method: "backup"}}
-	tests := []struct {
-		name  string
-		given removal
-		want  error
-	}{
-		{name: "only in the catalog"},
-		{name: "installed and at rest", given: removal{row: rest}},
-		{name: "running", given: removal{row: running}, want: apperrors.ErrStateViolation},
-		{name: "a method still runs beside it", given: removal{row: beside}, want: apperrors.ErrMethodRunning},
-		{name: "needed", given: removal{row: rest, dependents: []domain.Namespace{stableRow}}, want: apperrors.ErrDependentsExist},
-		{name: "not in the catalog", given: removal{catalogErr: apperrors.ErrNotFound}, want: apperrors.ErrNotFound},
-		{name: "a runtime that can't be read", given: removal{readErr: broken}, want: broken},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := tt.given.deps().Remove(context.Background(), javaOld.BareNamespace())
-
-			require.ErrorIs(t, err, tt.want)
-			assert.Equal(t, tt.want == nil, len(tt.given.removed) == 1)
-		})
-	}
+	assert.True(t, (errs[0] == nil) != (errs[1] == nil))
+	assert.ErrorIs(t, errors.Join(errs...), apperrors.ErrDependentsExist)
 }
 
 func TestRuntimeUninstall_SuccessWhenNoDependents(
@@ -228,79 +153,28 @@ func TestUninstall_DependentsUnreadable(
 	assert.NotErrorIs(t, err, apperrors.ErrDependentsExist)
 }
 
-type unreadRemoval struct {
-	unsettled error
-	readErr   error
-	want      error
-	removed   []domain.Namespace
-}
-
-func (r unreadRemoval) runtime() *mocks.MockRuntime {
-	rt := &mocks.MockRuntime{GetRuntimeFn: func(
-		context.Context,
-		domain.Namespace,
-	) (*domainRuntime.ArrowRuntime, error) {
-		return nil, r.readErr
-	}}
-	rt.SettleFn = func(
-		context.Context,
-		domain.Namespace,
-	) error {
-		return r.unsettled
-	}
-	return rt
-}
-
-func (r unreadRemoval) check(
+func TestUninstall_KeptForTheFilesOfAnotherArrow_IsRefused(
 	t *testing.T,
 ) {
-	removed := []domain.Namespace(nil)
-	arrow := &mocks.MockArrow{RemoveFn: func(
-		_ context.Context,
-		ns domain.Namespace,
-	) error {
-		removed = append(removed, ns)
+	arrow := &mocks.MockArrow{ListRowsFn: func(context.Context) ([]domain.Namespace, error) {
+		return []domain.Namespace{javaOld, stableRow}, nil
+	}}
+	runtime := &mocks.MockRuntime{GetRuntimeFn: func(_ context.Context, ns domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+		if ns != stableRow {
+			return nil, nil
+		}
+		return &domainRuntime.ArrowRuntime{
+			State: domain.ArrowStateReady, PendingDepSync: &domainRuntime.DepSyncInfo{KeptDeps: []domain.Namespace{javaOld}},
+		}, nil
+	}}
+	runtime.BeginUninstallFn = func(context.Context, domain.Namespace, map[string]string) error {
+		assert.Fail(t, "it was uninstalled")
 		return nil
-	}}
-	graph := &mocks.MockGraph{GetDependentsFn: func(
-		context.Context,
-		domain.Namespace,
-	) ([]domain.Namespace, error) {
-		return []domain.Namespace{stableRow}, nil
-	}}
-
-	err := newUC(arrow, r.runtime(), graph).deps.Remove(t.Context(), javaOld)
-
-	require.ErrorIs(t, err, r.want)
-	assert.Equal(t, r.removed, removed)
-}
-
-func TestRemove_AStateNobodyCanRead_DoesNotKeepTheArrow(
-	t *testing.T,
-) {
-	unreadable := apperrors.NewAffectedArrows(apperrors.ErrStateUnreadable, []domain.Namespace{javaOld})
-	tests := map[string]unreadRemoval{
-		"it is needed and can't be read":         {nil, unreadable, nil, []domain.Namespace{javaOld}},
-		"it can't be settled or read":            {assert.AnError, unreadable, nil, []domain.Namespace{javaOld}},
-		"it can't be settled yet":                {assert.AnError, nil, assert.AnError, nil},
-		"it can be read, and something needs it": {nil, nil, apperrors.ErrDependentsExist, nil},
 	}
-	for name, tc := range tests {
-		t.Run(name, tc.check)
-	}
-}
 
-func TestRemove_WhatItsLastRunLeftStillRuns_IsRefused(
-	t *testing.T,
-) {
-	rt := &mocks.MockRuntime{MockRemnant: mocks.MockRemnant{RequireEndedFn: func(
-		_ context.Context,
-		ns domain.Namespace,
-	) error {
-		return apperrors.NewProgramLeft(ns, 5000)
-	}}}
+	err := newUC(arrow, runtime, &mocks.MockGraph{}).Uninstall(t.Context(), javaOld, nil)
 
-	err := newUC(&mocks.MockArrow{}, rt, &mocks.MockGraph{}).deps.Remove(t.Context(), javaOld)
-
-	require.ErrorIs(t, err, apperrors.ErrProgramLeft)
+	require.ErrorIs(t, err, apperrors.ErrDependentsExist)
+	_, _, detail := apperrors.Describe(err)
+	assert.Equal(t, map[string]any{"namespaces": []string{stableRow.String()}}, detail)
 }

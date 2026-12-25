@@ -29,8 +29,7 @@ func TestDepSyncInfo(
 			name: "each list has one",
 			info: runtime.DepSyncInfo{
 				AddedDeps:   []domain.Namespace{wine},
-				RemovedDeps: []domain.Namespace{steam},
-				LeftDeps:    []domain.Namespace{redis},
+				RemovedDeps: []domain.Namespace{redis, steam},
 				KeptDeps:    []domain.Namespace{java},
 			},
 			all:    []domain.Namespace{java, redis, steam, wine},

@@ -16,15 +16,15 @@ func TestRestore_TakesBackWhatWasInstalledOnlyForIt(
 	t *testing.T,
 ) {
 	w := droppingRedis()
-	w.installs = append(w.installs, java)
+	w.installs, w.marked = append(w.installs, java), []domain.Namespace{java, redis}
 	w.runtimes[stable].PendingDepSync = &domainRuntime.DepSyncInfo{AddedDeps: []domain.Namespace{java}}
 	r := w.retarget()
 	require.NoError(t, r.Hold(t.Context(), switchJob()))
 
 	require.NoError(t, r.Restore(t.Context(), switchJob()))
 
-	assert.Equal(t, []domain.Namespace{redis}, w.installs)
-	assert.Equal(t, []string{"end runs", "retire for stable", "badge stable"}, w.calls)
+	assert.Equal(t, []domain.Namespace{redis}, w.staying())
+	assert.Equal(t, []string{"end runs", "give back to stable", "badge stable"}, w.calls)
 	assert.True(t, w.names.areFree())
 }
 
@@ -32,7 +32,7 @@ func TestRestore_TheVersionCannotBeReadAnyMore_StillKnowsWhatItAdded(
 	t *testing.T,
 ) {
 	w := droppingRedis()
-	w.installs = append(w.installs, java)
+	w.installs, w.marked = append(w.installs, java), []domain.Namespace{java, redis}
 	w.runtimes[stable].PendingDepSync = &domainRuntime.DepSyncInfo{AddedDeps: []domain.Namespace{java}}
 	w.failing["fetch"] = assert.AnError
 	r := w.retarget()
@@ -40,7 +40,7 @@ func TestRestore_TheVersionCannotBeReadAnyMore_StillKnowsWhatItAdded(
 
 	require.NoError(t, r.Restore(t.Context(), switchJob()))
 
-	assert.Equal(t, []domain.Namespace{redis}, w.installs)
+	assert.Equal(t, []domain.Namespace{java, redis}, w.marked)
 	assert.Nil(t, w.runtimes[stable].PendingDepSync)
 	assert.True(t, w.names.areFree())
 }
@@ -64,7 +64,7 @@ func TestCancel_WhileItsStepsRun_EndsThemAndTakesBackWhatItAdded(
 	assert.Contains(t, w.calls, "end runs")
 	assert.False(t, w.names.areFree(), "the job isn't over yet")
 	require.NoError(t, r.Restore(t.Context(), switchJob()))
-	assert.Equal(t, []domain.Namespace{redis}, w.installs)
+	assert.Equal(t, []domain.Namespace{redis}, w.staying())
 	assert.NotNil(t, w.rows[stable])
 	assert.True(t, w.names.areFree())
 	assert.False(t, r.Cancel(jobID))
@@ -210,7 +210,6 @@ func TestRestore_WhatStaysCannotBeWrittenDown_LetsTheNamesGo(
 ) {
 	w := droppingRedis()
 	w.runtimes[stable].PendingDepSync = &domainRuntime.DepSyncInfo{AddedDeps: []domain.Namespace{java}}
-	w.cannotGo = []domain.Namespace{java}
 	w.failing["settle"] = assert.AnError
 	r := w.retarget()
 	require.NoError(t, r.Hold(t.Context(), switchJob()))
@@ -230,7 +229,7 @@ type switched struct {
 }
 
 func (w *world) result() switched {
-	return switched{rows: w.rows, runtimes: w.runtimes, folders: w.folders, ports: w.ports, outputs: w.outputs, installs: w.installs}
+	return switched{rows: w.rows, runtimes: w.runtimes, folders: w.folders, ports: w.ports, outputs: w.outputs, installs: w.staying()}
 }
 
 func afterTheSwitch() switched {
@@ -268,26 +267,25 @@ func TestCarryOut_EveryMoveInItsOrder(
 	require.NoError(t, switchOver(t, r, job))
 
 	assert.Equal(t, []string{
-		"look for apps", "install added", "run",
-		"look for apps", "folder", "ports", "output", "inherit", "retarget", "remove", "retire for nightly",
+		"look for apps", "make way", "install added", "return", "run",
+		"look for apps", "folder", "ports", "output", "inherit", "retarget", "remove",
 		"badge nightly", "measure nightly",
 	}, w.calls)
 	assert.Equal(t, afterTheSwitch(), w.result())
 	assert.True(t, w.names.areFree())
 }
 
-func TestCarryOut_OneThatIsLeft_IsTakenAtTheNextStart(
+func TestCarryOut_WhatTheFilesMayNeed_StaysAfterAFailure(
 	t *testing.T,
 ) {
 	w := droppingRedis()
-	w.outcome, w.cannotGo = domainRuntime.ExecutionOutcomeFailed, []domain.Namespace{java}
+	w.outcome = domainRuntime.ExecutionOutcomeFailed
 	w.runtimes[stable].PendingDepSync = &domainRuntime.DepSyncInfo{KeptDeps: []domain.Namespace{redis}}
 
 	require.ErrorIs(t, switchOver(t, w.retarget(), switchJob()), apperrors.ErrStepFailed)
 
-	assert.Equal(t, &domainRuntime.DepSyncInfo{
-		KeptDeps: []domain.Namespace{redis}, LeftDeps: []domain.Namespace{java},
-	}, w.runtimes[stable].PendingDepSync)
+	assert.Equal(t, &domainRuntime.DepSyncInfo{KeptDeps: []domain.Namespace{redis}}, w.runtimes[stable].PendingDepSync)
+	assert.Equal(t, []domain.Namespace{redis}, w.staying())
 }
 
 func TestCarryOut_NotNeededAnyMoreAtItsEnd_Goes(
@@ -328,6 +326,6 @@ func TestCarryOut_WhatItAddsCannotBeWrittenDown_InstallsNothing(
 
 	require.ErrorIs(t, switchOver(t, w.retarget(), switchJob()), assert.AnError)
 
-	assert.Equal(t, []domain.Namespace{redis}, w.installs)
+	assert.Equal(t, []domain.Namespace{redis}, w.staying())
 	assert.True(t, w.names.areFree())
 }

@@ -61,7 +61,7 @@ func (f *family) removal() *Removal {
 func (f *family) removalInTurn(
 	turns Turns,
 ) *Removal {
-	return New(f, f, f, f, turns, f.withdraw, f.mayWait)
+	return New(f, f, f, f, f, turns, f.withdraw, f.mayWait)
 }
 
 func (f *family) ParentOf(
@@ -163,7 +163,7 @@ func (f *family) AwaitStopped(
 	return f.errors["await stop"]
 }
 
-func (f *family) GetDependents(
+func (f *family) Dependents(
 	_ context.Context,
 	ns domain.Namespace,
 ) ([]domain.Namespace, error) {

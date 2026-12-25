@@ -68,6 +68,7 @@ func (l *library) VersionDependents(
 }
 
 func (l *library) Compare(
+	context.Context,
 	domainRuntime.DepSyncInfo,
 	*domain.Arrow,
 	*domain.Arrow,

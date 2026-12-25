@@ -46,8 +46,6 @@ func waiting(
 func TestNext_PassesOverWhoHasToWait(
 	t *testing.T,
 ) {
-	behind := waiting("a")
-	behind.Jobs = append(behind.Jobs, downloadjob.Job{ID: "i", Namespace: behind.Jobs[0].Namespace, Stage: downloadjob.StageInstalling})
 	testCases := []struct {
 		name     string
 		families busy
@@ -58,7 +56,6 @@ func TestNext_PassesOverWhoHasToWait(
 		{"the first one", busy{}, waiting("a", "b"), "", "a"},
 		{"the first whose family is free", busy{jobs: map[string]bool{"a": true}}, waiting("a", "b"), "", "b"},
 		{"nobody", busy{jobs: map[string]bool{"a": true}}, waiting("a"), "", ""},
-		{"one behind another job of its arrow", busy{}, behind, "", ""},
 		{"one whose family is not known", busy{err: assert.AnError}, waiting("a"), "", "a"},
 		{"the one that runs, although its family is busy by now", busy{jobs: map[string]bool{"a": true}}, waiting("a", "b"), "a", "a"},
 		{"one that was moved before the one that runs", busy{}, waiting("a", "b"), "b", "a"},

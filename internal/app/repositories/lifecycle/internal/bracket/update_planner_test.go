@@ -140,11 +140,12 @@ func gaining(
 	f *bracketFixture,
 ) {
 	f.graph.DiffDepsFn = func(_, _ *domain.Arrow) models.DepDiff {
-<<<<<<< HEAD
 		return models.DepDiff{Added: []domain.Namespace{gainedDep}}
-=======
-		return models.DepDiff{Added: []domain.DependencyEdge{{Namespace: gainedDep.WithRef("default"), Constraint: gainedDep.Ref(), Type: domain.ToolDep}}}
->>>>>>> 0bde1c23
+	}
+	f.graph.DeclaredFn = func(
+		*domain.Arrow,
+	) []domain.Namespace {
+		return []domain.Namespace{gainedDep}
 	}
 }
 

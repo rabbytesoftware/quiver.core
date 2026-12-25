@@ -14,6 +14,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
@@ -41,6 +42,8 @@ type shelf struct {
 	kept       domain.Available
 	needs      []domain.Namespace
 	target     *domain.Arrow
+	keptDeps   []domain.Namespace
+	besides    []domain.Namespace
 }
 
 func newShelf() *shelf {
@@ -120,6 +123,13 @@ func (s *shelf) GetState(
 	return s.states[ns], s.refused["state of "+ns.String()]
 }
 
+func (s *shelf) GetRuntime(
+	context.Context,
+	domain.Namespace,
+) (*domainRuntime.ArrowRuntime, error) {
+	return &domainRuntime.ArrowRuntime{PendingDepSync: &domainRuntime.DepSyncInfo{KeptDeps: s.keptDeps}}, s.refused["runtime"]
+}
+
 func (s *shelf) YieldNames(
 	_ context.Context,
 	ns domain.Namespace,
@@ -139,8 +149,9 @@ func (s *shelf) RegainNames(
 func (s *shelf) IsNeeded(
 	_ context.Context,
 	arrow domain.Arrow,
-	_ domain.Namespace,
+	besides domain.Namespace,
 ) (bool, error) {
+	s.besides = append(s.besides, besides)
 	return slices.Contains(s.needed, arrow.Namespace), s.refused["who needs it"]
 }
 
@@ -303,11 +314,39 @@ func TestYield_OnlyWhatNothingNeedsMakesWay(
 			now := newShelf()
 			tc.change(now)
 
-			require.ErrorIs(t, now.dropping().Yield(t.Context(), []domain.Namespace{library}, []domain.Namespace{gone}), tc.err)
+			require.ErrorIs(t, now.dropping().Yield(t.Context(), app, []domain.Namespace{library}, []domain.Namespace{gone}), tc.err)
 
 			assert.Equal(t, tc.want, now.calls)
 		})
 	}
+}
+
+func TestYield_TheOneThatIsUpdatedKeepsNothing(
+	t *testing.T,
+) {
+	now := newShelf()
+
+	require.NoError(t, now.dropping().Yield(t.Context(), app, []domain.Namespace{library}, nil))
+
+	assert.Equal(t, []domain.Namespace{app}, now.besides)
+}
+
+func TestNeededBefore_WhatTheFilesMayNeedCountsToo(
+	t *testing.T,
+) {
+	now := newShelf()
+	now.kept = domain.Available{Ref: "none"}
+	now.name(app, library, domain.OSLinuxAMD64)
+	now.keptDeps = []domain.Namespace{tools, gone}
+
+	needed, err := now.dropping().NeededBefore(t.Context(), app)
+
+	require.NoError(t, err)
+	assert.Equal(t, []domain.Namespace{library, tools}, needed)
+	now.refused["runtime"] = assert.AnError
+
+	_, err = now.dropping().NeededBefore(t.Context(), app)
+	assert.ErrorIs(t, err, assert.AnError)
 }
 
 func TestYield_OtherVersionsMakeWayForOneThatIsNew(
@@ -316,11 +355,11 @@ func TestYield_OtherVersionsMakeWayForOneThatIsNew(
 	now := newShelf()
 	now.rows[newer] = domain.Arrow{Namespace: newer}
 
-	require.NoError(t, now.dropping().Yield(t.Context(), nil, []domain.Namespace{newer}))
+	require.NoError(t, now.dropping().Yield(t.Context(), app, nil, []domain.Namespace{newer}))
 	assert.Equal(t, []string{"yield " + library.String()}, now.calls)
 	now.refused["yield"] = assert.AnError
 
-	require.ErrorIs(t, now.dropping().Yield(t.Context(), nil, []domain.Namespace{newer}), assert.AnError)
+	require.ErrorIs(t, now.dropping().Yield(t.Context(), app, nil, []domain.Namespace{newer}), assert.AnError)
 }
 
 func TestReturn_WhatTheTargetNeedsHasItsNames(

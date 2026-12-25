@@ -12,6 +12,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -31,6 +32,7 @@ func (o *orphans) deps(
 	plan models.Plan,
 ) *harness {
 	arrow := &mocks.MockArrow{
+		MockLibrary: libraryNaming(o.dependents),
 		ResolveCataloguedFn: func(_ context.Context, declared domain.Namespace) (domain.Namespace, error) {
 			row, isKnown := o.catalogued[declared]
 			if !isKnown {
@@ -51,9 +53,6 @@ func (o *orphans) deps(
 	}
 	graph := &mocks.MockGraph{
 		ResolveFn: func(context.Context, domain.Namespace) (models.Plan, error) { return plan, nil },
-		GetDependentsFn: func(_ context.Context, ns domain.Namespace) ([]domain.Namespace, error) {
-			return o.dependents[ns], nil
-		},
 	}
 	return newUC(arrow, runtime, graph)
 }
@@ -122,6 +121,7 @@ func TestRuntimeOnStopEnded_UninstallsADependencyNobodyNeeds(
 	tests := []struct {
 		name       string
 		dependents map[domain.Namespace][]domain.Namespace
+		change     func(arrow *mocks.MockArrow)
 		want       []domain.Namespace
 	}{
 		{name: "nobody needs it", want: []domain.Namespace{javaOld}},
@@ -131,18 +131,143 @@ func TestRuntimeOnStopEnded_UninstallsADependencyNobodyNeeds(
 			want:       []domain.Namespace{javaOld},
 		},
 		{name: "this version is needed", dependents: map[domain.Namespace][]domain.Namespace{javaOld: {redis}}},
+		{name: "a person asked for it", change: func(arrow *mocks.MockArrow) {
+			arrow.GetFn = reading(&domain.Arrow{Namespace: javaOld, UserInstalled: true}, nil)
+		}},
+		{name: "it has no row", change: func(arrow *mocks.MockArrow) { arrow.GetFn = reading(nil, nil) }},
+		{name: "its row can't be read", change: func(arrow *mocks.MockArrow) { arrow.GetFn = reading(nil, assert.AnError) }},
+		{name: "the library can't be read", change: func(arrow *mocks.MockArrow) { arrow.ListFn = unreadableLibrary }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			given := orphans{catalogued: catalogued, dependents: tt.dependents, state: domain.ArrowStateReady}
+			uc := given.deps(nil)
+			if tt.change != nil {
+				tt.change(uc.arrow.(*mocks.MockArrow))
+			}
 
-			given.deps(nil).onRuntimeEnded(context.Background(), domainRuntime.ArrowRuntime{
+			uc.onRuntimeEnded(context.Background(), domainRuntime.ArrowRuntime{
 				Ref:        javaOld,
 				LastReturn: &domainRuntime.Return{Method: domain.MethodStop},
 			})
 
 			assert.Equal(t, tt.want, given.uninstalled)
 		})
+	}
+}
+
+func reading(
+	row *domain.Arrow,
+	err error,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	return func(
+		context.Context,
+		domain.Namespace,
+	) (*domain.Arrow, error) {
+		return row, err
+	}
+}
+
+type retiring struct {
+	row      *domain.Arrow
+	state    domain.ArrowState
+	nameErr  error
+	rowErr   error
+	stateErr error
+	beginErr error
+
+	uninstalled []domain.Namespace
+	stopped     []domain.Namespace
+}
+
+func (r *retiring) deps() *deps {
+	arrow := &mocks.MockArrow{
+		GetFn: reading(r.row, r.rowErr),
+		ResolveCataloguedFn: func(_ context.Context, ns domain.Namespace) (domain.Namespace, error) {
+			return ns, r.nameErr
+		},
+	}
+	runtime := &mocks.MockRuntime{
+		GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) { return r.state, r.stateErr },
+		BeginUninstallFn: func(_ context.Context, ns domain.Namespace, _ map[string]string) error {
+			r.uninstalled = append(r.uninstalled, ns)
+			return r.beginErr
+		},
+		BeginStopFn: func(_ context.Context, ns domain.Namespace) error {
+			r.stopped = append(r.stopped, ns)
+			return r.beginErr
+		},
+	}
+	graph := &mocks.MockGraph{ResolveFn: planning(models.Plan{{Namespace: javaOld}}, nil)}
+	return newUC(arrow, runtime, graph).deps
+}
+
+func TestRetireNeedsOf_WhatCannotGoYetIsSaid(
+	t *testing.T,
+) {
+	dependency, gone := &domain.Arrow{Namespace: javaOld}, []domain.Namespace{javaOld}
+	tests := []struct {
+		name        string
+		given       retiring
+		uninstalled []domain.Namespace
+		stopped     []domain.Namespace
+		want        error
+	}{
+		{name: "installed", given: retiring{row: dependency, state: domain.ArrowStateReady}, uninstalled: gone},
+		{name: "installed, with something newer known", given: retiring{row: dependency, state: domain.ArrowStateOutdated}, uninstalled: gone},
+		{name: "running", given: retiring{row: dependency, state: domain.ArrowStateRunning}, stopped: gone, want: apperrors.ErrArrowRunning},
+		{name: "running without Quiver", given: retiring{row: dependency, state: domain.ArrowStateDetached}, want: apperrors.ErrArrowRunning},
+		{name: "still installing", given: retiring{row: dependency, state: domain.ArrowStateInstalling}, want: apperrors.ErrArrowRunning},
+		{name: "being uninstalled already", given: retiring{row: dependency, state: domain.ArrowStateUninstalling}},
+		{name: "not installed", given: retiring{row: dependency, state: domain.ArrowStateAbsent}},
+		{name: "no row", given: retiring{rowErr: apperrors.ErrNotFound, state: domain.ArrowStateReady}},
+		{name: "no name", given: retiring{nameErr: apperrors.ErrNotFound, state: domain.ArrowStateReady}},
+		{name: "asked for by the person", given: retiring{row: &domain.Arrow{UserInstalled: true}, state: domain.ArrowStateReady}},
+		{name: "a name that can't be read", given: retiring{nameErr: assert.AnError}, want: assert.AnError},
+		{name: "a row that can't be read", given: retiring{rowErr: assert.AnError, state: domain.ArrowStateReady}, want: assert.AnError},
+		{name: "a state that can't be read", given: retiring{row: dependency, stateErr: assert.AnError}, want: assert.AnError},
+		{
+			name:        "an uninstall that can't begin",
+			given:       retiring{row: dependency, state: domain.ArrowStateReady, beginErr: assert.AnError},
+			uninstalled: gone,
+			want:        assert.AnError,
+		},
+		{
+			name:    "a stop that can't begin",
+			given:   retiring{row: dependency, state: domain.ArrowStateRunning, beginErr: assert.AnError},
+			stopped: gone,
+			want:    assert.AnError,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.ErrorIs(t, tt.given.deps().RetireNeedsOf(t.Context(), rollingRow), tt.want)
+
+			assert.Equal(t, tt.uninstalled, tt.given.uninstalled)
+			assert.Equal(t, tt.stopped, tt.given.stopped)
+		})
+	}
+}
+
+func TestFinish_MarksTheParent(
+	t *testing.T,
+) {
+	for _, markErr := range []error{nil, assert.AnError} {
+		marked := []domain.Namespace{}
+		arrow := &mocks.MockArrow{MarkUserInstalledFn: func(_ context.Context, ns domain.Namespace) error {
+			marked = append(marked, ns)
+			return markErr
+		}}
+		graph := &mocks.MockGraph{}
+		graph.ParentOfFn = func(context.Context, domain.Namespace) (domain.Namespace, bool, error) { return stableRow, true, nil }
+
+		err := newUC(arrow, &mocks.MockRuntime{}, graph).deps.Finish(t.Context(), downloadjob.Job{Namespace: rollingRow})
+
+		require.ErrorIs(t, err, markErr)
+		assert.Equal(t, []domain.Namespace{stableRow}, marked)
 	}
 }
 
@@ -160,8 +285,7 @@ func TestRuntimeOnUninstallEnded_TakesWhatAnUpdateLeftToo(
 		Ref:        rollingRow,
 		LastReturn: uninstallEnded(domainRuntime.ExecutionOutcomeSuccess).LastReturn,
 		PendingDepSync: &domainRuntime.DepSyncInfo{
-			RemovedDeps: []domain.Namespace{redis, steam},
-			LeftDeps:    []domain.Namespace{javaOld},
+			RemovedDeps: []domain.Namespace{javaOld, redis, steam},
 			KeptDeps:    []domain.Namespace{javaNew},
 		},
 	})
@@ -319,12 +443,11 @@ func TestTakeUnneeded(
 	for name, tt := range map[string]struct {
 		state      domain.ArrowState
 		dependents []domain.Namespace
-		isNeeded   bool
 		want       []domain.Namespace
 	}{
-		"nothing needs it":           {domain.ArrowStateReady, nil, false, []domain.Namespace{neededNoMore}},
-		"something installed needs":  {domain.ArrowStateReady, []domain.Namespace{user}, true, nil},
-		"what needs it is not there": {domain.ArrowStateAbsent, []domain.Namespace{user}, false, nil},
+		"nothing needs it":           {domain.ArrowStateReady, nil, []domain.Namespace{neededNoMore}},
+		"something installed needs":  {domain.ArrowStateReady, []domain.Namespace{user}, nil},
+		"what needs it is not there": {domain.ArrowStateAbsent, []domain.Namespace{user}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := &orphans{
@@ -334,11 +457,8 @@ func TestTakeUnneeded(
 			}
 			uc := o.deps(models.Plan{})
 
-			isNeeded, err := uc.deps.HasInstalledDependent(t.Context(), neededNoMore)
 			uc.deps.TakeUnneeded(t.Context(), neededNoMore)
 
-			require.NoError(t, err)
-			assert.Equal(t, tt.isNeeded, isNeeded)
 			assert.Equal(t, tt.want, o.uninstalled)
 		})
 	}
@@ -513,7 +633,6 @@ func listing(
 	}
 }
 
-<<<<<<< HEAD
 func planning(
 	plan models.Plan,
 	err error,
@@ -526,7 +645,9 @@ func planning(
 		domain.Namespace,
 	) (models.Plan, error) {
 		return plan, err
-=======
+	}
+}
+
 type armedDropping struct {
 	armed int
 	held  []string
@@ -541,12 +662,11 @@ func (a *armedDropping) Arm() {
 	a.armed++
 }
 
-func (a *armedDropping) Mark(
+func (a *armedDropping) MarkBrought(
 	context.Context,
-	[]domain.Namespace,
-	domain.Arrow,
-) ([]domain.Namespace, error) {
-	return nil, nil
+	domain.Namespace,
+) error {
+	return nil
 }
 
 func TestOnRuntimeEnded_AMarkedDependencyIsLeftToTheLook(
@@ -595,6 +715,5 @@ func markedAs(
 		ns domain.Namespace,
 	) (*domain.Arrow, error) {
 		return &domain.Arrow{Namespace: ns, Dropped: dropped}, nil
->>>>>>> 0bde1c23
 	}
 }

@@ -1,4 +1,4 @@
-package deps
+package installation
 
 import (
 	"context"
@@ -13,13 +13,93 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/admission"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/placing"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parentturn"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
 )
 
+type placements struct {
+	release domain.Arrow
+	refusal error
+	joinErr error
+	calls   []string
+}
+
+func (r *placements) Choose(
+	context.Context,
+	domain.Namespace,
+) (release domain.Arrow, parent domain.Namespace, err error) {
+	r.calls = append(r.calls, "choose")
+	return r.release, "github.com/acme/server@stable", r.refusal
+}
+
+func (r *placements) Join(
+	context.Context,
+	domain.Namespace,
+	domain.Namespace,
+) (undo func(ctx context.Context) error, err error) {
+	r.calls = append(r.calls, "join")
+	return func(context.Context) error {
+		r.calls = append(r.calls, "undo")
+		return nil
+	}, r.joinErr
+}
+
+func (r *placements) Leave(
+	context.Context,
+	domain.Namespace,
+) error {
+	r.calls = append(r.calls, "leave")
+	return nil
+}
+
+func extending(
+	ns domain.Namespace,
+) *domain.Arrow {
+	return &domain.Arrow{Namespace: ns, Resolved: recordedAt, Extends: &domain.Extends{Arrow: "github.com/acme/server", Type: "map"}}
+}
+
+type heldLook struct {
+	calls   []string
+	brought []domain.Namespace
+	markErr error
+}
+
+func (h *heldLook) HoldLook() (release func()) {
+	h.calls = append(h.calls, "held")
+	return func() { h.calls = append(h.calls, "released") }
+}
+
+func (h *heldLook) MarkBrought(
+	_ context.Context,
+	ns domain.Namespace,
+) error {
+	h.brought = append(h.brought, ns)
+	return h.markErr
+}
+
+func (l *library) installationWith(
+	family placing.Family,
+) *installation {
+	return newFamilyUC(l.arrow, l.runtime, l.graph, family, &heldLook{}).installation
+}
+
+func refusingWith(
+	refused error,
+) func(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) error {
+	return func(context.Context, domainRuntime.RunOrder) error { return refused }
+}
+
 func (l *library) extending(
-	record *kinRecord,
+	record *placements,
 ) *domain.Arrow {
 	row := extending(rollingRow)
 	l.arrow.GetFn = func(context.Context, domain.Namespace) (*domain.Arrow, error) { return row, nil }
@@ -44,18 +124,18 @@ func TestPlanInstall_AnExtensionIsChosenBeforeAnythingChanges(
 	refusal := apperrors.NewExtensionNotAccepted(rollingRow, nil)
 	testCases := []struct {
 		name      string
-		record    *kinRecord
+		record    *placements
 		state     domain.ArrowState
 		prepared  error
 		want      error
 		wantCalls []string
 	}{
-		{"the release it has", &kinRecord{release: *extending(rollingRow)}, "", nil, nil, []string{"choose", "join"}},
-		{"a newer one", &kinRecord{release: newer}, "", nil, nil, []string{"choose", "join", "advance to v2"}},
-		{"none fits", &kinRecord{refusal: refusal}, "", nil, refusal, []string{"choose"}},
-		{"a value in it isn't plain", &kinRecord{release: newer}, "", refusal, refusal, []string{"choose", "join", "undo"}},
-		{"the link cannot be written", &kinRecord{release: newer, joinErr: assert.AnError}, "", nil, assert.AnError, []string{"choose", "join"}},
-		{"another job installs it", &kinRecord{}, domain.ArrowStateInstalling, apperrors.ErrStateViolation, apperrors.ErrStateViolation, nil},
+		{"the release it has", &placements{release: *extending(rollingRow)}, "", nil, nil, []string{"choose", "join"}},
+		{"a newer one", &placements{release: newer}, "", nil, nil, []string{"choose", "join", "advance to v2"}},
+		{"none fits", &placements{refusal: refusal}, "", nil, refusal, []string{"choose"}},
+		{"a value in it isn't plain", &placements{release: newer}, "", refusal, refusal, []string{"choose", "join", "undo"}},
+		{"the link cannot be written", &placements{release: newer, joinErr: assert.AnError}, "", nil, assert.AnError, []string{"choose", "join"}},
+		{"another job installs it", &placements{}, domain.ArrowStateInstalling, apperrors.ErrStateViolation, apperrors.ErrStateViolation, nil},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -64,7 +144,7 @@ func TestPlanInstall_AnExtensionIsChosenBeforeAnythingChanges(
 			l.extending(tc.record)
 			l.runtime.PrepareFn = refusingWith(tc.prepared)
 
-			_, needed, err := l.depsWith(tc.record).PlanInstall(t.Context(), rollingRow, nil)
+			_, needed, err := l.installationWith(tc.record).PlanInstall(t.Context(), rollingRow, nil)
 
 			require.ErrorIs(t, err, tc.want)
 			assert.Equal(t, tc.want == nil, needed)
@@ -78,7 +158,7 @@ func TestPlanInstall_AReleaseThatCannotBeTakenLeavesTheOldLink(
 ) {
 	release := *extending(rollingRow)
 	release.Resolved = domain.Resolved{Ref: "v2", Commit: "c2"}
-	l, record := newLibrary(), &kinRecord{release: release}
+	l, record := newLibrary(), &placements{release: release}
 	l.extending(record)
 	l.arrow.AdvanceFn = func(
 		context.Context,
@@ -89,7 +169,7 @@ func TestPlanInstall_AReleaseThatCannotBeTakenLeavesTheOldLink(
 		return assert.AnError
 	}
 
-	_, _, err := l.depsWith(record).PlanInstall(t.Context(), rollingRow, nil)
+	_, _, err := l.installationWith(record).PlanInstall(t.Context(), rollingRow, nil)
 
 	require.ErrorIs(t, err, assert.AnError)
 	assert.Equal(t, []string{"choose", "join", "undo"}, record.calls)
@@ -109,15 +189,15 @@ func TestJudge_AnExtensionIsChosenAgain(
 	missing := apperrors.NewAffectedArrows(apperrors.ErrExtensionParentMissing, nil)
 	testCases := []struct {
 		name      string
-		record    *kinRecord
+		record    *placements
 		unmoved   bool
 		wantMoved bool
 		want      error
 	}{
-		{"nothing changed", &kinRecord{release: *extending(rollingRow)}, true, false, nil},
-		{"its release moved, and an older one fits", &kinRecord{release: other}, false, true, nil},
-		{"its parent was changed for another version", &kinRecord{release: other}, true, true, nil},
-		{"its parent is gone", &kinRecord{refusal: missing}, true, false, missing},
+		{"nothing changed", &placements{release: *extending(rollingRow)}, true, false, nil},
+		{"its release moved, and an older one fits", &placements{release: other}, false, true, nil},
+		{"its parent was changed for another version", &placements{release: other}, true, true, nil},
+		{"its parent is gone", &placements{refusal: missing}, true, false, missing},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -125,7 +205,7 @@ func TestJudge_AnExtensionIsChosenAgain(
 			l.extending(tc.record)
 			l.arrow.TargetUnmovedFn = answeringUnmoved(tc.unmoved)
 
-			_, moved, err := l.depsWith(tc.record).Judge(t.Context(), installJob())
+			_, moved, err := l.installationWith(tc.record).Judge(t.Context(), installJob())
 
 			require.ErrorIs(t, err, tc.want)
 			assert.Equal(t, tc.wantMoved, moved)
@@ -147,11 +227,11 @@ func TestInstallOneDep_AnExtensionIsNotInstalledForAnotherArrow(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			l, record := newLibrary(), &kinRecord{}
+			l, record := newLibrary(), &placements{}
 			l.extending(record)
 			l.states[rollingRow] = tc.state
 			l.runtime.BeginInstallFn = refusingWith(apperrors.ErrStateViolation)
-			d := l.depsWith(record)
+			d := l.installationWith(record)
 
 			assert.ErrorIs(t, d.installOneDep(t.Context(), installJob(), rollingRow), tc.want)
 		})
@@ -174,13 +254,13 @@ func TestCarryOut_AParentThatChangedMeanwhileIsChosenAgain(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			l, record := newLibrary(), &kinRecord{release: *extending(rollingRow), refusal: tc.refusal}
+			l, record := newLibrary(), &placements{release: *extending(rollingRow), refusal: tc.refusal}
 			l.extending(record)
 			l.graph.ResolveFn = nil
 			refusals := queued(tc.refused)
 			l.runtime.BeginInstallFn = refusingInTurn(refusals)
 
-			err := l.depsWith(record).CarryOut(t.Context(), installJob())
+			err := l.installationWith(record).CarryOut(t.Context(), installJob())
 
 			require.ErrorIs(t, err, tc.want)
 			assert.Empty(t, refusals)
@@ -205,18 +285,17 @@ func refusingInTurn(
 }
 
 func gainingATool(
-	_ *domain.Arrow,
-	_ *domain.Arrow,
-) models.DepDiff {
-	return models.DepDiff{Added: []domain.DependencyEdge{{Namespace: "github.com/acme/tool", Constraint: "v2.*"}}}
+	*domain.Arrow,
+) []domain.Namespace {
+	return []domain.Namespace{"github.com/acme/tool@v2.*"}
 }
 
 func TestPlanInstall_ADefaultVersionNobodyInstallsIsNotAskedAbout(
 	t *testing.T,
 ) {
-	l, record := newLibrary(), &kinRecord{release: *extending(rollingRow)}
+	l, record := newLibrary(), &placements{release: *extending(rollingRow)}
 	l.extending(record)
-	l.graph.DiffDepsFn = gainingATool
+	l.graph.DeclaredFn = gainingATool
 	l.graph.ResolveFn = func(
 		_ context.Context,
 		ns domain.Namespace,
@@ -227,7 +306,7 @@ func TestPlanInstall_ADefaultVersionNobodyInstallsIsNotAskedAbout(
 		return nil, nil
 	}
 
-	_, needed, err := l.depsWith(record).PlanInstall(t.Context(), rollingRow, nil)
+	_, needed, err := l.installationWith(record).PlanInstall(t.Context(), rollingRow, nil)
 
 	require.NoError(t, err)
 	assert.True(t, needed)
@@ -265,12 +344,12 @@ func TestPlanInstall_ADependencyThatCannotBeResolvedChangesNothing(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			l, record := newLibrary(), &kinRecord{release: *extending(rollingRow)}
+			l, record := newLibrary(), &placements{release: *extending(rollingRow)}
 			l.extending(record)
-			l.graph.DiffDepsFn = gainingATool
+			l.graph.DeclaredFn = gainingATool
 			l.graph.ResolveFn = planningOfTheTool(tc.plan, tc.err)
 
-			_, _, err := l.depsWith(record).PlanInstall(t.Context(), rollingRow, nil)
+			_, _, err := l.installationWith(record).PlanInstall(t.Context(), rollingRow, nil)
 
 			require.ErrorIs(t, err, tc.want)
 			assert.Equal(t, []string{"choose"}, record.calls)
@@ -286,6 +365,7 @@ const (
 type twoServers struct {
 	*library
 	h      *harness
+	turns  *parentturn.ParentTurn
 	linked domain.Namespace
 }
 
@@ -319,13 +399,15 @@ func (s *twoServers) parentOf(
 
 func newTwoServers() *twoServers {
 	s := &twoServers{library: newLibrary(), linked: olderServer}
-	s.extending(&kinRecord{})
+	s.extending(&placements{})
 	s.states[olderServer], s.states[newestServer] = domain.ArrowStateReady, domain.ArrowStateReady
 	s.arrow.TargetUnmovedFn = answeringUnmoved(true)
 	s.arrow.ParentVersionsFn = s.versions
 	s.graph.LinkExtensionFn, s.graph.ParentOfFn = s.link, s.parentOf
 	s.graph.ResolveFn = nil
-	s.h = newUC(s.arrow, s.runtime, s.graph)
+	s.turns = parentturn.New(s.arrow, s.graph)
+	accepting := admission.New(s.arrow, s.runtime, s.graph, s.turns, domain.CurrentOS())
+	s.h = newFamilyUC(s.arrow, s.runtime, s.graph, accepting, &heldLook{})
 	return s
 }
 
@@ -333,7 +415,7 @@ func (s *twoServers) uninstallNewest(
 	t *testing.T,
 ) error {
 	t.Helper()
-	_, _, err := s.h.turns.TakeToUninstall(newestServer)
+	_, _, err := s.turns.TakeToUninstall(newestServer)
 	return err
 }
 
@@ -341,7 +423,7 @@ func (s *twoServers) judge(
 	t *testing.T,
 ) error {
 	t.Helper()
-	_, _, err := s.h.deps.Judge(t.Context(), installJob())
+	_, _, err := s.h.Judge(t.Context(), installJob())
 	return err
 }
 
@@ -358,12 +440,11 @@ func (s *twoServers) leaveWhileJudging(
 	t.Helper()
 	var refused error
 	leave := sync.OnceFunc(func() { refused = s.uninstallNewest(t) })
-	s.graph.DiffDepsFn = func(
+	s.graph.DeclaredFn = func(
 		*domain.Arrow,
-		*domain.Arrow,
-	) models.DepDiff {
+	) []domain.Namespace {
 		leave()
-		return models.DepDiff{}
+		return nil
 	}
 	return errors.Join(s.judge(t), refused)
 }
@@ -391,7 +472,7 @@ func TestJudge_TheUninstallOfTheParentItWouldMoveTo(
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newTwoServers()
-			done, entered, err := s.h.turns.Enter(t.Context(), installJob())
+			done, entered, err := s.turns.Enter(t.Context(), installJob())
 			require.NoError(t, err)
 			require.True(t, entered)
 			defer done()
@@ -402,4 +483,125 @@ func TestJudge_TheUninstallOfTheParentItWouldMoveTo(
 			assert.Equal(t, tc.wantParent, s.linked)
 		})
 	}
+}
+
+func TestInstallOneDep_AnExtensionKeepsTheReasonOfItsRefusal(
+	t *testing.T,
+) {
+	missing := apperrors.NewAffectedArrows(apperrors.ErrExtensionParentMissing, []domain.Namespace{"github.com/acme/server"})
+	notAccepted := apperrors.NewExtensionNotAccepted(knownDep, nil)
+	testCases := map[string]error{
+		apperrors.CodeExtensionParentMissing: missing,
+		apperrors.CodeExtensionNotAccepted:   notAccepted,
+		apperrors.CodeDependencyFailed:       assert.AnError,
+	}
+	for wantCode, refused := range testCases {
+		t.Run(wantCode, func(t *testing.T) {
+			l := newLibrary()
+			l.runtime.BeginInstallFn = refusingWith(refused)
+
+			err := l.installation().installOneDep(t.Context(), installJob(), knownDep)
+
+			code, _, _ := apperrors.Describe(err)
+			assert.Equal(t, wantCode, code)
+			assert.ErrorIs(t, err, refused)
+		})
+	}
+}
+
+func TestInstallOneDep_OneThatIsLeavingIsWaitedFor(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name     string
+		stateErr error
+		waitErr  error
+		begun    int
+		err      error
+	}{
+		{"it is gone and installed anew", nil, nil, 1, nil},
+		{"its state can't be read", assert.AnError, nil, 0, assert.AnError},
+		{"the wait is given up", nil, context.Canceled, 0, context.Canceled},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			begun := 0
+			rt := installEnding(&begun)
+			leaving(rt, tc.stateErr, tc.waitErr)
+
+			err := newUC(&mocks.MockArrow{}, rt, &mocks.MockGraph{}).installOneDep(t.Context(), installJob(), knownDep)
+
+			require.ErrorIs(t, err, tc.err)
+			assert.Equal(t, tc.begun, begun)
+		})
+	}
+}
+
+func leaving(
+	rt *mocks.MockRuntime,
+	stateErr error,
+	waitErr error,
+) {
+	state := domain.ArrowStateUninstalling
+	rt.GetStateFn = func(
+		context.Context,
+		domain.Namespace,
+	) (domain.ArrowState, error) {
+		return state, nil
+	}
+	rt.GetRuntimeFn = func(
+		context.Context,
+		domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error) {
+		return &domainRuntime.ArrowRuntime{State: state}, stateErr
+	}
+	rt.AwaitUninstalledFn = func(
+		context.Context,
+		domain.Namespace,
+	) error {
+		state = domain.ArrowStateAbsent
+		return waitErr
+	}
+}
+
+func installEnding(
+	begun *int,
+) *mocks.MockRuntime {
+	return &mocks.MockRuntime{
+		ListenEndedFn: func(
+			context.Context,
+			domain.Namespace,
+		) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+			ended := make(chan domainRuntime.ArrowRuntime, 1)
+			ended <- domainRuntime.ArrowRuntime{}
+			return ended, func() {}, nil
+		},
+		BeginInstallFn: func(
+			context.Context,
+			domainRuntime.RunOrder,
+		) error {
+			*begun++
+			return nil
+		},
+	}
+}
+
+func TestCarryOut_TheLookWaitsMeanwhile(
+	t *testing.T,
+) {
+	begun, looking := 0, &heldLook{}
+	runtime := installEnding(&begun)
+	begin := runtime.BeginInstallFn
+	runtime.BeginInstallFn = func(
+		ctx context.Context,
+		order domainRuntime.RunOrder,
+	) error {
+		looking.calls = append(looking.calls, "begun")
+		return begin(ctx, order)
+	}
+
+	uc := newFamilyUC(&mocks.MockArrow{}, runtime, &mocks.MockGraph{}, &placements{}, looking)
+	require.NoError(t, uc.CarryOut(t.Context(), downloadjob.Job{Namespace: rollingRow}))
+
+	assert.Equal(t, []string{"held", "begun", "released"}, looking.calls)
 }

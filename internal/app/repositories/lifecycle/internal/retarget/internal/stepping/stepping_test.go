@@ -10,15 +10,26 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
+type look struct {
+	held int
+}
+
+func (l *look) HoldLook() (release func()) {
+	l.held++
+	return func() { l.held-- }
+}
+
 func TestStepping_AJobCanBeCancelledOnlyWhileItsStepsRun(
 	t *testing.T,
 ) {
 	job := downloadjob.Job{ID: "a", Namespace: "h/u/r@stable"}
-	jobs := stepping.New()
+	held := &look{}
+	jobs := stepping.New(held)
 	ctx, stop := context.WithCancelCause(t.Context())
 
 	assert.False(t, jobs.Cancel("a"))
 	leave := jobs.Enter(job, stop)
+	assert.Equal(t, 1, held.held)
 	found, isRunning := jobs.Of(job.Namespace)
 	assert.Equal(t, job, found)
 	assert.True(t, isRunning)
@@ -27,6 +38,7 @@ func TestStepping_AJobCanBeCancelledOnlyWhileItsStepsRun(
 	assert.True(t, jobs.Cancel("a"))
 	assert.ErrorIs(t, context.Cause(ctx), downloadjob.ErrCancelled)
 	leave()
+	assert.Zero(t, held.held)
 
 	assert.False(t, jobs.Cancel("a"))
 }

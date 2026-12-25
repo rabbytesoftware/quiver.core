@@ -82,6 +82,7 @@ func (w *world) Retarget(
 	next.SelectorKind = release.SelectorKind
 	next.Resolved = domain.Resolved{Ref: release.Target.Ref, Commit: release.Target.Commit}
 	w.rows[to] = &next
+	w.unmark(w.added)
 	return nil
 }
 

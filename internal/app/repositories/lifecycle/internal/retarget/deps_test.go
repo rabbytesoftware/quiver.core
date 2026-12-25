@@ -51,6 +51,7 @@ func (w *world) InstallAdded(
 	added []domain.Namespace,
 ) error {
 	w.installs = append(w.installs, added...)
+	w.marked = append(w.marked, added...)
 	return w.call("install added")
 }
 

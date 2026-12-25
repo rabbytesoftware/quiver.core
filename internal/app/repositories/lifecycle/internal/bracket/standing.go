@@ -6,7 +6,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-type Library interface {
+type Standing interface {
 	NeededBefore(
 		ctx context.Context,
 		ns domain.Namespace,

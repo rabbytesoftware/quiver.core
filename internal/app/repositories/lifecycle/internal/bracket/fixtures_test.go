@@ -185,7 +185,7 @@ func installedAtC1(
 }
 
 func adding(
-	edge domain.DependencyEdge,
+	added domain.Namespace,
 ) func(
 	current *domain.Arrow,
 	target *domain.Arrow,
@@ -194,6 +194,6 @@ func adding(
 		*domain.Arrow,
 		*domain.Arrow,
 	) models.DepDiff {
-		return models.DepDiff{Added: []domain.DependencyEdge{edge}}
+		return models.DepDiff{Added: []domain.Namespace{added}}
 	}
 }

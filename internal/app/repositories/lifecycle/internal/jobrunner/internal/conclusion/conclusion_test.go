@@ -1,13 +1,7 @@
-<<<<<<< HEAD
 package conclusion_test
 
 import (
 	"cmp"
-=======
-package conclusion
-
-import (
->>>>>>> 0bde1c23
 	"context"
 	"testing"
 
@@ -15,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-<<<<<<< HEAD
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/conclusion"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -203,7 +196,7 @@ func TestConclude(
 			c := &tt.core
 			concluders := map[downloadjob.Verb]conclusion.Concluder{downloadjob.VerbUpdate: c, downloadjob.VerbSwitch: c}
 
-			err := conclusion.New(c, c, concluders).Conclude(t.Context(), tt.job, cmp.Or(tt.reason, apperrors.ErrInterrupted))
+			err := conclusion.New(c, c, concluders, nil).Conclude(t.Context(), tt.job, cmp.Or(tt.reason, apperrors.ErrInterrupted))
 
 			require.Equal(t, tt.isAgain, err != nil)
 			assert.NotErrorIs(t, err, apperrors.ErrStateViolation)
@@ -218,7 +211,7 @@ func TestConclude_TheStepsCannotBeWrittenYet_AreNotForgotten(
 ) {
 	job := downloadjob.Job{ID: "a", Namespace: stable, SwitchTo: nightly, Verb: downloadjob.VerbSwitch}
 	c := &core{runtimes: map[domain.Namespace]*domainRuntime.ArrowRuntime{stable: endedWell()}, stepsErr: assert.AnError}
-	concluded := conclusion.New(c, c, map[downloadjob.Verb]conclusion.Concluder{downloadjob.VerbSwitch: c})
+	concluded := conclusion.New(c, c, map[downloadjob.Verb]conclusion.Concluder{downloadjob.VerbSwitch: c}, nil)
 
 	require.ErrorIs(t, concluded.Conclude(t.Context(), job, apperrors.ErrInterrupted), assert.AnError)
 	assert.Empty(t, c.calls)
@@ -238,7 +231,7 @@ func TestConclude_AJobThatHasEnded_IsLeftAlone(
 	job := downloadjob.Job{ID: "a", Namespace: stable, SwitchTo: nightly, Verb: downloadjob.VerbSwitch}
 	concluders := map[downloadjob.Verb]conclusion.Concluder{downloadjob.VerbSwitch: c}
 
-	err := conclusion.New(c, c, concluders).Conclude(t.Context(), job, apperrors.ErrInterrupted)
+	err := conclusion.New(c, c, concluders, nil).Conclude(t.Context(), job, apperrors.ErrInterrupted)
 
 	require.ErrorIs(t, err, apperrors.ErrDownloadFinished)
 	assert.Empty(t, c.calls)
@@ -270,7 +263,7 @@ func TestConclude_AStateNobodyCanRead(
 			c := &core{readErr: apperrors.ErrStateUnreadable, workErr: tc.workErr}
 			concluders := map[downloadjob.Verb]conclusion.Concluder{downloadjob.VerbUpdate: c, downloadjob.VerbSwitch: c}
 
-			err := conclusion.New(c, c, concluders).Conclude(t.Context(), tc.job, apperrors.ErrInterrupted)
+			err := conclusion.New(c, c, concluders, nil).Conclude(t.Context(), tc.job, apperrors.ErrInterrupted)
 
 			assert.Equal(t, tc.ending == nil, err != nil)
 			assert.Equal(t, []string{"restore"}, c.calls)
@@ -286,7 +279,7 @@ func TestConclude_WhetherItWaits_IsWhatIsStoredNow(
 	now := before
 	now.WaitingFor = ""
 	c := &core{queue: downloadjob.Queue{Jobs: []downloadjob.Job{before}}, workErr: assert.AnError}
-	concluded := conclusion.New(c, c, map[downloadjob.Verb]conclusion.Concluder{downloadjob.VerbSwitch: c})
+	concluded := conclusion.New(c, c, map[downloadjob.Verb]conclusion.Concluder{downloadjob.VerbSwitch: c}, nil)
 
 	require.Error(t, concluded.Conclude(t.Context(), before, apperrors.ErrInterrupted))
 	c.queue.Jobs[0] = now
@@ -294,28 +287,12 @@ func TestConclude_WhetherItWaits_IsWhatIsStoredNow(
 
 	assert.Equal(t, []domain.Namespace{stable, ""}, c.waited)
 }
-=======
-	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
-)
 
-type fakeQueue struct {
-	finished []string
-}
-
-func (q *fakeQueue) Finish(
-	_ context.Context,
-	id string,
-	_ downloadjob.Ending,
-) error {
-	q.finished = append(q.finished, id)
-	return nil
-}
-
-type fakeFinisher struct {
+type finishing struct {
 	err error
 }
 
-func (f fakeFinisher) Finish(
+func (f finishing) Finish(
 	context.Context,
 	downloadjob.Job,
 ) error {
@@ -325,25 +302,39 @@ func (f fakeFinisher) Finish(
 func TestDone(
 	t *testing.T,
 ) {
+	done := &downloadjob.Ending{Outcome: downloadjob.StageDone}
 	testCases := []struct {
 		name      string
-		finishers map[downloadjob.Verb]Finisher
-		want      error
+		finishers map[downloadjob.Verb]conclusion.Finisher
+		want      *downloadjob.Ending
 	}{
-		{"nothing is left to do", nil, nil},
-		{"it is done", map[downloadjob.Verb]Finisher{downloadjob.VerbInstall: fakeFinisher{}}, nil},
-		{"what it marks is gone", map[downloadjob.Verb]Finisher{downloadjob.VerbInstall: fakeFinisher{err: apperrors.ErrNotFound}}, nil},
-		{"it isn't done yet", map[downloadjob.Verb]Finisher{downloadjob.VerbInstall: fakeFinisher{err: assert.AnError}}, assert.AnError},
+		{"nothing is left to do", nil, done},
+		{"it is done", map[downloadjob.Verb]conclusion.Finisher{downloadjob.VerbInstall: finishing{}}, done},
+		{"what it marks is gone", map[downloadjob.Verb]conclusion.Finisher{downloadjob.VerbInstall: finishing{apperrors.ErrNotFound}}, done},
+		{"it isn't done yet", map[downloadjob.Verb]conclusion.Finisher{downloadjob.VerbInstall: finishing{assert.AnError}}, nil},
+		{"a refusal isn't an end either", map[downloadjob.Verb]conclusion.Finisher{downloadjob.VerbInstall: finishing{apperrors.ErrStateViolation}}, nil},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			queue := &fakeQueue{}
+			c := &core{}
 
-			err := New(queue, tc.finishers).Done(t.Context(), downloadjob.Job{ID: "a", Verb: downloadjob.VerbInstall})
+			err := conclusion.New(c, c, nil, tc.finishers).Done(t.Context(), downloadjob.Job{ID: "a", Verb: downloadjob.VerbInstall})
 
-			require.ErrorIs(t, err, tc.want)
-			assert.Equal(t, tc.want == nil, len(queue.finished) == 1)
+			assert.Equal(t, tc.want == nil, err != nil)
+			assert.NotErrorIs(t, err, apperrors.ErrStateViolation)
+			assert.Equal(t, tc.want, c.ending)
 		})
 	}
 }
->>>>>>> 0bde1c23
+
+func TestConclude_AnInstallThatEndedWell_LeavesBehindWhatItShould(
+	t *testing.T,
+) {
+	c := &core{runtimes: map[domain.Namespace]*domainRuntime.ArrowRuntime{stable: endedWell()}}
+	finishers := map[downloadjob.Verb]conclusion.Finisher{downloadjob.VerbInstall: finishing{assert.AnError}}
+	job := downloadjob.Job{ID: "a", Namespace: stable, Verb: downloadjob.VerbInstall}
+
+	require.Error(t, conclusion.New(c, c, nil, finishers).Conclude(t.Context(), job, apperrors.ErrInterrupted))
+
+	assert.Nil(t, c.ending)
+}

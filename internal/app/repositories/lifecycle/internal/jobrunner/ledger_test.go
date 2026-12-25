@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/conclusion"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner/internal/gate"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parentturn"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -127,7 +128,6 @@ func TestLedger_StartsOverWhenNothingIsLeft(
 func TestLedger_AnUnrelatedWake_LeavesAnEntryItsOwnTime(
 	t *testing.T,
 ) {
-<<<<<<< HEAD
 	c := &clock{}
 	book, first, second, waiting := c.newLedger(), c.failing(2, assert.AnError), c.failing(1, assert.AnError), c.failing(0, nil)
 	book.write(t.Context(), "a", first.entry)
@@ -136,35 +136,13 @@ func TestLedger_AnUnrelatedWake_LeavesAnEntryItsOwnTime(
 	book.retry(t.Context())
 	book.write(t.Context(), "b", second.entry)
 	book.await("c", waiting.entry)
-=======
-	synctest.Test(t, func(t *testing.T) {
-		wakes := make(chan struct{}, 1)
-		book := newLedger(nil, func() { wakes <- struct{}{} })
-		defer book.close()
-		first := &writes{began: time.Now(), fails: 2, reason: assert.AnError}
-		second := &writes{began: time.Now(), fails: 1, reason: assert.AnError}
-		waiting := &writes{began: time.Now()}
-		book.write(t.Context(), "a", first.entry)
-		book.retry(t.Context())
-		<-wakes
-		book.retry(t.Context())
-		book.write(t.Context(), "b", second.entry)
-		book.await("c", waiting.entry)
-		book.call()
->>>>>>> 0bde1c23
+	book.call()
 
 	c.keepTrying(t.Context(), book, "a")
 
-<<<<<<< HEAD
 	assert.Equal(t, []time.Duration{0, 1 * time.Second, 3 * time.Second}, first.at)
 	assert.Equal(t, []time.Duration{1 * time.Second, 2 * time.Second}, second.at)
-	assert.Equal(t, []time.Duration{2 * time.Second}, waiting.at, "what waits for a step is asked at each wake")
-=======
-		assert.Equal(t, []time.Duration{0, 1 * time.Second, 3 * time.Second}, first.at)
-		assert.Equal(t, []time.Duration{1 * time.Second, 2 * time.Second}, second.at)
-		assert.Equal(t, []time.Duration{2 * time.Second}, waiting.at, "what waits for a step is asked when somebody calls")
-	})
->>>>>>> 0bde1c23
+	assert.Equal(t, []time.Duration{2 * time.Second}, waiting.at, "what waits for a step is asked when somebody calls")
 }
 
 func TestLedger_APauseThatLostItsEntry_EndsOnceAndBeginsNoOther(
@@ -296,23 +274,25 @@ func TestLedger_APauseThatEndsAfterItClosed_WakesNobody(
 func TestLedger_AnEntryHasItsOwnTime(
 	t *testing.T,
 ) {
-	synctest.Test(t, func(t *testing.T) {
-		wakes := make(chan struct{}, 1)
-		book := newLedger(nil, func() { wakes <- struct{}{} })
-		defer book.close()
-		full := &writes{began: time.Now(), fails: 9, reason: assert.AnError}
-		book.write(t.Context(), "a", full.entry)
+	c := &clock{}
+	book, full := c.newLedger(), c.failing(9, assert.AnError)
+	book.write(t.Context(), "a", full.entry)
 
-		for range 5 {
-			book.call()
-			book.retry(t.Context())
-		}
-		assert.Len(t, full.at, 1)
-
-		<-wakes
+	for range 5 {
+		book.call()
 		book.retry(t.Context())
-		assert.Len(t, full.at, 2)
-	})
+	}
+	assert.Len(t, full.at, 1)
+
+	c.endNext()
+	book.retry(t.Context())
+	assert.Len(t, full.at, 2)
+}
+
+func neverAfter(
+	time.Duration,
+	func(),
+) {
 }
 
 type unusedQueue = Queue
@@ -372,11 +352,11 @@ func TestLedger_AStepThatLives_IsAskedAboutOnceForEachCall(
 ) {
 	const longEnoughToSpin = 20
 	step, crew := &leftStep{}, newCrew()
-	book := newLedger(step, crew.wake)
+	book := newLedger(step, crew.wake, neverAfter)
 	defer book.close()
 	turns := parentturn.New(extendingRows{}, extendingRows{})
 	turns.OnFree(crew.wake)
-	left := newRecovery(book, step, step, nil, nil, gate.New(turns), nil, step.lives)
+	left := newRecovery(book, step, step, nil, nil, step.lives, conclusion.New(step, step, nil, nil), nil, gate.New(turns))
 	maps := downloadjob.Job{ID: "maps", Namespace: "github.com/acme/maps@v1", Stage: downloadjob.StageInstalling}
 	skins := downloadjob.Job{ID: "skins", Namespace: "github.com/acme/skins@v1"}
 	workOff := func() {
@@ -408,7 +388,7 @@ func TestLedger_AStepThatLives_IsAskedAboutOnceForEachCall(
 	call()
 
 	assert.Equal(t, 3, step.asked)
-	assert.Equal(t, []downloadjob.Ending{failureOf(apperrors.ErrInterrupted)}, step.finished)
+	assert.Equal(t, []downloadjob.Ending{conclusion.EndingOf(apperrors.ErrInterrupted)}, step.finished)
 	free, err = turns.IsFree(t.Context(), skins)
 	require.NoError(t, err)
 	assert.True(t, free)
@@ -428,9 +408,9 @@ func checkTurnAfter(
 ) {
 	t.Helper()
 	step := &leftStep{unread: unread}
-	book, turns := newLedger(step, func() {}), parentturn.New(extendingRows{}, extendingRows{})
+	book, turns := newLedger(step, func() {}, neverAfter), parentturn.New(extendingRows{}, extendingRows{})
 	defer book.close()
-	left := newRecovery(book, step, step, nil, nil, gate.New(turns), nil, step.lives)
+	left := newRecovery(book, step, step, nil, nil, step.lives, conclusion.New(step, step, nil, nil), nil, gate.New(turns))
 
 	left.write(t.Context(), downloadjob.Job{ID: "maps", Namespace: "github.com/acme/maps@v1"}, left.concludeInTurn)
 
@@ -453,7 +433,7 @@ type nothingHeld struct {
 }
 
 func (nothingHeld) Sweep(
-	downloadjob.Queue,
+	func() (downloadjob.Queue, error),
 ) error {
 	return nil
 }
@@ -502,7 +482,7 @@ func checkLateWrite(
 	step, row := &leftStep{}, &lateWrite{reason: assert.AnError}
 	turns := parentturn.New(extendingRows{}, extendingRows{})
 	performers := map[downloadjob.Verb]Performer{downloadjob.VerbInstall: idlePerformer{}}
-	runner := New(step, step, performers, nothingHeld{}, turns, step.lives, row.settle).(*jobRunner)
+	runner := New(step, step, performers, nothingHeld{}, turns, step.lives, row.settle, neverAfter).(*jobRunner)
 	defer runner.ledger.close()
 	queue, err := step.Queue(t.Context())
 	require.NoError(t, err)
@@ -520,7 +500,7 @@ func checkLateWrite(
 	runner.goOn(t.Context())
 
 	assert.Equal(t, want, append(asked, step.asked))
-	assert.Equal(t, []downloadjob.Ending{failureOf(apperrors.ErrInterrupted)}, step.finished)
+	assert.Equal(t, []downloadjob.Ending{conclusion.EndingOf(apperrors.ErrInterrupted)}, step.finished)
 }
 
 func TestJobRunner_AManifestThatIsPutBackLater_BringsAnotherLook(
@@ -529,7 +509,7 @@ func TestJobRunner_AManifestThatIsPutBackLater_BringsAnotherLook(
 	step, row := &leftStep{}, &lateWrite{}
 	turns := parentturn.New(extendingRows{}, extendingRows{})
 	performers := map[downloadjob.Verb]Performer{downloadjob.VerbUpdate: idlePerformer{}}
-	runner := New(step, step, performers, nothingHeld{}, turns, step.lives, row.settle).(*jobRunner)
+	runner := New(step, step, performers, nothingHeld{}, turns, step.lives, row.settle, neverAfter).(*jobRunner)
 	defer runner.ledger.close()
 	runner.recovery.done = true
 	runner.recovery.unrestored = []domain.Namespace{"github.com/acme/app@v1"}

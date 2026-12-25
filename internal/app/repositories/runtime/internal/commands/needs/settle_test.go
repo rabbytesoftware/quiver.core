@@ -39,7 +39,7 @@ func TestSettle_Validate(
 func TestSettle_EmitEvent(
 	t *testing.T,
 ) {
-	left := domainRuntime.DepSyncInfo{LeftDeps: []domain.Namespace{"github.com/u/java@v17"}}
+	left := domainRuntime.DepSyncInfo{KeptDeps: []domain.Namespace{"github.com/u/java@v17"}}
 	tests := []struct {
 		name    string
 		pending domainRuntime.DepSyncInfo

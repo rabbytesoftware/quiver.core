@@ -2,6 +2,7 @@ package settle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -102,4 +103,139 @@ func TestRecord_LooksAgain(
 	require.NoError(t, settlerWith(log, arrow, runtime, &drops{}, &mocks.Manifests{}).Record(t.Context(), rollingRow, rollingTarget()))
 
 	assert.Contains(t, log.all(), "look again")
+}
+
+const (
+	gained  = domain.Namespace("github.com/user/new@v1")
+	dropped = domain.Namespace("github.com/user/old@v1")
+)
+
+type settling struct {
+	outcome domainRuntime.ExecutionOutcome
+	pending domainRuntime.DepSyncInfo
+	moved   bool
+	broken  map[string]error
+}
+
+func (s settling) settler() (
+	Settler,
+	*[]domainRuntime.DepSyncInfo,
+) {
+	arrow, runtime, log := commitFixture(!s.moved, nil)
+	get := arrow.GetFn
+	arrow.GetFn = func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error) {
+		if s.broken["row"] != nil {
+			return nil, s.broken["row"]
+		}
+		return get(ctx, ns)
+	}
+	runtime.GetRuntimeFn = func(
+		_ context.Context,
+		ns domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error) {
+		return &domainRuntime.ArrowRuntime{Ref: ns, PendingDepSync: &s.pending}, s.broken["runtime"]
+	}
+	settled := &[]domainRuntime.DepSyncInfo{}
+	runtime.SettleDepSyncFn = func(
+		_ context.Context,
+		_ domain.Namespace,
+		pending domainRuntime.DepSyncInfo,
+	) error {
+		*settled = append(*settled, pending)
+		return s.broken["settle"]
+	}
+	return settlerWith(log, arrow, runtime, &drops{}, &mocks.Manifests{}), settled
+}
+
+func TestOnUpdateEnded_WhatIsRecordedOfItsDependencies(
+	t *testing.T,
+) {
+	const succeeded, failed = domainRuntime.ExecutionOutcomeSuccess, domainRuntime.ExecutionOutcomeFailed
+	disk := errors.New("disk full")
+	names := []domain.Namespace{gained, dropped}
+	inPlace := domainRuntime.DepSyncInfo{KeptDeps: names}
+	touched := domainRuntime.DepSyncInfo{RemovedDeps: names}
+	nothing := domainRuntime.DepSyncInfo{}
+	testCases := map[string]struct {
+		given settling
+		want  []domainRuntime.DepSyncInfo
+	}{
+		"the update is in place": {
+			settling{outcome: succeeded, pending: inPlace},
+			[]domainRuntime.DepSyncInfo{nothing},
+		},
+		"its files are in place and its target moved meanwhile": {
+			settling{outcome: succeeded, pending: inPlace, moved: true},
+			[]domainRuntime.DepSyncInfo{},
+		},
+		"its steps failed": {
+			settling{outcome: failed, pending: touched},
+			[]domainRuntime.DepSyncInfo{nothing},
+		},
+		"its steps failed after an update whose commit failed": {
+			settling{outcome: failed, pending: domainRuntime.DepSyncInfo{RemovedDeps: names, KeptDeps: names[:1]}},
+			[]domainRuntime.DepSyncInfo{{KeptDeps: names[:1]}},
+		},
+		"the old version can't be put back": {
+			settling{outcome: failed, pending: touched, broken: map[string]error{"row": disk}},
+			[]domainRuntime.DepSyncInfo{},
+		},
+		"what a failed update touched can't be read": {
+			settling{outcome: failed, pending: touched, broken: map[string]error{"runtime": disk}},
+			[]domainRuntime.DepSyncInfo{},
+		},
+		"the end can't be recorded": {
+			settling{outcome: succeeded, pending: inPlace, broken: map[string]error{"settle": disk}},
+			[]domainRuntime.DepSyncInfo{nothing},
+		},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			settler, settled := tc.given.settler()
+			ended, stop := settler.Outcome(rollingRow)
+			defer stop()
+
+			settler.OnUpdateEnded(t.Context(), updateEnded(rollingRow, tc.given.outcome))
+			<-ended
+
+			assert.Equal(t, tc.want, *settled)
+		})
+	}
+}
+
+func TestSettler_AnUpdateThatWasCutOffSettlesItsDependencies(
+	t *testing.T,
+) {
+	testCases := map[string]func(
+		settler Settler,
+	) error{
+		"its steps didn't end well": func(
+			settler Settler,
+		) error {
+			return settler.RestoreInterrupted(t.Context(), rollingRow)
+		},
+		"its steps ended well": func(
+			settler Settler,
+		) error {
+			return settler.Record(t.Context(), rollingRow, rollingTarget())
+		},
+		"it was given up": func(
+			settler Settler,
+		) error {
+			settler.RestoreAbandoned(t.Context(), rollingRow)
+			return nil
+		},
+	}
+	for name, conclude := range testCases {
+		t.Run(name, func(t *testing.T) {
+			settler, settled := settling{pending: domainRuntime.DepSyncInfo{RemovedDeps: []domain.Namespace{gained, dropped}}}.settler()
+
+			require.NoError(t, conclude(settler))
+
+			assert.Equal(t, []domainRuntime.DepSyncInfo{{}}, *settled)
+		})
+	}
 }

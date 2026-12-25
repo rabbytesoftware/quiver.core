@@ -35,7 +35,7 @@ func TestSettleDepSync(
 	t *testing.T,
 ) {
 	java := []domain.Namespace{"github.com/u/java@v17"}
-	left := domainRuntime.DepSyncInfo{LeftDeps: java}
+	left := domainRuntime.DepSyncInfo{KeptDeps: java}
 	tests := []struct {
 		name    string
 		removed []domain.Namespace

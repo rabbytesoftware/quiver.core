@@ -66,7 +66,7 @@ type updater struct {
 	failures Failures
 	drops    Drops
 	look     Look
-	library  Library
+	standing Standing
 }
 
 func NewUpdater(
@@ -83,7 +83,7 @@ func NewUpdater(
 	entrance Entrance,
 	drops Drops,
 	look Look,
-	library Library,
+	standing Standing,
 ) Updater {
 	return &updater{
 		updatePlanner: &updatePlanner{
@@ -95,7 +95,7 @@ func NewUpdater(
 		failures: failures,
 		drops:    drops,
 		look:     look,
-		library:  library,
+		standing: standing,
 	}
 }
 
@@ -256,11 +256,11 @@ func (u *updater) keepInstalled(
 	if err != nil {
 		return fmt.Errorf("read what is installed: %w", err)
 	}
-	installed.Needs, err = u.library.NeededBefore(ctx, current.Namespace)
+	installed.Needs, err = u.standing.NeededBefore(ctx, current.Namespace)
 	if err != nil {
 		return fmt.Errorf("what is needed so far: %w", err)
 	}
-	installed.Aside, err = u.library.InstalledVersions(ctx, u.graph.DiffDeps(current, target.Arrow).Added)
+	installed.Aside, err = u.standing.InstalledVersions(ctx, u.graph.DiffDeps(current, target.Arrow).Added)
 	if err != nil {
 		return fmt.Errorf("which versions make way: %w", err)
 	}

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -19,34 +20,48 @@ func isRedis(
 	return name == redis
 }
 
-func TestKeepers_Of(
+type keeper struct {
+	runtime    *domainRuntime.ArrowRuntime
+	runtimeErr error
+	catalogErr error
+}
+
+func (k *keeper) keeping() *Keeping {
+	arrow := &mocks.MockArrow{ListRowsFn: func(context.Context) ([]domain.Namespace, error) {
+		return []domain.Namespace{nightlyRow}, k.catalogErr
+	}}
+	runtime := &mocks.MockRuntime{GetRuntimeFn: func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+		return k.runtime, k.runtimeErr
+	}}
+	return New(Sources{Rows: arrow, States: runtime}, domain.OSLinuxAMD64)
+}
+
+func TestKeepersOf(
 	t *testing.T,
 ) {
 	broken := errors.New("disk full")
 	tests := []struct {
 		name    string
-		given   retiring
+		given   keeper
 		want    []domain.Namespace
 		wantErr error
 	}{
 		{name: "an arrow that never ran", want: []domain.Namespace{}},
-		{name: "installed", given: retiring{keeper: keeperOf(domain.ArrowStateReady, redis)}, want: []domain.Namespace{nightlyRow}},
-		{name: "keeps another", given: retiring{keeper: keeperOf(domain.ArrowStateReady, javaOld)}, want: []domain.Namespace{}},
-		{name: "its files are gone", given: retiring{keeper: keeperOf(domain.ArrowStateAbsent, redis)}, want: []domain.Namespace{}},
+		{name: "installed", given: keeper{runtime: keeperOf(domain.ArrowStateReady, redis)}, want: []domain.Namespace{nightlyRow}},
+		{name: "keeps another", given: keeper{runtime: keeperOf(domain.ArrowStateReady, javaOld)}, want: []domain.Namespace{}},
+		{name: "its files are gone", given: keeper{runtime: keeperOf(domain.ArrowStateAbsent, redis)}, want: []domain.Namespace{}},
 		{
 			name:  "keeps nothing",
-			given: retiring{keeper: &domainRuntime.ArrowRuntime{State: domain.ArrowStateReady}},
+			given: keeper{runtime: &domainRuntime.ArrowRuntime{State: domain.ArrowStateReady}},
 			want:  []domain.Namespace{},
 		},
-		{name: "a catalog that can't be read", given: retiring{catalogErr: broken}, wantErr: broken},
-		{name: "an arrow nobody can decode", given: retiring{keeperErr: apperrors.ErrStateUnreadable}, want: []domain.Namespace{}},
-		{name: "a runtime that can't be read", given: retiring{keeperErr: broken}, wantErr: broken},
+		{name: "a catalog that can't be read", given: keeper{catalogErr: broken}, wantErr: broken},
+		{name: "an arrow nobody can decode", given: keeper{runtimeErr: apperrors.ErrStateUnreadable}, want: []domain.Namespace{}},
+		{name: "a runtime that can't be read", given: keeper{runtimeErr: broken}, wantErr: broken},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			k := &keepers{arrow: tt.given.arrow(), runtime: tt.given.runtime()}
-
-			got, err := k.of(context.Background(), isRedis)
+			got, err := tt.given.keeping().keepersOf(t.Context(), isRedis)
 
 			require.ErrorIs(t, err, tt.wantErr)
 			assert.Equal(t, tt.want, got)

@@ -28,7 +28,6 @@ type library struct {
 	places  map[string]domain.Namespace
 	moved   map[domain.Namespace]domain.Namespace
 	failing map[string]error
-	left    []domain.Namespace
 	pending *domainRuntime.DepSyncInfo
 	calls   []string
 	held    []domain.Namespace
@@ -45,7 +44,7 @@ func newLibrary() *library {
 }
 
 func (l *library) moving() moving.Moving {
-	return moving.New(l, l, l, l, l)
+	return moving.New(l, l, l, l)
 }
 
 func (l *library) carry(
@@ -179,15 +178,6 @@ func (l *library) Remove(
 	}
 	delete(l.rows, ns)
 	return nil
-}
-
-func (l *library) Retire(
-	context.Context,
-	domain.Namespace,
-	[]domain.Namespace,
-	[]domain.Namespace,
-) ([]domain.Namespace, error) {
-	return l.left, l.failing["retire"]
 }
 
 func (l *library) hold(
@@ -350,16 +340,15 @@ func TestGoOn_NothingWasMovedYet_NothingIsTakenBack(
 	assert.Empty(t, l.calls)
 }
 
-func TestTakeAway(
+func TestSettle_OnlyWhatTheFilesMayNeedStaysOnTheRow(
 	t *testing.T,
 ) {
 	kept := []domain.Namespace{"h/u/kept@v1"}
 	l := newLibrary()
 
-	require.NoError(t, l.moving().TakeAway(t.Context(), stable, []domain.Namespace{redis}, kept))
+	require.NoError(t, l.moving().Settle(t.Context(), stable, kept))
 	assert.Equal(t, &domainRuntime.DepSyncInfo{KeptDeps: kept}, l.pending)
 
-	l.left, l.failing["retire"], l.failing["settle"] = []domain.Namespace{redis}, assert.AnError, assert.AnError
-	require.ErrorIs(t, l.moving().TakeAway(t.Context(), stable, []domain.Namespace{redis}, kept), assert.AnError)
-	assert.Equal(t, &domainRuntime.DepSyncInfo{LeftDeps: []domain.Namespace{redis}, KeptDeps: kept}, l.pending)
+	l.failing["settle"] = assert.AnError
+	require.ErrorIs(t, l.moving().Settle(t.Context(), stable, kept), assert.AnError)
 }

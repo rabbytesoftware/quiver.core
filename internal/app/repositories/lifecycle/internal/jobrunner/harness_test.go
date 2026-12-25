@@ -51,31 +51,21 @@ type fakeCore struct {
 	listErr  error
 	rowErr   error
 	settled  int
-<<<<<<< HEAD
 	onRead   func()
 	onRecord func(
 		job downloadjob.Job,
 	) error
-	verdicts  []verdict
-	refresh   []string
-	restores  chan domain.Namespace
-	onRefresh func(
+	wasUnsettled bool
+	verdicts     []verdict
+	refresh      []string
+	restores     chan domain.Namespace
+	onRefresh    func(
 		ctx context.Context,
 	) error
 	works    chan work
 	stopped  chan string
 	holdSize bool
 	stuck    chan struct{}
-=======
-
-	wasUnsettled bool
-	verdicts     []verdict
-	refresh      []string
-	works        chan work
-	stopped      chan string
-	holdSize     bool
-	stuck        chan struct{}
->>>>>>> 0bde1c23
 }
 
 type switchCore struct {
@@ -356,9 +346,9 @@ type brittleQueue struct {
 	unwritable atomic.Bool
 	unreadable atomic.Bool
 	refused    chan string
-<<<<<<< HEAD
 	slow       atomic.Pointer[slowRead]
 	onFinish   func()
+	advanced   chan string
 }
 
 type slowRead struct {
@@ -378,9 +368,6 @@ func (q *brittleQueue) slowDown() *slowRead {
 	next := &slowRead{taken: make(chan struct{}), letOn: make(chan struct{})}
 	q.slow.Store(next)
 	return next
-=======
-	advanced   chan string
->>>>>>> 0bde1c23
 }
 
 func (q *brittleQueue) Queue(
@@ -484,26 +471,17 @@ func (r rows) ParentOf(
 }
 
 type harness struct {
-<<<<<<< HEAD
 	t        *testing.T
 	core     *fakeCore
 	switches *switchCore
 	queue    *brittleQueue
 	runner   jobrunner.JobRunner
 	held     holding.Holding
+	turns    *parentturn.ParentTurn
+	extends  rows
 	changes  chan downloadjob.Queue
 	pauses   chan func()
 	lasting  chan time.Duration
-=======
-	t       *testing.T
-	core    *fakeCore
-	queue   *brittleQueue
-	runner  jobrunner.JobRunner
-	held    holding.Holding
-	turns   *parentturn.ParentTurn
-	extends rows
-	changes chan downloadjob.Queue
->>>>>>> 0bde1c23
 }
 
 func newHarness(
@@ -532,17 +510,12 @@ func newHarness(
 			restores: make(chan domain.Namespace, 100),
 		},
 	}
-<<<<<<< HEAD
+	h.turns = parentturn.New(h.extends, h.extends)
 	h.switches = &switchCore{fakeCore: h.core}
 	performers := map[downloadjob.Verb]jobrunner.Performer{
 		downloadjob.VerbInstall: h.core, downloadjob.VerbUpdate: h.core, downloadjob.VerbSwitch: h.switches,
 	}
-	h.runner = jobrunner.New(queue, h.core, performers, h.held, h.core.Lives, h.core.SettleRows, h.after)
-=======
-	h.turns = parentturn.New(h.extends, h.extends)
-	performers := map[downloadjob.Verb]jobrunner.Performer{downloadjob.VerbInstall: h.core, downloadjob.VerbUpdate: h.core}
-	h.runner = jobrunner.New(queue, h.core, performers, h.held, h.turns, h.core.Lives, h.core.SettleRows)
->>>>>>> 0bde1c23
+	h.runner = jobrunner.New(queue, h.core, performers, h.held, h.turns, h.core.Lives, h.core.SettleRows, h.after)
 	require.NoError(t, queue.OnChanged(h.changed))
 	stored.Ready()
 	t.Cleanup(func() { require.NoError(t, h.runner.Stop(context.Background())) })

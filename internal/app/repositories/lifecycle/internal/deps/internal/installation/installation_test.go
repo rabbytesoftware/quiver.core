@@ -10,6 +10,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/awaiting"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/order"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/installation/internal/placing"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/entrance"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/hold"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
@@ -111,7 +112,18 @@ func newUC(
 	rt *mocks.MockRuntime,
 	g *mocks.MockGraph,
 ) *harness {
-	return &harness{installation: New(a, rt, g, bracket.NewTargets(), entrance.New(hold.New(), g)).(*installation)}
+	return newFamilyUC(a, rt, g, &placements{}, &heldLook{})
+}
+
+func newFamilyUC(
+	a *mocks.MockArrow,
+	rt *mocks.MockRuntime,
+	g *mocks.MockGraph,
+	family placing.Family,
+	dropping Dropping,
+) *harness {
+	opened := New(a, rt, g, bracket.NewTargets().Open, entrance.New(hold.New(), g), family, dropping)
+	return &harness{installation: opened.(*installation)}
 }
 
 func (h *harness) Install(
@@ -136,20 +148,12 @@ func (h *harness) Install(
 func TestNew_EveryPartReadsTheSameRepositories(
 	t *testing.T,
 ) {
-	arrow, runtime, graph, brackets := &mocks.MockArrow{}, &mocks.MockRuntime{}, &mocks.MockGraph{}, bracket.NewTargets()
-
+	arrow, runtime, graph, looking := &mocks.MockArrow{}, &mocks.MockRuntime{}, &mocks.MockGraph{}, &heldLook{}
 	entered := entrance.New(hold.New(), graph)
 
-	got := New(arrow, runtime, graph, brackets, entered)
+	got := New(arrow, runtime, graph, bracket.NewTargets().Open, entered, &placements{}, looking).(*installation)
 
-	assert.Equal(t, &installation{
-		planner: &planner{
-			Listing: order.NewListing(arrow, runtime, graph), arrow: arrow, runtime: runtime, graph: graph, brackets: brackets, entrance: entered,
-		},
-		Awaiter: awaiting.NewAwaiter(runtime),
-		arrow:   arrow,
-		runtime: runtime,
-		graph:   graph,
-		gate:    entered,
-	}, got)
+	assert.Equal(t, order.NewListing(arrow, runtime, graph), got.Listing)
+	assert.Equal(t, awaiting.NewAwaiter(runtime), got.Awaiter)
+	assert.Equal(t, []any{arrow, runtime, graph, entered, looking}, []any{got.arrow, got.runtime, got.graph, got.entrance, got.dropping})
 }
