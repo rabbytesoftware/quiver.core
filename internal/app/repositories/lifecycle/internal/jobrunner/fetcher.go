@@ -187,8 +187,11 @@ func (f *fetcher) planAgain(
 	if !moved {
 		err = f.refresh(fetching, job)
 	}
+	if err != nil {
+		return err
+	}
 	f.sizer.askAgain(job.ID)
-	return err
+	return nil
 }
 
 func (f *fetcher) wasRefreshed(
@@ -203,14 +206,15 @@ func (f *fetcher) refresh(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
-	f.mu.Lock()
-	f.refreshed[job.ID] = true
-	f.mu.Unlock()
-	refresher, reads := f.performers[job.Verb].(Refresher)
-	if !reads {
-		return nil
+	if refresher, reads := f.performers[job.Verb].(Refresher); reads {
+		if err := refresher.Refresh(ctx, job); err != nil {
+			return err
+		}
 	}
-	return refresher.Refresh(ctx, job)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.refreshed[job.ID] = true
+	return nil
 }
 
 func (f *fetcher) fetch(
