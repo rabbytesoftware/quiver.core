@@ -81,7 +81,7 @@ func (r *reconnection) UntilItEnds(
 			return job, r.withVersion(ctx, err)
 		}
 	}
-	return download.JobDTO{}, r.lost()
+	return download.JobDTO{}, r.lost(ctx)
 }
 
 func (r *reconnection) awaitCore(
@@ -105,7 +105,7 @@ func (r *reconnection) untilItAnswers(
 			return nil
 		}
 	}
-	return cmp.Or(ctx.Err(), r.lost())
+	return r.lost(ctx)
 }
 
 func pause(
@@ -119,8 +119,10 @@ func pause(
 	}
 }
 
-func (r *reconnection) lost() error {
-	return fmt.Errorf("%s: %w", r.subject, errLost)
+func (r *reconnection) lost(
+	ctx context.Context,
+) error {
+	return cmp.Or(ctx.Err(), fmt.Errorf("%s: %w", r.subject, errLost))
 }
 
 func (r *reconnection) withVersion(

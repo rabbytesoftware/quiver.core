@@ -22,6 +22,7 @@ var errListClosed = errors.New("the list closed")
 type fakeCore struct {
 	silentFor  int
 	refuses    bool
+	onRefusal  func()
 	ends       []error
 	version    string
 	versionErr error
@@ -42,6 +43,9 @@ func (f *fakeCore) Health(
 func (f *fakeCore) SubscribeDownloads(
 	context.Context,
 ) (<-chan download.QueueEventDTO, error) {
+	if f.onRefusal != nil {
+		f.onRefusal()
+	}
 	if f.refuses {
 		return nil, assert.AnError
 	}
@@ -158,6 +162,29 @@ func TestReconnection_StopsWithItsContextWhileItFollows(
 		assert.Equal(t, []component.Step{
 			{Name: returnStep, State: component.StepRunning}, {Name: returnStep, State: component.StepDone},
 		}, core.shown)
+	})
+}
+
+func TestReconnection_StopsWithItsContextAtTheLastRefusal(
+	t *testing.T,
+) {
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		core := &fakeCore{refuses: true}
+		left := mostReturns
+		core.onRefusal = func() {
+			left--
+			if left == 0 {
+				cancel()
+			}
+		}
+
+		_, err := core.reconnection().UntilItEnds(ctx)
+
+		require.Equal(t, context.Canceled, err)
 	})
 }
 
