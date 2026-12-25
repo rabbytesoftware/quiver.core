@@ -17,4 +17,12 @@ type Turns interface {
 			ctx context.Context,
 		) error,
 	) (done func(), err error)
+	WithdrawFrom(
+		ctx context.Context,
+		parent domain.Namespace,
+		extension domain.Namespace,
+		cancel func(
+			ctx context.Context,
+		) error,
+	) error
 }

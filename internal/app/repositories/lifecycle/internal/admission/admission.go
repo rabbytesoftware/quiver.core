@@ -93,7 +93,7 @@ func (a *Admission) Join(
 	}
 	undo = func(ctx context.Context) error { return a.relink(ctx, ns, before, wasLinked) }
 	link := func() error { return a.links.LinkExtension(ctx, ns, parent) }
-	return undo, a.turns.Join(ns, parent, link)
+	return undo, a.turns.Join(ctx, ns, parent, link)
 }
 
 func (a *Admission) relink(
@@ -106,7 +106,7 @@ func (a *Admission) relink(
 		return a.links.UnlinkExtension(ctx, ns)
 	}
 	link := func() error { return a.links.LinkExtension(ctx, ns, before) }
-	return a.turns.Return(ns, before, link)
+	return a.turns.Return(ctx, ns, before, link)
 }
 
 func (a *Admission) Leave(

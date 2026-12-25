@@ -1,6 +1,7 @@
 package removal
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
@@ -148,7 +149,7 @@ func (m *movingAway) asking(
 	if m.asked != m.at {
 		return
 	}
-	m.moved = m.turns.Join(maps, "github.com/acme/server@v1.*", func() error {
+	m.moved = m.turns.Join(context.Background(), maps, "github.com/acme/server@v1.*", func() error {
 		m.linked = []domain.Namespace{skins}
 		return nil
 	})
@@ -182,4 +183,37 @@ func checkMovedAway(
 	assert.NotContains(t, family.withdrawn, maps)
 	assert.Contains(t, family.withdrawn, skins)
 	assert.Equal(t, "leave", family.recorded()[len(family.recorded())-1])
+}
+
+func TestRemoveWithParent_AnExtensionCannotMoveAwayWhileItsJobIsCancelled(
+	t *testing.T,
+) {
+	for name, busy := range map[string]domain.Namespace{"the family is busy": maps, "the family is free": app} {
+		t.Run(name, func(t *testing.T) { checkHeldStill(t, busy) })
+	}
+}
+
+func checkHeldStill(
+	t *testing.T,
+	busy domain.Namespace,
+) {
+	t.Helper()
+	family := newFamily()
+	turns := parentturn.New(family, family)
+	leave, _, err := turns.Enter(t.Context(), downloadjob.Job{ID: "i", Namespace: busy, Verb: downloadjob.VerbInstall})
+	require.NoError(t, err)
+	impatient, giveUp := context.WithCancel(t.Context())
+	giveUp()
+	moved := []error{}
+	neverLinked := func() error { return assert.AnError }
+	family.waiting = map[domain.Namespace]func(){maps: func() {
+		moved = append(moved, turns.Join(impatient, maps, "github.com/acme/server@v1.*", neverLinked))
+		leave()
+	}}
+
+	require.NoError(t, family.remove(t.Context(), family.removalInTurn(turns)))
+
+	require.Len(t, moved, 1)
+	require.ErrorIs(t, moved[0], context.Canceled)
+	assert.Contains(t, family.withdrawn, maps)
 }

@@ -18,6 +18,7 @@ type ParentTurn struct {
 
 	mu     sync.Mutex
 	holds  map[domain.Namespace][]*hold
+	still  map[domain.Namespace]chan struct{}
 	onFree func()
 }
 
@@ -25,7 +26,10 @@ func New(
 	rows Rows,
 	links Links,
 ) *ParentTurn {
-	return &ParentTurn{rows: rows, links: links, holds: map[domain.Namespace][]*hold{}, onFree: func() {}}
+	return &ParentTurn{
+		rows: rows, links: links, holds: map[domain.Namespace][]*hold{}, still: map[domain.Namespace]chan struct{}{},
+		onFree: func() {},
+	}
 }
 
 func (p *ParentTurn) OnFree(
@@ -129,12 +133,75 @@ func (p *ParentTurn) leavingLocked(
 	return nil
 }
 
+func (p *ParentTurn) WithdrawFrom(
+	ctx context.Context,
+	parent domain.Namespace,
+	extension domain.Namespace,
+	cancel func(
+		ctx context.Context,
+	) error,
+) error {
+	letMove, isIts, err := p.keepStill(ctx, parent, extension)
+	if err != nil || !isIts {
+		return err
+	}
+	defer letMove()
+	return cancel(ctx)
+}
+
+func (p *ParentTurn) keepStill(
+	ctx context.Context,
+	parent domain.Namespace,
+	extension domain.Namespace,
+) (letMove func(), isIts bool, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	linked, _, err := p.links.ParentOf(ctx, extension)
+	if err != nil {
+		return nil, false, fmt.Errorf("whom %s extends: %w", extension, err)
+	}
+	if linked != parent {
+		return nil, false, nil
+	}
+	over := make(chan struct{})
+	p.still[extension] = over
+	return func() { p.letMove(extension, over) }, true, nil
+}
+
+func (p *ParentTurn) letMove(
+	extension domain.Namespace,
+	over chan struct{},
+) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.still, extension)
+	close(over)
+}
+
+func (p *ParentTurn) lockToMove(
+	ctx context.Context,
+	extension domain.Namespace,
+) error {
+	p.mu.Lock()
+	for over, isStill := p.still[extension]; isStill; over, isStill = p.still[extension] {
+		p.mu.Unlock()
+		if err := awaitOver(ctx, over); err != nil {
+			return fmt.Errorf("wait until the job of %s is withdrawn: %w", extension, err)
+		}
+		p.mu.Lock()
+	}
+	return nil
+}
+
 func (p *ParentTurn) Join(
+	ctx context.Context,
 	extension domain.Namespace,
 	parent domain.Namespace,
 	link func() error,
 ) error {
-	p.mu.Lock()
+	if err := p.lockToMove(ctx, extension); err != nil {
+		return err
+	}
 	defer p.mu.Unlock()
 	if held := p.leavingLocked(parent); held != nil {
 		return busyWith("install", held.by)
@@ -143,11 +210,14 @@ func (p *ParentTurn) Join(
 }
 
 func (p *ParentTurn) Return(
+	ctx context.Context,
 	extension domain.Namespace,
 	parent domain.Namespace,
 	link func() error,
 ) error {
-	p.mu.Lock()
+	if err := p.lockToMove(ctx, extension); err != nil {
+		return err
+	}
 	defer p.mu.Unlock()
 	return p.moveLocked(extension, parent, link)
 }

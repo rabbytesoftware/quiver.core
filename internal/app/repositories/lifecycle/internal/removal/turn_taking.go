@@ -63,28 +63,22 @@ func (r *Removal) cancelFamily(
 	if err := r.requireNoneInstalls(ctx, parent, linked, nil); err != nil {
 		return err
 	}
-	withdraw := func(
+	return r.askFamily(ctx, parent, linked, nil, r.withdrawingFrom(parent))
+}
+
+func (r *Removal) withdrawingFrom(
+	parent domain.Namespace,
+) RowFn {
+	return func(
 		ctx context.Context,
 		row domain.Namespace,
 	) error {
-		return r.withdrawFrom(ctx, parent, row)
+		withdraw := func(ctx context.Context) error { return r.withdraw(ctx, row) }
+		if row == parent {
+			return withdraw(ctx)
+		}
+		return r.turns.WithdrawFrom(ctx, parent, row, withdraw)
 	}
-	return r.askFamily(ctx, parent, linked, nil, withdraw)
-}
-
-func (r *Removal) withdrawFrom(
-	ctx context.Context,
-	parent domain.Namespace,
-	row domain.Namespace,
-) error {
-	linked, err := r.kinship.ExtensionsOf(ctx, parent)
-	if err != nil {
-		return fmt.Errorf("read the extensions of %s: %w", parent, err)
-	}
-	if row != parent && !slices.Contains(linked, row) {
-		return nil
-	}
-	return r.withdraw(ctx, row)
 }
 
 func (r *Removal) cancelJobs(
@@ -96,7 +90,7 @@ func (r *Removal) cancelJobs(
 	if err := r.requireNoneInstalls(ctx, parent, linked, removed); err != nil {
 		return err
 	}
-	return r.askFamily(ctx, parent, linked, removed, r.withdraw)
+	return r.askFamily(ctx, parent, linked, removed, r.withdrawingFrom(parent))
 }
 
 func (r *Removal) requireNoneInstalls(

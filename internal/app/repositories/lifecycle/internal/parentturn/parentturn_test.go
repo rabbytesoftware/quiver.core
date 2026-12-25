@@ -311,7 +311,7 @@ func TestJoin_TheJobBelongsToItsNewParent(
 		return nil
 	}
 
-	require.NoError(t, turns.Join(maps, olderServer, link))
+	require.NoError(t, turns.Join(t.Context(), maps, olderServer, link))
 
 	assert.Equal(t, []domain.Namespace{olderServer}, linked)
 	_, holder, busy := turns.TakeToUninstall(olderServer)
@@ -334,7 +334,7 @@ func TestJoin_AnUninstallOfTheFormerParentGoesOn(
 		synctest.Wait()
 		require.Empty(t, taken)
 
-		require.NoError(t, turns.Join(maps, olderServer, func() error { return nil }))
+		require.NoError(t, turns.Join(t.Context(), maps, olderServer, func() error { return nil }))
 
 		(<-taken)()
 	})
@@ -350,10 +350,10 @@ func TestJoin_AParentThatLeaves(
 	require.NoError(t, err)
 	neverLinked := func() error { return assert.AnError }
 
-	refused := turns.Join(maps, olderServer, neverLinked)
-	unwritten := turns.Return(maps, olderServer, neverLinked)
+	refused := turns.Join(t.Context(), maps, olderServer, neverLinked)
+	unwritten := turns.Return(t.Context(), maps, olderServer, neverLinked)
 	done()
-	afterwards := turns.Join(maps, olderServer, func() error { return nil })
+	afterwards := turns.Join(t.Context(), maps, olderServer, func() error { return nil })
 
 	assert.Equal(t, apperrors.NewFamilyBusy("install", olderServer, domain.ArrowStateUninstalling), refused)
 	require.ErrorIs(t, unwritten, assert.AnError)
@@ -374,10 +374,70 @@ func TestTakeToUninstall_NamesWhoIsBusyWhileThatOneMoves(
 		}
 	}()
 	for range often {
-		require.NoError(t, turns.Join(maps, server, func() error { return nil }))
+		require.NoError(t, turns.Join(t.Context(), maps, server, func() error { return nil }))
 	}
 
 	for range often {
 		assert.Equal(t, apperrors.NewFamilyBusy("uninstall", maps, domain.ArrowStateInstalling), <-refused)
+	}
+}
+
+func TestWithdrawFrom_AnExtensionStaysWhereItIsUntilItsJobIsCancelled(
+	t *testing.T,
+) {
+	turns, happened, answer := turnsOf(), make(chan string, 2), make(chan error, 1)
+	link := func() error {
+		happened <- "moved"
+		return nil
+	}
+	impatient, giveUp := context.WithCancel(t.Context())
+	giveUp()
+	var joined, returned error
+	cancel := func(ctx context.Context) error {
+		joined = turns.Join(impatient, maps, olderServer, link)
+		returned = turns.Return(impatient, maps, olderServer, link)
+		go func() { answer <- turns.Join(ctx, maps, olderServer, link) }()
+		happened <- "cancelled"
+		return nil
+	}
+
+	require.NoError(t, turns.WithdrawFrom(t.Context(), server, maps, cancel))
+
+	require.NoError(t, <-answer)
+	require.ErrorIs(t, joined, context.Canceled)
+	require.ErrorIs(t, returned, context.Canceled)
+	assert.Equal(t, []string{"cancelled", "moved"}, []string{<-happened, <-happened})
+}
+
+func TestWithdrawFrom_WhoseJobIsCancelled(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name      string
+		extension domain.Namespace
+		refused   error
+		want      int
+		wantErr   error
+	}{
+		{"an extension of the parent", maps, nil, 1, nil},
+		{"a job that can't be cancelled", maps, assert.AnError, 1, assert.AnError},
+		{"an extension of another version", themes, nil, 0, nil},
+		{"an extension that isn't linked", olderServer, nil, 0, nil},
+		{"an extension whose link cannot be read", unread, nil, 0, assert.AnError},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			turns, cancelled := turnsOf(), 0
+			cancel := func(context.Context) error {
+				cancelled++
+				return tc.refused
+			}
+
+			err := turns.WithdrawFrom(t.Context(), server, tc.extension, cancel)
+
+			require.ErrorIs(t, err, tc.wantErr)
+			assert.Equal(t, tc.want, cancelled)
+			assert.NoError(t, turns.Join(t.Context(), tc.extension, olderServer, func() error { return nil }))
+		})
 	}
 }
