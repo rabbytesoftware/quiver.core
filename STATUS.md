@@ -1,7 +1,7 @@
-WORKING PUSHED 2dd27fb1 (points 30 and 33 to 38; fmt, whole lint, gosec and the touched packages pass), its round is running. CHECKED 8da8872a, green
-2026-12-25T02:02:58Z
+FINISHED 2dd27fb1 on claude/atlantis-pr-misc-runaway, da23a83a on claude/atlantis-runaway
+2026-12-25T02:30:06Z
 
-Hashes: claude/atlantis-pr-misc-runaway 2dd27fb1 (on 1414726d), merged back into claude/atlantis-runaway 5d79352d.
+Hashes: claude/atlantis-pr-misc-runaway 2dd27fb1 (on 1414726d), merged back into claude/atlantis-runaway da23a83a.
 
 ## Open questions
 
@@ -48,12 +48,12 @@ Not certain: whether the Cores seen before did exactly this. It fits (processors
 
 ### After the mend
 
-| Release binary at 40c918ac, 75 s, limit of 4 GB | processor, in all | memory |
+| Release binary at 8da8872a, 75 s, limit of 4 GB | processor, in all | memory |
 |---|---|---|
-| raw host answers 429, wait 30 s | 0.2 s | 107 MB; asked again after a minute |
-| raw host blocked | 4.7 s, nothing after the 9th second | 319 MB, flat |
+| raw host answers 429, wait 30 s | 0.3 s | 105 MB; asked again after a minute |
+| raw host blocked | 2.1 s, nothing after the first 21 s | 91 MB, flat |
 
-Blocked, four shorter runs of the same code used 2.7 to 3.5 s and 253 to 257 MB; two runs of the commit before the last fixes gave 259 and 262 MB. Two earlier runs had stayed at 90 and 95 MB. Core reads the list of refs of up to 60 repositories then, once; I take the memory to be that, but took no heap profile.
+The memory of the blocked case varies: 90 to 95 MB in some runs, 253 to 319 MB in six others, of this code and of the commits before it, always flat after the first seconds. Core reads the list of refs of up to 60 repositories then, once. I take the difference to be that, but took no heap profile.
 
 ### What a fetch through git costs
 
@@ -133,6 +133,17 @@ Looked at, none goes on at once after an error that stays: filelock `Hold`; gate
 
 ## Checks
 
+### 2dd27fb1 and da23a83a, the last ones
+
+- `make fmt` and `make build-docs`: no difference. golangci-lint v2.12.1: 0 issues, over everything on 2dd27fb1, from b988305b on da23a83a. gosec: 0. `go vet` for linux, windows and darwin: clean.
+- 2dd27fb1: the job `test-coverage` as ci.yml has it, its packages dealt to three containers: 237 packages with -race, 0 failures, 96.9 % (90 % needed). Integration tests with -race: 19 packages, 0 failures.
+- claude/atlantis-runaway: the round ran on 5d79352d. Unit tests with -race: only TestIsListenedOn and TestIsAnswered fail (no IPv6 here). Integration tests with -race: 22 packages pass; in `advance`, `TestAdvance_AMissingValueOfTheTarget…` failed, because the test wrote a second `variables:` into a fixture that has one since the pipes. da23a83a changes that one line of the test; all 38 tests of `advance` pass on it.
+- Not repeated, as LEAD.md says for 33 and 34: the crash tests under load, the pairs and the blocked host. By my reading 35 to 38 don't touch them either: comments, signatures, tests and lint. The nearest change is `repo_metadata_cache.go`, which asks for the stars only. The time and memory of Core behind a blocked host are therefore of 8da8872a, not of these hashes.
+- GitHub's CI on 2dd27fb1 at 02:29 UTC: build, coverage, code quality, integration and branch model passed. The unit tests on ubuntu and windows were still running, on macos still queued, so those three aren't counted as passed.
+- Three separate reviewers read the commits after 40c918ac. What was right is mended: an arrow inside another collection read the wrong file, a short wait could end a longer one, a limit of a minute was kept for ten, the stars shared the time of the look at the refs, and a lost check of an unreadable device file is back.
+
+### Before
+
 CHECKED 8da8872a (claude/atlantis-pr-misc-runaway): green.
 
 - `make fmt` (gofumpt 0.12, goimports) and `make build-docs`: no difference. `golangci-lint` over everything: 0 issues. gosec: 0. `go vet` for linux, windows and darwin: clean.
@@ -143,11 +154,9 @@ CHECKED 8da8872a (claude/atlantis-pr-misc-runaway): green.
 - Raw host blocked, limit of 4 GB, 75 s: 2.1 s of processor, 91 MB, nothing after the first 21 s. Answering 429 with 30 s: 0.3 s, 105 MB, asked again after a minute.
 - 97252950 beside it: lint, docs, vet and gosec clean, integration 23 packages without a failure, unit tests with only TestIsListenedOn and TestIsAnswered failing (no IPv6 here).
 
-2dd27fb1 and 5d79352d: `make fmt` and `make build-docs` without a difference, golangci-lint v2.12.1 over everything 0 issues (on 5d79352d from b988305b), gosec 0, vet clean for the three systems, tests of the touched packages with -race pass. The coverage job, the unit tests with -race and the integration tests are running.
-
 ## Not done or not certain
 
-- Windows and macOS: vetted only, not run.
+- Windows and macOS: only vetted here. CI runs the unit tests there; see its state above.
 - The runaway has one dump of the goroutines (the one Go prints when memory ran out), no processor profile and no second dump.
 - The full disk was tried only with the mended binary. What was taken away wasn't measured again after b504a7fb.
 - A Core of an earlier version takes no lock, so started at the same instant it can still take the socket file of a new one.
