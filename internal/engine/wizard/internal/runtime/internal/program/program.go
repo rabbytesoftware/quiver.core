@@ -20,6 +20,7 @@ const (
 
 type Program interface {
 	Look()
+	NoteFirstOver()
 	Left() *domainRuntime.Process
 	Rest() []proclist.Entry
 	Present() []domainRuntime.ProcessID
@@ -70,6 +71,8 @@ type program struct {
 	seen    map[domainRuntime.ProcessID]sight
 	isNews  bool
 
+	isFirstOver bool
+
 	isToDie bool
 	refused error
 }
@@ -106,6 +109,7 @@ func (p *program) Without(
 	) bool,
 ) Program {
 	rest := New(p.list, p.browser, p.ticker, p.process).(*program)
+	rest.isFirstOver = p.isFirstOver
 	if isApart != nil {
 		rest.isApart = isApart
 	}

@@ -33,16 +33,23 @@ func (p *baseProcess) collectFirst() {
 }
 
 func (p *baseProcess) leaveFirst(
-	ended <-chan error,
+	told <-chan struct{},
 ) {
 	p.awaitKill()
+	left := p.stillThere()
+	if !p.isToldOver() {
+		p.left = left
+		go p.reapAfter(told)
+		return
+	}
 	p.left = p.stillThere()
-	go p.reapAfter(ended)
+	p.reap()
+	p.noteExit(p.cmd.ProcessState.ExitCode())
 }
 
 func (p *baseProcess) reapAfter(
-	ended <-chan error,
+	told <-chan struct{},
 ) {
-	<-ended
+	<-told
 	p.reap()
 }

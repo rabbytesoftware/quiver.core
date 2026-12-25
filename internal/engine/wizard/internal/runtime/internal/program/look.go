@@ -28,6 +28,16 @@ func (p *program) isOver() bool {
 	return len(p.noted) == 0
 }
 
+func (p *program) NoteFirstOver() {
+	p.isFirstOver = true
+}
+
+func (p *program) isToldOver(
+	process domainRuntime.ProcessID,
+) bool {
+	return p.isFirstOver && process == p.first
+}
+
 func (p *program) Look() {
 	p.lookFrom(nil)
 	if p.isOver() {
@@ -38,7 +48,7 @@ func (p *program) Look() {
 func (p *program) lookFrom(
 	known []domainRuntime.ProcessID,
 ) {
-	family := p.familyOf(known)
+	family := slices.DeleteFunc(p.familyOf(known), p.isToldOver)
 	p.forget(family)
 	p.meet(family)
 	p.noted = slices.DeleteFunc(family, p.isLeftAlone)

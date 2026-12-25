@@ -372,8 +372,16 @@ func TestWait_OneCannotBeKilled_IsLeftInTheEnd(
 	t *testing.T,
 ) {
 	ctx, cancel := context.WithCancel(t.Context())
-	proc, err := New(ctx, longRunning(), domainRuntime.Family{}, proclist.New().Identify, openUndying, testGrace)
-	require.NoError(t, err)
+	proc := newBaseProcess(ctx, longRunning(), openUndying, testGrace)
+	told := make(chan struct{})
+	t.Cleanup(func() { close(told) })
+	proc.awaitFirst = func(
+		int,
+	) error {
+		<-told
+		return nil
+	}
+	require.NoError(t, proc.start(ctx, proclist.New().Identify))
 
 	cancel()
 	require.ErrorIs(t, proc.Wait(ctx, unmoved(t)), context.Canceled)
