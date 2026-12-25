@@ -1,7 +1,7 @@
-WORKING CHECKED 8da8872a, green (numbers under Checks). 6d53f93f has points 30, 33 and 34, ready to review; its round is running
-2026-12-25T01:57:19Z
+WORKING PUSHED 2dd27fb1 (points 30 and 33 to 38; fmt, whole lint, gosec and the touched packages pass), its round is running. CHECKED 8da8872a, green
+2026-12-25T02:02:58Z
 
-Hashes: claude/atlantis-pr-misc-runaway 6d53f93f (on 1414726d), merged back into claude/atlantis-runaway dc0d41c5.
+Hashes: claude/atlantis-pr-misc-runaway 2dd27fb1 (on 1414726d), merged back into claude/atlantis-runaway 5d79352d.
 
 ## Open questions
 
@@ -143,7 +143,7 @@ CHECKED 8da8872a (claude/atlantis-pr-misc-runaway): green.
 - Raw host blocked, limit of 4 GB, 75 s: 2.1 s of processor, 91 MB, nothing after the first 21 s. Answering 429 with 30 s: 0.3 s, 105 MB, asked again after a minute.
 - 97252950 beside it: lint, docs, vet and gosec clean, integration 23 packages without a failure, unit tests with only TestIsListenedOn and TestIsAnswered failing (no IPv6 here).
 
-6d53f93f and dc0d41c5: `make fmt` and `make build-docs` without a difference, lint 0 issues, vet clean for the three systems. The coverage job, the unit tests with -race and the integration tests are running.
+2dd27fb1 and 5d79352d: `make fmt` and `make build-docs` without a difference, golangci-lint v2.12.1 over everything 0 issues (on 5d79352d from b988305b), gosec 0, vet clean for the three systems, tests of the touched packages with -race pass. The coverage job, the unit tests with -race and the integration tests are running.
 
 ## Not done or not certain
 
