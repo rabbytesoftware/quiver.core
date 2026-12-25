@@ -62,7 +62,7 @@ func checkBeginDuringTheTurn(
 	carrying, abandon := context.WithCancelCause(t.Context())
 	answered := make(chan error, 1)
 
-	require.NoError(t, turned.turns.Take(t.Context(), "a", func() error {
+	require.NoError(t, turned.inTurn(t.Context(), "a", func() error {
 		go func() { answered <- begin(carrying, domainRuntime.RunOrder{JobID: "a"}) }()
 		synctest.Wait()
 		assert.Empty(t, begun, "no run can begin between the look and the end")

@@ -886,7 +886,8 @@ again by the new daemon (the same recovery as any restart). The aside is removed
 the new daemon is healthy, since it is the rollback; a crash in between leaves it for the next
 swap to clear. Steps are logged to `logs/self-update.log`.
 
-The CLI follows the job of an install or an update of any arrow across an end of Core. When the download list closes, it
+The CLI follows the job of an install or an update of any arrow across an end of Core. When the download list closes, or Core
+stops answering while the CLI reads how the job ended (no connection, or 503), it
 waits up to four minutes for Core to answer again, follows the job there to its end, and says which version the row is at.
 When the job is done and the row names another version than the job's target, it says so and exits with a failure.
 When Core doesn't answer, it says that the connection was lost, that the outcome is unknown and that it may have gone on,

@@ -115,7 +115,7 @@ func New(
 	names, needs := hold.New(), hold.NewNeeds()
 	entered := entrance.New(names, graph)
 	guarded := &enteredRuntime{Runtime: turned, names: names}
-	withdrawing := &withdrawer{runtime: runtime, queue: queue, holding: held, needs: needs, inTurn: turned.turns.Take}
+	withdrawing := &withdrawer{runtime: runtime, queue: queue, holding: held, needs: needs, inTurn: turned.inTurn}
 	targetDeps := deps.NewTargetDeps(arrow, guarded, graph, withdrawing.Withdraw)
 	settler := settle.New(arrow, runtime, targets, inFlight, targetDeps, held)
 	withdrawing.restore = settler.RestoreInterrupted
