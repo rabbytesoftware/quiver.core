@@ -1,5 +1,5 @@
-WORKING the rounds of 50e8a28e, 4a5e20d3 and bf128839 are running. FINISHED before: 2dd27fb1, da23a83a
-2026-12-25T03:32:03Z
+STOPPED 4a5e20d3 (own-update, checked), c43c9bd8 (ends), bf128839 (misc), a29148cd (words). FINISHED before: 2dd27fb1, da23a83a
+2026-12-25T03:52:02Z
 
 Hashes: claude/atlantis-pr-misc-runaway 2dd27fb1 (on 1414726d), merged back into claude/atlantis-runaway da23a83a.
 
@@ -7,13 +7,32 @@ Hashes: claude/atlantis-pr-misc-runaway 2dd27fb1 (on 1414726d), merged back into
 
 None.
 
-## Points 39 to 43
+## Points 39 to 48
+
+Stopped at 03:51 UTC on the note of 03:49. Everything is committed and pushed, no work tree holds a change, all runs are ended.
 
 | Branch | Hash | State |
 |---|---|---|
-| claude/atlantis-ends (39, 40, 43) | 50e8a28e | pushed, its round is running |
-| claude/atlantis-own-update (41) | 4a5e20d3 | pushed, its round is running |
-| claude/atlantis-misc (42, and the steps below) | bf128839 | pushed, its round comes after those two |
+| claude/atlantis-own-update (41) | 4a5e20d3 | **CHECKED 4a5e20d3**: the full round is through |
+| claude/atlantis-ends (39, 40, 43) | c43c9bd8 | done, **not checked**: the round ran on 50e8a28e and had two failures that need another look, see below |
+| claude/atlantis-misc (42, and the steps of the crash tests) | bf128839 | done, **not checked**: only `make fmt` and lint are through, the round was ended |
+| claude/atlantis-words (46, 47) | a29148cd | done, **not checked**: only its own packages were run |
+| point 48 | none | **not begun**; nothing of it is in a branch |
+
+### What was run
+
+- **4a5e20d3:** `make fmt`, lint from ec65c96d, gosec, docs, vet for the three systems and for the integration tests: clean. Unit tests with -race: 340 packages pass; only TestIsListenedOn and TestIsAnswered fail (no IPv6 here). Integration tests with -race: 25 packages, 0 failures.
+- **50e8a28e:** the same static checks clean, lint from 0d8531c9. Unit tests with -race: 279 packages pass; besides the two IPv6 tests, `TestBroadcaster_Push_OverflowDisconnectClosesWithTryAgainLater` (`internal/api/ws`) failed once, after 11.5 s, with two rounds on 4 processors: close 1006 instead of 1013. The branch doesn't touch that package, and alone the test passed 20 of 20 with -race. As I read it the pushes took longer than the write timeout before the test began to read, so it depends on time; not proven, not mended. Integration tests with -race: 22 packages pass; in `advance`, `TestAdvance_AMissingValueOfTheTarget...` failed on the fixture with two `variables:`. c43c9bd8 is da23a83a taken over for that, and **has not been run on this branch**.
+- **bf128839:** `make fmt` and lint clean. Before that, `internal/app` and the recommendation packages passed (f45b543b), and three runs of the crash suite with the last commit, with no shell left.
+- **a29148cd:** the wizard, errors, api and cli packages passed on 0239f581 but for two of my own new tests, which compared the wrong thing. a29148cd mends those and the packages of `unpack` pass. `make fmt`, lint, gosec, docs, the whole unit and integration tests: not run.
+- Nothing of 43, 46 or 47 has run on Windows, and nothing of 39 and 40 on macOS. The Windows tests are compiled only.
+
+### Left to do
+
+- 48, as your note says. I haven't checked your reading of it against the code.
+- A full round on c43c9bd8, bf128839 and a29148cd.
+- `tests/kit/held_step_unix.go` of bf128839 belongs on every branch that has that file.
+- The integration round left about 27 `sleep 3600` of fixtures behind, which end by themselves after an hour. I haven't looked for the test they come from.
 
 ### 39. A program that ended before its kill
 
@@ -59,6 +78,17 @@ None.
 - `tests/kit/held_step_unix.go`, from 8da8872a: the step of a simulated crash waits on a pipe of the test. When the test was over nobody opened that pipe any more, so its shell waited for good, without using a processor. Each run of the crash tests left four; I found 515 of them here, all of my own runs. My earlier "no process left" was about the pairs of Cores, and the crash tests weren't looked at for this.
 - Mend: when the test ends it opens both pipes and closes them, so whoever still waits goes on and ends. Three runs of the crash suite leave 12 shells at 2dd27fb1 and none at bf128839.
 - It is on claude/atlantis-misc only. claude/atlantis-pr-misc-runaway, claude/atlantis-runaway and claude/atlantis-ends have the same file without it, so it should go where they go.
+
+### 46. A missing value is named
+
+- `describe.go`: `missing_variable` gives the whole text. `docs/spec/http-api.md` follows. Test: a line in `TestDescribe_WrappedErrors`, fails on the old code.
+
+### 47. A file that can't be replaced
+
+- The "file exists" comes from the unpacking, not from a rename: `unpack/internal/guard/guard.go`, `place`, and `unpack/internal/binary/binary.go`, `copyExecutable`, removed the old file, threw the refusal away and then created the new one, which must not exist. That is so since the unpacking came (5601efbc or later; I didn't look for the exact commit).
+- Mend: the refusal to remove is the error, with the name of the file. On Windows a sharing violation, a lock and a denied access are told as "another program has it open", with the system's own words behind (`workfs/in_use.go`). The renames of `workfs.Swap`, `portable` and `fetch` say it the same way; they told the first reason already. A denied access can in rare cases be a matter of rights, which is why the system's words stay.
+- The switch itself moves no files: `vault.Rehome` only writes down who has the folder.
+- Tests: `TestGuard_File_WhatIsThereCannotGo_TellsThatReason` and `TestCopyExecutable_WhatIsThereCannotGo_TellsThatReason` fail on the old code, with "openat full: file exists". On Windows, with an open handle: `TestGuard_File_AnotherProgramHasItOpen_SaysSo` and `TestSwap_AFileInItIsOpen_SaysSo`, compiled, not run.
 
 ## Fault 1: neither Core leaves
 
