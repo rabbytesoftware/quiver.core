@@ -2,12 +2,14 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	gormdb "gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/auth"
 )
@@ -26,10 +28,7 @@ type deviceRow struct {
 
 func (deviceRow) TableName() string { return "auth_devices" }
 
-// Store is the read model kept in step with the device aggregate.
 type Store interface {
-	// Upsert writes the full current state of one device, creating it on
-	// first pairing and overwriting on every later change.
 	Upsert(
 		ctx context.Context,
 		d auth.Device,
@@ -38,8 +37,6 @@ type Store interface {
 		ctx context.Context,
 		deviceID string,
 	) (auth.Device, error)
-	// GetByTokenHash is the hot path: every authenticated tcp:// request looks
-	// a device up by its bearer token's hash.
 	GetByTokenHash(
 		ctx context.Context,
 		tokenHash string,
@@ -47,25 +44,28 @@ type Store interface {
 	List(
 		ctx context.Context,
 	) ([]auth.Device, error)
+	Close() error
 }
 
 type gormStore struct {
 	db *gormdb.DB
 }
 
-// New constructs a Store, migrating the auth_devices table if needed.
 func New(
-	db *gormdb.DB,
+	path string,
 ) (Store, error) {
-	if db == nil {
-		return nil, fmt.Errorf("device store: db is required")
+	db, err := sqlite.OpenDB(path)
+	if err != nil {
+		return nil, fmt.Errorf("device store: %w", err)
 	}
-
 	if err := db.AutoMigrate(&deviceRow{}); err != nil {
-		return nil, fmt.Errorf("device store: migrate: %w", err)
+		return nil, errors.Join(fmt.Errorf("device store: migrate: %w", err), sqlite.CloseDB(db))
 	}
-
 	return &gormStore{db: db}, nil
+}
+
+func (s *gormStore) Close() error {
+	return sqlite.CloseDB(s.db)
 }
 
 func (s *gormStore) Upsert(

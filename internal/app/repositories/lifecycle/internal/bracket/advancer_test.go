@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -24,7 +25,10 @@ type patchFixture struct {
 	advanced []domain.Available
 }
 
-func newPatchFixture(state domain.ArrowState, available *domain.Available) *patchFixture {
+func newPatchFixture(
+	state domain.ArrowState,
+	available *domain.Available,
+) *patchFixture {
 	f := &patchFixture{}
 	f.arrow = &mocks.MockArrow{
 		ResolveCataloguedFn: func(_ context.Context, ns domain.Namespace) (domain.Namespace, error) {
@@ -36,7 +40,12 @@ func newPatchFixture(state domain.ArrowState, available *domain.Available) *patc
 		CheckAvailableFn: func(context.Context, domain.Namespace) (*domain.Available, error) {
 			return available, nil
 		},
-		AdvanceFn: func(_ context.Context, _ domain.Namespace, target domain.Available) error {
+		AdvanceFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+			target domain.Available,
+			_ *manifest.Fetched,
+		) error {
 			f.advanced = append(f.advanced, target)
 			return nil
 		},
@@ -54,16 +63,24 @@ func (f *patchFixture) update(ns domain.Namespace) (models.UpdateResult, error) 
 	return NewAdvancer(f.arrow, f.runtime, f.graph, NewTargets()).Recheck(context.Background(), ns)
 }
 
-func TestArrowUpdate_NotInstalled_AdvancesTheCatalogRow(t *testing.T) {
+func addsDependency(
+	added domain.Namespace,
+) func(current, next *domain.Arrow) models.DepDiff {
+	return func(_, _ *domain.Arrow) models.DepDiff {
+		return models.DepDiff{Added: []domain.Namespace{added}}
+	}
+}
+
+func TestArrowUpdate_NotInstalled_AdvancesTheCatalogRow(
+	t *testing.T,
+) {
 	states := []domain.ArrowState{"", domain.ArrowStateAbsent, domain.ArrowStateRemoved}
 	for _, state := range states {
 		t.Run(string(state), func(t *testing.T) {
 			target := rollingTarget()
 			added := domain.Namespace("github.com/user/tool@stable")
 			f := newPatchFixture(state, &target)
-			f.graph.DiffDepsFn = func(_, _ *domain.Arrow) models.DepDiff {
-				return models.DepDiff{Added: []domain.DependencyEdge{{Namespace: added}}}
-			}
+			f.graph.DiffDepsFn = addsDependency(added)
 
 			result, err := f.update(rollingRow)
 
@@ -112,14 +129,21 @@ func TestArrowUpdate_CurrentRow_IsANoOp(t *testing.T) {
 	assert.Equal(t, models.UpdateResult{}, result)
 }
 
-func TestArrowUpdate_BareNamespaceResolvesToCataloguedRow(t *testing.T) {
+func TestArrowUpdate_BareNamespaceResolvesToCataloguedRow(
+	t *testing.T,
+) {
 	target := rollingTarget()
 	f := newPatchFixture(domain.ArrowStateAbsent, &target)
 	var advancedOn domain.Namespace
 	f.arrow.ResolveCataloguedFn = func(context.Context, domain.Namespace) (domain.Namespace, error) {
 		return rollingRow, nil
 	}
-	f.arrow.AdvanceFn = func(_ context.Context, ns domain.Namespace, _ domain.Available) error {
+	f.arrow.AdvanceFn = func(
+		_ context.Context,
+		ns domain.Namespace,
+		_ domain.Available,
+		_ *manifest.Fetched,
+	) error {
 		advancedOn = ns
 		return nil
 	}
@@ -130,7 +154,28 @@ func TestArrowUpdate_BareNamespaceResolvesToCataloguedRow(t *testing.T) {
 	assert.Equal(t, rollingRow, advancedOn)
 }
 
-func TestArrowUpdate_Failures(t *testing.T) {
+func readableOnce(
+	then error,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	reads := 0
+	return func(
+		_ context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error) {
+		reads++
+		if reads > 1 {
+			return nil, then
+		}
+		return &domain.Arrow{Namespace: ns}, nil
+	}
+}
+
+func TestArrowUpdate_Failures(
+	t *testing.T,
+) {
 	boom := errors.New("boom")
 
 	testCases := []struct {
@@ -170,20 +215,20 @@ func TestArrowUpdate_Failures(t *testing.T) {
 		{
 			name: "advance fails",
 			arrange: func(f *patchFixture) {
-				f.arrow.AdvanceFn = func(context.Context, domain.Namespace, domain.Available) error { return boom }
+				f.arrow.AdvanceFn = func(
+					context.Context,
+					domain.Namespace,
+					domain.Available,
+					*manifest.Fetched,
+				) error {
+					return boom
+				}
 			},
 		},
 		{
 			name: "advanced row cannot be read back",
 			arrange: func(f *patchFixture) {
-				reads := 0
-				f.arrow.GetFn = func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
-					reads++
-					if reads > 1 {
-						return nil, boom
-					}
-					return &domain.Arrow{Namespace: ns}, nil
-				}
+				f.arrow.GetFn = readableOnce(boom)
 			},
 		},
 	}
@@ -218,7 +263,12 @@ func newRaceFixture() *raceFixture {
 	f := &raceFixture{log: &callLog{}, state: domain.ArrowStateAbsent, waiting: make(chan struct{})}
 	f.patch = newPatchFixture(domain.ArrowStateAbsent, &target)
 	f.patch.arrow.ExistsFn = func(context.Context, domain.Namespace) (bool, error) { return true, nil }
-	f.patch.arrow.AdvanceFn = func(context.Context, domain.Namespace, domain.Available) error {
+	f.patch.arrow.AdvanceFn = func(
+		context.Context,
+		domain.Namespace,
+		domain.Available,
+		*manifest.Fetched,
+	) error {
 		f.log.add("advance")
 		return nil
 	}
@@ -227,7 +277,7 @@ func newRaceFixture() *raceFixture {
 		defer f.stateMu.Unlock()
 		return f.state, nil
 	}
-	f.patch.runtime.BeginInstallFn = func(context.Context, domain.Namespace, map[string]string) error {
+	f.patch.runtime.BeginInstallFn = func(context.Context, domainRuntime.RunOrder) error {
 		f.log.add("begin install")
 		f.setState(domain.ArrowStateInstalling)
 		return nil
@@ -265,17 +315,21 @@ func block(entered chan<- struct{}) (wait, release func()) {
 	return wait, func() { close(unblock) }
 }
 
-// An install that starts while PATCH is advancing a never-installed row
-// waits for the advance, so it plans the dependencies of the advanced
-// manifest and assembles it with the advanced ref.
-func TestArrowUpdate_InstallDuringAdvance_WaitsForTheAdvance(t *testing.T) {
+func TestArrowUpdate_InstallDuringAdvance_WaitsForTheAdvance(
+	t *testing.T,
+) {
 	f := newRaceFixture()
 	entered := make(chan struct{})
 	wait, release := block(entered)
 	advance := f.patch.arrow.AdvanceFn
-	f.patch.arrow.AdvanceFn = func(ctx context.Context, ns domain.Namespace, target domain.Available) error {
+	f.patch.arrow.AdvanceFn = func(
+		ctx context.Context,
+		ns domain.Namespace,
+		target domain.Available,
+		known *manifest.Fetched,
+	) error {
 		wait()
-		return advance(ctx, ns, target)
+		return advance(ctx, ns, target, known)
 	}
 
 	patchErr := make(chan error, 1)
@@ -298,16 +352,16 @@ func TestArrowUpdate_InstallDuringAdvance_WaitsForTheAdvance(t *testing.T) {
 
 	require.NoError(t, <-patchErr)
 	require.NoError(t, <-installErr)
-	assert.Equal(t, []string{"advance", "plan", "begin install"}, f.log.all())
+	assert.Equal(t, []string{"advance", "plan", "plan", "plan", "begin install"}, f.log.all())
 }
 
-// PATCH that reaches a row while its install is being assembled waits for
-// it, then finds the row installed and advances nothing.
-func TestArrowUpdate_AdvanceDuringInstall_AdvancesNothing(t *testing.T) {
+func TestArrowUpdate_AdvanceDuringInstall_AdvancesNothing(
+	t *testing.T,
+) {
 	f := newRaceFixture()
 	entered := make(chan struct{})
 	wait, release := block(entered)
-	f.patch.runtime.BeginInstallFn = func(context.Context, domain.Namespace, map[string]string) error {
+	f.patch.runtime.BeginInstallFn = func(context.Context, domainRuntime.RunOrder) error {
 		wait()
 		f.log.add("begin install")
 		f.setState(domain.ArrowStateInstalling)
@@ -334,7 +388,7 @@ func TestArrowUpdate_AdvanceDuringInstall_AdvancesNothing(t *testing.T) {
 
 	require.NoError(t, <-installErr)
 	require.NoError(t, <-patchErr)
-	assert.Equal(t, []string{"plan", "begin install"}, f.log.all())
+	assert.Equal(t, []string{"plan", "plan", "plan", "begin install"}, f.log.all())
 }
 
 // A PATCH whose caller gives up while an install holds the row advances
@@ -378,9 +432,9 @@ func TestRuntimeInstall_WaitingForTheRow_CallerCanGiveUp(t *testing.T) {
 	assert.Empty(t, f.log.all())
 }
 
-// An install that waited on the row finds it installed meanwhile and begins
-// nothing.
-func TestRuntimeInstall_RowInstalledWhileWaiting_BeginsNothing(t *testing.T) {
+func TestRuntimeInstall_RowInstalledWhileWaiting_BeginsNothing(
+	t *testing.T,
+) {
 	f := newRaceFixture()
 	release, err := f.install.targets.Open(context.Background(), rollingRow)
 	require.NoError(t, err)
@@ -398,18 +452,18 @@ func TestRuntimeInstall_RowInstalledWhileWaiting_BeginsNothing(t *testing.T) {
 
 	assert.False(t, <-began)
 	require.NoError(t, <-installErr)
-	assert.Equal(t, []string{"plan"}, f.log.all())
+	assert.Equal(t, []string{"plan", "plan"}, f.log.all())
 }
 
-// A state read that fails under the row's bracket begins nothing.
-func TestRuntimeInstall_StateReadFailsUnderTheBracket(t *testing.T) {
+func TestRuntimeInstall_StateReadFailsUnderTheBracket(
+	t *testing.T,
+) {
 	f := newRaceFixture()
+	const readBeginningTheInstall = 5
 	reads := 0
 	f.patch.runtime.GetStateFn = func(context.Context, domain.Namespace) (domain.ArrowState, error) {
 		reads++
-		// The first read under the bracket decides whether the row advances
-		// to a release ahead; the second is the one that begins the install.
-		if reads > 2 {
+		if reads == readBeginningTheInstall {
 			return "", assert.AnError
 		}
 		return domain.ArrowStateAbsent, nil
@@ -418,7 +472,7 @@ func TestRuntimeInstall_StateReadFailsUnderTheBracket(t *testing.T) {
 	_, err := f.install.Install(context.Background(), rollingRow, nil)
 
 	require.ErrorIs(t, err, assert.AnError)
-	assert.Equal(t, []string{"plan"}, f.log.all())
+	assert.Equal(t, []string{"plan", "plan", "plan"}, f.log.all())
 }
 
 // A dependency install whose caller gives up while another holds the

@@ -64,10 +64,15 @@ func (s *VersioningSuite) release(storer *memory.Storage, tag string) {
 	s.mutate(func() { kit.AddTaggedCommitToRepo(s.T(), storer, tag, runnableYAML(tag+" content")) })
 }
 
-func (s *VersioningSuite) addAndInstall(env *kit.Env, tc *kit.TypedClient, ns string) {
+func (s *VersioningSuite) addAndInstall(
+	env *kit.Env,
+	tc *kit.TypedClient,
+	ns string,
+) {
 	s.Require().Equal(http.StatusCreated, tc.Add(ns))
 	s.Require().Equal(http.StatusAccepted, tc.Install(ns, nil))
 	env.WaitForState(s.T(), ns, domain.ArrowStateReady, wait)
+	env.WaitForIdleQueue(s.T())
 }
 
 // listState reports the state the catalog list gives the row filed under ref.
@@ -251,9 +256,6 @@ func (m *liveSnapshots) FreshSnapshot(ctx context.Context, ns domain.Namespace) 
 	return m.Manifold.FreshSnapshot(ctx, ns)
 }
 
-// The passive check runs at most once per TTL window: later reads inside the
-// window do not reach the remote, so a release published meanwhile stays
-// unseen until the next check is due.
 func (s *VersioningSuite) TestVersionDrift_TTL_SecondCallWithinWindowDoesNotRecheckImmediately() {
 	key := "quiver-test/version-drift-ttl"
 	storer := s.releasedRepo(key)
@@ -266,6 +268,7 @@ func (s *VersioningSuite) TestVersionDrift_TTL_SecondCallWithinWindowDoesNotRech
 	ns := kit.NSFor(key, "stable")
 
 	s.addAndInstall(env, tc, ns)
+	live.calls.Store(0)
 	s.release(storer, "v1.1.0")
 
 	kit.WaitForDetail(s.T(), tc, ns, "the first check's answer", wait,

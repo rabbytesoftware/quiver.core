@@ -7,7 +7,7 @@ targets:
     lifecycle:
       install:
         - type: run
-          command: sleep 5
+          command: sleep 3600
           title: Long step
           timeout: 1s
           exit_on_failure: true

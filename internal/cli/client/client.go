@@ -19,17 +19,12 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/gateway"
 )
 
-// Client talks to one quiver.core instance.
 type Client struct {
 	http    *http.Client
 	baseURL string
 	wsURL   string
 	socket  string
 
-	// tokenMu guards token: send (and dialRuntime, in ws.go) read it to
-	// build every outbound request's Authorization header, while roundtrip
-	// (and dialRuntime) write it after a 401 recovery — both can run
-	// concurrently when a caller fires off parallel requests.
 	tokenMu        sync.RWMutex
 	token          string
 	onUnauthorized UnauthorizedHandler
@@ -140,10 +135,10 @@ func encodeNS(ns string) string {
 	return url.PathEscape(ns)
 }
 
-// envelope is the shared v0 response wrapper.
 type envelope struct {
 	Success   bool            `json:"success"`
 	Error     string          `json:"error"`
+	Code      string          `json:"code"`
 	Namespace string          `json:"namespace"`
 	Data      json.RawMessage `json:"data"`
 }
@@ -184,9 +179,6 @@ func (c *Client) send(
 	return resp.StatusCode, raw, nil
 }
 
-// roundtrip performs a request and returns the raw status and body,
-// transparently retrying once through onUnauthorized on a 401 — see
-// UnauthorizedHandler's doc comment.
 func (c *Client) roundtrip(
 	ctx context.Context,
 	method, path string,
@@ -202,11 +194,6 @@ func (c *Client) roundtrip(
 
 	token, pairErr := c.onUnauthorized(ctx, c)
 	if pairErr != nil {
-		// The original 401 is no longer the useful signal here: the caller
-		// asked to auto-recover and recovery itself failed, so this is a
-		// connectivity/auth-repair failure, not "the daemon rejected this
-		// specific request" — matching dialRuntime's WS-side contract for
-		// the same failure shape.
 		return 0, nil, &ConnError{Server: c.baseURL, Err: pairErr}
 	}
 	c.setToken(token)
@@ -229,38 +216,43 @@ func (c *Client) do(
 	return c.decode(status, raw, out)
 }
 
-// doMutation performs a mutating request and reports whether the server
-// accepted asynchronous work (202) rather than completing it as a no-op (200).
 func (c *Client) doMutation(
 	ctx context.Context,
-	method, path string,
+	method string,
+	path string,
 	reqBody []byte,
-) (bool, error) {
+) (accepted json.RawMessage, started bool, err error) {
 	status, raw, err := c.roundtrip(ctx, method, path, reqBody)
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	if err := c.decode(status, raw, nil); err != nil {
-		return false, err
+		return nil, false, err
 	}
-	return status == http.StatusAccepted, nil
+	if status != http.StatusAccepted {
+		return nil, false, nil
+	}
+	env := envelope{}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return nil, false, fmt.Errorf("client: decode response: %w", err)
+	}
+	return env.Data, true, nil
 }
 
-// decode unwraps the envelope, mapping failures to APIError.
-func (c *Client) decode(status int, raw []byte, out any) error {
+func (c *Client) decode(
+	status int,
+	raw []byte,
+	out any,
+) error {
 	var env envelope
 	envErr := json.Unmarshal(raw, &env)
 
 	if status >= http.StatusBadRequest {
-		msg := strings.TrimSpace(string(raw))
-		if envErr == nil && env.Error != "" {
-			msg = env.Error
-		}
-		return &APIError{Status: status, Message: msg, Namespace: env.Namespace}
+		return refusal(status, raw, env, envErr)
 	}
 
 	if envErr == nil && !env.Success && env.Error != "" {
-		return &APIError{Status: status, Message: env.Error, Namespace: env.Namespace}
+		return &APIError{Status: status, Code: env.Code, Message: env.Error, Namespace: env.Namespace}
 	}
 
 	if out == nil {
@@ -270,6 +262,18 @@ func (c *Client) decode(status int, raw []byte, out any) error {
 		return fmt.Errorf("client: decode response data: %w", err)
 	}
 	return nil
+}
+
+func refusal(
+	status int,
+	raw []byte,
+	env envelope,
+	envErr error,
+) error {
+	if envErr != nil || env.Error == "" {
+		return &APIError{Status: status, Code: env.Code, Message: strings.TrimSpace(string(raw)), Namespace: env.Namespace}
+	}
+	return &APIError{Status: status, Code: env.Code, Message: env.Error, Namespace: env.Namespace}
 }
 
 // doRaw performs a request whose response is not enveloped (e.g. /v0/health).

@@ -70,7 +70,9 @@ func toTargets(rawTargets map[string]targetV0) (map[string]models.PrecompiledTar
 	return result, nil
 }
 
-func toTarget(t targetV0) (models.PrecompiledTarget, error) {
+func toTarget(
+	t targetV0,
+) (models.PrecompiledTarget, error) {
 	tools := toNamespaces(t.Tools)
 	services := toNamespaces(t.Services)
 
@@ -79,7 +81,7 @@ func toTarget(t targetV0) (models.PrecompiledTarget, error) {
 		return models.PrecompiledTarget{}, fmt.Errorf("invalid lifecycle: %w", err)
 	}
 
-	methods, err := toMethods(t.Methods)
+	methods, err := toMethods(t.Methods.ByName)
 	if err != nil {
 		return models.PrecompiledTarget{}, fmt.Errorf("invalid methods: %w", err)
 	}
@@ -92,6 +94,7 @@ func toTarget(t targetV0) (models.PrecompiledTarget, error) {
 		Exports:      toExports(t.Exports),
 		Lifecycle:    lifecycle,
 		Methods:      methods,
+		MethodOrder:  t.Methods.Order,
 		Expose:       toExpose(t.Expose),
 	}, nil
 }
@@ -116,6 +119,7 @@ func toExposeEntries(
 		result[i] = domain.ExposeEntry{
 			Name:       e.Name,
 			Path:       e.Path,
+			Process:    e.Process,
 			Icon:       e.Icon,
 			Categories: e.Categories,
 		}
@@ -173,9 +177,11 @@ func toGenerator(
 		return nil
 	}
 	return &domain.ArrowGenerator{
-		Name:       g.Name,
-		Confidence: g.Confidence,
-		Warnings:   g.Warnings,
+		Name:            g.Name,
+		Confidence:      g.Confidence,
+		Warnings:        g.Warnings,
+		Platforms:       g.Platforms,
+		GeneralWarnings: g.GeneralWarnings,
 	}
 }
 

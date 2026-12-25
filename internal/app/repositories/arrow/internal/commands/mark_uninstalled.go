@@ -9,12 +9,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-// MarkUninstalled is MarkInstalled's inverse: it clears the InstalledAt stamp,
-// so an arrow whose _uninstall lifecycle has run stops claiming its ref is on
-// disk. Called from the post-execution hook.
-//
-// It clears that field and nothing else: UserInstalled records the intent to
-// keep the arrow in the catalog, which an uninstall does not revoke.
 type MarkUninstalled struct {
 	Namespace domain.Namespace
 }
@@ -45,5 +39,7 @@ func (c MarkUninstalled) EmitEvent(
 ) domain.Arrow {
 	updated := *current
 	updated.InstalledAt = time.Time{}
+	updated.Usage = nil
+	updated.AppPlaced = nil
 	return updated
 }

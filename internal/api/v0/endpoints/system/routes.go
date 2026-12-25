@@ -19,4 +19,5 @@ func Register(
 	rg.GET("/system/path", h.PathStatus)
 	rg.POST("/system/path", h.SetupPath)
 	rg.POST("/system/shutdown", h.Shutdown)
+	rg.GET("/system/platform", h.Platform)
 }

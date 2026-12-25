@@ -70,7 +70,34 @@ quiver update --check                         # see what would update, change no
 quiver install github.com/new/tool -m ./arrow.yaml  # install from a local manifest
 ```
 
-`quiver update` moves an installed arrow to the newest version of what it follows: the channel's latest release, the highest tag matching its pattern, or — for a pinned tag — the same tag after it was moved to a new commit. A running arrow is stopped first, the new version's own update steps run, and the arrow keeps its name, settings, and install directory. If there is nothing newer, no update steps run and `quiver update` reports the arrow as already up to date and exits at once. If the release moves again while the update is running, Quiver does not record it as current; running `quiver update` again picks up the newer build.
+`quiver update` moves an installed arrow to the newest version of what it follows: the channel's latest release, the highest tag matching its pattern, or — for a pinned tag — the same tag after it was moved to a new commit. The new version's files are downloaded while the arrow keeps running. Then it is stopped, the new version's own update steps run, and the arrow keeps its name, settings, and install directory. If there is nothing newer, no update steps run and `quiver update` reports the arrow as already up to date and exits at once. If the release moves again while the update is running, Quiver does not record it as current; running `quiver update` again picks up the newer build.
+
+### Downloads
+
+`quiver switch` makes an installed arrow follow something else: another channel, another version, or a branch. It keeps its folder, its data, its ports and its settings, and gets a new name, since an arrow is named after what it follows:
+
+```bash
+quiver switch github.com/rabbyte/chat@stable nightly   # chat@stable becomes chat@nightly
+quiver switch github.com/rabbyte/chat@nightly stable   # and back
+```
+
+The arrow must not be running, and no other arrow may need the version you leave. If the new version's steps fail, or you cancel the switch while they run, the arrow stays the version it was.
+
+Quiver itself can be switched too, to one of its channels: `quiver switch github.com/rabbytesoftware/quiver.core nightly-latest`. It updates to that channel at once and follows it from then on.
+
+Every install, every update and every switch waits in one queue. One of them downloads at a time, and `quiver install` and `quiver update` show the download before the steps.
+
+```bash
+quiver download list            # what waits, downloads and installs, and the last finished ones
+quiver download pause <job>     # pause the queue at the job in front
+quiver download resume <job>    # let it go on
+quiver download now <job>       # move a job to the front
+quiver download cancel <job>    # drop a job that waits or downloads, or end a running switch
+```
+
+`quiver download list` shows each job's id. The daemon stays up until the queue is empty or paused. A download that stopped half way continues from there: after a pause, after a lost connection when you ask again, and after the daemon restarts.
+
+### In the background
 
 When you detach, the arrow keeps running in the background:
 
@@ -79,6 +106,15 @@ When you detach, the arrow keeps running in the background:
     daemon will exit automatically when no arrows are active
     run `quiver status github.com/rabbyte/chat` to check
 ```
+
+An arrow counts as running until everything it started has ended, also when its own command ended first. Every other method, such as an install or one of the arrow's own, waits 30 seconds at most for the programs it started and then leaves them running. `quiver stop` ends all of it, except your default web browser: a page that an arrow opened neither keeps the arrow running nor is closed with it.
+
+Quiver doesn't see a program that detaches itself completely, so it isn't shown as running and `quiver stop` doesn't end it:
+
+- On macOS and Linux: a program that starts a session of its own, as classic Unix daemons do.
+- On Windows: a program that breaks away from the arrow's job, and one that the arrow starts through a service, the task scheduler or Explorer. After Quiver itself was restarted, for an update or after a crash, it still sees the program it was following and what that started, but not others the arrow had started beside it.
+
+On Linux Quiver finds your default browser in the settings of your desktop. Where there are none, or where the browser starts in an unusual way, the browser counts as part of the arrow.
 
 ### Custom methods
 
@@ -133,6 +169,9 @@ quiver ps --all                            # include stopped/ready arrows
 quiver status github.com/rabbyte/chat      # current state of one arrow
 quiver status github.com/rabbyte/chat -w   # keep watching live
 quiver watch github.com/rabbyte/chat       # raw live event stream
+quiver output github.com/rabbyte/chat      # what it printed
+quiver output github.com/rabbyte/chat -f   # keep printing until it ends
+quiver output github.com/rabbyte/chat --method install   # what another method printed
 ```
 
 `quiver status` also shows the outcome of the last operation — if a background install failed while you were away, this is where you find out what went wrong and at which step.
@@ -244,9 +283,11 @@ Anything that is not a terminal counts as piped: a file, a pipe, or `/dev/null`.
 
 ## Troubleshooting
 
-**"cannot reach the daemon" (exit code 3)** — the CLI normally boots the daemon automatically. If it can't, check for a stale socket or PID file under `~/.quiver/` (`quiver.sock`, `quiver.pid`) and remove them if no quiver process is running.
+**"cannot reach the daemon" (exit code 3)** — the CLI normally boots the daemon automatically. If it can't, check for a stale socket under `~/.quiver/` (`quiver.sock`) and remove it if no quiver process is running.
 
-**A background operation seems stuck** — `quiver status <ns>` shows the current step; `quiver watch <ns>` streams events live. Failed operations report the failing step and its error in `status`.
+**"Core is running but doesn't answer (process N)"**: a Core holds your Quiver folder, but the CLI got no answer from it. It may still be starting or ending. If it stays like that, end process N yourself: the CLI never does.
+
+**A background operation seems stuck** — `quiver download list` shows whether it is still waiting or downloading, and why a download failed; `quiver status <ns>` shows the current step; `quiver watch <ns>` streams events live. Failed operations report the failing step and its error in `status`.
 
 **`quiver daemon` says "already running"** — that's normal; there is only ever one daemon per machine. You generally never need to run `quiver daemon` yourself.
 

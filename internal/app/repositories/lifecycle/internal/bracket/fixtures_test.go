@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -33,7 +34,6 @@ func (l *callLog) all() []string {
 	return append([]string(nil), l.calls...)
 }
 
-// bracketFixture wires the mocks an update bracket touches, logging each step.
 type bracketFixture struct {
 	log       *callLog
 	arrow     *mocks.MockArrow
@@ -42,9 +42,14 @@ type bracketFixture struct {
 	state     domain.ArrowState
 	available *domain.Available
 	stateMu   sync.Mutex
+	begunWith map[string]string
+	restored  []bool
 }
 
-func newBracketFixture(state domain.ArrowState, available *domain.Available) *bracketFixture {
+func newBracketFixture(
+	state domain.ArrowState,
+	available *domain.Available,
+) *bracketFixture {
 	f := &bracketFixture{log: &callLog{}, state: state, available: available}
 	f.arrow = &mocks.MockArrow{
 		GetFn: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
@@ -54,11 +59,8 @@ func newBracketFixture(state domain.ArrowState, available *domain.Available) *br
 			f.log.add("check available")
 			return f.available, nil
 		},
-		RefreshToTargetFn: func(_ context.Context, ns domain.Namespace, target domain.Available) (*domain.Arrow, error) {
-			f.log.add("refresh to " + target.Commit)
-			return &domain.Arrow{Namespace: ns}, nil
-		},
 	}
+	f.arrow.StageTargetFn = f.stage
 	f.runtime = &mocks.MockRuntime{
 		GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) {
 			return f.currentState(), nil
@@ -76,13 +78,32 @@ func newBracketFixture(state domain.ArrowState, available *domain.Available) *br
 			f.setState(domain.ArrowStateReady)
 			return nil
 		},
-		BeginUpdateFn: func(context.Context, domain.Namespace, map[string]string, string) error {
+		SettlePortsFn: func(context.Context, domain.Namespace) error {
+			f.log.add("settle ports")
+			return nil
+		},
+		BeginUpdateFn: func(_ context.Context, order domainRuntime.RunOrder) error {
 			f.log.add("begin update")
+			f.begunWith = order.Variables
 			return nil
 		},
 	}
 	f.graph = &mocks.MockGraph{}
 	return f
+}
+
+func (f *bracketFixture) stage(
+	ctx context.Context,
+	_ domain.Namespace,
+	target manifest.Fetched,
+) (*domain.Arrow, error) {
+	if target.Filename != mocks.InstalledFilename {
+		f.log.add("stage " + target.Release.Commit)
+		return target.Arrow, nil
+	}
+	f.log.add("restore " + target.Release.Commit)
+	f.restored = append(f.restored, ctx.Err() == nil)
+	return target.Arrow, nil
 }
 
 func (f *bracketFixture) currentState() domain.ArrowState {
@@ -108,9 +129,10 @@ func updateEnded(ns domain.Namespace, outcome domainRuntime.ExecutionOutcome) do
 	}
 }
 
-// commitFixture logs every step onUpdateEnded may take. The row has c1
-// installed.
-func commitFixture(unmoved bool, unmovedErr error) (*mocks.MockArrow, *mocks.MockRuntime, *callLog) {
+func commitFixture(
+	unmoved bool,
+	unmovedErr error,
+) (*mocks.MockArrow, *mocks.MockRuntime, *callLog) {
 	log := &callLog{}
 	a := &mocks.MockArrow{
 		GetFn: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
@@ -120,13 +142,18 @@ func commitFixture(unmoved bool, unmovedErr error) (*mocks.MockArrow, *mocks.Moc
 			log.add("re-resolve " + target.Commit)
 			return unmoved, unmovedErr
 		},
-		AdvanceFn: func(_ context.Context, _ domain.Namespace, target domain.Available) error {
+		AdvanceFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+			target domain.Available,
+			_ *manifest.Fetched,
+		) error {
 			log.add("advance " + target.Commit)
 			return nil
 		},
-		RefreshToTargetFn: func(_ context.Context, ns domain.Namespace, target domain.Available) (*domain.Arrow, error) {
-			log.add("restore " + target.Commit)
-			return &domain.Arrow{Namespace: ns}, nil
+		StageTargetFn: func(_ context.Context, _ domain.Namespace, target manifest.Fetched) (*domain.Arrow, error) {
+			log.add("restore " + target.Release.Commit)
+			return target.Arrow, nil
 		},
 	}
 	rt := &mocks.MockRuntime{
@@ -147,4 +174,11 @@ func endedWith(
 		ch <- domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{Outcome: outcome}}
 		return ch, func() {}, nil
 	}
+}
+
+func installedAtC1(
+	_ context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	return &domain.Arrow{Namespace: ns, Resolved: domain.Resolved{Ref: "nightly-latest", Commit: "c1"}}, nil
 }

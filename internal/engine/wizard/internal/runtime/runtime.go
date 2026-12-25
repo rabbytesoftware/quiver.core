@@ -2,40 +2,72 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	stdruntime "runtime"
+	"slices"
+	"strings"
+	"time"
 
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/browser"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/process"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/program"
 )
 
 type (
 	Process = process.Process
-	Status  = models.Status
 	Config  = models.Config
+	Entry   = proclist.Entry
+	Program = program.Program
 )
 
-const (
-	StatusPrepared = models.StatusPrepared
-	StatusRunning  = models.StatusRunning
-	StatusStopping = models.StatusStopping
-	StatusKilling  = models.StatusKilling
-	StatusFinished = models.StatusFinished
-)
+const killPatience = 5 * time.Second
+
+var ErrNobody = proclist.ErrNotRunning
 
 type Runtime interface {
 	Start(
 		ctx context.Context,
 		config *Config,
 	) (Process, error)
-
-	SignalPID(
+	Program(
+		process domainRuntime.Process,
+	) Program
+	End(
 		ctx context.Context,
-		pid int,
-		sig domainstep.SignalKind,
+		process domainRuntime.Process,
+		patience time.Duration,
 	) error
-
-	ProcessAlive(pid int) bool
+	Living(
+		process domainRuntime.Process,
+	) *domainRuntime.Process
+	IsRunning(
+		process domainRuntime.ProcessID,
+	) bool
+	IsTaken(
+		pid int,
+	) bool
+	Identify(
+		pid int,
+	) (domainRuntime.ProcessID, error)
+	BeganAt(
+		pid int,
+	) (time.Time, error)
+	TakenSince(
+		pid int,
+	) (time.Time, error)
+	Successors(
+		process domainRuntime.Process,
+	) ([]Entry, error)
+	PlacesOf(
+		pid int,
+	) []string
+	Running(
+		ctx context.Context,
+	) ([]Entry, error)
 }
 
 func NewConfig(
@@ -45,65 +77,144 @@ func NewConfig(
 }
 
 type runtime struct {
-	os string
+	list    proclist.Proclist
+	browser browser.Browser
+	ticker  Ticker
 }
 
-func New() (Runtime, error) {
-	return newForOS(stdruntime.GOOS)
+func New(
+	ticker Ticker,
+) (Runtime, error) {
+	return newForOS(stdruntime.GOOS, ticker)
 }
 
 func newForOS(
 	os string,
+	ticker Ticker,
 ) (Runtime, error) {
-	if !isSupportedOS(os) {
+	if !slices.Contains([]string{"darwin", "linux", "windows"}, os) {
 		return nil, ErrUnsupportedOS
 	}
-	return &runtime{os: os}, nil
+	return &runtime{list: proclist.New(), browser: browser.New(), ticker: ticker}, nil
 }
 
 func (r *runtime) Start(
 	ctx context.Context,
 	config *Config,
 ) (Process, error) {
-	return process.New(ctx, config)
+	return process.New(ctx, config, r.familyOf(config), r.list.Identify, r.Program, killPatience)
 }
 
-// signal dispatches a SignalKind to a live Process handle.
-// Used internally by tests; production code uses SignalPID with a known PID.
-func (r *runtime) signal(
-	ctx context.Context,
-	proc Process,
-	sig domainstep.SignalKind,
-) error {
-	switch sig {
-	case domainstep.SignalKindGraceful:
-		return proc.Stop(ctx)
-	case domainstep.SignalKindKill:
-		return proc.Kill(ctx)
-	case domainstep.SignalKindInterrupt:
-		return proc.Interrupt(ctx)
-	default:
-		return ErrInvalidSignal
+func (r *runtime) familyOf(
+	config *Config,
+) domainRuntime.Family {
+	return domainRuntime.Family{
+		Own:       config.Own,
+		IsBrowser: r.browser.IsNamedIn(strings.Join(config.Command, " "), config.Own),
 	}
 }
 
-func (r *runtime) SignalPID(
+func (r *runtime) Program(
+	process domainRuntime.Process,
+) Program {
+	return program.New(r.list, r.browser, r.ticker, process)
+}
+
+func (r *runtime) End(
 	ctx context.Context,
+	process domainRuntime.Process,
+	patience time.Duration,
+) error {
+	running := r.Program(process)
+	err := signalled(ctx, running, domainstep.SignalKindGraceful, patience)
+	running.Look()
+	if running.Left() == nil {
+		return nil
+	}
+	killErr := signalled(context.WithoutCancel(ctx), running, domainstep.SignalKindKill, killPatience)
+	if killErr != nil {
+		return errors.Join(err, killErr)
+	}
+	return nil
+}
+
+func signalled(
+	ctx context.Context,
+	running Program,
+	kind domainstep.SignalKind,
+	patience time.Duration,
+) error {
+	bound, cancel := context.WithTimeout(ctx, patience)
+	defer cancel()
+	if err := running.Signal(bound, kind); err != nil {
+		return err
+	}
+	return running.AwaitEnd(ctx, patience)
+}
+
+func (r *runtime) Living(
+	process domainRuntime.Process,
+) *domainRuntime.Process {
+	if !process.IsIdentified() {
+		return nil
+	}
+	running := r.Program(process)
+	running.Look()
+	return running.Left()
+}
+
+func (r *runtime) IsRunning(
+	process domainRuntime.ProcessID,
+) bool {
+	return r.list.IsRunning(process)
+}
+
+func (r *runtime) IsTaken(
 	pid int,
-	sig domainstep.SignalKind,
-) error {
-	return process.SignalPID(ctx, pid, sig)
-}
-
-func (r *runtime) ProcessAlive(pid int) bool {
-	return process.IsAlive(pid)
-}
-
-func isSupportedOS(os string) bool {
-	switch os {
-	case "darwin", "linux", "windows":
-		return true
-	default:
-		return false
+) bool {
+	process, err := r.list.Identify(pid)
+	if err != nil {
+		return !errors.Is(err, ErrNobody)
 	}
+	return r.list.IsRunning(process)
+}
+
+func (r *runtime) Identify(
+	pid int,
+) (domainRuntime.ProcessID, error) {
+	return r.list.Identify(pid)
+}
+
+func (r *runtime) BeganAt(
+	pid int,
+) (time.Time, error) {
+	return r.list.BeganAt(pid)
+}
+
+func (r *runtime) TakenSince(
+	pid int,
+) (time.Time, error) {
+	return r.list.TakenSince(pid)
+}
+
+func (r *runtime) Successors(
+	process domainRuntime.Process,
+) ([]Entry, error) {
+	later, err := r.list.Successors(process)
+	if err != nil {
+		return nil, err
+	}
+	return r.list.Describe(later), nil
+}
+
+func (r *runtime) PlacesOf(
+	pid int,
+) []string {
+	return proclist.PlacesOf(pid)
+}
+
+func (r *runtime) Running(
+	ctx context.Context,
+) ([]Entry, error) {
+	return r.list.List(ctx)
 }

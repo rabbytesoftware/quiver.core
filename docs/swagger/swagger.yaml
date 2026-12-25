@@ -2,27 +2,30 @@ basePath: /v0
 consumes:
 - application/json
 definitions:
+  assessment.Assessment:
+    properties:
+      confidence:
+        type: string
+      warnings:
+        items:
+          type: string
+        type: array
+    type: object
   config.API:
     properties:
       host:
         type: string
     type: object
-  config.ArrowAutoRetry:
-    properties:
-      enabled:
-        type: boolean
-      retries:
-        minimum: 0
-        type: integer
-    type: object
   config.Arrows:
     properties:
-      auto_retry:
-        $ref: '#/definitions/config.ArrowAutoRetry'
+      app_watch_interval:
+        type: string
       extract_max_bytes:
         minimum: 1
         type: integer
       self_update_channel:
+        type: string
+      star_ttl:
         type: string
       version_check_interval:
         type: string
@@ -37,6 +40,14 @@ definitions:
         minimum: 1
         type: integer
       redeem_rate_window:
+        type: string
+    type: object
+  config.Downloads:
+    properties:
+      history:
+        minimum: 1
+        type: integer
+      progress_interval:
         type: string
     type: object
   config.Logger:
@@ -69,6 +80,14 @@ definitions:
       ephemeral_port_start:
         maximum: 65535
         minimum: 1
+        type: integer
+      lease:
+        type: string
+    type: object
+  config.Output:
+    properties:
+      max_bytes:
+        minimum: 2
         type: integer
     type: object
   config.Recommendation:
@@ -145,12 +164,29 @@ definitions:
       ttl:
         type: string
     type: object
+  disk.UsageDTO:
+    properties:
+      bytes:
+        type: integer
+      files:
+        type: integer
+      measured_at:
+        type: string
+    type: object
   domain.ArrowGenerator:
     properties:
       confidence:
         type: string
+      general_warnings:
+        items:
+          type: string
+        type: array
       name:
         type: string
+      platforms:
+        additionalProperties:
+          $ref: '#/definitions/assessment.Assessment'
+        type: object
       warnings:
         items:
           type: string
@@ -265,6 +301,8 @@ definitions:
         type: string
       path:
         type: string
+      process:
+        type: string
     type: object
   domain.Method:
     properties:
@@ -295,6 +333,10 @@ definitions:
         $ref: '#/definitions/domain.Expose'
       lifecycle:
         $ref: '#/definitions/domain.TargetLifecycle'
+      method_order:
+        items:
+          type: string
+        type: array
       methods:
         additionalProperties:
           $ref: '#/definitions/domain.Method'
@@ -364,6 +406,79 @@ definitions:
     - VariableTypeNumber
     - VariableTypeBoolean
     - VariableTypeSelect
+  download.AcceptedJobDTO:
+    properties:
+      job_id:
+        type: string
+    type: object
+  download.FailureDTO:
+    properties:
+      code:
+        type: string
+      detail:
+        additionalProperties: {}
+        type: object
+      message:
+        type: string
+    type: object
+  download.JobDTO:
+    properties:
+      failure:
+        $ref: '#/definitions/download.FailureDTO'
+      files:
+        type: integer
+      finished_at:
+        type: string
+      id:
+        type: string
+      namespace:
+        type: string
+      position:
+        type: integer
+        x-nullable: true
+      queued_at:
+        type: string
+      received:
+        type: integer
+      stage:
+        enum:
+        - queued
+        - downloading
+        - installing
+        - done
+        - failed
+        - cancelled
+        type: string
+      switch_to:
+        type: string
+      target_ref:
+        type: string
+      total:
+        type: integer
+        x-nullable: true
+      verb:
+        enum:
+        - install
+        - update
+        - switch
+        type: string
+      waiting_for:
+        type: string
+    type: object
+  download.MoveRequestDTO:
+    properties:
+      position:
+        type: integer
+    type: object
+  download.QueueDTO:
+    properties:
+      jobs:
+        items:
+          $ref: '#/definitions/download.JobDTO'
+        type: array
+      paused:
+        type: boolean
+    type: object
   dto.AdoptRequestDTO:
     properties:
       resolved_ref:
@@ -401,11 +516,19 @@ definitions:
     type: object
   dto.ArrowDetailDTO:
     properties:
+      accepts:
+        items:
+          $ref: '#/definitions/extension.AcceptedTypeDTO'
+        type: array
       active_run:
         $ref: '#/definitions/dto.RunRecordDTO'
       available:
         $ref: '#/definitions/dto.AvailableDTO'
       description:
+        type: string
+      extends:
+        type: string
+      extension_type:
         type: string
       inference:
         $ref: '#/definitions/dto.InferenceDTO'
@@ -419,6 +542,10 @@ definitions:
         type: string
       license:
         type: string
+      methods:
+        items:
+          $ref: '#/definitions/method.DTO'
+        type: array
       name:
         type: string
       namespace:
@@ -426,32 +553,50 @@ definitions:
       origin:
         type: string
       outdated:
-        description: Outdated is true exactly when Available is set.
         type: boolean
+      parent:
+        type: string
       resolved_ref:
         type: string
       selector_kind:
-        description: SelectorKind is one of "pin", "channel", "constraint" or "commit".
         enum:
         - pin
         - channel
         - constraint
         - commit
         type: string
+      stars:
+        type: integer
       state:
         type: string
       tags:
         items:
           type: string
         type: array
+      usage:
+        $ref: '#/definitions/disk.UsageDTO'
       user_installed:
         type: boolean
     type: object
   dto.ArrowListItemDTO:
     properties:
+      accepts:
+        items:
+          $ref: '#/definitions/extension.AcceptedTypeDTO'
+        type: array
+      compatible_os:
+        items:
+          type: string
+        type: array
       confidence:
         type: string
       description:
+        type: string
+      extends:
+        type: string
+      extension_type:
+        type: string
+      host_confidence:
         type: string
       media:
         $ref: '#/definitions/domain.ArrowMedia'
@@ -461,6 +606,12 @@ definitions:
         type: string
       origin:
         type: string
+      parent:
+        type: string
+      stars:
+        type: integer
+      startable:
+        type: boolean
       tags:
         items:
           type: string
@@ -506,14 +657,14 @@ definitions:
         $ref: '#/definitions/dto.RunRecordDTO'
       last_return:
         $ref: '#/definitions/dto.ReturnDTO'
+      last_side_return:
+        $ref: '#/definitions/dto.ReturnDTO'
       namespace:
         type: string
       settling:
-        description: |-
-          Settling is true while an update has not committed yet, including the
-          moment after its steps ended and before its row advanced. Only REST
-          reads set it; streamed runtime events omit it.
         type: boolean
+      side_run:
+        $ref: '#/definitions/dto.RunRecordDTO'
       state:
         type: string
     type: object
@@ -548,7 +699,15 @@ definitions:
     type: object
   dto.CollectionArrowDTO:
     properties:
+      accepts:
+        items:
+          $ref: '#/definitions/extension.AcceptedTypeDTO'
+        type: array
       description:
+        type: string
+      extends:
+        type: string
+      extension_type:
         type: string
       media:
         $ref: '#/definitions/domain.ArrowMedia'
@@ -692,7 +851,11 @@ definitions:
     type: object
   dto.DiscoverRequestDTO:
     properties:
+      extends:
+        type: string
       q:
+        type: string
+      type:
         type: string
     type: object
   dto.DiscoveryJobDTO:
@@ -781,8 +944,16 @@ definitions:
     properties:
       confidence:
         type: string
+      general_warnings:
+        items:
+          type: string
+        type: array
       generator:
         type: string
+      platforms:
+        additionalProperties:
+          $ref: '#/definitions/platform.InferenceDTO'
+        type: object
       warnings:
         items:
           type: string
@@ -798,6 +969,8 @@ definitions:
         type: string
       resolved_ref:
         type: string
+      startable:
+        type: boolean
       state:
         type: string
     type: object
@@ -852,9 +1025,8 @@ definitions:
   dto.ReturnDTO:
     properties:
       execution_id:
-        description: |-
-          ExecutionID names the run this return ended; two returns of the same
-          method are the same run exactly when their IDs match.
+        type: string
+      job_id:
         type: string
       method:
         type: string
@@ -863,11 +1035,14 @@ definitions:
         - success
         - failed
         - cancelled
+        - unknown
         type: string
       steps:
         items:
           $ref: '#/definitions/dto.StepProgressDTO'
         type: array
+      steps_skipped:
+        type: boolean
       variables:
         additionalProperties:
           type: string
@@ -883,6 +1058,8 @@ definitions:
         items:
           $ref: '#/definitions/dto.StepProgressDTO'
         type: array
+      steps_skipped:
+        type: boolean
       surface:
         $ref: '#/definitions/dto.SurfaceDTO'
       variables:
@@ -892,10 +1069,11 @@ definitions:
     type: object
   dto.SearchResultDTO:
     properties:
+      accepts:
+        items:
+          $ref: '#/definitions/extension.AcceptedTypeDTO'
+        type: array
       compatible_os:
-        description: |-
-          CompatibleOS is a denormalised projection of the last compile and is
-          advisory: install-time re-resolution is authoritative.
         items:
           type: string
         type: array
@@ -903,25 +1081,18 @@ definitions:
         type: string
       description:
         type: string
+      extends:
+        type: string
+      extension_type:
+        type: string
+      host_confidence:
+        type: string
       installed:
-        description: |-
-          Installed says the catalog holds the arrow, which is the only thing that
-          separates what you have from what you could have. It is narrower than
-          Known and never follows from it: an arrow can be on this machine because
-          a search once cached its manifest, which installs nothing.
         type: boolean
       known:
-        description: |-
-          Known says the arrow is already on this machine by either route — the
-          catalog holds it, or the vault index cached its manifest. Every GET
-          /v0/search result is known by construction. A client merging streamed
-          results over an already-rendered list must keep its own row when this is
-          true, or it will overwrite a correct provenance with a less specific one.
         type: boolean
       media:
-        allOf:
-        - $ref: '#/definitions/domain.ArrowMedia'
-        description: Media is the icon/banner pair declared by the manifest.
+        $ref: '#/definitions/domain.ArrowMedia'
       name:
         type: string
       namespace:
@@ -929,10 +1100,6 @@ definitions:
       origin:
         type: string
       provenance:
-        description: |-
-          Provenance is empty when the server cannot say: a streamed result the
-          catalog already holds is known to be yours, but discovery does not know
-          which provenance your catalog recorded for it.
         type: string
       source:
         type: string
@@ -943,8 +1110,6 @@ definitions:
           type: string
         type: array
       versions:
-        description: Versions are the refs known locally, not every ref that exists
-          upstream.
         items:
           type: string
         type: array
@@ -964,6 +1129,8 @@ definitions:
         type: string
       pid:
         type: integer
+      started_by:
+        type: string
     type: object
   dto.StepProgressDTO:
     properties:
@@ -972,6 +1139,8 @@ definitions:
       index:
         type: integer
       note:
+        type: string
+      output:
         type: string
       status:
         type: string
@@ -1046,12 +1215,16 @@ definitions:
         $ref: '#/definitions/config.Arrows'
       auth:
         $ref: '#/definitions/config.Auth'
+      downloads:
+        $ref: '#/definitions/config.Downloads'
       logger:
         $ref: '#/definitions/config.Logger'
       manifold:
         $ref: '#/definitions/config.Manifold'
       netbridge:
         $ref: '#/definitions/config.Netbridge'
+      output:
+        $ref: '#/definitions/config.Output'
       recommendation:
         $ref: '#/definitions/config.Recommendation'
       search:
@@ -1059,8 +1232,31 @@ definitions:
       vault:
         $ref: '#/definitions/config.Vault'
     type: object
+  extension.AcceptedTypeDTO:
+    properties:
+      key:
+        type: string
+      label:
+        type: string
+      plural:
+        type: string
+    type: object
+  health.DTO:
+    properties:
+      reason:
+        type: string
+      started_by:
+        type: string
+      status:
+        type: string
+    type: object
   libs.ErrResponse:
     properties:
+      code:
+        type: string
+      detail:
+        additionalProperties: {}
+        type: object
       error:
         type: string
       namespace:
@@ -1089,6 +1285,44 @@ definitions:
       success:
         type: boolean
     type: object
+  method.ConsentDTO:
+    properties:
+      permissions:
+        items:
+          $ref: '#/definitions/method.ConsentPermissionDTO'
+        type: array
+      required:
+        type: boolean
+    type: object
+  method.ConsentPermissionDTO:
+    properties:
+      arrow:
+        type: string
+      ports:
+        items:
+          type: string
+        type: array
+      type:
+        enum:
+        - internet
+        type: string
+    type: object
+  method.DTO:
+    properties:
+      available_in:
+        items:
+          type: string
+        type: array
+      consent:
+        $ref: '#/definitions/method.ConsentDTO'
+      kind:
+        enum:
+        - lifecycle
+        - custom
+        type: string
+      name:
+        type: string
+    type: object
   netbridge.PortDef:
     properties:
       default:
@@ -1110,6 +1344,42 @@ definitions:
     - ProtocolTCP
     - ProtocolUDP
     - ProtocolTCPUDP
+  output.DTO:
+    properties:
+      execution_id:
+        type: string
+      method:
+        type: string
+      running:
+        type: boolean
+      text:
+        type: string
+      truncated:
+        type: boolean
+    type: object
+  platform.DTO:
+    properties:
+      platform:
+        type: string
+    type: object
+  platform.InferenceDTO:
+    properties:
+      confidence:
+        type: string
+      warnings:
+        items:
+          type: string
+        type: array
+    type: object
+  switching.RequestDTO:
+    properties:
+      selector:
+        type: string
+      variables:
+        additionalProperties:
+          type: string
+        type: object
+    type: object
   usecases.Config:
     properties:
       api:
@@ -1118,12 +1388,16 @@ definitions:
         $ref: '#/definitions/config.Arrows'
       auth:
         $ref: '#/definitions/config.Auth'
+      downloads:
+        $ref: '#/definitions/config.Downloads'
       logger:
         $ref: '#/definitions/config.Logger'
       manifold:
         $ref: '#/definitions/config.Manifold'
       netbridge:
         $ref: '#/definitions/config.Netbridge'
+      output:
+        $ref: '#/definitions/config.Output'
       recommendation:
         $ref: '#/definitions/config.Recommendation'
       search:
@@ -1186,6 +1460,11 @@ paths:
             $ref: '#/definitions/libs.MutationResponse'
         "404":
           description: Arrow not found
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "422":
+          description: 'State violation, other arrows depend on it, or download_already_installing:
+            a download job still installs or records it'
           schema:
             $ref: '#/definitions/libs.ErrResponse'
         "500":
@@ -1446,8 +1725,9 @@ paths:
       - arrows
   /arrow/{ns}/dependents:
     get:
-      description: Returns the namespaces of arrows that declare a dependency on this
-        arrow, across all installed versions pointing at it.
+      description: Returns the arrows an uninstall or a removal of this version would
+        be refused for. An arrow that names it without a version is listed only while
+        no other version is installed.
       parameters:
       - description: Arrow namespace
         in: path
@@ -1652,6 +1932,121 @@ paths:
           schema:
             $ref: '#/definitions/libs.ErrResponse'
       summary: Get arrow readme
+      tags:
+      - arrows
+  /arrow/{ns}/switch:
+    post:
+      consumes:
+      - application/json
+      description: 'Makes an installed arrow follow another selector in place: a channel,
+        a constraint, a tag, a branch or a commit of the same repository. The row
+        gets a new name (app@stable becomes app@nightly) and keeps its folder, ports,
+        output and history. The switch is a job of the download queue: the 202 carries
+        data.job_id, and asking for the same switch again before the job ends answers
+        with the same one. The new version''s update steps run, or its install steps
+        when it has none. An arrow that is only in the library is renamed at once
+        and answers 200. Every rule is asked again when the job''s turn comes; a refusal
+        then fails the job with the same code and changes nothing.'
+      parameters:
+      - description: Arrow namespace (e.g. github.com/user/repo@stable)
+        in: path
+        name: ns
+        required: true
+        type: string
+      - description: The selector to follow, and values for the new version's variables
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/switching.RequestDTO'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 'Nothing was installed: the row has its new name'
+          schema:
+            $ref: '#/definitions/libs.MutationResponse'
+        "202":
+          description: The switch is in the download queue
+          schema:
+            allOf:
+            - $ref: '#/definitions/libs.MutationResultResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/download.AcceptedJobDTO'
+              type: object
+        "400":
+          description: Invalid namespace, a body that is not JSON, a selector that
+            names nothing the repository has, or a reserved variable
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "404":
+          description: The arrow is not in the library, or the version it would go
+            to cannot be found
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "409":
+          description: The new name is already in the library
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "422":
+          description: 'arrow_running, method_running, version_needed (another arrow
+            names this version), state_violation (the arrow is busy), or what an update
+            is refused for: a missing value, a port that is taken, no target for this
+            platform'
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "502":
+          description: Repository unreachable
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Switch arrow to another version
+      tags:
+      - arrows
+  /arrow/{ns}/usage:
+    get:
+      description: 'Counts the bytes and files of the arrow''s own folder now and
+        answers with the result. Nothing is stored: the usage on the arrow detail
+        changes after an install, an update or a switch.'
+      parameters:
+      - description: Arrow namespace
+        in: path
+        name: ns
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/libs.QueryResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/disk.UsageDTO'
+              type: object
+        "400":
+          description: Invalid namespace
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "422":
+          description: The arrow is not installed
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Measure an arrow's folder
       tags:
       - arrows
   /auth/devices:
@@ -2143,18 +2538,198 @@ paths:
       summary: Stream the daemon's logs
       tags:
       - console
-  /health:
+  /download:
+    delete:
+      description: Forgets the jobs that are done, failed or cancelled, and deletes
+        the files a failed one kept.
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/libs.MutationResponse'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Clear the finished downloads
+      tags:
+      - downloads
     get:
-      description: Returns {"status":"ok"} when the daemon is running.
+      description: 'Returns the jobs of the queue: the ones installing first, then
+        the ones waiting in the order they will download, then the last finished ones.
+        Use the WebSocket upgrade on the same route to follow the queue instead.'
       produces:
       - application/json
       responses:
         "200":
-          description: Daemon is healthy
+          description: OK
           schema:
-            additionalProperties:
-              type: string
-            type: object
+            allOf:
+            - $ref: '#/definitions/libs.QueryResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/download.QueueDTO'
+              type: object
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Read the download queue
+      tags:
+      - downloads
+  /download/{job}:
+    delete:
+      description: 'Takes a waiting job out of the queue and deletes its files. A
+        job whose steps have started can no longer be cancelled, except a switch:
+        its steps are ended and the arrow stays the version it was. Once those steps
+        have run a switch can''t be cancelled any more. If the app is open then, the
+        switch waits and goes on when it is closed.'
+      parameters:
+      - description: Job id
+        in: path
+        name: job
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/libs.MutationResponse'
+        "404":
+          description: No such job
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "422":
+          description: The job is installing already, or is finished
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Cancel a download
+      tags:
+      - downloads
+  /download/{job}/move:
+    post:
+      consumes:
+      - application/json
+      description: Puts a waiting job at another place of the queue. Position 0 downloads
+        it now, and also ends a pause. A position past the end means last.
+      parameters:
+      - description: Job id
+        in: path
+        name: job
+        required: true
+        type: string
+      - description: The new place
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/download.MoveRequestDTO'
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/libs.MutationResponse'
+        "400":
+          description: No position, or a negative one
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "404":
+          description: No such job
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "422":
+          description: The job is installing already, or is finished
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Move a download
+      tags:
+      - downloads
+  /download/{job}/pause:
+    post:
+      description: Stops the current download and keeps what it had. Only the job
+        at the front of the queue can be paused.
+      parameters:
+      - description: Job id
+        in: path
+        name: job
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/libs.MutationResponse'
+        "404":
+          description: No such job
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "422":
+          description: The job is not at the front, is installing already, or is finished
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Pause the download queue
+      tags:
+      - downloads
+  /download/{job}/resume:
+    post:
+      description: Lets a paused queue go on from where it was. Only the job at the
+        front of the queue can be resumed.
+      parameters:
+      - description: Job id
+        in: path
+        name: job
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/libs.MutationResponse'
+        "404":
+          description: No such job
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "422":
+          description: The job is not at the front, is installing already, or is finished
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Resume the download queue
+      tags:
+      - downloads
+  /health:
+    get:
+      description: Returns {"status":"ok"} once Core is ready. From the moment Core
+        answers at all until then it returns 503 with {"status":"starting","reason":"..."},
+        where reason says what it waits for. On the local socket both answers also
+        carry started_by, the id the program that started Core gave it, when it gave
+        one. Neither answer has the envelope of the other endpoints.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Core is ready
+          schema:
+            $ref: '#/definitions/health.DTO'
+        "503":
+          description: Core is starting
+          schema:
+            $ref: '#/definitions/health.DTO'
       summary: Health check
       tags:
       - system
@@ -2272,10 +2847,13 @@ paths:
       consumes:
       - application/json
       description: 'Triggers a lifecycle method on an arrow (install, uninstall, execute,
-        stop, update, or any custom method defined in the manifest). Returns 202 Accepted
-        immediately when work started; progress is streamed via WebSocket. Returns
-        200 when there was nothing to do (install of an installed arrow, update of
-        an arrow with nothing newer): no runtime event follows.'
+        stop, update, or any custom method defined in the manifest). _install, _update,
+        _stop and _uninstall mean the same as without the underscore. Returns 202
+        Accepted immediately when work started; progress is streamed via WebSocket.
+        An install or an update becomes a job of the download queue: the 202 carries
+        data.job_id, and asking again before that job ends answers with the same one.
+        Returns 200 when there was nothing to do (install of an installed arrow, update
+        of an arrow with nothing newer): no runtime event follows.'
       parameters:
       - description: Arrow namespace
         in: path
@@ -2299,9 +2877,17 @@ paths:
           schema:
             $ref: '#/definitions/libs.MutationResponse'
         "202":
-          description: Method accepted
+          description: 'Method accepted. An install and an update answer with their
+            job. A stop answers with data.steps_skipped instead: whether its stop
+            steps were skipped, because neither the arrow''s folder nor what the run
+            recorded of it could be used'
           schema:
-            $ref: '#/definitions/libs.MutationResponse'
+            allOf:
+            - $ref: '#/definitions/libs.MutationResultResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/download.AcceptedJobDTO'
+              type: object
         "400":
           description: Invalid request, or a reserved variable was set
           schema:
@@ -2316,8 +2902,10 @@ paths:
           schema:
             $ref: '#/definitions/libs.ErrResponse'
         "422":
-          description: State violation, e.g. an update while the previous one is still
-            settling
+          description: 'State violation, a service of the arrow could not be started,
+            the arrow installed no app to start (no_app), a port number that was asked
+            for is already in use, or download_already_installing: an uninstall while
+            a download job still installs or records the arrow'
           schema:
             $ref: '#/definitions/libs.ErrResponse'
         "500":
@@ -2325,6 +2913,49 @@ paths:
           schema:
             $ref: '#/definitions/libs.ErrResponse'
       summary: Execute method
+      tags:
+      - runtime
+  /runtime/{ns}/output:
+    get:
+      description: Returns what the last run of a method printed, normal and error
+        output together, in the order it was written. Without method, the last run
+        of execute. Use the WebSocket upgrade on the same route to follow a run while
+        it prints.
+      parameters:
+      - description: Arrow namespace
+        in: path
+        name: ns
+        required: true
+        type: string
+      - description: Method name (default execute)
+        in: query
+        name: method
+        type: string
+      - description: How many of the last lines (default 200, at most 5000)
+        in: query
+        name: tail
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/libs.QueryResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/output.DTO'
+              type: object
+        "404":
+          description: Arrow not found, or the method never ran (output_not_found)
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Read output
       tags:
       - runtime
   /search:
@@ -2509,6 +3140,29 @@ paths:
           schema:
             $ref: '#/definitions/libs.ErrResponse'
       summary: Set up PATH
+      tags:
+      - system
+  /system/platform:
+    get:
+      description: Names the machine this daemon runs on as os/architecture, the same
+        names a manifest's targets and compatible_os use.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/libs.QueryResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/platform.DTO'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Read the daemon's platform
       tags:
       - system
   /system/shutdown:

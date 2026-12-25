@@ -5,19 +5,24 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/folderrecord"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/mocks"
 )
 
 var testManifestFile = ManifestFile{Content: []byte("# test arrow"), Filename: "ARROW.md"}
 
-func newBenchStore(b *testing.B) *store {
+func newBenchStore(
+	b *testing.B,
+) *store {
 	b.Helper()
+	namespacesPath := b.TempDir()
 	return &store{
 		vaultPath:      b.TempDir(),
-		namespacesPath: b.TempDir(),
+		namespacesPath: namespacesPath,
 		ttl:            time.Hour,
 		clock:          time.Now,
 		locks:          make(map[string]*sync.Mutex),
+		folders:        folderrecord.New(namespacesPath),
 	}
 }
 
@@ -36,13 +41,14 @@ func BenchmarkGetArrow(b *testing.B) {
 	}
 }
 
-// Benchmarks for getQuiver
-func BenchmarkGetCollection(b *testing.B) {
+func BenchmarkGetCollection(
+	b *testing.B,
+) {
 	s := newBenchStore(b)
 	ns := mocks.Namespace()
 	manifest := mocks.Quiver()
 
-	_, err := putCollection(s, ns, manifest)
+	_, err := putCollection(b.Context(), s, ns, manifest)
 	if err != nil {
 		b.Fatalf("Failed to setup: %v", err)
 	}
@@ -64,15 +70,16 @@ func BenchmarkPutArrow(b *testing.B) {
 	}
 }
 
-// Benchmarks for putQuiver
-func BenchmarkPutCollection(b *testing.B) {
+func BenchmarkPutCollection(
+	b *testing.B,
+) {
 	s := newBenchStore(b)
 	ns := mocks.Namespace()
 	manifest := mocks.Quiver()
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_, _ = putCollection(s, ns, manifest)
+		_, _ = putCollection(b.Context(), s, ns, manifest)
 	}
 }
 
@@ -88,15 +95,16 @@ func BenchmarkDeleteArrow(b *testing.B) {
 	}
 }
 
-// Benchmarks for deleteQuiver
-func BenchmarkDeleteCollection(b *testing.B) {
+func BenchmarkDeleteCollection(
+	b *testing.B,
+) {
 	s := newBenchStore(b)
 	manifest := mocks.Quiver()
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		ns := mocks.Namespace()
-		_, _ = putCollection(s, ns, manifest)
+		_, _ = putCollection(b.Context(), s, ns, manifest)
 		_ = deleteCollection(s, ns)
 	}
 }

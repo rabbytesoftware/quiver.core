@@ -435,6 +435,16 @@ func (c *Client) ConsoleExec(
 	return resp
 }
 
+func (c *Client) DialArrows() (*websocket.Conn, error) {
+	c.t.Helper()
+	wsURL := strings.Replace(c.baseURL, "http://", "ws://", 1) + "/v0/arrow"
+	conn, resp, err := unixWSDialer(c.socketPath).Dial(wsURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	return conn, resp.Body.Close()
+}
+
 // DialConsoleLogs opens the console log stream; query is appended verbatim,
 // for example "?level=debug".
 func (c *Client) DialConsoleLogs(
@@ -443,6 +453,30 @@ func (c *Client) DialConsoleLogs(
 	c.t.Helper()
 	wsURL := strings.Replace(c.baseURL, "http://", "ws://", 1) + "/v0/console/logs" + query
 	conn, resp, err := unixWSDialer(c.socketPath).Dial(wsURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	return conn, resp.Body.Close()
+}
+
+func (c *Client) Get(
+	path string,
+) *http.Response {
+	c.t.Helper()
+	resp, err := c.http.Get(c.url(path))
+	if err != nil {
+		c.t.Fatalf("Client.Get %s: %v", path, err)
+	}
+	return resp
+}
+
+func (c *Client) DialOutput(
+	ns string,
+	method string,
+) (*websocket.Conn, error) {
+	c.t.Helper()
+	path := "/v0/runtime/" + url.PathEscape(ns) + "/output?method=" + url.QueryEscape(method)
+	conn, resp, err := unixWSDialer(c.socketPath).Dial(strings.Replace(c.url(path), "http://", "ws://", 1), nil)
 	if err != nil {
 		return nil, err
 	}

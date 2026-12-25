@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns/config"
 )
 
@@ -959,4 +962,52 @@ func TestAllFunctions_WithConfigOptions(t *testing.T) {
 	if size != 4 {
 		t.Errorf("Expected size 4, got %d", size)
 	}
+}
+
+func TestResumeAndSize_ReachTheServer(
+	t *testing.T,
+) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("content"))
+	}))
+	defer server.Close()
+	dst := filepath.Join(t.TempDir(), "file.part")
+
+	size, err := Size(t.Context(), server.URL)
+	if err != nil || size == nil || *size != int64(len("content")) {
+		t.Fatalf("Expected size %d, got %v, %v", len("content"), size, err)
+	}
+	if err := Resume(t.Context(), server.URL, dst, func(int64, *int64) {}); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	got, err := os.ReadFile(dst)
+	if err != nil || string(got) != "content" {
+		t.Fatalf("Expected the served content, got %q, %v", got, err)
+	}
+}
+
+func TestGlobal_Footprint(
+	t *testing.T,
+) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "app"), []byte("12345"), 0o600))
+
+	bytes, files, err := Footprint(context.Background(), root)
+
+	require.NoError(t, err)
+	assert.Equal(t, int64(5), bytes)
+	assert.Equal(t, 1, files)
+}
+
+func TestGlobal_Entries(
+	t *testing.T,
+) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "app"), nil, 0o600))
+
+	entries, err := Entries(root)
+
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, "app", entries[0].Name())
 }

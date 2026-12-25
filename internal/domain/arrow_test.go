@@ -5,11 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/rabbytesoftware/quiver.core/internal/domain/assessment"
 )
 
 func TestArrowState_IsActive_RunningReturnsTrue(t *testing.T) {
@@ -36,7 +39,9 @@ func TestArrowState_IsActive_DetachedReturnsFalse(t *testing.T) {
 	assert.False(t, ArrowStateDetached.IsActive())
 }
 
-func TestArrowState_CanTransitionTo_ValidTransitions(t *testing.T) {
+func TestArrowState_CanTransitionTo_ValidTransitions(
+	t *testing.T,
+) {
 	valid := []struct {
 		from ArrowState
 		to   ArrowState
@@ -49,6 +54,7 @@ func TestArrowState_CanTransitionTo_ValidTransitions(t *testing.T) {
 		{ArrowStateRunning, ArrowStateStopping},
 		{ArrowStateRunning, ArrowStateDetached},
 		{ArrowStateStopping, ArrowStateReady},
+		{ArrowStateStopping, ArrowStateDetached},
 		{ArrowStateDetached, ArrowStateReady},
 		{ArrowStateDetached, ArrowStateRunning},
 		{ArrowStateInstalling, ArrowStateReady},
@@ -56,7 +62,6 @@ func TestArrowState_CanTransitionTo_ValidTransitions(t *testing.T) {
 		{ArrowStateUninstalling, ArrowStateAbsent},
 		{ArrowStateUninstalling, ArrowStateReady},
 		{ArrowStateUpdating, ArrowStateReady},
-		{ArrowStateUpdating, ArrowStateAbsent},
 		{ArrowStateReady, ArrowStateOutdated},
 		{ArrowStateOutdated, ArrowStateReady},
 		{ArrowStateOutdated, ArrowStateUninstalling},
@@ -297,4 +302,89 @@ func TestArrow_Generator_JSONOmittedWhenDeclared(t *testing.T) {
 
 	assert.NotContains(t, string(declared), `"generator"`)
 	assert.Contains(t, string(inferred), `"generator":{"name":"fletcher/1","confidence":"high"}`)
+}
+
+func TestArrow_CompatibleOS(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name    string
+		targets map[OS]Target
+		want    []OS
+	}{
+		{name: "no targets", want: []OS{}},
+		{name: "sorted", targets: map[OS]Target{OSLinuxAMD64: {}, OSDarwinARM64: {}}, want: []OS{OSDarwinARM64, OSLinuxAMD64}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, Arrow{Targets: tc.targets}.CompatibleOS())
+		})
+	}
+}
+
+func TestArrow_HostConfidence(
+	t *testing.T,
+) {
+	split := map[OS]assessment.Assessment{OSWindowsARM64: {Confidence: "medium"}}
+	testCases := []struct {
+		name      string
+		generator *ArrowGenerator
+		host      OS
+		want      string
+	}{
+		{name: "declared", host: OSWindowsARM64},
+		{name: "a platform it covers", generator: &ArrowGenerator{Name: "fletcher/1", Confidence: "high", Platforms: split}, host: OSWindowsARM64, want: "medium"},
+		{name: "a platform it does not cover", generator: &ArrowGenerator{Name: "fletcher/1", Confidence: "high", Platforms: split}, host: OSLinuxAMD64},
+		{name: "made before the split", generator: &ArrowGenerator{Name: "fletcher/1", Confidence: "high"}, host: OSWindowsARM64},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			arrow := Arrow{ArrowMeta: ArrowMeta{Generator: tc.generator}}
+
+			assert.Equal(t, tc.want, arrow.HostConfidence(tc.host))
+		})
+	}
+}
+
+func TestArrowState_CanBegin(
+	t *testing.T,
+) {
+	all := []ArrowState{
+		"", ArrowStateAbsent, ArrowStateInstalling, ArrowStateUpdating, ArrowStateReady, ArrowStateRunning,
+		ArrowStateStopping, ArrowStateDraining, ArrowStateDetached, ArrowStateUninstalling, ArrowStateRemoved,
+		ArrowStateOutdated,
+	}
+	canBegin := func(method string) []ArrowState {
+		return slices.DeleteFunc(slices.Clone(all), func(state ArrowState) bool { return !state.CanBegin(method) })
+	}
+	testCases := []struct {
+		method string
+		want   []ArrowState
+	}{
+		{MethodInstall, []ArrowState{ArrowStateAbsent, ArrowStateRemoved}},
+		{MethodUninstall, []ArrowState{ArrowStateReady, ArrowStateOutdated}},
+		{MethodUpdate, []ArrowState{ArrowStateReady, ArrowStateRunning, ArrowStateOutdated}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.method, func(t *testing.T) { assert.Equal(t, tc.want, canBegin(tc.method)) })
+	}
+}
+
+func TestArrowState_IsInstalled(
+	t *testing.T,
+) {
+	installed := map[ArrowState]bool{
+		"":                     false,
+		ArrowStateAbsent:       false,
+		ArrowStateRemoved:      false,
+		ArrowStateInstalling:   false,
+		ArrowStateReady:        true,
+		ArrowStateOutdated:     true,
+		ArrowStateRunning:      true,
+		ArrowStateUpdating:     true,
+		ArrowStateUninstalling: true,
+	}
+	for state, want := range installed {
+		assert.Equal(t, want, state.IsInstalled(), string(state))
+	}
 }

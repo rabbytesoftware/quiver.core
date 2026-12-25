@@ -20,6 +20,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
 func TestMain(m *testing.M) {
@@ -82,7 +83,11 @@ func newRouterWithPath(svc usecases.ConfigUsecase, pathSvc usecases.PathUsecase)
 	return newRouterFull(svc, pathSvc, &stubSystemUsecase{})
 }
 
-func newRouterFull(svc usecases.ConfigUsecase, pathSvc usecases.PathUsecase, sysSvc usecases.SystemUsecase) *gin.Engine {
+func newRouterFull(
+	svc usecases.ConfigUsecase,
+	pathSvc usecases.PathUsecase,
+	sysSvc usecases.SystemUsecase,
+) *gin.Engine {
 	r := gin.New()
 	h := systemhandlers.New(svc, pathSvc, sysSvc)
 	r.GET("/config", h.Config)
@@ -90,6 +95,7 @@ func newRouterFull(svc usecases.ConfigUsecase, pathSvc usecases.PathUsecase, sys
 	r.GET("/system/path", h.PathStatus)
 	r.POST("/system/path", h.SetupPath)
 	r.POST("/system/shutdown", h.Shutdown)
+	r.GET("/system/platform", h.Platform)
 	return r
 }
 
@@ -290,14 +296,34 @@ func TestPath_UsecaseErrorReturns500(t *testing.T) {
 }
 
 type stubSystemUsecase struct {
-	info models.ShutdownInfo
-	err  error
+	info     models.ShutdownInfo
+	err      error
+	platform domain.OS
 }
 
 func (s *stubSystemUsecase) Shutdown(
 	_ context.Context,
 ) (models.ShutdownInfo, error) {
 	return s.info, s.err
+}
+
+func (s *stubSystemUsecase) Platform(
+	_ context.Context,
+) domain.OS {
+	return s.platform
+}
+
+func TestPlatform_NamesTheDaemonsMachine(
+	t *testing.T,
+) {
+	sys := &stubSystemUsecase{platform: domain.OSLinuxAMD64}
+	r := newRouterFull(&stubConfigUsecase{}, &stubPathUsecase{}, sys)
+	w := httptest.NewRecorder()
+
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/system/platform", nil))
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.JSONEq(t, `{"success":true,"data":{"platform":"linux/amd64"},"error":null}`, w.Body.String())
 }
 
 func TestShutdown_ReturnsProcessToWaitFor(t *testing.T) {

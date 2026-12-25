@@ -5,11 +5,10 @@ import (
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-// MockArrow is a test double for arrowrepo.Arrow.
 type MockArrow struct {
 	ListFn             func(ctx context.Context, userInstalled *bool) ([]models.ArrowView, error)
 	GetFn              func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
@@ -26,7 +25,6 @@ type MockArrow struct {
 	ForgetFn           func(ctx context.Context, ns domain.Namespace) error
 	SearchFn           func(ctx context.Context, q models.SearchQuery) ([]models.CatalogHit, error)
 	ShutdownFn         func(ctx context.Context) error
-	HasDependentsFn    func(ctx context.Context, ns domain.Namespace) (bool, error)
 	OnArrowAddedFn     func(fn func(ctx context.Context, ns domain.Namespace, arrow domain.Arrow) error) error
 	OnArrowUpdatedFn   func(fn func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error) error
 	OnArrowRemovedFn   func(fn func(ctx context.Context, ns domain.Namespace) error) error
@@ -182,7 +180,11 @@ func (m *MockArrow) Shutdown(ctx context.Context) error {
 }
 
 func (m *MockArrow) OnArrowAdded(
-	fn func(ctx context.Context, ns domain.Namespace, arrow domain.Arrow) error,
+	fn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		arrow domain.Arrow,
+	) error,
 ) error {
 	if m.OnArrowAddedFn != nil {
 		return m.OnArrowAddedFn(fn)
@@ -191,7 +193,11 @@ func (m *MockArrow) OnArrowAdded(
 }
 
 func (m *MockArrow) OnArrowUpdated(
-	fn func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error,
+	fn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		arrow *domain.Arrow,
+	) error,
 ) error {
 	if m.OnArrowUpdatedFn != nil {
 		return m.OnArrowUpdatedFn(fn)
@@ -200,7 +206,10 @@ func (m *MockArrow) OnArrowUpdated(
 }
 
 func (m *MockArrow) OnArrowRemoved(
-	fn func(ctx context.Context, ns domain.Namespace) error,
+	fn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error,
 ) error {
 	if m.OnArrowRemovedFn != nil {
 		return m.OnArrowRemovedFn(fn)
@@ -208,25 +217,28 @@ func (m *MockArrow) OnArrowRemoved(
 	return nil
 }
 
-// MockAssembler is a test double for assembler.Assembler.
 type MockAssembler struct {
 	AssembleFn func(
 		ctx context.Context,
 		ns domain.Namespace,
 		method string,
 		userVars map[string]string,
-	) (assembler.ResolvedExecution, error)
+	) (domainRuntime.ResolvedExecution, error)
 }
 
 func (m *MockAssembler) Assemble(
 	ctx context.Context,
-	ns domain.Namespace,
-	method string,
-	userVars map[string]string,
-	_ ...assembler.AssembleOption,
-) (assembler.ResolvedExecution, error) {
+	order domainRuntime.RunOrder,
+) (domainRuntime.ResolvedExecution, error) {
 	if m.AssembleFn != nil {
-		return m.AssembleFn(ctx, ns, method, userVars)
+		return m.AssembleFn(ctx, order.Namespace, order.Method, order.Variables)
 	}
-	return assembler.ResolvedExecution{}, nil
+	return domainRuntime.ResolvedExecution{}, nil
+}
+
+func (m *MockAssembler) Preview(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) (domainRuntime.ResolvedExecution, error) {
+	return m.Assemble(ctx, order)
 }

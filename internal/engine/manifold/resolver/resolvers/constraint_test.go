@@ -263,7 +263,10 @@ func commitOnRepo(
 
 // ─── Refs ─────────────────────────────────────────────────────────────────────
 
-func TestConstraintResolver_Refs_SnapshotsTagsBranchesAndHead(t *testing.T) {
+func TestConstraintResolver_Refs_SnapshotsTagsBranchesAndHead(
+	t *testing.T,
+) {
+	requireGit(t)
 	dir := makeRepoOnBranch(t, "develop")
 	repo, err := gogit.PlainOpen(dir)
 	require.NoError(t, err)
@@ -301,7 +304,10 @@ func TestConstraintResolver_Refs_SnapshotsTagsBranchesAndHead(t *testing.T) {
 	assert.Equal(t, "develop", snap.Head)
 }
 
-func TestConstraintResolver_Refs_EmptyRepoHasNoRefsAndNoError(t *testing.T) {
+func TestConstraintResolver_Refs_EmptyRepoHasNoRefsAndNoError(
+	t *testing.T,
+) {
+	requireGit(t)
 	dir := t.TempDir()
 	_, err := gogit.PlainInit(dir, false)
 	require.NoError(t, err)

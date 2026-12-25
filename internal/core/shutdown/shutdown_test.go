@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -182,30 +183,110 @@ func TestSplit_SlowPhaseDoesNotStarveTheNext(t *testing.T) {
 	assert.NoError(t, next, "each phase must get a share the previous one could not spend")
 }
 
-func TestSplit_SharesSumToTheCallerBudget(t *testing.T) {
-	budget := time.Hour
-	shares := make([]time.Duration, 0, 3)
+const overruns = time.Hour
 
-	ctx, cancel := context.WithTimeout(context.Background(), budget)
+type split struct {
+	takes  []time.Duration
+	shares []time.Duration
+	total  time.Duration
+}
+
+func (s split) check(
+	t *testing.T,
+) {
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
+	began := time.Now()
 
-	observe := func(phaseCtx context.Context) error {
-		deadline, ok := phaseCtx.Deadline()
-		require.True(t, ok)
-		shares = append(shares, time.Until(deadline))
-		return nil
+	shares := sharesOf(ctx, s.takes)
+
+	assert.Equal(t, s.shares, shares)
+	assert.Equal(t, s.total, time.Since(began))
+}
+
+func TestSplit_APhaseGetsItsShareOfWhatIsLeftWhenItBegins(
+	t *testing.T,
+) {
+	tests := map[string]split{
+		"all end at once": {
+			[]time.Duration{0, 0, 0}, []time.Duration{4 * time.Second, 6 * time.Second, 12 * time.Second}, 0,
+		},
+		"one needs a part of its share": {
+			[]time.Duration{2 * time.Second, 0, 0},
+			[]time.Duration{4 * time.Second, 5 * time.Second, 10 * time.Second},
+			2 * time.Second,
+		},
+		"one overruns": {
+			[]time.Duration{overruns, 0, 0},
+			[]time.Duration{4 * time.Second, 4 * time.Second, 8 * time.Second},
+			4 * time.Second,
+		},
+		"all overrun": {
+			[]time.Duration{overruns, overruns, overruns},
+			[]time.Duration{4 * time.Second, 4 * time.Second, 4 * time.Second},
+			12 * time.Second,
+		},
 	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			synctest.Test(t, tc.check)
+		})
+	}
+}
 
-	require.NoError(t, shutdown.Split(ctx, "test", []shutdown.Phase{
-		{Name: "one", Run: observe},
-		{Name: "two", Run: observe},
-		{Name: "three", Run: observe},
-	}))
+func TestSplit_CancelledOnItsWay_TheOthersStillGetTheirShare(
+	t *testing.T,
+) {
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+		var share time.Duration
 
-	require.Len(t, shares, 3)
-	for _, share := range shares {
-		assert.Less(t, share, budget/2,
-			"three phases must split the caller budget instead of each taking all of it")
+		err := shutdown.Split(ctx, "test", []shutdown.Phase{
+			{Name: "one", Run: func(
+				context.Context,
+			) error {
+				cancel()
+				return nil
+			}},
+			{Name: "two", Run: taking(0, &share)},
+		})
+
+		require.NoError(t, err)
+		assert.Equal(t, 12*time.Second, share)
+	})
+}
+
+func sharesOf(
+	ctx context.Context,
+	takes []time.Duration,
+) []time.Duration {
+	shares, phases := make([]time.Duration, len(takes)), make([]shutdown.Phase, len(takes))
+	for at, needed := range takes {
+		phases[at] = shutdown.Phase{Name: "phase", Run: taking(needed, &shares[at])}
+	}
+	_ = shutdown.Split(ctx, "test", phases)
+	return shares
+}
+
+func taking(
+	needed time.Duration,
+	share *time.Duration,
+) func(
+	ctx context.Context,
+) error {
+	return func(
+		ctx context.Context,
+	) error {
+		deadline, _ := ctx.Deadline()
+		*share = time.Until(deadline)
+		work, done := context.WithTimeout(ctx, needed)
+		defer done()
+		<-work.Done()
+		return ctx.Err()
 	}
 }
 
@@ -311,4 +392,34 @@ func TestCloseAll_NoClosers_DoesNothing(t *testing.T) {
 
 func TestDiscardTimeout_IsPositive(t *testing.T) {
 	assert.Positive(t, shutdown.DiscardTimeout)
+}
+
+func TestShare_IsAPartOfWhatIsLeft(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		half, end := shutdown.Share(ctx, 2)
+		defer end()
+
+		deadline, ok := half.Deadline()
+		assert.True(t, ok)
+		assert.Equal(t, 5*time.Second, time.Until(deadline))
+	})
+}
+
+func TestShare_WithoutADeadlineEndsWithItsParent(
+	t *testing.T,
+) {
+	ctx, cancel := context.WithCancel(context.Background())
+	share, end := shutdown.Share(ctx, 2)
+	defer end()
+	_, bounded := share.Deadline()
+
+	cancel()
+
+	assert.False(t, bounded)
+	assert.ErrorIs(t, share.Err(), context.Canceled)
 }

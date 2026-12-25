@@ -2,7 +2,9 @@ package handlers_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,10 +18,12 @@ import (
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/runtime/handlers"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -30,11 +34,13 @@ func TestMain(m *testing.M) {
 
 const encodedNS = "/v0/runtime/github.com%2Fuser%2Frepo"
 
-func setup(rt *mocks.RuntimeService) (*handlers.Handlers, *gin.Engine) {
+func setup(
+	rt *mocks.RuntimeService,
+) (*handlers.Handlers, *gin.Engine) {
 	if rt == nil {
 		rt = &mocks.RuntimeService{}
 	}
-	h := handlers.New(rt)
+	h := handlers.New(rt, &mocks.OutputService{})
 	r := gin.New()
 	r.UseRawPath = true
 	r.UnescapePathValues = true
@@ -61,12 +67,26 @@ func TestExecute_StateViolation(t *testing.T) {
 	assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
 }
 
-func TestInstall_Accepted(t *testing.T) {
-	rt := &mocks.RuntimeService{InstallStarted: true}
-	_, r := setup(rt)
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, encodedNS+"/install", nil))
-	assert.Equal(t, http.StatusAccepted, w.Code)
+func TestInstallAndUpdate_AnswerWithTheirJob(
+	t *testing.T,
+) {
+	job := downloadjob.Job{ID: "job-1"}
+	testCases := map[string]*mocks.RuntimeService{
+		"install":  {InstallJob: job, InstallStarted: true},
+		"_install": {InstallJob: job, InstallStarted: true},
+		"update":   {UpdateJob: job, UpdateStarted: true},
+	}
+	for method, rt := range testCases {
+		t.Run(method, func(t *testing.T) {
+			_, r := setup(rt)
+			w := httptest.NewRecorder()
+
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, encodedNS+"/"+method, nil))
+
+			assert.Equal(t, http.StatusAccepted, w.Code)
+			assert.JSONEq(t, `{"success":true,"error":null,"namespace":"github.com/user/repo","data":{"job_id":"job-1"}}`, w.Body.String())
+		})
+	}
 }
 
 func TestInstall_NoOp_Returns200(t *testing.T) {
@@ -113,6 +133,17 @@ func TestUpdate_StatusFollowsWhetherAnUpdateStarted(t *testing.T) {
 	}
 }
 
+func TestUninstall_ByItsReservedName_IsTheSame(
+	t *testing.T,
+) {
+	_, r := setup(&mocks.RuntimeService{UninstallErr: apperrors.ErrDependentsExist})
+	w := httptest.NewRecorder()
+
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, encodedNS+"/_uninstall", nil))
+
+	assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
+}
+
 func TestUninstall_Accepted(t *testing.T) {
 	_, r := setup(nil)
 	w := httptest.NewRecorder()
@@ -136,19 +167,56 @@ func TestUninstall_DependentsExist(t *testing.T) {
 	assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
 }
 
-func TestStop_Accepted(t *testing.T) {
-	_, r := setup(nil)
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, encodedNS+"/stop", nil))
-	assert.Equal(t, http.StatusAccepted, w.Code)
+func TestStop_Accepted_SaysWhetherStepsWereSkipped(
+	t *testing.T,
+) {
+	stopping := domainRuntime.ArrowRuntime{Execution: &domainRuntime.Execution{Method: domain.MethodStop}}
+	stopped := domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{Method: domain.MethodStop, StepsSkipped: true}}
+	tests := []struct {
+		name    string
+		service mocks.RuntimeService
+		want    string
+	}{
+		{
+			name:    "its steps run",
+			service: mocks.RuntimeService{GetRuntimeResult: &stopping},
+			want:    `{"success": true, "error": null, "namespace": "github.com/user/repo", "data": {"steps_skipped": false}}`,
+		},
+		{
+			name:    "its steps were skipped",
+			service: mocks.RuntimeService{GetRuntimeResult: &stopped},
+			want:    `{"success": true, "error": null, "namespace": "github.com/user/repo", "data": {"steps_skipped": true}}`,
+		},
+		{
+			name:    "what became of them can't be read",
+			service: mocks.RuntimeService{GetRuntimeErr: assert.AnError},
+			want:    `{"success": true, "error": null, "namespace": "github.com/user/repo"}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, r := setup(&tt.service)
+			w := httptest.NewRecorder()
+
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, encodedNS+"/stop", nil))
+
+			assert.Equal(t, http.StatusAccepted, w.Code)
+			assert.JSONEq(t, tt.want, w.Body.String())
+		})
+	}
 }
 
-func TestStop_StateViolation(t *testing.T) {
-	rt := &mocks.RuntimeService{StopErr: apperrors.ErrStateViolation}
-	_, r := setup(rt)
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, encodedNS+"/stop", nil))
-	assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
+func TestStop_StateViolation(
+	t *testing.T,
+) {
+	for _, method := range []string{"stop", "_stop"} {
+		_, r := setup(&mocks.RuntimeService{StopErr: apperrors.ErrStateViolation})
+		w := httptest.NewRecorder()
+
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, encodedNS+"/"+method, nil))
+
+		assert.Equal(t, http.StatusUnprocessableEntity, w.Code, method)
+	}
 }
 
 func TestExecute_MethodNotFound_Returns404(t *testing.T) {
@@ -184,16 +252,13 @@ func TestInstall_MethodNotFound_Returns404(t *testing.T) {
 
 // ─── reserved variables ──────────────────────────────────────────────────────
 
-// Wired to the real usecase rather than a stub: the point is that a request
-// setting a built-in is refused before anything is executed, and that the
-// client is told which variable was refused rather than silently ignored.
 func setupWithRealUsecase() *gin.Engine {
 	a, rt := &ucmocks.MockArrow{}, &ucmocks.MockRuntime{}
-	uc := usecases.NewRuntimeUsecase(a, rt, lifecycle.New(a, rt, &ucmocks.MockGraph{}))
+	uc := usecases.NewRuntimeUsecase(a, rt, lifecycle.New(a, rt, &ucmocks.MockGraph{}, nil, nil, &ucmocks.MockDownloadQueue{}, "", nil))
 	r := gin.New()
 	r.UseRawPath = true
 	r.UnescapePathValues = true
-	r.POST("/v0/runtime/:ns/:method", handlers.New(uc).Execute)
+	r.POST("/v0/runtime/:ns/:method", handlers.New(uc, &mocks.OutputService{}).Execute)
 	return r
 }
 
@@ -239,7 +304,9 @@ func TestExecute_NonReservedVariable_IsAccepted(t *testing.T) {
 
 // ─── settling ────────────────────────────────────────────────────────────────
 
-func TestRuntimeReads_ReportSettlingRows(t *testing.T) {
+func TestRuntimeReads_ReportSettlingRows(
+	t *testing.T,
+) {
 	const settlingNS = domain.Namespace("github.com/user/repo")
 	svc := &mocks.RuntimeService{
 		GetRuntimeResult: &domainRuntime.ArrowRuntime{Ref: settlingNS, State: domain.ArrowStateOutdated},
@@ -249,7 +316,7 @@ func TestRuntimeReads_ReportSettlingRows(t *testing.T) {
 		},
 		SettlingNamespaces: map[domain.Namespace]bool{settlingNS: true},
 	}
-	h := handlers.New(svc)
+	h := handlers.New(svc, &mocks.OutputService{})
 	r := gin.New()
 	r.UseRawPath = true
 	r.UnescapePathValues = true
@@ -269,18 +336,26 @@ func TestRuntimeReads_ReportSettlingRows(t *testing.T) {
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tc.path, nil))
 			require.Equal(t, http.StatusOK, w.Code)
 
-			got := map[string]bool{}
-			for _, rt := range decodeRuntimes(t, w.Body.Bytes()) {
-				got[rt.Namespace] = rt.Settling
-			}
-			assert.Equal(t, tc.want, got)
+			assert.Equal(t, tc.want, settlingOf(decodeRuntimes(t, w.Body.Bytes())))
 		})
 	}
+}
+
+func settlingOf(
+	runtimes []apidto.ArrowRuntimeDTO,
+) map[string]bool {
+	settling := map[string]bool{}
+	for _, rt := range runtimes {
+		settling[rt.Namespace] = rt.Settling
+	}
+	return settling
 }
 
 func decodeRuntimes(t *testing.T, body []byte) []apidto.ArrowRuntimeDTO {
@@ -296,4 +371,59 @@ func decodeRuntimes(t *testing.T, body []byte) []apidto.ArrowRuntimeDTO {
 	}
 	require.NoError(t, json.Unmarshal(body, &one))
 	return []apidto.ArrowRuntimeDTO{one.Data}
+}
+
+func getOutput(
+	svc *mocks.OutputService,
+	query string,
+) *httptest.ResponseRecorder {
+	r := gin.New()
+	r.UseRawPath = true
+	r.UnescapePathValues = true
+	r.GET("/v0/runtime/:ns/output", handlers.New(&mocks.RuntimeService{}, svc).Output)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, encodedNS+"/output"+query, nil))
+	return w
+}
+
+func TestOutput_AnswersWithTheLastRunOfTheMethod(
+	t *testing.T,
+) {
+	svc := &mocks.OutputService{ReadFn: func(
+		_ context.Context,
+		ns domain.Namespace,
+		method string,
+		lines int,
+	) (models.Output, error) {
+		return models.Output{
+			Method: method, ExecutionID: "run-1", Text: fmt.Sprintln(ns, lines), Running: true,
+		}, nil
+	}}
+
+	w := getOutput(svc, "?method=install&tail=3")
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.JSONEq(t, `{"success":true,"error":null,"data":{
+		"method":"install","execution_id":"run-1","text":"github.com/user/repo 3\n","truncated":false,"running":true
+	}}`, w.Body.String())
+}
+
+func TestOutput_MethodNeverRan_IsNotFound(
+	t *testing.T,
+) {
+	svc := &mocks.OutputService{ReadFn: func(
+		context.Context,
+		domain.Namespace,
+		string,
+		int,
+	) (models.Output, error) {
+		return models.Output{}, apperrors.ErrOutputNotFound
+	}}
+
+	w := getOutput(svc, "")
+
+	assert.Equal(t, http.StatusNotFound, w.Code)
+	assert.JSONEq(t, `{
+		"success":false,"error":"method has no output","code":"output_not_found","namespace":"github.com/user/repo"
+	}`, w.Body.String())
 }

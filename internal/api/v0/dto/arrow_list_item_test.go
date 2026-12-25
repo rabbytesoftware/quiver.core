@@ -11,6 +11,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/tests/contractexample"
 )
 
 func TestArrowListItemDTOFrom(t *testing.T) {
@@ -99,7 +100,9 @@ func TestInstalledVersionItemDTO_WireShape(t *testing.T) {
 	assert.Equal(t, "2026-04-11T15:33:00Z", decoded["installed_at"])
 }
 
-func TestArrowListItemDTO_WireShape_Version(t *testing.T) {
+func TestArrowListItemDTO_WireShape_Version(
+	t *testing.T,
+) {
 	d := dto.ArrowListItemDTOFrom(models.ArrowListDTO{
 		Namespace: domain.Namespace("github.com/user/repo"),
 		Versions: []models.InstalledVersionDTO{{
@@ -108,6 +111,7 @@ func TestArrowListItemDTO_WireShape_Version(t *testing.T) {
 			State:       domain.ArrowStateReady,
 			InstalledAt: time.Date(2026, 4, 11, 15, 33, 0, 0, time.UTC),
 			LastUsedAt:  time.Date(2026, 8, 1, 9, 30, 0, 0, time.UTC),
+			Startable:   true,
 		}},
 	})
 
@@ -122,6 +126,7 @@ func TestArrowListItemDTO_WireShape_Version(t *testing.T) {
 		"state":        "ready",
 		"installed_at": "2026-04-11T15:33:00Z",
 		"last_used_at": "2026-08-01T09:30:00Z",
+		"startable":    true,
 	}, got)
 }
 
@@ -179,6 +184,73 @@ func TestArrowListItemDTOFrom_OriginAndConfidence(t *testing.T) {
 			assert.Equal(t, tc.wantOrigin, decoded["origin"])
 			_, hasKey := decoded["confidence"]
 			assert.Equal(t, tc.wantKey, hasKey)
+		})
+	}
+}
+
+func TestArrowListItemDTO_Library_MatchesContract(
+	t *testing.T,
+) {
+	contractexample.ContractExample(t, "testdata/contract/arrow_list.json", []dto.ArrowListItemDTO{
+		{
+			Namespace: "github.com/char2cs/crowbar", Name: "Crowbar", Description: "Many coding agents, one window",
+			Tags: []string{"developer-tools"}, Media: domain.ArrowMedia{Icon: "https://example.com/crowbar.png", Banner: ""},
+			Versions: []dto.InstalledVersionItemDTO{{Ref: "stable", ResolvedRef: "v1.4.0", State: "running", InstalledAt: "2026-12-20T10:00:00Z", LastUsedAt: "2026-12-23T08:00:00Z", Startable: true}},
+			Origin:   "declared", CompatibleOS: []string{"darwin/arm64", "linux/amd64"}, Stars: new(1240), Startable: true,
+			Accepts: crowbarAccepts(),
+		},
+		{
+			Namespace: "github.com/acme/crowbar-jira", Name: "Jira", Description: "Jira issues beside every chat",
+			Tags: []string{"quiver-ext-crowbar"}, Media: domain.ArrowMedia{},
+			Versions: []dto.InstalledVersionItemDTO{{Ref: "stable", ResolvedRef: "v0.3.0", State: "ready", InstalledAt: "2026-12-21T09:30:00Z"}},
+			Origin:   "declared", CompatibleOS: []string{"darwin/arm64", "linux/amd64"},
+			Extends: "github.com/char2cs/crowbar", ExtensionType: "extension", Parent: "github.com/char2cs/crowbar@stable",
+		},
+		{
+			Namespace: "github.com/acme/blender", Name: "Blender", Description: "3D creation suite",
+			Tags: []string{"graphics"}, Media: domain.ArrowMedia{},
+			Versions: []dto.InstalledVersionItemDTO{{Ref: "stable", State: "absent", Startable: true}},
+			Origin:   "inferred", Confidence: "medium", HostConfidence: "high",
+			CompatibleOS: []string{"darwin/arm64", "windows/arm64"}, Stars: new(0), Startable: true,
+		},
+	})
+}
+
+func TestArrowListItemDTOFrom_PlatformsStarsHostConfidenceAndStartable(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name string
+		in   models.ArrowListDTO
+		want dto.ArrowListItemDTO
+	}{
+		{
+			name: "known",
+			in: models.ArrowListDTO{
+				CompatibleOS:   []domain.OS{domain.OSDarwinARM64, domain.OSLinuxAMD64},
+				Stars:          new(1240),
+				HostConfidence: "high",
+				Startable:      true,
+			},
+			want: dto.ArrowListItemDTO{
+				Versions:       []dto.InstalledVersionItemDTO{},
+				CompatibleOS:   []string{"darwin/arm64", "linux/amd64"},
+				Stars:          new(1240),
+				HostConfidence: "high",
+				Startable:      true,
+			},
+		},
+		{
+			name: "unknown",
+			want: dto.ArrowListItemDTO{
+				Versions:     []dto.InstalledVersionItemDTO{},
+				CompatibleOS: []string{},
+			},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, dto.ArrowListItemDTOFrom(tc.in))
 		})
 	}
 }

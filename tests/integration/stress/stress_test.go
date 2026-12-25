@@ -121,16 +121,11 @@ func (s *StressSuite) TestStress_EventStoreGrowth() {
 	for cycle := 0; cycle < 20; cycle++ {
 		s.Equal(http.StatusAccepted, tc.Install(ns, nil))
 		env.WaitForState(s.T(), ns, domain.ArrowStateReady, 60*time.Second)
+		env.WaitForIdleQueue(s.T())
 		s.Equal(http.StatusAccepted, tc.Uninstall(ns, nil))
 		env.WaitForState(s.T(), ns, domain.ArrowStateAbsent, 60*time.Second)
 	}
 
-	// What 20 cycles actually risk is a wrong aggregate, not a slow one: the
-	// event stream is now deep enough that a snapshot or replay defect would
-	// surface as stale state rather than latency. Assert the state, and leave
-	// read-path timing to `make bench`, which has a baseline to compare against.
-	// MarkUninstalled is dispatched asynchronously after the uninstall steps
-	// finish, so the absent transition does not imply the stamp is off yet.
 	detail := kit.WaitForDetail(
 		s.T(), tc, ns, "installed_at to be cleared", 60*time.Second,
 		func(detail dto.ArrowDetailDTO, status int) bool {

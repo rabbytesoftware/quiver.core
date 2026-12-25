@@ -9,10 +9,8 @@ import (
 	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	gormdb "gorm.io/gorm"
 
 	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
-	adapterSQLite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/device"
@@ -34,28 +32,26 @@ func newTestAsynx(t *testing.T) asynx.Asynx[auth.Device] {
 	return ax
 }
 
-func newTestDB(t *testing.T) *gormdb.DB {
+func newTestRepo(
+	t *testing.T,
+) device.Device {
 	t.Helper()
-	db, err := adapterSQLite.OpenDB(":memory:")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = adapterSQLite.CloseDB(db) })
-	return db
-}
-
-func newTestRepo(t *testing.T) device.Device {
-	t.Helper()
-	repo, err := device.New(newTestDB(t), newTestAsynx(t))
+	repo, err := device.NewFromDBPath(newTestAsynx(t), ":memory:")
 	require.NoError(t, err)
 	return repo
 }
 
-func TestNew_NilAsynx_ReturnsError(t *testing.T) {
-	_, err := device.New(newTestDB(t), nil)
+func TestNew_NilAsynx_ReturnsError(
+	t *testing.T,
+) {
+	_, err := device.NewFromDBPath(nil, ":memory:")
 	assert.Error(t, err)
 }
 
-func TestNew_StoreConstructionFails_ReturnsError(t *testing.T) {
-	_, err := device.New(nil, newTestAsynx(t))
+func TestNew_StoreConstructionFails_ReturnsError(
+	t *testing.T,
+) {
+	_, err := device.NewFromDBPath(newTestAsynx(t), t.TempDir())
 	assert.Error(t, err)
 }
 
@@ -166,7 +162,9 @@ func TestShutdown_DrainsAsynx(t *testing.T) {
 	assert.NoError(t, repo.Shutdown(context.Background()))
 }
 
-func TestNew_SubscribeFails_ReturnsError(t *testing.T) {
+func TestNew_SubscribeFails_ReturnsError(
+	t *testing.T,
+) {
 	ax := &mocks.AsynxDevice{
 		SubscribeFn: func(
 			_ string,
@@ -177,12 +175,14 @@ func TestNew_SubscribeFails_ReturnsError(t *testing.T) {
 		},
 	}
 
-	_, err := device.New(newTestDB(t), ax)
+	_, err := device.NewFromDBPath(ax, ":memory:")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "device repository: register projections")
 }
 
-func TestPair_SendFails_ReturnsStateViolation(t *testing.T) {
+func TestPair_SendFails_ReturnsStateViolation(
+	t *testing.T,
+) {
 	ax := &mocks.AsynxDevice{
 		SendWaitFn: func(
 			context.Context,
@@ -191,22 +191,19 @@ func TestPair_SendFails_ReturnsStateViolation(t *testing.T) {
 			return asynxModels.Event[auth.Device]{}, errors.New("send boom")
 		},
 	}
-	repo, err := device.New(newTestDB(t), ax)
+	repo, err := device.NewFromDBPath(ax, ":memory:")
 	require.NoError(t, err)
 
 	err = repo.Pair(context.Background(), "dev-1", "laptop", "hash-1")
 	assert.ErrorIs(t, err, apperrors.ErrStateViolation)
 }
 
-func TestList_StoreFails_ReturnsError(t *testing.T) {
-	db := newTestDB(t)
-	repo, err := device.New(db, newTestAsynx(t))
-	require.NoError(t, err)
+func TestList_StoreFails_ReturnsError(
+	t *testing.T,
+) {
+	repo := newTestRepo(t)
+	require.NoError(t, repo.Shutdown(context.Background()))
 
-	sqlDB, err := db.DB()
-	require.NoError(t, err)
-	require.NoError(t, sqlDB.Close())
-
-	_, err = repo.List(context.Background())
+	_, err := repo.List(context.Background())
 	assert.Error(t, err)
 }

@@ -11,7 +11,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/cli/commands"
 )
 
-func TestAttach_RegistersEveryTopLevelCommand(t *testing.T) {
+func TestAttach_RegistersEveryTopLevelCommand(
+	t *testing.T,
+) {
 	root := &cobra.Command{Use: "quiver"}
 	root.SetOut(&bytes.Buffer{})
 	commands.New(commands.Deps{IsTTY: func() bool { return false }}).Attach(root)
@@ -22,8 +24,8 @@ func TestAttach_RegistersEveryTopLevelCommand(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"install", "run", "stop", "uninstall", "update",
-		"ps", "status", "watch",
+		"install", "run", "stop", "uninstall", "update", "switch",
+		"ps", "status", "output", "watch",
 		"list", "search", "info", "methods",
 		"arrow", "collection", "context", "auth",
 		"health", "version",

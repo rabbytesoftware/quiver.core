@@ -107,6 +107,19 @@ func (s *stubStore) FindAll(
 	return nil, nil
 }
 
+func (s *stubStore) FindRows(
+	_ context.Context,
+) ([]domain.Namespace, error) {
+	return nil, nil
+}
+
+func (s *stubStore) FindRepository(
+	_ context.Context,
+	_ string,
+) ([]domain.Arrow, error) {
+	return nil, nil
+}
+
 func (s *stubStore) Search(
 	ctx context.Context,
 	q storage.Query,

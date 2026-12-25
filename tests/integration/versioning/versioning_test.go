@@ -89,14 +89,17 @@ func (s *VersioningSuite) publishV2(storer *memory.Storage, fixture string) {
 	s.mutate(func() { kit.AddV2ToRepo(s.T(), storer, v2) })
 }
 
-// installConstraint adds and installs key@v* and waits for it and the tool it
-// depends on.
-func (s *VersioningSuite) installConstraint(env *kit.Env, tc *kit.TypedClient, key string) string {
+func (s *VersioningSuite) installConstraint(
+	env *kit.Env,
+	tc *kit.TypedClient,
+	key string,
+) string {
 	ns := kit.NSForGlob(key, "v*")
 	s.Require().Equal(http.StatusCreated, tc.Add(ns))
 	s.Require().Equal(http.StatusAccepted, tc.Install(ns, nil))
 	env.WaitForState(s.T(), kit.NSFor("quiver-test/tool-a", "v1"), domain.ArrowStateReady, wait)
 	env.WaitForState(s.T(), ns, domain.ArrowStateReady, wait)
+	env.WaitForIdleQueue(s.T())
 	return ns
 }
 
@@ -214,8 +217,8 @@ func (s *VersioningSuite) TestVersioning_AddedDepInstalledOnUpdate() {
 
 	s.Equal(http.StatusAccepted, tc.Execute(ns, domain.MethodUpdate, nil))
 	s.waitAdvanced(tc, ns, "v2")
-	// service-b is a long-running service — reaches running, not ready
-	env.WaitForState(s.T(), kit.NSFor("quiver-test/service-b", "v1"), domain.ArrowStateRunning, wait)
+	env.WaitForState(s.T(), kit.NSFor("quiver-test/service-b", "v1"), domain.ArrowStateReady, wait)
+	s.NotContains(env.StateHistory(kit.NSFor("quiver-test/service-b", "v1")), string(domain.ArrowStateRunning))
 }
 
 func (s *VersioningSuite) TestVersioning_RemovedDepUninstalledOnUpdate() {
@@ -249,8 +252,6 @@ func (s *VersioningSuite) TestVersioning_UpdateLifecycleRunsAfterDepSync() {
 	s.Equal("success", detail.LastReturn.Outcome)
 }
 
-// Nothing retargets a row: following something else is an uninstall of one
-// identity and an install of another, each its own row.
 func (s *VersioningSuite) TestVersioning_SwitchingSelector_IsUninstallPlusInstall() {
 	env := s.NewEnv()
 	tc := env.TypedClient(s.T())
@@ -261,6 +262,7 @@ func (s *VersioningSuite) TestVersioning_SwitchingSelector_IsUninstallPlusInstal
 	s.Require().Equal(http.StatusAccepted, tc.Install(v1, nil))
 	env.WaitForState(s.T(), v1, domain.ArrowStateReady, wait)
 
+	env.WaitForIdleQueue(s.T())
 	s.Require().Equal(http.StatusAccepted, tc.Uninstall(v1, nil))
 	env.WaitForState(s.T(), v1, domain.ArrowStateAbsent, wait)
 	s.Require().Equal(http.StatusOK, tc.Remove(v1))

@@ -5,33 +5,47 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 
 	"github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 )
 
-// Container holds all adapter-layer event and snapshot stores, paired per aggregate.
 type Container struct {
 	Arrow       Stores
 	Runtime     Stores
 	Quiver      Stores
 	PairingCode Stores
 	Device      Stores
+	Download    Stores
+	eventsPath  string
 	closers     []io.Closer
+
+	downloadClosers []io.Closer
 }
 
-// Close closes all event and snapshot store database connections, releasing
-// their file handles. Must be called during shutdown before temp directories
-// or process-level cleanup runs.
 func (c *Container) Close() error {
-	var errs []error
-	for _, cl := range c.closers {
-		if err := cl.Close(); err != nil {
-			errs = append(errs, err)
-		}
+	errs := []error{}
+	for _, cl := range slices.Concat(c.closers, c.downloadClosers) {
+		errs = append(errs, cl.Close())
 	}
 	return errors.Join(errs...)
+}
+
+func (c *Container) RenewDownload(
+	cause error,
+) error {
+	shutdown.CloseAll(c.downloadClosers...)
+	if err := setAside(c.eventsPath, []string{downloadsFile, downloadsSnapshotsFile}, cause); err != nil {
+		return err
+	}
+	stores, closers, err := openStores(c.eventsPath, "download", downloadsFile, downloadsSnapshotsFile)
+	if err != nil {
+		return err
+	}
+	c.Download, c.downloadClosers = stores, closers
+	return nil
 }
 
 type adapterOpts struct{ homeDir string }
@@ -45,8 +59,9 @@ func WithHomeDir(dir string) Option {
 	return func(o *adapterOpts) { o.homeDir = dir }
 }
 
-// New constructs all adapter event and snapshot stores.
-func New(opts ...Option) (*Container, error) {
+func New(
+	opts ...Option,
+) (*Container, error) {
 	cfg := adapterOpts{}
 	for _, o := range opts {
 		o(&cfg)
@@ -93,13 +108,26 @@ func New(opts ...Option) (*Container, error) {
 	}
 	closers = append(closers, deviceClosers...)
 
+	if err := setDamagedDownloadsAside(eventsPath); err != nil {
+		shutdown.CloseAll(closers...)
+		return nil, err
+	}
+	download, downloadClosers, err := openStores(eventsPath, "download", downloadsFile, downloadsSnapshotsFile)
+	if err != nil {
+		shutdown.CloseAll(closers...)
+		return nil, err
+	}
 	return &Container{
 		Arrow:       arrow,
 		Runtime:     runtime,
 		Quiver:      quiver,
 		PairingCode: pairingCode,
 		Device:      device,
+		Download:    download,
+		eventsPath:  eventsPath,
 		closers:     closers,
+
+		downloadClosers: downloadClosers,
 	}, nil
 }
 

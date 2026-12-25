@@ -5,11 +5,12 @@
 config:
   # ? enabled controls router port forwarding (UPnP/NAT-PMP) only. Turning it
   # ? off still allocates ports for arrows that serve; it just stops Quiver
-  # ? from asking the router to open them, and skips discovery at startup.
+  # ? from asking the router to open them, or looking for one.
   netbridge:
     enabled: true
     ephemeral_port_start: 49152
     ephemeral_port_end: 65535
+    lease: 1h
 
   api:
     host: unix://
@@ -31,9 +32,6 @@ config:
     index_ttl: 720h
 
   arrows:
-    auto_retry:
-      enabled: true
-      retries: 3
     # ? version_check_ttl throttles the passive version-drift check GetDetail
     # ? triggers for a catalogued arrow: at most one remote check per arrow per
     # ? this interval, regardless of how many times it is viewed.
@@ -44,6 +42,8 @@ config:
     # ? without anyone opening it. An arrow checked within version_check_ttl is
     # ? skipped. 0s turns it off.
     version_check_interval: 6h
+    app_watch_interval: 5s
+    star_ttl: 24h
     # ? self_update_channel is the release channel quiver.core registers its
     # ? own catalog row as tracking (quiver.core@<channel>), and always wins
     # ? when set. Empty means no explicit preference: the channel the build
@@ -54,6 +54,10 @@ config:
     # ? step may write, so a hostile or corrupt archive cannot fill the disk.
     extract_max_bytes: 8589934592
 
+  downloads:
+    history: 50
+    progress_interval: 250ms
+
   # ? Pairing codes authenticate quiver.desktop when the daemon is reachable
   # ? over tcp://. Unix socket connections are already trusted and never use
   # ? this. redeem_rate_limit/window throttle the redeem endpoint globally,
@@ -63,6 +67,9 @@ config:
     pairing_code_ttl: 5m
     redeem_rate_limit: 5
     redeem_rate_window: 1m
+
+  output:
+    max_bytes: 10485760
 
   # ? Discovery is anonymous. Quiver authenticates to no git host and asks for
   # ? no credentials, so these are the only knobs: how many candidates to take

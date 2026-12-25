@@ -101,3 +101,17 @@ func TestStepProgress_UnmarshalJSON_InvalidJSON(t *testing.T) {
 	err := json.Unmarshal([]byte(`not valid json`), &sp)
 	assert.Error(t, err)
 }
+
+func TestStepProgress_JSONRoundTrip_WithOutput(
+	t *testing.T,
+) {
+	message := "exit status 1"
+	want := StepProgress{Index: 1, Status: StepStatusFailed, Error: &message, Output: "no space left\n"}
+	data, err := json.Marshal(want)
+	require.NoError(t, err)
+
+	var got StepProgress
+	require.NoError(t, json.Unmarshal(data, &got))
+
+	assert.Equal(t, want, got)
+}

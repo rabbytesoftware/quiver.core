@@ -4,12 +4,14 @@ package edge_test
 
 import (
 	"net/http"
+	"path"
 	"runtime"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/suite"
 
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/tests/kit"
 )
@@ -22,55 +24,64 @@ func TestEdgeIntegration(t *testing.T) {
 	suite.Run(t, new(EdgeSuite))
 }
 
-func (s *EdgeSuite) TestEdge_InstallWhileAlreadyInstalling() {
-	env := s.NewEnv()
-	tc := env.TypedClient(s.T())
-	c := env.Client(s.T())
-	ns := kit.NSFor("quiver-test/tool-a-slow", "v1")
+func (s *EdgeSuite) TestEdge_WhileInstalling() {
+	testCases := []struct {
+		name string
+		ask  func(
+			c *kit.Client,
+			ns string,
+		) *http.Response
+	}{
+		{name: "a start is refused", ask: start},
+		{name: "a removal is refused", ask: remove},
+	}
+	for _, tc := range testCases {
+		s.Run(tc.name, func() {
+			held, env := kit.NewHeldStep(s.T()), s.NewEnv()
+			ns := kit.NSFor("quiver-test/tool-a-slow", "v1")
+			client := env.TypedClient(s.T())
+			s.Equal(http.StatusCreated, client.Add(ns))
+			s.Equal(http.StatusAccepted, client.Install(ns, held.Vars()))
+			held.WaitBegun(s.T())
 
-	s.Equal(http.StatusCreated, tc.Add(ns))
-	s.Equal(http.StatusAccepted, tc.Install(ns, nil))
+			answer := tc.ask(env.Client(s.T()), ns)
 
-	// Second install while already installing is idempotent — returns 202 (accepted).
-	// The in-flight install completes normally; the second call is a no-op.
-	resp2 := c.Install(ns, nil)
-	defer resp2.Body.Close()
-	s.NotEqual(http.StatusInternalServerError, resp2.StatusCode,
-		"second install while installing must not cause a server error")
-
-	env.WaitForState(s.T(), ns, domain.ArrowStateReady, 120*time.Second)
+			s.NoError(answer.Body.Close())
+			s.GreaterOrEqual(answer.StatusCode, http.StatusBadRequest)
+			s.Less(answer.StatusCode, http.StatusInternalServerError)
+			held.LetGo(s.T())
+			env.WaitForState(s.T(), ns, domain.ArrowStateReady, 120*time.Second)
+		})
+	}
 }
 
-func (s *EdgeSuite) TestEdge_ExecuteWhileInstalling() {
-	env := s.NewEnv()
-	tc := env.TypedClient(s.T())
-	c := env.Client(s.T())
+func (s *EdgeSuite) TestEdge_InstallingAgainWhileInstalling_AnswersTheSameJob() {
+	held, env := kit.NewHeldStep(s.T()), s.NewEnv()
 	ns := kit.NSFor("quiver-test/tool-a-slow", "v1")
+	client, asking := env.TypedClient(s.T()), env.CLIClient(s.T())
+	s.Equal(http.StatusCreated, client.Add(ns))
+	s.Equal(http.StatusAccepted, client.Install(ns, held.Vars()))
+	held.WaitBegun(s.T())
 
-	s.Equal(http.StatusCreated, tc.Add(ns))
-	s.Equal(http.StatusAccepted, tc.Install(ns, nil))
+	jobs := []string{kit.Begin(s.T(), asking, ns, "install"), kit.Begin(s.T(), asking, ns, "install")}
 
-	resp2 := c.Execute(ns, "execute", nil)
-	defer resp2.Body.Close()
-	s.GreaterOrEqual(resp2.StatusCode, 400)
-
-	env.WaitForState(s.T(), ns, domain.ArrowStateReady, 120*time.Second)
+	s.Equal(jobs[0], jobs[1])
+	held.LetGo(s.T())
+	s.Equal("done", kit.WaitForJob(s.T(), asking, jobs[0], kit.Finished).Stage)
 }
 
-func (s *EdgeSuite) TestEdge_RemoveWhileInstalling() {
-	env := s.NewEnv()
-	tc := env.TypedClient(s.T())
-	c := env.Client(s.T())
-	ns := kit.NSFor("quiver-test/tool-a-slow", "v1")
+func start(
+	c *kit.Client,
+	ns string,
+) *http.Response {
+	return c.Execute(ns, "execute", nil)
+}
 
-	s.Equal(http.StatusCreated, tc.Add(ns))
-	s.Equal(http.StatusAccepted, tc.Install(ns, nil))
-
-	resp2 := c.Remove(ns)
-	defer resp2.Body.Close()
-	s.GreaterOrEqual(resp2.StatusCode, 400)
-
-	env.WaitForState(s.T(), ns, domain.ArrowStateReady, 120*time.Second)
+func remove(
+	c *kit.Client,
+	ns string,
+) *http.Response {
+	return c.Remove(ns)
 }
 
 func (s *EdgeSuite) TestEdge_MalformedYAML() {
@@ -114,6 +125,34 @@ func (s *EdgeSuite) TestEdge_NoTargetForCurrentOS() {
 	resp := c.Install(ns, nil)
 	defer resp.Body.Close()
 	s.GreaterOrEqual(resp.StatusCode, 400, "install with no target for current OS must fail")
+}
+
+func (s *EdgeSuite) TestEdge_ListSaysWhichArrowsCanBeStartedHere() {
+	env := s.NewEnv()
+	tc := env.TypedClient(s.T())
+	want := map[string]bool{
+		"tool-a":                  true,
+		"tool-with-custom-method": false,
+		"no-current-os":           false,
+	}
+	for fixture := range want {
+		s.Require().Equal(http.StatusCreated, tc.Add(kit.NSFor("quiver-test/"+fixture, "v1")))
+	}
+
+	items := kit.WaitForList(
+		s.T(), tc, "every added arrow to reach the catalog list", 120*time.Second,
+		func(items []dto.ArrowListItemDTO, status int) bool {
+			return status == http.StatusOK && len(items) == len(want)
+		},
+	)
+
+	got := map[string]bool{}
+	for _, item := range items {
+		got[path.Base(item.Namespace)] = item.Startable
+		s.Require().Len(item.Versions, 1)
+		s.Equal(item.Startable, item.Versions[0].Startable)
+	}
+	s.Equal(want, got)
 }
 
 func (s *EdgeSuite) TestEdge_MissingVariablesAllowedCurrently() {

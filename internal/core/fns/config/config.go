@@ -9,12 +9,30 @@ const (
 	DefaultMaxMemorySize = 20 * 1024 * 1024
 	DefaultBufferSize    = 32 * 1024
 	DefaultHTTPTimeout   = 30 * time.Second
+	DefaultIdleTimeout   = 30 * time.Second
+	DefaultLowestSpeed   = 1024
+	DefaultSlowLimit     = 60 * time.Second
 )
 
 type Config struct {
 	MaxMemorySize int64
 	HTTPClient    *http.Client
 	BufferSize    int
+	IdleTimeout   time.Duration
+	LowestSpeed   int64
+	SlowLimit     time.Duration
+	Now           func() time.Time
+	After         func(
+		limit time.Duration,
+		then func(),
+	) Timer
+}
+
+func startTimer(
+	limit time.Duration,
+	then func(),
+) Timer {
+	return time.AfterFunc(limit, then)
 }
 
 func Default() Config {
@@ -28,7 +46,12 @@ func Default() Config {
 				IdleConnTimeout:     90 * time.Second,
 			},
 		},
-		BufferSize: DefaultBufferSize,
+		BufferSize:  DefaultBufferSize,
+		IdleTimeout: DefaultIdleTimeout,
+		LowestSpeed: DefaultLowestSpeed,
+		SlowLimit:   DefaultSlowLimit,
+		Now:         time.Now,
+		After:       startTimer,
 	}
 }
 

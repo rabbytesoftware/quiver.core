@@ -1,30 +1,39 @@
-package netbridge
+package netbridge_test
 
 import (
 	"context"
+	"strconv"
 	"testing"
 
-	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
+	asynxstore "github.com/char2cs/asynx/store"
+	"github.com/stretchr/testify/require"
 
-	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/mocks"
+	domainNetbridge "github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/ports"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/store"
 )
 
-func BenchmarkFindAvailablePort_AllOccupied(
+func BenchmarkReserve_AThousandNumbersTaken(
 	b *testing.B,
 ) {
-	const occupiedCount = 1000
-
-	rm := mocks.NewStubReadModel()
-	for port := testEphemeralPortStart; port < testEphemeralPortStart+occupiedCount; port++ {
-		alloc := ports.PortAllocation{Port: port, OwnerKey: "bench-owner"}
-		rm.Data[port] = &alloc
+	const first = 49152
+	readModel := store.NewPortMemory()
+	for port := first; port < first+1000; port++ {
+		require.NoError(b, readModel.Save(b.Context(), ports.PortAllocation{Port: port, OwnerKey: strconv.Itoa(port), Name: "PORT"}))
 	}
+	nb, err := netbridge.New().
+		WithEventStore(asynxstore.New()).
+		WithSnapshotStore(asynxstore.NewSnapshots()).
+		WithStore(readModel).
+		WithForwarding(false).
+		Build(b.Context())
+	require.NoError(b, err)
+	b.Cleanup(func() { _ = nb.Shutdown(context.Background()) })
+	request := []domainNetbridge.PortRequest{{Name: "PORT", Protocol: domainNetbridge.ProtocolTCP}}
 
-	ctx := context.Background()
-
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		_, _ = findAvailablePort(ctx, 0, testEphemeralPortStart, testEphemeralPortEnd, netbridge.ProtocolTCP, rm)
+	for b.Loop() {
+		require.NoError(b, nb.Reserve(b.Context(), "owner", request))
+		require.NoError(b, nb.Release(b.Context(), "owner"))
 	}
 }

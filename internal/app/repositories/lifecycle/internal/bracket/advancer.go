@@ -81,10 +81,6 @@ func (a *advancer) installed(
 	return isInstalled(state), nil
 }
 
-// advanceCatalogued moves a row nothing is installed from straight to
-// target: there are no update steps to run for it. It holds the row's
-// bracket and reads the state again inside it, so an install that began in
-// the meantime is never handed the manifest the row is leaving.
 func (a *advancer) advanceCatalogued(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -101,7 +97,7 @@ func (a *advancer) advanceCatalogued(
 		return models.UpdateResult{Available: &target}, err
 	}
 
-	if err := a.arrow.Advance(ctx, ns, target); err != nil {
+	if err := a.arrow.Advance(ctx, ns, target, nil); err != nil {
 		return models.UpdateResult{}, fmt.Errorf("update: %w", err)
 	}
 	advanced, err := a.arrow.Get(ctx, ns)
@@ -111,8 +107,8 @@ func (a *advancer) advanceCatalogued(
 
 	diff := a.graph.DiffDeps(current, advanced)
 	return models.UpdateResult{
-		AddedDeps:           edgesToNs(diff.Added),
-		RemovedFromManifest: edgesToNs(diff.Removed),
+		AddedDeps:           diff.Added,
+		RemovedFromManifest: diff.Removed,
 		ConstrainedDeps:     diff.Constrained,
 	}, nil
 }
@@ -123,12 +119,4 @@ func isInstalled(
 	return state != "" &&
 		state != domain.ArrowStateAbsent &&
 		state != domain.ArrowStateRemoved
-}
-
-func edgesToNs(edges []domain.DependencyEdge) []domain.Namespace {
-	ns := make([]domain.Namespace, 0, len(edges))
-	for _, e := range edges {
-		ns = append(ns, e.Namespace)
-	}
-	return ns
 }

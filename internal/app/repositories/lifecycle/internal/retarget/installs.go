@@ -1,0 +1,30 @@
+package retarget
+
+import (
+	"context"
+
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+)
+
+type Installs interface {
+	OrdersOf(
+		ctx context.Context,
+		job downloadjob.Job,
+		declared []domain.Namespace,
+	) ([]domainRuntime.RunOrder, error)
+	InstallAdded(
+		ctx context.Context,
+		job downloadjob.Job,
+		added []domain.Namespace,
+	) error
+	RunAwaited(
+		ctx context.Context,
+		order domainRuntime.RunOrder,
+		begin func(
+			ctx context.Context,
+			order domainRuntime.RunOrder,
+		) error,
+	) error
+}

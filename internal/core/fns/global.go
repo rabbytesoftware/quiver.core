@@ -3,6 +3,7 @@ package fns
 import (
 	"context"
 	"io"
+	"io/fs"
 	"os"
 	"strings"
 	"time"
@@ -11,11 +12,21 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns/strategies"
 )
 
-func getStrategy(path string, opts ...config.Option) FNSInterface {
+func configured(
+	opts []config.Option,
+) config.Config {
 	cfg := config.Default()
 	for _, opt := range opts {
 		opt(&cfg)
 	}
+	return cfg
+}
+
+func getStrategy(
+	path string,
+	opts ...config.Option,
+) FNSInterface {
+	cfg := configured(opts)
 
 	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
 		return strategies.NewRemote(cfg)
@@ -192,6 +203,31 @@ func Download(
 	return getStrategy(url, opts...).Download(ctx, url, dst, progress)
 }
 
+func Resume(
+	ctx context.Context,
+	url string,
+	dst string,
+	report func(received int64, total *int64),
+	opts ...config.Option,
+) error {
+	unlimited := append([]config.Option{config.WithTimeout(0)}, opts...)
+	return strategies.Resume(ctx, configured(unlimited), url, dst, report)
+}
+
+func DiscardPartial(
+	path string,
+) error {
+	return strategies.DiscardPartial(path)
+}
+
+func Size(
+	ctx context.Context,
+	url string,
+	opts ...config.Option,
+) (*int64, error) {
+	return strategies.Size(ctx, configured(opts), url)
+}
+
 func DownloadStream(
 	ctx context.Context,
 	url string,
@@ -223,4 +259,17 @@ func Validate(
 	opts ...config.Option,
 ) error {
 	return getStrategy(path, opts...).Validate(ctx, path)
+}
+
+func Footprint(
+	ctx context.Context,
+	path string,
+) (bytes int64, files int, err error) {
+	return strategies.Footprint(ctx, path)
+}
+
+func Entries(
+	path string,
+) ([]fs.DirEntry, error) {
+	return strategies.Entries(path)
 }

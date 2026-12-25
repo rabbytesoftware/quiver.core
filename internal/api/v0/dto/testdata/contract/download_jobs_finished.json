@@ -1,0 +1,66 @@
+[
+  {
+    "id": "5f0c1d6e-7a3b-4c58-9d21-0e4b8f6a2c71",
+    "namespace": "github.com/acme/site@stable",
+    "verb": "install",
+    "target_ref": "v2.0.1",
+    "stage": "done",
+    "position": null,
+    "files": 2,
+    "received": 20971520,
+    "total": 20971520,
+    "queued_at": "2026-12-23T13:40:02Z",
+    "finished_at": "2026-12-23T13:41:17Z"
+  },
+  {
+    "id": "a1d94f30-26be-4f0e-8c0b-3b7de1905c44",
+    "namespace": "github.com/char2cs/crowbar@stable",
+    "verb": "switch",
+    "target_ref": "nightly-2026-12-23",
+    "switch_to": "github.com/char2cs/crowbar@nightly",
+    "stage": "failed",
+    "position": null,
+    "files": 3,
+    "received": 176160768,
+    "total": 176160768,
+    "queued_at": "2026-12-23T13:44:30Z",
+    "finished_at": "2026-12-23T13:46:05Z",
+    "failure": {
+      "code": "checksum_mismatch",
+      "message": "a file is not the one the manifest names",
+      "detail": {
+        "url": "https://github.com/char2cs/crowbar/releases/download/nightly/crowbar.zip"
+      }
+    }
+  },
+  {
+    "id": "c83e7b52-914d-4a6f-b7f8-52d06c9e1a08",
+    "namespace": "github.com/acme/shop@stable",
+    "verb": "update",
+    "target_ref": "v3.1.0",
+    "stage": "failed",
+    "position": null,
+    "files": 1,
+    "received": 5242880,
+    "total": 5242880,
+    "queued_at": "2026-12-23T13:50:00Z",
+    "finished_at": "2026-12-23T13:51:12Z",
+    "failure": {
+      "code": "step_failed",
+      "message": "a step of the arrow failed"
+    }
+  },
+  {
+    "id": "e4b20f9d-6c17-4d3a-a5e2-9f81c70b3d56",
+    "namespace": "github.com/acme/blender@stable",
+    "verb": "install",
+    "target_ref": "v5.1.0",
+    "stage": "cancelled",
+    "position": null,
+    "files": 1,
+    "received": 1048576,
+    "total": null,
+    "queued_at": "2026-12-23T13:55:00Z",
+    "finished_at": "2026-12-23T13:55:41Z"
+  }
+]

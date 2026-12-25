@@ -212,6 +212,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/libs.ErrResponse"
                         }
                     },
+                    "422": {
+                        "description": "State violation, other arrows depend on it, or download_already_installing: a download job still installs or records it",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal error",
                         "schema": {
@@ -466,7 +472,7 @@ const docTemplate = `{
         },
         "/arrow/{ns}/dependents": {
             "get": {
-                "description": "Returns the namespaces of arrows that declare a dependency on this arrow, across all installed versions pointing at it.",
+                "description": "Returns the arrows an uninstall or a removal of this version would be refused for. An arrow that names it without a version is listed only while no other version is installed.",
                 "produces": [
                     "application/json"
                 ],
@@ -783,6 +789,166 @@ const docTemplate = `{
                     },
                     "502": {
                         "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/arrow/{ns}/switch": {
+            "post": {
+                "description": "Makes an installed arrow follow another selector in place: a channel, a constraint, a tag, a branch or a commit of the same repository. The row gets a new name (app@stable becomes app@nightly) and keeps its folder, ports, output and history. The switch is a job of the download queue: the 202 carries data.job_id, and asking for the same switch again before the job ends answers with the same one. The new version's update steps run, or its install steps when it has none. An arrow that is only in the library is renamed at once and answers 200. Every rule is asked again when the job's turn comes; a refusal then fails the job with the same code and changes nothing.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "arrows"
+                ],
+                "summary": "Switch arrow to another version",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Arrow namespace (e.g. github.com/user/repo@stable)",
+                        "name": "ns",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The selector to follow, and values for the new version's variables",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/switching.RequestDTO"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Nothing was installed: the row has its new name",
+                        "schema": {
+                            "$ref": "#/definitions/libs.MutationResponse"
+                        }
+                    },
+                    "202": {
+                        "description": "The switch is in the download queue",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/libs.MutationResultResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/download.AcceptedJobDTO"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid namespace, a body that is not JSON, a selector that names nothing the repository has, or a reserved variable",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "The arrow is not in the library, or the version it would go to cannot be found",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "The new name is already in the library",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "arrow_running, method_running, version_needed (another arrow names this version), state_violation (the arrow is busy), or what an update is refused for: a missing value, a port that is taken, no target for this platform",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Repository unreachable",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/arrow/{ns}/usage": {
+            "get": {
+                "description": "Counts the bytes and files of the arrow's own folder now and answers with the result. Nothing is stored: the usage on the arrow detail changes after an install, an update or a switch.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "arrows"
+                ],
+                "summary": "Measure an arrow's folder",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Arrow namespace",
+                        "name": "ns",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/libs.QueryResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/disk.UsageDTO"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid namespace",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "The arrow is not installed",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
                         "schema": {
                             "$ref": "#/definitions/libs.ErrResponse"
                         }
@@ -1541,9 +1707,262 @@ const docTemplate = `{
                 }
             }
         },
+        "/download": {
+            "get": {
+                "description": "Returns the jobs of the queue: the ones installing first, then the ones waiting in the order they will download, then the last finished ones. Use the WebSocket upgrade on the same route to follow the queue instead.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "downloads"
+                ],
+                "summary": "Read the download queue",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/libs.QueryResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/download.QueueDTO"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "description": "Forgets the jobs that are done, failed or cancelled, and deletes the files a failed one kept.",
+                "tags": [
+                    "downloads"
+                ],
+                "summary": "Clear the finished downloads",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/libs.MutationResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/download/{job}": {
+            "delete": {
+                "description": "Takes a waiting job out of the queue and deletes its files. A job whose steps have started can no longer be cancelled, except a switch: its steps are ended and the arrow stays the version it was. Once those steps have run a switch can't be cancelled any more. If the app is open then, the switch waits and goes on when it is closed.",
+                "tags": [
+                    "downloads"
+                ],
+                "summary": "Cancel a download",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Job id",
+                        "name": "job",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/libs.MutationResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "No such job",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "The job is installing already, or is finished",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/download/{job}/move": {
+            "post": {
+                "description": "Puts a waiting job at another place of the queue. Position 0 downloads it now, and also ends a pause. A position past the end means last.",
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "downloads"
+                ],
+                "summary": "Move a download",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Job id",
+                        "name": "job",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The new place",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/download.MoveRequestDTO"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/libs.MutationResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "No position, or a negative one",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "No such job",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "The job is installing already, or is finished",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/download/{job}/pause": {
+            "post": {
+                "description": "Stops the current download and keeps what it had. Only the job at the front of the queue can be paused.",
+                "tags": [
+                    "downloads"
+                ],
+                "summary": "Pause the download queue",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Job id",
+                        "name": "job",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/libs.MutationResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "No such job",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "The job is not at the front, is installing already, or is finished",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/download/{job}/resume": {
+            "post": {
+                "description": "Lets a paused queue go on from where it was. Only the job at the front of the queue can be resumed.",
+                "tags": [
+                    "downloads"
+                ],
+                "summary": "Resume the download queue",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Job id",
+                        "name": "job",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/libs.MutationResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "No such job",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "The job is not at the front, is installing already, or is finished",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/health": {
             "get": {
-                "description": "Returns {\"status\":\"ok\"} when the daemon is running.",
+                "description": "Returns {\"status\":\"ok\"} once Core is ready. From the moment Core answers at all until then it returns 503 with {\"status\":\"starting\",\"reason\":\"...\"}, where reason says what it waits for. On the local socket both answers also carry started_by, the id the program that started Core gave it, when it gave one. Neither answer has the envelope of the other endpoints.",
                 "produces": [
                     "application/json"
                 ],
@@ -1553,12 +1972,15 @@ const docTemplate = `{
                 "summary": "Health check",
                 "responses": {
                     "200": {
-                        "description": "Daemon is healthy",
+                        "description": "Core is ready",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
+                            "$ref": "#/definitions/health.DTO"
+                        }
+                    },
+                    "503": {
+                        "description": "Core is starting",
+                        "schema": {
+                            "$ref": "#/definitions/health.DTO"
                         }
                     }
                 }
@@ -1722,9 +2144,74 @@ const docTemplate = `{
                 }
             }
         },
+        "/runtime/{ns}/output": {
+            "get": {
+                "description": "Returns what the last run of a method printed, normal and error output together, in the order it was written. Without method, the last run of execute. Use the WebSocket upgrade on the same route to follow a run while it prints.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "runtime"
+                ],
+                "summary": "Read output",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Arrow namespace",
+                        "name": "ns",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Method name (default execute)",
+                        "name": "method",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "How many of the last lines (default 200, at most 5000)",
+                        "name": "tail",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/libs.QueryResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/output.DTO"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "404": {
+                        "description": "Arrow not found, or the method never ran (output_not_found)",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/runtime/{ns}/{method}": {
             "post": {
-                "description": "Triggers a lifecycle method on an arrow (install, uninstall, execute, stop, update, or any custom method defined in the manifest). Returns 202 Accepted immediately when work started; progress is streamed via WebSocket. Returns 200 when there was nothing to do (install of an installed arrow, update of an arrow with nothing newer): no runtime event follows.",
+                "description": "Triggers a lifecycle method on an arrow (install, uninstall, execute, stop, update, or any custom method defined in the manifest). _install, _update, _stop and _uninstall mean the same as without the underscore. Returns 202 Accepted immediately when work started; progress is streamed via WebSocket. An install or an update becomes a job of the download queue: the 202 carries data.job_id, and asking again before that job ends answers with the same one. Returns 200 when there was nothing to do (install of an installed arrow, update of an arrow with nothing newer): no runtime event follows.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1764,9 +2251,21 @@ const docTemplate = `{
                         }
                     },
                     "202": {
-                        "description": "Method accepted",
+                        "description": "Method accepted. An install and an update answer with their job. A stop answers with data.steps_skipped instead: whether its stop steps were skipped, because neither the arrow's folder nor what the run recorded of it could be used",
                         "schema": {
-                            "$ref": "#/definitions/libs.MutationResponse"
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/libs.MutationResultResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/download.AcceptedJobDTO"
+                                        }
+                                    }
+                                }
+                            ]
                         }
                     },
                     "400": {
@@ -1788,7 +2287,7 @@ const docTemplate = `{
                         }
                     },
                     "422": {
-                        "description": "State violation, e.g. an update while the previous one is still settling",
+                        "description": "State violation, a service of the arrow could not be started, the arrow installed no app to start (no_app), a port number that was asked for is already in use, or download_already_installing: an uninstall while a download job still installs or records the arrow",
                         "schema": {
                             "$ref": "#/definitions/libs.ErrResponse"
                         }
@@ -2063,6 +2562,44 @@ const docTemplate = `{
                 }
             }
         },
+        "/system/platform": {
+            "get": {
+                "description": "Names the machine this daemon runs on as os/architecture, the same names a manifest's targets and compatible_os use.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "system"
+                ],
+                "summary": "Read the daemon's platform",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/libs.QueryResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/platform.DTO"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/system/shutdown": {
             "post": {
                 "description": "Asks the daemon to leave through its graceful shutdown sequence, the same one a SIGTERM takes it through, and answers before it is gone with the process to wait for: its pid, executable and arguments. A caller that wants to replace the daemon waits for that pid and the socket to disappear, then starts the same command again.\n\nMeant for a local caller (quiver self-update). Over tcp:// it needs a bearer token like every other route.",
@@ -2163,6 +2700,20 @@ const docTemplate = `{
         }
     },
     "definitions": {
+        "assessment.Assessment": {
+            "type": "object",
+            "properties": {
+                "confidence": {
+                    "type": "string"
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "config.API": {
             "type": "object",
             "properties": {
@@ -2171,29 +2722,20 @@ const docTemplate = `{
                 }
             }
         },
-        "config.ArrowAutoRetry": {
-            "type": "object",
-            "properties": {
-                "enabled": {
-                    "type": "boolean"
-                },
-                "retries": {
-                    "type": "integer",
-                    "minimum": 0
-                }
-            }
-        },
         "config.Arrows": {
             "type": "object",
             "properties": {
-                "auto_retry": {
-                    "$ref": "#/definitions/config.ArrowAutoRetry"
+                "app_watch_interval": {
+                    "type": "string"
                 },
                 "extract_max_bytes": {
                     "type": "integer",
                     "minimum": 1
                 },
                 "self_update_channel": {
+                    "type": "string"
+                },
+                "star_ttl": {
                     "type": "string"
                 },
                 "version_check_interval": {
@@ -2215,6 +2757,18 @@ const docTemplate = `{
                     "minimum": 1
                 },
                 "redeem_rate_window": {
+                    "type": "string"
+                }
+            }
+        },
+        "config.Downloads": {
+            "type": "object",
+            "properties": {
+                "history": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "progress_interval": {
                     "type": "string"
                 }
             }
@@ -2264,6 +2818,18 @@ const docTemplate = `{
                     "type": "integer",
                     "maximum": 65535,
                     "minimum": 1
+                },
+                "lease": {
+                    "type": "string"
+                }
+            }
+        },
+        "config.Output": {
+            "type": "object",
+            "properties": {
+                "max_bytes": {
+                    "type": "integer",
+                    "minimum": 2
                 }
             }
         },
@@ -2378,14 +2944,40 @@ const docTemplate = `{
                 }
             }
         },
+        "disk.UsageDTO": {
+            "type": "object",
+            "properties": {
+                "bytes": {
+                    "type": "integer"
+                },
+                "files": {
+                    "type": "integer"
+                },
+                "measured_at": {
+                    "type": "string"
+                }
+            }
+        },
         "domain.ArrowGenerator": {
             "type": "object",
             "properties": {
                 "confidence": {
                     "type": "string"
                 },
+                "general_warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "name": {
                     "type": "string"
+                },
+                "platforms": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/assessment.Assessment"
+                    }
                 },
                 "warnings": {
                     "type": "array",
@@ -2549,6 +3141,9 @@ const docTemplate = `{
                 },
                 "path": {
                     "type": "string"
+                },
+                "process": {
+                    "type": "string"
                 }
             }
         },
@@ -2595,6 +3190,12 @@ const docTemplate = `{
                 },
                 "lifecycle": {
                     "$ref": "#/definitions/domain.TargetLifecycle"
+                },
+                "method_order": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "methods": {
                     "type": "object",
@@ -2695,6 +3296,113 @@ const docTemplate = `{
                 "VariableTypeSelect"
             ]
         },
+        "download.AcceptedJobDTO": {
+            "type": "object",
+            "properties": {
+                "job_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "download.FailureDTO": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "detail": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "message": {
+                    "type": "string"
+                }
+            }
+        },
+        "download.JobDTO": {
+            "type": "object",
+            "properties": {
+                "failure": {
+                    "$ref": "#/definitions/download.FailureDTO"
+                },
+                "files": {
+                    "type": "integer"
+                },
+                "finished_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "namespace": {
+                    "type": "string"
+                },
+                "position": {
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "queued_at": {
+                    "type": "string"
+                },
+                "received": {
+                    "type": "integer"
+                },
+                "stage": {
+                    "type": "string",
+                    "enum": [
+                        "queued",
+                        "downloading",
+                        "installing",
+                        "done",
+                        "failed",
+                        "cancelled"
+                    ]
+                },
+                "switch_to": {
+                    "type": "string"
+                },
+                "target_ref": {
+                    "type": "string"
+                },
+                "total": {
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "verb": {
+                    "type": "string",
+                    "enum": [
+                        "install",
+                        "update",
+                        "switch"
+                    ]
+                },
+                "waiting_for": {
+                    "type": "string"
+                }
+            }
+        },
+        "download.MoveRequestDTO": {
+            "type": "object",
+            "properties": {
+                "position": {
+                    "type": "integer"
+                }
+            }
+        },
+        "download.QueueDTO": {
+            "type": "object",
+            "properties": {
+                "jobs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/download.JobDTO"
+                    }
+                },
+                "paused": {
+                    "type": "boolean"
+                }
+            }
+        },
         "dto.AdoptRequestDTO": {
             "type": "object",
             "properties": {
@@ -2747,6 +3455,12 @@ const docTemplate = `{
         "dto.ArrowDetailDTO": {
             "type": "object",
             "properties": {
+                "accepts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/extension.AcceptedTypeDTO"
+                    }
+                },
                 "active_run": {
                     "$ref": "#/definitions/dto.RunRecordDTO"
                 },
@@ -2754,6 +3468,12 @@ const docTemplate = `{
                     "$ref": "#/definitions/dto.AvailableDTO"
                 },
                 "description": {
+                    "type": "string"
+                },
+                "extends": {
+                    "type": "string"
+                },
+                "extension_type": {
                     "type": "string"
                 },
                 "inference": {
@@ -2774,6 +3494,12 @@ const docTemplate = `{
                 "license": {
                     "type": "string"
                 },
+                "methods": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/method.DTO"
+                    }
+                },
                 "name": {
                     "type": "string"
                 },
@@ -2784,14 +3510,15 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "outdated": {
-                    "description": "Outdated is true exactly when Available is set.",
                     "type": "boolean"
+                },
+                "parent": {
+                    "type": "string"
                 },
                 "resolved_ref": {
                     "type": "string"
                 },
                 "selector_kind": {
-                    "description": "SelectorKind is one of \"pin\", \"channel\", \"constraint\" or \"commit\".",
                     "type": "string",
                     "enum": [
                         "pin",
@@ -2799,6 +3526,9 @@ const docTemplate = `{
                         "constraint",
                         "commit"
                     ]
+                },
+                "stars": {
+                    "type": "integer"
                 },
                 "state": {
                     "type": "string"
@@ -2809,6 +3539,9 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "usage": {
+                    "$ref": "#/definitions/disk.UsageDTO"
+                },
                 "user_installed": {
                     "type": "boolean"
                 }
@@ -2817,10 +3550,31 @@ const docTemplate = `{
         "dto.ArrowListItemDTO": {
             "type": "object",
             "properties": {
+                "accepts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/extension.AcceptedTypeDTO"
+                    }
+                },
+                "compatible_os": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "confidence": {
                     "type": "string"
                 },
                 "description": {
+                    "type": "string"
+                },
+                "extends": {
+                    "type": "string"
+                },
+                "extension_type": {
+                    "type": "string"
+                },
+                "host_confidence": {
                     "type": "string"
                 },
                 "media": {
@@ -2834,6 +3588,15 @@ const docTemplate = `{
                 },
                 "origin": {
                     "type": "string"
+                },
+                "parent": {
+                    "type": "string"
+                },
+                "stars": {
+                    "type": "integer"
+                },
+                "startable": {
+                    "type": "boolean"
                 },
                 "tags": {
                     "type": "array",
@@ -2904,12 +3667,17 @@ const docTemplate = `{
                 "last_return": {
                     "$ref": "#/definitions/dto.ReturnDTO"
                 },
+                "last_side_return": {
+                    "$ref": "#/definitions/dto.ReturnDTO"
+                },
                 "namespace": {
                     "type": "string"
                 },
                 "settling": {
-                    "description": "Settling is true while an update has not committed yet, including the\nmoment after its steps ended and before its row advanced. Only REST\nreads set it; streamed runtime events omit it.",
                     "type": "boolean"
+                },
+                "side_run": {
+                    "$ref": "#/definitions/dto.RunRecordDTO"
                 },
                 "state": {
                     "type": "string"
@@ -2964,7 +3732,19 @@ const docTemplate = `{
         "dto.CollectionArrowDTO": {
             "type": "object",
             "properties": {
+                "accepts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/extension.AcceptedTypeDTO"
+                    }
+                },
                 "description": {
+                    "type": "string"
+                },
+                "extends": {
+                    "type": "string"
+                },
+                "extension_type": {
                     "type": "string"
                 },
                 "media": {
@@ -3186,7 +3966,13 @@ const docTemplate = `{
         "dto.DiscoverRequestDTO": {
             "type": "object",
             "properties": {
+                "extends": {
+                    "type": "string"
+                },
                 "q": {
+                    "type": "string"
+                },
+                "type": {
                     "type": "string"
                 }
             }
@@ -3311,8 +4097,20 @@ const docTemplate = `{
                 "confidence": {
                     "type": "string"
                 },
+                "general_warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "generator": {
                     "type": "string"
+                },
+                "platforms": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/platform.InferenceDTO"
+                    }
                 },
                 "warnings": {
                     "type": "array",
@@ -3336,6 +4134,9 @@ const docTemplate = `{
                 },
                 "resolved_ref": {
                     "type": "string"
+                },
+                "startable": {
+                    "type": "boolean"
                 },
                 "state": {
                     "type": "string"
@@ -3420,7 +4221,9 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "execution_id": {
-                    "description": "ExecutionID names the run this return ended; two returns of the same\nmethod are the same run exactly when their IDs match.",
+                    "type": "string"
+                },
+                "job_id": {
                     "type": "string"
                 },
                 "method": {
@@ -3431,7 +4234,8 @@ const docTemplate = `{
                     "enum": [
                         "success",
                         "failed",
-                        "cancelled"
+                        "cancelled",
+                        "unknown"
                     ]
                 },
                 "steps": {
@@ -3439,6 +4243,9 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/dto.StepProgressDTO"
                     }
+                },
+                "steps_skipped": {
+                    "type": "boolean"
                 },
                 "variables": {
                     "type": "object",
@@ -3463,6 +4270,9 @@ const docTemplate = `{
                         "$ref": "#/definitions/dto.StepProgressDTO"
                     }
                 },
+                "steps_skipped": {
+                    "type": "boolean"
+                },
                 "surface": {
                     "$ref": "#/definitions/dto.SurfaceDTO"
                 },
@@ -3477,8 +4287,13 @@ const docTemplate = `{
         "dto.SearchResultDTO": {
             "type": "object",
             "properties": {
+                "accepts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/extension.AcceptedTypeDTO"
+                    }
+                },
                 "compatible_os": {
-                    "description": "CompatibleOS is a denormalised projection of the last compile and is\nadvisory: install-time re-resolution is authoritative.",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -3490,21 +4305,23 @@ const docTemplate = `{
                 "description": {
                     "type": "string"
                 },
+                "extends": {
+                    "type": "string"
+                },
+                "extension_type": {
+                    "type": "string"
+                },
+                "host_confidence": {
+                    "type": "string"
+                },
                 "installed": {
-                    "description": "Installed says the catalog holds the arrow, which is the only thing that\nseparates what you have from what you could have. It is narrower than\nKnown and never follows from it: an arrow can be on this machine because\na search once cached its manifest, which installs nothing.",
                     "type": "boolean"
                 },
                 "known": {
-                    "description": "Known says the arrow is already on this machine by either route — the\ncatalog holds it, or the vault index cached its manifest. Every GET\n/v0/search result is known by construction. A client merging streamed\nresults over an already-rendered list must keep its own row when this is\ntrue, or it will overwrite a correct provenance with a less specific one.",
                     "type": "boolean"
                 },
                 "media": {
-                    "description": "Media is the icon/banner pair declared by the manifest.",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/domain.ArrowMedia"
-                        }
-                    ]
+                    "$ref": "#/definitions/domain.ArrowMedia"
                 },
                 "name": {
                     "type": "string"
@@ -3516,7 +4333,6 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "provenance": {
-                    "description": "Provenance is empty when the server cannot say: a streamed result the\ncatalog already holds is known to be yours, but discovery does not know\nwhich provenance your catalog recorded for it.",
                     "type": "string"
                 },
                 "source": {
@@ -3532,7 +4348,6 @@ const docTemplate = `{
                     }
                 },
                 "versions": {
-                    "description": "Versions are the refs known locally, not every ref that exists upstream.",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -3562,6 +4377,9 @@ const docTemplate = `{
                 },
                 "pid": {
                     "type": "integer"
+                },
+                "started_by": {
+                    "type": "string"
                 }
             }
         },
@@ -3575,6 +4393,9 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "note": {
+                    "type": "string"
+                },
+                "output": {
                     "type": "string"
                 },
                 "status": {
@@ -3689,6 +4510,9 @@ const docTemplate = `{
                 "auth": {
                     "$ref": "#/definitions/config.Auth"
                 },
+                "downloads": {
+                    "$ref": "#/definitions/config.Downloads"
+                },
                 "logger": {
                     "$ref": "#/definitions/config.Logger"
                 },
@@ -3697,6 +4521,9 @@ const docTemplate = `{
                 },
                 "netbridge": {
                     "$ref": "#/definitions/config.Netbridge"
+                },
+                "output": {
+                    "$ref": "#/definitions/config.Output"
                 },
                 "recommendation": {
                     "$ref": "#/definitions/config.Recommendation"
@@ -3709,9 +4536,44 @@ const docTemplate = `{
                 }
             }
         },
+        "extension.AcceptedTypeDTO": {
+            "type": "object",
+            "properties": {
+                "key": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "plural": {
+                    "type": "string"
+                }
+            }
+        },
+        "health.DTO": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "type": "string"
+                },
+                "started_by": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
         "libs.ErrResponse": {
             "type": "object",
             "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "detail": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
                 "error": {
                     "type": "string"
                 },
@@ -3755,6 +4617,64 @@ const docTemplate = `{
                 }
             }
         },
+        "method.ConsentDTO": {
+            "type": "object",
+            "properties": {
+                "permissions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/method.ConsentPermissionDTO"
+                    }
+                },
+                "required": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "method.ConsentPermissionDTO": {
+            "type": "object",
+            "properties": {
+                "arrow": {
+                    "type": "string"
+                },
+                "ports": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "type": {
+                    "type": "string",
+                    "enum": [
+                        "internet"
+                    ]
+                }
+            }
+        },
+        "method.DTO": {
+            "type": "object",
+            "properties": {
+                "available_in": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "consent": {
+                    "$ref": "#/definitions/method.ConsentDTO"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "lifecycle",
+                        "custom"
+                    ]
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
         "netbridge.PortDef": {
             "type": "object",
             "properties": {
@@ -3785,6 +4705,62 @@ const docTemplate = `{
                 "ProtocolTCPUDP"
             ]
         },
+        "output.DTO": {
+            "type": "object",
+            "properties": {
+                "execution_id": {
+                    "type": "string"
+                },
+                "method": {
+                    "type": "string"
+                },
+                "running": {
+                    "type": "boolean"
+                },
+                "text": {
+                    "type": "string"
+                },
+                "truncated": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "platform.DTO": {
+            "type": "object",
+            "properties": {
+                "platform": {
+                    "type": "string"
+                }
+            }
+        },
+        "platform.InferenceDTO": {
+            "type": "object",
+            "properties": {
+                "confidence": {
+                    "type": "string"
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "switching.RequestDTO": {
+            "type": "object",
+            "properties": {
+                "selector": {
+                    "type": "string"
+                },
+                "variables": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "usecases.Config": {
             "type": "object",
             "properties": {
@@ -3797,6 +4773,9 @@ const docTemplate = `{
                 "auth": {
                     "$ref": "#/definitions/config.Auth"
                 },
+                "downloads": {
+                    "$ref": "#/definitions/config.Downloads"
+                },
                 "logger": {
                     "$ref": "#/definitions/config.Logger"
                 },
@@ -3805,6 +4784,9 @@ const docTemplate = `{
                 },
                 "netbridge": {
                     "$ref": "#/definitions/config.Netbridge"
+                },
+                "output": {
+                    "$ref": "#/definitions/config.Output"
                 },
                 "recommendation": {
                     "$ref": "#/definitions/config.Recommendation"

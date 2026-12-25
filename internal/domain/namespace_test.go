@@ -462,3 +462,90 @@ func TestNamespace_WithRef(t *testing.T) {
 		})
 	}
 }
+
+func TestNamespace_Names(
+	t *testing.T,
+) {
+	row := Namespace("github.com/user/app@Stable")
+	testCases := []struct {
+		name     string
+		declared Namespace
+		want     bool
+	}{
+		{name: "without a version it names every one", declared: "github.com/user/app", want: true},
+		{name: "the version, in any case", declared: "github.com/user/app@stable", want: true},
+		{name: "another version", declared: "github.com/user/app@nightly"},
+		{name: "another arrow", declared: "github.com/user/other"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, tc.declared.Names(row))
+		})
+	}
+}
+
+func TestNamespace_IsSelectedBy(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name    string
+		pattern string
+		value   string
+		want    bool
+	}{
+		{
+			name:    "bare pattern covers a versioned namespace",
+			pattern: "github.com/user/app",
+			value:   "github.com/user/app@main",
+			want:    true,
+		},
+		{
+			name:    "bare pattern matches the bare namespace",
+			pattern: "github.com/user/app",
+			value:   "github.com/user/app",
+			want:    true,
+		},
+		{
+			name:    "an explicit ref still selects only that ref",
+			pattern: "github.com/user/app@v1",
+			value:   "github.com/user/app@v2",
+			want:    false,
+		},
+		{
+			name:    "an explicit ref matches itself",
+			pattern: "github.com/user/app@v1",
+			value:   "github.com/user/app@v1",
+			want:    true,
+		},
+		{
+			name:    "bare pattern does not match a sibling arrow",
+			pattern: "github.com/user/app",
+			value:   "github.com/user/app-extra@main",
+			want:    false,
+		},
+		{
+			name:    "glob still selects across an org",
+			pattern: "github.com/user/*",
+			value:   "github.com/user/app",
+			want:    true,
+		},
+		{
+			name:    "empty pattern matches everything",
+			pattern: "",
+			value:   "github.com/user/app@main",
+			want:    true,
+		},
+		{
+			name:    "unrelated namespace does not match",
+			pattern: "github.com/user/app",
+			value:   "github.com/other/thing@main",
+			want:    false,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, Namespace(tc.value).IsSelectedBy(tc.pattern))
+		})
+	}
+}

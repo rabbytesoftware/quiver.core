@@ -13,6 +13,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	arrowMocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
 	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -269,51 +270,53 @@ func TestTargetUnmoved_EscapedBranchPinReadsTheBranchNotTheSameNameTag(t *testin
 	}
 }
 
-func TestRefreshToTarget_Failures(t *testing.T) {
-	fetchErr := errors.New("clone failed")
+func TestRefreshToTarget_Failures(
+	t *testing.T,
+) {
+	silent, diskFull := errors.New("clone failed"), errors.New("disk full")
 	target := domain.Available{Ref: "nightly-latest", Commit: "c2"}
 
 	testCases := []struct {
 		name     string
-		seed     bool
 		target   domain.Available
 		vault    *mocks.Vault
 		fetchErr error
 		wantErr  error
 	}{
-		{name: "target without a commit", seed: true, target: domain.Available{Ref: "x"}, vault: &mocks.Vault{}, wantErr: apperrors.ErrInvalidNamespace},
-		{name: "no row", target: target, vault: &mocks.Vault{}, wantErr: apperrors.ErrNotFound},
-		{name: "fetch fails", seed: true, target: target, vault: &mocks.Vault{}, fetchErr: fetchErr, wantErr: apperrors.ErrFetchFailed},
-		{name: "cache cannot be replaced", seed: true, target: target, vault: &mocks.Vault{PutArrowErr: errors.New("disk full")}},
+		{name: "target without a commit", target: domain.Available{Ref: "x"}, vault: &mocks.Vault{}, wantErr: apperrors.ErrInvalidNamespace},
+		{name: "fetch fails", target: target, vault: &mocks.Vault{}, fetchErr: silent, wantErr: apperrors.ErrFetchFailed},
+		{name: "cache cannot be replaced", target: target, vault: &mocks.Vault{PutArrowErr: diskFull}, wantErr: diskFull},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := context.Background()
 			axArrow := newTestAsynxArrow(t)
-			installed := domain.Resolved{Ref: "nightly-latest", Commit: "c1"}
-			if tc.seed {
-				seedSelectorRow(t, axArrow, rollingNs(), domain.SelectorChannel, installed)
-			}
+			seedSelectorRow(t, axArrow, rollingNs(), domain.SelectorChannel, domain.Resolved{Ref: "nightly-latest", Commit: "c1"})
 			m := &mocks.Manifold{
 				ResolveArrowAtCommitResult: &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: "Target"}},
+				ResolveArrowAtCommitRaw:    []byte("raw"),
 				ResolveArrowAtCommitErr:    tc.fetchErr,
 			}
 			cat := newTestable(&arrowStoreMocks.MockCQRS{}, axArrow, tc.vault, m)
 
-			_, err := cat.RefreshToTarget(ctx, rollingNs(), tc.target)
+			_, err := cat.RefreshToTarget(t.Context(), rollingNs(), tc.target)
 
-			require.Error(t, err)
-			if tc.wantErr != nil {
-				assert.ErrorIs(t, err, tc.wantErr)
-			}
-			if tc.seed {
-				row, getErr := axArrow.Get(ctx, rollingNs().String())
-				require.NoError(t, getErr)
-				assert.Equal(t, "Old", row.Name, "a failed refresh leaves the stored manifest alone")
-			}
+			require.ErrorIs(t, err, tc.wantErr)
+			row, err := axArrow.Get(t.Context(), rollingNs().String())
+			require.NoError(t, err)
+			assert.Equal(t, "Old", row.Name, "a failed refresh leaves the stored manifest alone")
 		})
 	}
+}
+
+func TestRefreshToTarget_NoRow_IsAFailure(
+	t *testing.T,
+) {
+	cat := newTestable(&arrowStoreMocks.MockCQRS{}, newTestAsynxArrow(t), &mocks.Vault{}, targetManifold())
+
+	_, err := cat.RefreshToTarget(t.Context(), rollingNs(), domain.Available{Ref: "nightly-latest", Commit: "c2"})
+
+	require.ErrorIs(t, err, apperrors.ErrNotFound)
 }
 
 func TestRefreshToTarget_AsynxFailures(t *testing.T) {
@@ -352,6 +355,29 @@ func TestRefreshToTarget_AsynxFailures(t *testing.T) {
 			require.ErrorIs(t, err, tc.wantErr)
 		})
 	}
+}
+
+func TestFetchTarget_StagesNothing(
+	t *testing.T,
+) {
+	axArrow := newTestAsynxArrow(t)
+	seedSelectorRow(t, axArrow, rollingNs(), domain.SelectorChannel, domain.Resolved{Ref: "nightly-latest", Commit: "c1"})
+	target := domain.Available{Ref: "nightly-latest", Commit: "c2"}
+	cached := &mocks.Vault{PutArrowErr: errors.New("nothing is cached before the stop")}
+	cat := newTestable(&arrowStoreMocks.MockCQRS{}, axArrow, cached, targetManifold())
+
+	fetched, err := cat.FetchTarget(t.Context(), rollingNs(), target, nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, manifest.Fetched{
+		Arrow:    &domain.Arrow{Namespace: rollingNs(), ArrowMeta: domain.ArrowMeta{Name: "Target"}},
+		Raw:      []byte("raw"),
+		Filename: "arrow.yaml",
+		Release:  target,
+	}, fetched)
+	row, err := axArrow.Get(t.Context(), rollingNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, "Old", row.Name)
 }
 
 func TestAddDependency_AddsTheIdentityTheSelectorResolvesTo(t *testing.T) {

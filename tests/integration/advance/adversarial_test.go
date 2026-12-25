@@ -107,10 +107,6 @@ targets:
 `, recipe, update))
 }
 
-// A newer release published and recorded while an update runs toward an
-// older one must still be offered once that update commits: the commit
-// advances to the older target and must not erase what a check found ahead
-// of it (spec §8.2 step 7: "never ... a missed one"; §7.1).
 func (s *AdvanceSuite) TestAdversarial_NewerReleaseRecordedDuringUpdate_StaysOffered() {
 	manifest := s.stableManifest()
 	f := s.newFixture("stable-tool", "v1.2.0", manifest)
@@ -121,8 +117,7 @@ func (s *AdvanceSuite) TestAdversarial_NewerReleaseRecordedDuringUpdate_StaysOff
 	s.install(env, tc, ns)
 	v130 := s.publish(f, "v1.3.0", manifest)
 
-	s.touchWorkFile(env, ns, holdFile)
-	s.update(tc, ns)
+	held := s.updateHeld(tc, ns)
 	env.WaitForState(s.T(), ns, domain.ArrowStateUpdating, wait)
 
 	v140 := s.publish(f, "v1.4.0", manifest)
@@ -130,7 +125,7 @@ func (s *AdvanceSuite) TestAdversarial_NewerReleaseRecordedDuringUpdate_StaysOff
 	s.Require().NotNil(during)
 	s.Require().Equal(dto.AvailableDTO{Ref: "v1.4.0", Commit: v140}, *during, "the check during the update sees v1.4.0")
 
-	s.touchWorkFile(env, ns, releaseFile)
+	held.LetGo(s.T())
 	s.runtimeSettled(env, ns)
 
 	after := s.detail(tc, ns)
@@ -141,9 +136,6 @@ func (s *AdvanceSuite) TestAdversarial_NewerReleaseRecordedDuringUpdate_StaysOff
 	s.Equal(string(domain.ArrowStateOutdated), after.State, "the runtime badge must show v1.4.0 is ahead")
 }
 
-// A branch pin written with the refs/heads/ escape (the documented way to
-// follow a branch that shares its name with a tag) must be able to commit
-// an update: the commit's re-check must read the branch, not the tag.
 func (s *AdvanceSuite) TestAdversarial_EscapedBranchPin_SameNameTag_UpdateCommits() {
 	manifest := s.stableManifest()
 	f := s.newFixture("stable-tool", "v1.0.0", manifest)
@@ -172,8 +164,8 @@ func (s *AdvanceSuite) TestAdversarial_EscapedBranchPin_SameNameTag_UpdateCommit
 	s.Require().NotNil(available, "the branch moved")
 	s.Require().Equal(moved, available.Commit)
 
-	s.update(tc, ns)
-	s.runtimeSettled(env, ns)
+	quiver := env.CLIClient(s.T())
+	kit.WaitForJob(s.T(), quiver, kit.Begin(s.T(), quiver, ns, domain.MethodUpdate), kit.Finished)
 	s.Equal([]string{"master"}, s.updateRuns(env, ns), "the update steps ran")
 
 	after := s.detail(tc, ns)
@@ -181,9 +173,6 @@ func (s *AdvanceSuite) TestAdversarial_EscapedBranchPin_SameNameTag_UpdateCommit
 	s.Nil(after.Available)
 }
 
-// After an update fails, the row keeps the target's manifest staged while
-// Resolved stays at the old release. Reinstalling must not run one
-// release's recipe with another release's ${REF}.
 func (s *AdvanceSuite) TestAdversarial_FailedUpdateThenReinstall_RecipeMatchesRef() {
 	f := s.newFixture("recipe-tool", "v1.2.0", recipeManifest("recipe-v1.2.0", false))
 	env := s.NewEnv()
@@ -202,11 +191,10 @@ func (s *AdvanceSuite) TestAdversarial_FailedUpdateThenReinstall_RecipeMatchesRe
 	failed := s.detail(tc, ns)
 	s.Equal("v1.2.0", failed.ResolvedRef, "a failed update stamps nothing")
 
+	env.WaitForIdleQueue(s.T())
 	s.Require().Equal(http.StatusAccepted, tc.Uninstall(ns, nil))
 	env.WaitForState(s.T(), ns, domain.ArrowStateAbsent, wait)
 	s.Require().Equal(http.StatusAccepted, tc.Install(ns, nil))
-	// v1.3.0 is still ahead of the reinstalled row, so the runtime may pass
-	// ready on its way to outdated: wait for the install's own return.
 	kit.WaitForDetail(s.T(), tc, ns, "the reinstall ended", wait, func(d dto.ArrowDetailDTO, status int) bool {
 		return status == http.StatusOK && d.LastReturn != nil &&
 			d.LastReturn.Method == domain.MethodInstall && d.LastReturn.Outcome == "success"
@@ -254,8 +242,6 @@ func (s *AdvanceSuite) TestAdversarial_AdvancedUninstalledRow_InstallsItsResolve
 		"the install runs v1.3.0's recipe for ${REF}=v1.3.0, the ref the row resolves to")
 }
 
-// An arrow with no update: steps re-runs its install steps in place: the
-// workdir survives, ${REF} is the target, the row advances.
 func (s *AdvanceSuite) TestAdversarial_NoUpdateSteps_ReRunsInstallInPlace() {
 	f := s.newFixture("no-update-steps", "v1.2.0", noUpdateStepsManifest(false))
 	env := s.NewEnv()
@@ -275,6 +261,7 @@ func (s *AdvanceSuite) TestAdversarial_NoUpdateSteps_ReRunsInstallInPlace() {
 	_, kept := s.workFile(env, ns, "user-config")
 	s.True(kept, "an update never wipes the workdir")
 
+	env.WaitForIdleQueue(s.T())
 	s.Equal(http.StatusOK, tc.Execute(ns, domain.MethodUpdate, nil), "a second update is a no-op")
 	refs, _ = s.workFile(env, ns, "install-refs")
 	s.Equal([]string{"v1.2.0", "v1.3.0"}, strings.Fields(refs))
@@ -307,8 +294,6 @@ func (s *AdvanceSuite) TestAdversarial_NoUpdateSteps_FailingTargetLeavesOldInsta
 		"a failed update leaves the row installed")
 }
 
-// A rolling tag moved back to an older commit is still a move: the row
-// follows the tag, whichever way it went.
 func (s *AdvanceSuite) TestAdversarial_RollingTagMovedBackwards_Followed() {
 	f := s.rollingFixture()
 	original := s.tagCommit(f, "nightly")
@@ -329,14 +314,12 @@ func (s *AdvanceSuite) TestAdversarial_RollingTagMovedBackwards_Followed() {
 	available := s.checkAvailable(tc, ns)
 	s.Require().NotNil(available)
 	s.Equal(original, available.Commit)
+	env.WaitForIdleQueue(s.T())
 	s.update(tc, ns)
 	s.waitAdvanced(tc, ns, original)
 	s.Equal([]string{"nightly", "nightly"}, s.updateRuns(env, ns))
 }
 
-// A rolling tag deleted then recreated: while it is gone the row stays
-// readable and nothing is recorded; once it is back at a new commit, the row
-// updates to it.
 func (s *AdvanceSuite) TestAdversarial_RollingTagDeletedThenRecreated() {
 	f := s.rollingFixture()
 	installed := s.tagCommit(f, "nightly")
@@ -366,6 +349,7 @@ func (s *AdvanceSuite) TestAdversarial_RollingTagDeletedThenRecreated() {
 		s.Require().NoError(f.storer.SetReference(plumbing.NewHashReference(plumbing.NewTagReferenceName("nightly"), tagged)))
 	})
 	moved := s.moveTag(f, "nightly")
+	env.WaitForIdleQueue(s.T())
 	s.update(tc, ns)
 	s.waitAdvanced(tc, ns, moved)
 }
@@ -400,8 +384,6 @@ func (s *AdvanceSuite) TestAdversarial_TwoSelectorsUpdatedAtOnce() {
 	s.Equal([]string{"v1.3.0"}, s.updateRuns(env, constraintNS))
 }
 
-// Concurrent updates and checks of one row: exactly one update runs, the
-// others are refused or no-ops, and the row ends current.
 func (s *AdvanceSuite) TestAdversarial_ConcurrentUpdatesAndChecks_OneRuns() {
 	f := s.rollingFixture()
 	env := s.NewEnv()
@@ -414,23 +396,17 @@ func (s *AdvanceSuite) TestAdversarial_ConcurrentUpdatesAndChecks_OneRuns() {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	statuses := map[int]int{}
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			var status int
-			if i%2 == 0 {
-				status = tc.Execute(ns, domain.MethodUpdate, nil)
-			} else {
-				_, status = tc.CheckAvailable(ns)
-			}
-			mu.Lock()
-			statuses[status]++
-			mu.Unlock()
-		}()
+	count := func(status int) {
+		mu.Lock()
+		defer mu.Unlock()
+		statuses[status]++
+	}
+	for range 4 {
+		wg.Go(func() { count(tc.Execute(ns, domain.MethodUpdate, nil)) })
+		wg.Go(func() { count(checkStatus(tc, ns)) })
 	}
 	wg.Wait()
-	s.Equal(1, statuses[http.StatusAccepted], "exactly one update begins: %v", statuses)
+	s.Positive(statuses[http.StatusAccepted], "%v", statuses)
 	for status := range statuses {
 		s.Less(status, 500, "no concurrent call may fail with a server error: %v", statuses)
 	}
@@ -438,24 +414,29 @@ func (s *AdvanceSuite) TestAdversarial_ConcurrentUpdatesAndChecks_OneRuns() {
 	s.Equal([]string{"nightly"}, s.updateRuns(env, ns))
 }
 
-// A second update requested after the first one's steps ended but before its
-// detached commit landed (the row still reports settling) must not run the
-// update steps again for the target the first already installed.
-func (s *AdvanceSuite) TestAdversarial_UpdateDuringCommitWindow_DoesNotRerunSteps() {
+func checkStatus(
+	tc *kit.TypedClient,
+	ns string,
+) int {
+	_, status := tc.CheckAvailable(ns)
+	return status
+}
+
+func (s *AdvanceSuite) TestAdversarial_UpdateDuringCommitWindow_IsTheSameJob() {
 	f := s.rollingFixture()
 	gate := newCommitGate()
 	env := s.NewEnv(kit.WithManifoldWrapper(gate.wrap))
-	tc := env.TypedClient(s.T())
+	quiver := env.CLIClient(s.T())
 	ns := f.ns("nightly")
 	moved := s.updateHeldInCommit(env, gate, f)
-	env.WaitForState(s.T(), ns, domain.ArrowStateReady, wait)
+	first := s.unfinishedJob(env)
 
-	second := tc.Execute(ns, domain.MethodUpdate, nil)
-	s.NotEqual(http.StatusAccepted, second,
-		"the first update of %s is still settling: a second bracket must not begin toward the same target", moved)
+	second := kit.Begin(s.T(), quiver, ns, domain.MethodUpdate)
 
+	s.Equal(first, second)
+	s.Equal(http.StatusUnprocessableEntity, env.TypedClient(s.T()).Uninstall(ns, nil))
 	gate.release <- nil
-	s.waitAdvanced(tc, ns, moved)
-	s.runtimeSettled(env, ns)
+	s.Equal("done", kit.WaitForJob(s.T(), quiver, first, kit.Finished).Stage)
+	s.waitAdvanced(env.TypedClient(s.T()), ns, moved)
 	s.Equal([]string{"nightly"}, s.updateRuns(env, ns), "the update steps ran once for one target")
 }

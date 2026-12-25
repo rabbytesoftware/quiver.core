@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/recommendation"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/auth"
@@ -13,6 +13,9 @@ import (
 )
 
 type MockArrow struct {
+	ListRowsFn func(
+		ctx context.Context,
+	) ([]domain.Namespace, error)
 	ListFn func(
 		ctx context.Context,
 		userInstalled *bool,
@@ -34,6 +37,11 @@ type MockArrow struct {
 		ns domain.Namespace,
 	) (*domain.Arrow, error)
 	ResolveManifestFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error)
+
+	ResolveFoundManifestFn func(
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Arrow, error)
@@ -111,6 +119,21 @@ type MockArrow struct {
 		ns domain.Namespace,
 		target domain.Available,
 	) (*domain.Arrow, error)
+	FetchTargetFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		target domain.Available,
+		known *manifest.Fetched,
+	) (manifest.Fetched, error)
+	InstalledManifestFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (manifest.Fetched, error)
+	StageTargetFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		target manifest.Fetched,
+	) (*domain.Arrow, error)
 	AddDependencyFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -119,13 +142,14 @@ type MockArrow struct {
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
+		known *manifest.Fetched,
 	) error
 	AdoptFn func(
 		ctx context.Context,
 		ns domain.Namespace,
 		kind domain.SelectorKind,
 		resolved domain.Resolved,
-		manifest []byte,
+		raw []byte,
 		filename string,
 	) error
 	SearchFn func(
@@ -205,6 +229,16 @@ func (m *MockArrow) ResolveManifest(
 ) (*domain.Arrow, error) {
 	if m.ResolveManifestFn != nil {
 		return m.ResolveManifestFn(ctx, ns)
+	}
+	return nil, nil
+}
+
+func (m *MockArrow) ResolveFoundManifest(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	if m.ResolveFoundManifestFn != nil {
+		return m.ResolveFoundManifestFn(ctx, ns)
 	}
 	return nil, nil
 }
@@ -405,6 +439,39 @@ func (m *MockArrow) RefreshToTarget(
 	return &domain.Arrow{Namespace: ns}, nil
 }
 
+func (m *MockArrow) FetchTarget(
+	ctx context.Context,
+	ns domain.Namespace,
+	target domain.Available,
+	known *manifest.Fetched,
+) (manifest.Fetched, error) {
+	if m.FetchTargetFn != nil {
+		return m.FetchTargetFn(ctx, ns, target, known)
+	}
+	return manifest.Fetched{Arrow: &domain.Arrow{Namespace: ns}, Release: target}, nil
+}
+
+func (m *MockArrow) InstalledManifest(
+	ctx context.Context,
+	ns domain.Namespace,
+) (manifest.Fetched, error) {
+	if m.InstalledManifestFn != nil {
+		return m.InstalledManifestFn(ctx, ns)
+	}
+	return manifest.Fetched{Arrow: &domain.Arrow{Namespace: ns}}, nil
+}
+
+func (m *MockArrow) StageTarget(
+	ctx context.Context,
+	ns domain.Namespace,
+	target manifest.Fetched,
+) (*domain.Arrow, error) {
+	if m.StageTargetFn != nil {
+		return m.StageTargetFn(ctx, ns, target)
+	}
+	return target.Arrow, nil
+}
+
 func (m *MockArrow) AddDependency(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -419,9 +486,10 @@ func (m *MockArrow) Advance(
 	ctx context.Context,
 	ns domain.Namespace,
 	target domain.Available,
+	known *manifest.Fetched,
 ) error {
 	if m.AdvanceFn != nil {
-		return m.AdvanceFn(ctx, ns, target)
+		return m.AdvanceFn(ctx, ns, target, known)
 	}
 	return nil
 }
@@ -431,11 +499,11 @@ func (m *MockArrow) Adopt(
 	ns domain.Namespace,
 	kind domain.SelectorKind,
 	resolved domain.Resolved,
-	manifest []byte,
+	raw []byte,
 	filename string,
 ) error {
 	if m.AdoptFn != nil {
-		return m.AdoptFn(ctx, ns, kind, resolved, manifest, filename)
+		return m.AdoptFn(ctx, ns, kind, resolved, raw, filename)
 	}
 	return nil
 }
@@ -448,7 +516,11 @@ func (m *MockArrow) Shutdown(ctx context.Context) error {
 }
 
 func (m *MockArrow) OnArrowAdded(
-	fn func(ctx context.Context, ns domain.Namespace, arrow domain.Arrow) error,
+	fn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		arrow domain.Arrow,
+	) error,
 ) error {
 	if m.OnArrowAddedFn != nil {
 		return m.OnArrowAddedFn(fn)
@@ -457,7 +529,11 @@ func (m *MockArrow) OnArrowAdded(
 }
 
 func (m *MockArrow) OnArrowUpdated(
-	fn func(ctx context.Context, ns domain.Namespace, arrow *domain.Arrow) error,
+	fn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		arrow *domain.Arrow,
+	) error,
 ) error {
 	if m.OnArrowUpdatedFn != nil {
 		return m.OnArrowUpdatedFn(fn)
@@ -466,7 +542,10 @@ func (m *MockArrow) OnArrowUpdated(
 }
 
 func (m *MockArrow) OnArrowRemoved(
-	fn func(ctx context.Context, ns domain.Namespace) error,
+	fn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error,
 ) error {
 	if m.OnArrowRemovedFn != nil {
 		return m.OnArrowRemovedFn(fn)
@@ -475,11 +554,14 @@ func (m *MockArrow) OnArrowRemoved(
 }
 
 type MockRuntime struct {
-	BeginInstallFn func(
-		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
-	) error
+	MockRemnant
+	MockResumed
+
+	MockResting
+	MockRunning
+	MockRuntimeOrders
+	MockSwitchedRuntime
+
 	BeginExecutionFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -495,17 +577,20 @@ type MockRuntime struct {
 		ns domain.Namespace,
 		vars map[string]string,
 	) error
-	BeginUpdateFn func(
-		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
-		targetRef string,
-	) error
 	RuntimeExistsFn func(
 		ctx context.Context,
 		ns domain.Namespace,
 	) (bool, error)
-	StartFn          func(ctx context.Context)
+	StartFn func(
+		ctx context.Context,
+		endedLate func(
+			ctx context.Context,
+		),
+		takenAway func(
+			ctx context.Context,
+			ns domain.Namespace,
+		) error,
+	)
 	ShutdownFn       func(ctx context.Context) error
 	OnRuntimeEndedFn func(fn func(
 		ctx context.Context,
@@ -585,15 +670,21 @@ type MockRuntime struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	AwaitStoppedFn   func(ctx context.Context, ns domain.Namespace) error
+	CheckExecutionFn func(ctx context.Context, ns domain.Namespace, method string, vars map[string]string) error
+	BeginServiceFn   func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
+	MethodsFn func(
+		arrow domain.Arrow,
+	) []domain.MethodEntry
+	ServiceRunsFn func(
+		ctx context.Context,
+	) ([]domain.Namespace, error)
+	StopRenewalFn       func(ctx context.Context) error
 	ForgottenNamespaces []domain.Namespace
 	ForgetErr           error
-}
-
-func (m *MockRuntime) BeginInstall(ctx context.Context, ns domain.Namespace, vars map[string]string) error {
-	if m.BeginInstallFn != nil {
-		return m.BeginInstallFn(ctx, ns, vars)
-	}
-	return nil
 }
 
 func (m *MockRuntime) BeginExecution(
@@ -622,13 +713,6 @@ func (m *MockRuntime) BeginUninstall(ctx context.Context, ns domain.Namespace, v
 	return nil
 }
 
-func (m *MockRuntime) BeginUpdate(ctx context.Context, ns domain.Namespace, vars map[string]string, targetRef string) error {
-	if m.BeginUpdateFn != nil {
-		return m.BeginUpdateFn(ctx, ns, vars, targetRef)
-	}
-	return nil
-}
-
 func (m *MockRuntime) RuntimeExists(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -639,9 +723,18 @@ func (m *MockRuntime) RuntimeExists(
 	return false, nil
 }
 
-func (m *MockRuntime) Start(ctx context.Context) {
+func (m *MockRuntime) Start(
+	ctx context.Context,
+	endedLate func(
+		ctx context.Context,
+	),
+	takenAway func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error,
+) {
 	if m.StartFn != nil {
-		m.StartFn(ctx)
+		m.StartFn(ctx, endedLate, takenAway)
 	}
 }
 
@@ -653,7 +746,10 @@ func (m *MockRuntime) Shutdown(ctx context.Context) error {
 }
 
 func (m *MockRuntime) OnRuntimeEnded(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	if m.OnRuntimeEndedFn != nil {
 		return m.OnRuntimeEndedFn(fn)
@@ -662,7 +758,10 @@ func (m *MockRuntime) OnRuntimeEnded(
 }
 
 func (m *MockRuntime) OnRuntimeEndedDurable(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	if m.OnRuntimeEndedDurableFn != nil {
 		return m.OnRuntimeEndedDurableFn(fn)
@@ -671,7 +770,10 @@ func (m *MockRuntime) OnRuntimeEndedDurable(
 }
 
 func (m *MockRuntime) OnRuntimeBegun(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	if m.OnRuntimeBegunFn != nil {
 		return m.OnRuntimeBegunFn(fn)
@@ -680,7 +782,10 @@ func (m *MockRuntime) OnRuntimeBegun(
 }
 
 func (m *MockRuntime) OnRuntimeRecovered(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	if m.OnRuntimeRecoveredFn != nil {
 		return m.OnRuntimeRecoveredFn(fn)
@@ -689,7 +794,10 @@ func (m *MockRuntime) OnRuntimeRecovered(
 }
 
 func (m *MockRuntime) OnRuntimeDetached(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	if m.OnRuntimeDetachedFn != nil {
 		return m.OnRuntimeDetachedFn(fn)
@@ -698,7 +806,10 @@ func (m *MockRuntime) OnRuntimeDetached(
 }
 
 func (m *MockRuntime) OnRuntimePIDRecorded(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	if m.OnRuntimePIDRecordedFn != nil {
 		return m.OnRuntimePIDRecordedFn(fn)
@@ -707,7 +818,10 @@ func (m *MockRuntime) OnRuntimePIDRecorded(
 }
 
 func (m *MockRuntime) OnRuntimeSurfaceSet(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	if m.OnRuntimeSurfaceSetFn != nil {
 		return m.OnRuntimeSurfaceSetFn(fn)
@@ -716,7 +830,10 @@ func (m *MockRuntime) OnRuntimeSurfaceSet(
 }
 
 func (m *MockRuntime) OnRuntimeOutdated(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	if m.OnRuntimeOutdatedFn != nil {
 		return m.OnRuntimeOutdatedFn(fn)
@@ -725,7 +842,10 @@ func (m *MockRuntime) OnRuntimeOutdated(
 }
 
 func (m *MockRuntime) OnRuntimeOutdatedCleared(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	if m.OnRuntimeOutdatedClearedFn != nil {
 		return m.OnRuntimeOutdatedClearedFn(fn)
@@ -734,7 +854,10 @@ func (m *MockRuntime) OnRuntimeOutdatedCleared(
 }
 
 func (m *MockRuntime) OnRuntimeStepAdvanced(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	if m.OnRuntimeStepAdvancedFn != nil {
 		return m.OnRuntimeStepAdvancedFn(fn)
@@ -743,7 +866,10 @@ func (m *MockRuntime) OnRuntimeStepAdvanced(
 }
 
 func (m *MockRuntime) OnRuntimePreinstalled(
-	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
 ) error {
 	if m.OnRuntimePreinstalledFn != nil {
 		return m.OnRuntimePreinstalledFn(fn)
@@ -830,21 +956,12 @@ type MockGraph struct {
 	ResolveFn func(
 		ctx context.Context,
 		ns domain.Namespace,
-	) (graph.Plan, error)
-	UnplanFn func(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (graph.Plan, error)
-	HasDependentsFn func(
-		ctx context.Context,
-		ns domain.Namespace,
-		excludeNs domain.Namespace,
-	) (bool, error)
-	OrphansFn func(
+	) (models.Plan, error)
+	GetDependentsFn func(
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domain.Namespace, error)
-	GetDependentsFn func(
+	GetVersionDependentsFn func(
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domain.Namespace, error)
@@ -857,46 +974,26 @@ type MockGraph struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	DiffDepsFn func(old, new *domain.Arrow) graph.DepDiff
+	DiffDepsFn func(
+		old *domain.Arrow,
+		new *domain.Arrow,
+	) models.DepDiff
+	ServicesFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Namespace, error)
+	ServiceDependentsFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Namespace, error)
 }
 
 func (m *MockGraph) Resolve(
 	ctx context.Context,
 	ns domain.Namespace,
-) (graph.Plan, error) {
+) (models.Plan, error) {
 	if m.ResolveFn != nil {
 		return m.ResolveFn(ctx, ns)
-	}
-	return nil, nil
-}
-
-func (m *MockGraph) Unplan(
-	ctx context.Context,
-	ns domain.Namespace,
-) (graph.Plan, error) {
-	if m.UnplanFn != nil {
-		return m.UnplanFn(ctx, ns)
-	}
-	return nil, nil
-}
-
-func (m *MockGraph) HasDependents(
-	ctx context.Context,
-	ns domain.Namespace,
-	excludeNs domain.Namespace,
-) (bool, error) {
-	if m.HasDependentsFn != nil {
-		return m.HasDependentsFn(ctx, ns, excludeNs)
-	}
-	return false, nil
-}
-
-func (m *MockGraph) Orphans(
-	ctx context.Context,
-	ns domain.Namespace,
-) ([]domain.Namespace, error) {
-	if m.OrphansFn != nil {
-		return m.OrphansFn(ctx, ns)
 	}
 	return nil, nil
 }
@@ -933,12 +1030,13 @@ func (m *MockGraph) RemoveDependencies(
 }
 
 func (m *MockGraph) DiffDeps(
-	old, new *domain.Arrow,
-) graph.DepDiff {
+	old *domain.Arrow,
+	new *domain.Arrow,
+) models.DepDiff {
 	if m.DiffDepsFn != nil {
 		return m.DiffDepsFn(old, new)
 	}
-	return graph.DepDiff{}
+	return models.DepDiff{}
 }
 
 type MockCascade struct {
@@ -1277,11 +1375,18 @@ func (m *MockRecommendation) OnHomeRefreshed(
 }
 
 type MockLifecycle struct {
-	InstallFn func(
+	RemoveFn func(
 		ctx context.Context,
 		ns domain.Namespace,
-		vars map[string]string,
-	) (bool, error)
+	) error
+	DependentsFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Namespace, error)
+	MockLifecycleJobs
+	MockLifecycleLateEnds
+	MockLifecycleSwitch
+
 	UninstallFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -1293,11 +1398,6 @@ type MockLifecycle struct {
 		method string,
 		vars map[string]string,
 	) error
-	UpdateFn func(
-		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
-	) (bool, error)
 	StopFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -1315,13 +1415,8 @@ type MockLifecycle struct {
 	UpdateTargetFn func(ns domain.Namespace) (domain.Available, bool)
 	DrainFn        func(ctx context.Context) error
 	StartFn        func() error
-}
-
-func (m *MockLifecycle) Install(ctx context.Context, ns domain.Namespace, vars map[string]string) (bool, error) {
-	if m.InstallFn != nil {
-		return m.InstallFn(ctx, ns, vars)
-	}
-	return false, nil
+	MethodsFn      func(ctx context.Context, arrow domain.Arrow) ([]domain.MethodEntry, error)
+	StopUnneededFn func(ctx context.Context)
 }
 
 func (m *MockLifecycle) Uninstall(ctx context.Context, ns domain.Namespace, vars map[string]string) error {
@@ -1336,13 +1431,6 @@ func (m *MockLifecycle) Execute(ctx context.Context, ns domain.Namespace, method
 		return m.ExecuteFn(ctx, ns, method, vars)
 	}
 	return nil
-}
-
-func (m *MockLifecycle) Update(ctx context.Context, ns domain.Namespace, vars map[string]string) (bool, error) {
-	if m.UpdateFn != nil {
-		return m.UpdateFn(ctx, ns, vars)
-	}
-	return false, nil
 }
 
 func (m *MockLifecycle) Stop(ctx context.Context, ns domain.Namespace) error {
@@ -1366,28 +1454,36 @@ func (m *MockLifecycle) Recheck(ctx context.Context, ns domain.Namespace) (model
 	return models.UpdateResult{}, nil
 }
 
-func (m *MockLifecycle) Settling(ns domain.Namespace) bool {
+func (m *MockLifecycle) Settling(
+	ns domain.Namespace,
+) bool {
 	if m.SettlingFn != nil {
 		return m.SettlingFn(ns)
 	}
 	return false
 }
 
-func (m *MockLifecycle) HoldBadge(ns domain.Namespace) bool {
+func (m *MockLifecycle) HoldBadge(
+	ns domain.Namespace,
+) bool {
 	if m.HoldBadgeFn != nil {
 		return m.HoldBadgeFn(ns)
 	}
 	return false
 }
 
-func (m *MockLifecycle) UpdateTarget(ns domain.Namespace) (domain.Available, bool) {
+func (m *MockLifecycle) UpdateTarget(
+	ns domain.Namespace,
+) (domain.Available, bool) {
 	if m.UpdateTargetFn != nil {
 		return m.UpdateTargetFn(ns)
 	}
 	return domain.Available{}, false
 }
 
-func (m *MockLifecycle) Drain(ctx context.Context) error {
+func (m *MockLifecycle) Drain(
+	ctx context.Context,
+) error {
 	if m.DrainFn != nil {
 		return m.DrainFn(ctx)
 	}

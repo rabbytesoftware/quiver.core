@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"path"
 	"strings"
 )
 
@@ -29,6 +30,29 @@ func (n Namespace) Ref() string {
 
 func (n Namespace) IsGlob() bool {
 	return strings.Contains(n.Ref(), "*")
+}
+
+func (n Namespace) Names(
+	row Namespace,
+) bool {
+	return n.BareNamespace() == row.BareNamespace() && (n.Ref() == "" || strings.EqualFold(n.Ref(), row.Ref()))
+}
+
+func (n Namespace) IsSelectedBy(
+	pattern string,
+) bool {
+	if pattern == "" || matchesGlob(pattern, n) {
+		return true
+	}
+	return !strings.Contains(pattern, "@") && matchesGlob(pattern, n.BareNamespace())
+}
+
+func matchesGlob(
+	pattern string,
+	n Namespace,
+) bool {
+	matched, err := path.Match(pattern, string(n))
+	return err == nil && matched
 }
 
 func (n Namespace) Validate() error {

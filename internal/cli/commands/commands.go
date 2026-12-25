@@ -1,9 +1,3 @@
-// Package commands assembles the quiver CLI command tree. New wires every
-// resource package (arrow, collection, context, system, runtime,
-// discovery, auth) behind one Commands interface — the same shape
-// engine/manifold uses for its resolver/translator/compiler/ruleset/hosts
-// children: only this file imports all seven, and nothing outside this
-// package reaches into a resource package directly.
 package commands
 
 import (
@@ -18,6 +12,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/cli/commands/collection"
 	cliContext "github.com/rabbytesoftware/quiver.core/internal/cli/commands/context"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/commands/discovery"
+	"github.com/rabbytesoftware/quiver.core/internal/cli/commands/download"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/commands/runner"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/commands/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/commands/session"
@@ -54,12 +49,12 @@ type commandTree struct {
 	runtime    runtime.Commands
 	discovery  discovery.Commands
 	auth       auth.Commands
+	download   download.Commands
 }
 
-// New wires every resource package against one shared session.Session and
-// runner.Builder, built from a single set of persistent flags bound onto
-// root by Attach.
-func New(deps Deps) Commands {
+func New(
+	deps Deps,
+) Commands {
 	flags := &globalFlags{}
 	sess := deps.Session
 	if sess == nil {
@@ -80,6 +75,7 @@ func New(deps Deps) Commands {
 		runtime:    runtime.New(sess, rb),
 		discovery:  discovery.New(sess, rb),
 		auth:       auth.New(sess, rb),
+		download:   download.New(sess, rb),
 		flags:      flags,
 	}
 }
@@ -95,7 +91,9 @@ type globalFlags struct {
 	runner  runner.Flags
 }
 
-func (t *commandTree) Attach(root *cobra.Command) {
+func (t *commandTree) Attach(
+	root *cobra.Command,
+) {
 	root.Long = strings.TrimSpace(`
 Quiver installs and manages software through Git repositories ("arrows").
 
@@ -112,10 +110,6 @@ arrow — its lifecycle actions and any custom methods from its manifest.`)
   quiver github.com/user/repo <method>     run a custom manifest method`, "\n")
 
 	pf := root.PersistentFlags()
-	// The globalFlags struct embedded in commandTree is what session.Flags
-	// and runner.Flags point at — binding here after New has already
-	// constructed every resource package is safe because cobra reads flag
-	// values lazily, at RunE time, not at bind time.
 	pf.StringVar(&t.flags.session.Server, "server", "", "server URI (overrides context)")
 	pf.StringVar(&t.flags.session.Context, "context", "", "named context to target")
 	pf.StringVar(&t.flags.session.Config, "config", "", "path to the CLI config file")
@@ -129,7 +123,7 @@ arrow — its lifecycle actions and any custom methods from its manifest.`)
 	root.AddCommand(t.runtime.Cmd()...)
 	root.AddCommand(t.system.Cmd()...)
 	root.AddCommand(t.discovery.Cmd()...)
-	root.AddCommand(t.arrow.Cmd(), t.collection.Cmd(), t.context.Cmd(), t.auth.Cmd())
+	root.AddCommand(t.arrow.Cmd(), t.collection.Cmd(), t.context.Cmd(), t.auth.Cmd(), t.download.Cmd())
 }
 
 // ExitCode maps a command error to the CLI process exit code.

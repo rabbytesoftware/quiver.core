@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/assessment"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/fletcher/internal/forge"
@@ -541,4 +542,25 @@ func TestRender_NoStartWithoutAnApp(t *testing.T) {
 		assert.Empty(t, target.Lifecycle.Execute, os)
 		assert.Empty(t, target.Lifecycle.Stop, os)
 	}
+}
+
+func TestRender_KeepsAPlatformsWarningsApart(
+	t *testing.T,
+) {
+	in := baseInput()
+	in.Generator = domain.ArrowGenerator{
+		Name:       "fletcher/1",
+		Confidence: "medium",
+		Warnings:   []string{"emulated", "unpinned_rolling_tag"},
+		Platforms: map[domain.OS]assessment.Assessment{
+			domain.OSLinuxAMD64:   {Confidence: "medium"},
+			domain.OSWindowsARM64: {Confidence: "medium", Warnings: []string{"emulated"}},
+		},
+		GeneralWarnings: []string{"unpinned_rolling_tag"},
+	}
+
+	data, err := forge.Render(in)
+
+	require.NoError(t, err)
+	assert.Equal(t, &in.Generator, parse(t, data).Generator)
 }

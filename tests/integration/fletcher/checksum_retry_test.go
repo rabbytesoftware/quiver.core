@@ -41,7 +41,7 @@ func (s *FletcherSuite) TestFletcher_RepublishedAssetIsRefreshedAndInstalledOnce
 	s.NoError(err)
 }
 
-func (s *FletcherSuite) TestFletcher_CorruptAssetFailsWithoutRetrying() {
+func (s *FletcherSuite) TestFletcher_CorruptAssetFailsAfterOneMoreTry() {
 	host := s.newHost()
 	env := s.NewEnv(kit.WithFletcher(host.Lookup))
 	tc := env.TypedClient(s.T())
@@ -50,10 +50,13 @@ func (s *FletcherSuite) TestFletcher_CorruptAssetFailsWithoutRetrying() {
 
 	s.Require().Equal(http.StatusCreated, tc.Add(ns))
 	host.Corrupt(domain.Namespace(ns), "v1.0.0")
-	s.Require().Equal(http.StatusAccepted, tc.Install(ns, nil))
+	quiver := env.CLIClient(s.T())
 
-	env.WaitForState(s.T(), ns, domain.ArrowStateAbsent, waitTimeout)
-	s.Equal(2*perInstall, host.Downloads())
+	job := kit.WaitForJob(s.T(), quiver, kit.Begin(s.T(), quiver, ns, "install"), kit.Finished)
+
+	s.Require().NotNil(job.Failure)
+	s.Equal("checksum_mismatch", job.Failure.Code)
+	s.Equal(3*perInstall, host.Downloads())
 	_, err := os.Lstat(s.binLink(env, "tool"))
 	s.ErrorIs(err, fs.ErrNotExist)
 }

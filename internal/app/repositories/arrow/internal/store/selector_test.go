@@ -195,6 +195,31 @@ func TestResolveInstall_InstalledSelectorIsCurrent(t *testing.T) {
 	}
 }
 
+func TestResolveInstall_FromFreshRefs_AsksTheHost(
+	t *testing.T,
+) {
+	tests := []struct {
+		name string
+		opts []store.InstallOption
+		want int
+	}{
+		{name: "the refs that are known"},
+		{name: "fresh ones", opts: []store.InstallOption{store.FromFreshRefs()}, want: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fetched := []commitFetch{}
+			m := selectorManifold(selectorSnapshot(), &fetched)
+			r := newTestReaderWithVaultManifold(t, nil, m)
+
+			_, _, err := r.ResolveInstall(t.Context(), selectorBare.WithRef("stable"), tt.opts...)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, m.FreshSnapshotCalls)
+		})
+	}
+}
+
 func absent(context.Context, domain.Namespace) (bool, error) { return false, nil }
 
 func TestResolveInstall_Cache(t *testing.T) {
@@ -259,7 +284,18 @@ func TestResolveInstall_Cache(t *testing.T) {
 	}
 }
 
-func TestResolveInstall_Errors(t *testing.T) {
+func vaultOr(
+	v *mocks.Vault,
+) vault.Vault {
+	if v == nil {
+		return nil
+	}
+	return v
+}
+
+func TestResolveInstall_Errors(
+	t *testing.T,
+) {
 	fetchErr := errors.New("boom")
 
 	testCases := []struct {
@@ -377,25 +413,11 @@ func TestResolveInstall_Errors(t *testing.T) {
 			v:       &mocks.Vault{PutArrowErr: fetchErr},
 			wantErr: fetchErr,
 		},
-		{
-			name: "a workdir another identity owns is a conflict",
-			ns:   selectorBare.WithRef("stable"),
-			m: &mocks.Manifold{
-				SnapshotResult:             selectorSnapshot(),
-				ResolveArrowAtCommitResult: &domain.Arrow{},
-			},
-			v:       &mocks.Vault{PutArrowErr: vault.ErrWorkDirCollision},
-			wantErr: apperrors.ErrAlreadyExists,
-		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			var v vault.Vault
-			if tc.v != nil {
-				v = tc.v
-			}
-			r := newTestReaderWithVaultManifold(t, v, tc.m)
+			r := newTestReaderWithVaultManifold(t, vaultOr(tc.v), tc.m)
 
 			_, arrow, err := r.ResolveInstall(context.Background(), tc.ns, store.CacheWhenAbsent(absent))
 			require.ErrorIs(t, err, tc.wantErr)
@@ -669,64 +691,6 @@ func TestProject_CarriesSelectorStateIntoTheReadModel(t *testing.T) {
 	assert.Equal(t, domain.SelectorChannel, got.SelectorKind)
 	assert.Equal(t, arrow.Resolved, got.Resolved)
 	assert.Equal(t, arrow.Available, got.Available)
-}
-
-// A dependency identity like pkg@v1.* names no ref a host can serve, so a
-// manifest for one that is not cached yet is read at its selector's target
-// commit instead of failing the whole dependency walk.
-func TestResolveManifest_SelectorIdentityFallsBackToItsTarget(t *testing.T) {
-	fetchErr := manifoldresolver.ErrNotFound
-
-	testCases := []struct {
-		name        string
-		ns          domain.Namespace
-		snapErr     error
-		wantErr     error
-		wantFetched []commitFetch
-	}{
-		{
-			name:        "constraint reads its highest match",
-			ns:          selectorBare.WithRef("v1.*"),
-			wantFetched: []commitFetch{{ns: selectorBare.WithRef("v1.*"), ref: "v1.3.0", commit: "c130"}},
-		},
-		{
-			name:        "channel reads its latest member",
-			ns:          selectorBare.WithRef("stable"),
-			wantFetched: []commitFetch{{ns: selectorBare.WithRef("stable"), ref: "v2.0.0", commit: "c200"}},
-		},
-		{
-			name:    "an unresolvable selector reports the original failure",
-			ns:      selectorBare.WithRef("v9.*"),
-			wantErr: apperrors.ErrNotFound,
-		},
-		{
-			name:    "a failed snapshot reports the original failure",
-			ns:      selectorBare.WithRef("v1.*"),
-			snapErr: errors.New("remote down"),
-			wantErr: apperrors.ErrNotFound,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			var fetched []commitFetch
-			m := selectorManifold(selectorSnapshot(), &fetched)
-			m.SnapshotErr = tc.snapErr
-			m.ResolveArrowErr = fetchErr
-
-			arrow, err := newTestReaderWithVaultManifold(t, nil, m).ResolveManifest(context.Background(), tc.ns)
-
-			if tc.wantErr != nil {
-				require.ErrorIs(t, err, tc.wantErr)
-				assert.Empty(t, fetched)
-				return
-			}
-			require.NoError(t, err)
-			assert.Equal(t, tc.ns, arrow.Namespace)
-			assert.Equal(t, "crowbar", arrow.Name)
-			assert.Equal(t, tc.wantFetched, fetched)
-		})
-	}
 }
 
 // A passive check already runs at most once per version-check TTL, so it

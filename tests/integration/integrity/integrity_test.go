@@ -94,11 +94,10 @@ func (s *IntegritySuite) TestIntegrity_FieldsAfterUninstall() {
 	env.WaitForState(s.T(), ns, domain.ArrowStateReady, 120*time.Second)
 	s.waitForInstallStamp(tc, ns)
 
+	env.WaitForIdleQueue(s.T())
 	s.Equal(http.StatusAccepted, tc.Uninstall(ns, nil))
 	env.WaitForState(s.T(), ns, domain.ArrowStateAbsent, 120*time.Second)
 
-	// MarkUninstalled travels the same asynchronous projection MarkInstalled
-	// does, so the absent transition does not imply the stamp is off yet.
 	detail := kit.WaitForDetail(
 		s.T(), tc, ns, "installed_at to be cleared", 120*time.Second,
 		func(detail dto.ArrowDetailDTO, status int) bool {
@@ -106,11 +105,8 @@ func (s *IntegritySuite) TestIntegrity_FieldsAfterUninstall() {
 		},
 	)
 
-	// The entry stays in the catalog, naming the ref it is filed under; only the
-	// claim that the ref is on disk goes away.
 	s.Equal(string(domain.ArrowStateAbsent), detail.State)
 	s.Empty(detail.InstalledAt, "an uninstalled arrow must carry no install stamp")
-	// Manifest fields must survive uninstall.
 	s.Equal("quiver-test.tool-a", detail.Name)
 	s.Equal("v1", domain.Namespace(detail.Namespace).Ref())
 }

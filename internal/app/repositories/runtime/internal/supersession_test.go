@@ -10,15 +10,14 @@ import (
 
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/stop"
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
-// seedStoppedOverRun reproduces the stop takeover: the arrow is running an
-// execution ("run") when a stop begins, replacing it with a stop execution
-// ("stop") that keeps the same PID. It returns both execution ids.
 func seedStoppedOverRun(
 	t *testing.T,
 	ax asynx.Asynx[domainRuntime.ArrowRuntime],
@@ -51,7 +50,7 @@ func seedStoppedOverRun(
 	})
 	require.NoError(t, err)
 
-	_, err = ax.Send(ctx, commands.BeginStop{
+	_, err = ax.Send(ctx, stop.Begin{
 		Namespace:   ns,
 		ExecutionID: "stop",
 		Steps:       domainStep.StepList{domainStep.NewSignalStep("stop", domainStep.SignalKindGraceful, "10s", false)},
@@ -59,6 +58,22 @@ func seedStoppedOverRun(
 	require.NoError(t, err)
 
 	return "run", "stop"
+}
+
+func seedReplacedRun(
+	t *testing.T,
+	ax asynx.Asynx[domainRuntime.ArrowRuntime],
+	ns domain.Namespace,
+) (runID, laterID string) {
+	t.Helper()
+	runID, stopID := seedStoppedOverRun(t, ax, ns)
+	_, err := ax.Send(t.Context(), commands.EndExecution{
+		Namespace: ns, ExecutionID: stopID, Outcome: domainRuntime.ExecutionOutcomeSuccess,
+	})
+	require.NoError(t, err)
+	_, err = ax.Send(t.Context(), commands.BeginExecution{Namespace: ns, ExecutionID: "later", Method: domain.MethodExecute})
+	require.NoError(t, err)
+	return runID, "later"
 }
 
 func TestDrainExecution_Superseded_LeavesTakeoverExecutionUntouched(t *testing.T) {
@@ -87,13 +102,15 @@ func TestDrainExecution_Superseded_LeavesTakeoverExecutionUntouched(t *testing.T
 	assert.Nil(t, got.Execution.Steps[0].Error)
 }
 
-func TestDrainExecution_Superseded_StopsSendingAfterTakeover(t *testing.T) {
+func TestDrainExecution_Superseded_StopsSendingAfterTakeover(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/user/superseded-pid@v1.0.0")
 	axRuntime := newTestAsynxRuntimeForHooks(t)
 	runID, _ := seedStoppedOverRun(t, axRuntime, ns)
 
 	exec := newFakeExecution(domainRuntime.ExecutionOutcomeCancelled)
-	exec.emit(wizard.Event{Kind: wizard.EventKindPID, PID: 4242})
+	exec.emit(wizard.Event{Kind: wizard.EventKindPID, Process: started(4242)})
 	exec.emit(wizard.Event{Kind: wizard.EventKindStepCompleted, StepIndex: 0})
 	exec.close()
 
@@ -105,7 +122,7 @@ func TestDrainExecution_Superseded_StopsSendingAfterTakeover(t *testing.T) {
 	got, err := axRuntime.Get(context.Background(), ns.String())
 	require.NoError(t, err)
 	require.NotNil(t, got.Execution)
-	assert.Equal(t, 0, got.Execution.PID, "the superseded run must not record its PID on the stop execution")
+	assert.False(t, got.Execution.IsIdentified(), "the superseded run must not record its PID on the stop execution")
 	assert.Equal(t, domainRuntime.StepStatusPending, got.Execution.Steps[0].Status)
 }
 
@@ -162,4 +179,102 @@ func TestDrainExecution_Superseded_TakeoverExecutionStillCompletes(t *testing.T)
 	require.Len(t, got.LastReturn.Steps, 1)
 	assert.Equal(t, domainRuntime.StepStatusCompleted, got.LastReturn.Steps[0].Status)
 	assert.Nil(t, got.LastReturn.Steps[0].Error, "the stop step must not inherit the superseded run's failure")
+}
+
+func usedAgain(
+	t *testing.T,
+) asynx.Asynx[domainRuntime.ArrowRuntime] {
+	t.Helper()
+	ax := goneRuntime(t)
+	_, err := ax.Send(t.Context(), commands.BeginInstall{Namespace: probeNs, ExecutionID: "another"})
+	require.NoError(t, err)
+	return ax
+}
+
+func cancelledAfter(
+	events []wizard.Event,
+) *fakeExecution {
+	run := newFakeExecution(domainRuntime.ExecutionOutcomeCancelled)
+	for _, event := range events {
+		run.emit(event)
+	}
+	run.close()
+	return run
+}
+
+func countingCloses(
+	closed *int,
+) runtimeinternal.CatalogHooks {
+	return runtimeinternal.CatalogHooks{Drains: shutdown.NewGroup(), CloseSurface: func(domain.Namespace) { *closed++ }}
+}
+
+func TestDrain_ItsRowIsGone_LeavesNoSurfaceBehind(
+	t *testing.T,
+) {
+	closes := wizard.Event{Kind: wizard.EventKindSurfaceClosed}
+	opens := wizard.Event{Kind: wizard.EventKindSurface, Surface: &testSurface}
+	step := wizard.Event{Kind: wizard.EventKindStepStarted}
+	tests := map[string]struct {
+		runtime func(
+			t *testing.T,
+		) asynx.Asynx[domainRuntime.ArrowRuntime]
+		events []wizard.Event
+		closed int
+	}{
+		"the surface closes after it":            {goneRuntime, []wizard.Event{step, closes}, 1},
+		"nobody said that the surface closed":    {goneRuntime, nil, 1},
+		"the surface opened after it":            {goneRuntime, []wizard.Event{opens}, 1},
+		"another run has the name, it closes":    {usedAgain, []wizard.Event{closes}, 0},
+		"another run has the name, nothing said": {usedAgain, []wizard.Event{step}, 0},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			logs, closed := captureLogs(t), 0
+			run := cancelledAfter(tt.events)
+
+			hooks := countingCloses(&closed)
+			runtimeinternal.DrainExecutionWithHooks(
+				t.Context(), run, probeNs.String(), testExecutionID, domain.MethodExecute, hooks, tt.runtime(t),
+			)
+
+			assert.Equal(t, tt.closed, closed)
+			assert.Zero(t, logs.count("level=ERROR"))
+		})
+	}
+}
+
+type refilledRuntime struct {
+	asynx.Asynx[domainRuntime.ArrowRuntime]
+
+	refill func()
+}
+
+func (r *refilledRuntime) Exists(
+	ctx context.Context,
+	id string,
+) (bool, error) {
+	isThere, err := r.Asynx.Exists(ctx, id)
+	if !isThere {
+		r.refill()
+	}
+	return isThere, err
+}
+
+func TestDrain_AnotherRunTookTheNameSinceItsRowWent_KeepsItsSurface(
+	t *testing.T,
+) {
+	ax, closed := goneRuntime(t), 0
+	begins := commands.BeginInstall{Namespace: probeNs, ExecutionID: "another"}
+	refilled := &refilledRuntime{Asynx: ax, refill: func() { _, _ = ax.Send(context.Background(), begins) }}
+	run := newFakeExecution(domainRuntime.ExecutionOutcomeCancelled)
+	run.emit(wizard.Event{Kind: wizard.EventKindStepStarted})
+	run.close()
+
+	runtimeinternal.DrainExecutionWithHooks(t.Context(), run, probeNs.String(), testExecutionID, domain.MethodExecute,
+		runtimeinternal.CatalogHooks{Drains: shutdown.NewGroup(), CloseSurface: func(domain.Namespace) { closed++ }}, refilled)
+
+	rt, err := ax.Get(t.Context(), probeNs.String())
+	require.NoError(t, err)
+	assert.Equal(t, "another", rt.Execution.ID)
+	assert.Zero(t, closed)
 }

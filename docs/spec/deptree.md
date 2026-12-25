@@ -256,18 +256,19 @@ a higher-level API to the use cases. Forward queries flow through DepTree:
 | Repo method | Role | Goes through DepTree? |
 |-------------|------|-----------------------|
 | `Resolve(ctx, ns) (Plan, error)` | Builds the install plan: DFS via DepTree, then types each entry (`tool` or `service`) using the side index populated during resolution | Yes |
-| `Unplan(ctx, ns) (Plan, error)` | Calls `Resolve` then reverses the slice — used for uninstall/orphan ordering (leaves last) | Yes (transitively) |
-| `Orphans(ctx, ns) ([]Namespace, error)` | Calls `Resolve` then filters entries whose `HasDependents` returns true (excluding `ns` itself) | Yes (transitively) |
-| `HasDependents(ctx, ns, excludeNs) (bool, error)` | Reads the `dep_edges` table directly via `edgeStore.HasAnyDependents` | No — pure DB query |
-| `GetDependents(ctx, ns) ([]Namespace, error)` | Reads `dep_edges` via `edgeStore.EdgesToBare` and reconstructs versioned namespaces | No — pure DB query |
+| `GetDependents(ctx, ns) ([]Namespace, error)` | Who needs this version: their edge names it, or names no version and so stands for all of them. A commit matches in any case, a bare `ns` stands for every version | No — DB query |
+| `GetVersionDependents(ctx, ns) ([]Namespace, error)` | Who names this very version, in any case | No — DB query |
 | `SyncDependencies(ctx, ns, arrow)` | Persists the per-arrow direct-dep edges to the `dep_edges` SQLite table when manifests are added/updated | No — DB write |
-| `RemoveDependencies(ctx, ns)` | Deletes both outgoing and incoming edges for a namespace | No — DB write |
-| `DiffDeps(old, new)` | Pure in-memory diff of two manifests' dependency edges by bare namespace | No |
+| `RemoveDependencies(ctx, ns)` | Deletes what the namespace needs. Who needs it stays, so an arrow that is taken out although others need it is still needed when it is back | No — DB write |
+| `DiffDeps(old, new)` | Pure in-memory diff of what two manifests declare, by full name | No |
+| `Declared(arrow)` | The rows a manifest's tools and services name on this platform, with their selectors | No |
 
 **Reverse-dep queries are app-layer concerns, not DepTree's.** The engine's DepTree exposes
 only the forward DFS — no reverse adjacency, no edge index, no namespace registry. Reverse
-queries are answered by the graph repository against the `dep_edges` table populated via
-Asynx projection (`graphinternal.Register` hooks into the arrow Asynx instance).
+queries are answered by the graph repository against its edges table, which the repositories
+container keeps in step with the catalog ([usecases.md](usecases.md) §2.4). What an arrow declares
+on this platform is walked in one place, `declaredEdges` in `declared.go`: `Resolve`, `Declared`,
+`DiffDeps` and `SyncDependencies` all start from it.
 
 ### 6.2 Install Flow — Step 0
 
@@ -295,29 +296,38 @@ Detailed sequence: see [usecases.md](usecases.md) §Install. The plan is consume
 topological order (dependencies before dependents); each dep gets its own
 `runtime.Begin{_install}` execution with its own Step 0 (potentially recursive).
 
-### 6.3 Uninstall Flow — Reverse Order via `Unplan`
+### 6.3 Uninstall Flow
 
-Before `_uninstall` begins, the use case rejects with 422 if `HasDependents` returns true
-(another installed arrow still depends on the target). On success, orphan cleanup uses the
-graph repository's `Orphans` method (which composes `Resolve` + `HasDependents`), then walks
-the orphans in **reverse topological order** (`Unplan` reverses `Resolve`) so leaves are
-uninstalled last. DepTree's role is the same DFS — orientation is flipped at the call site,
-not inside DepTree.
+Before `_uninstall` begins, the use case rejects with 422 if `lifecycle.Dependents` ([usecases.md §2.4](usecases.md)) lists anyone
+(another arrow still needs this version of the target). When it ended, `reactions.go` in
+`repositories/lifecycle/internal/deps` goes over what `Resolve` lists for the target and over
+what an update of it left (§6.4). A dependency that nobody asked for, and that no installed
+arrow needs in that version, is uninstalled; a running one is stopped first, and uninstalled
+when its stop ends.
 
 ```mermaid
 flowchart TD
-    UStart([POST /v1/arrow/{ns}/_uninstall]) --> Check{HasDependents?}
+    UStart([POST /v0/runtime/ns/_uninstall]) --> Check{Dependents lists anyone?}
     Check -->|yes| Reject[422 Reject]
     Check -->|no| BeginU[runtime.Begin _uninstall]
     BeginU --> RunSteps[Wizard runs uninstall steps]
     RunSteps --> EndU[runtime.End success -> state removed]
-    EndU --> Orphans[graph.Orphans -> Resolve, filter by HasDependents]
-    Orphans --> Reverse[Unplan = reverse plan]
-    Reverse --> ULoop[For each orphan: uninstall]
-    ULoop --> CleanVault[Clean vault entries]
+    EndU --> Each[For each dependency: ResolveCatalogued, GetDependents]
+    Each -->|needed or asked for| Stays[Stays]
+    Each -->|running| Stop[BeginStop, then BeginUninstall]
+    Each -->|installed| Gone[BeginUninstall]
 ```
 
-### 6.4 Vault Interaction
+### 6.4 Dependencies between two versions
+
+`TargetDeps` in `repositories/lifecycle/internal/deps/target_deps.go` answers what another version of an arrow changes in what it needs.
+
+- `Compare(current, target)` lists what the target adds and what only the current one needs, by full name: `java@v17` against `java@v21` is one added and one retired. A target that needs either of the two rows, or the arrow without a version, is `ErrInvalidManifest`, since that row is the one being replaced.
+- `Retire(owner, names)` takes dependencies of `owner` away: an installed one is uninstalled, a running one stopped and then uninstalled when the stop ends. One that somebody asked for, that another row needs in that version, or that the manifest `owner` has now declares stays, whatever the edges say. When that manifest can't be read, all stay and are returned. A name without a version stands for every version of it, each judged for itself. One that is gone already is fine, so it can be asked again. The names that couldn't be taken away are returned after the others were tried; one that is installing, updating or running without Quiver is among them.
+
+An update takes away what its target dropped through the same `Retire`, but only once it is settled ([versioning.md §8](manifests/v0/versioning.md)): the target is in place, or the installed release is back. In the second case what the target would have added is taken away. An uninstall looks at what an update left in the same way, and the next start tries once more what couldn't be taken away.
+
+### 6.5 Vault Interaction
 
 DepTree never reads or writes Vault. After a successful install, the use case persists the
 DFS result on the Vault entry as `indirect_dependencies` (transitive deps not in the

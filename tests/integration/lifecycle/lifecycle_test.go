@@ -39,14 +39,12 @@ func (s *LifecycleSuite) TestLifecycle_FullRoundTrip() {
 	env.WaitForState(s.T(), kit.NSFor("quiver-test/tool-a", "v1"), domain.ArrowStateRunning, 120*time.Second)
 	env.WaitForState(s.T(), kit.NSFor("quiver-test/tool-a", "v1"), domain.ArrowStateReady, 120*time.Second)
 
+	env.WaitForIdleQueue(s.T())
 	s.Equal(http.StatusAccepted, tc.Uninstall(kit.NSFor("quiver-test/tool-a", "v1"), nil))
 	env.WaitForState(s.T(), kit.NSFor("quiver-test/tool-a", "v1"), domain.ArrowStateAbsent, 120*time.Second)
 
 	s.Equal(http.StatusOK, tc.Remove(kit.NSFor("quiver-test/tool-a", "v1")))
 
-	// Removed from the catalog, but GetDetail resolves it live like an
-	// uncatalogued namespace — the fixture repository still resolves, so this
-	// reports state "absent" rather than 404ing.
 	detail, status := tc.GetDetail(kit.NSFor("quiver-test/tool-a", "v1"))
 	s.Equal(http.StatusOK, status)
 	s.Equal(string(domain.ArrowStateAbsent), detail.State)
@@ -239,7 +237,6 @@ func (s *LifecycleSuite) TestLifecycle_MarkdownArrow() {
 	s.Equal(http.StatusCreated, tc.Add(ns))
 	env.WaitForListLen(s.T(), 1, 120*time.Second)
 
-	// Verify vault stored the manifest with a .md filename.
 	file, err := env.Vault.GetArrow(context.Background(), domain.Namespace(ns))
 	s.Require().NoError(err, "vault entry should exist after Add")
 	s.True(strings.HasSuffix(file.Filename, ".md"), "vault filename should end in .md, got %q", file.Filename)
@@ -251,6 +248,7 @@ func (s *LifecycleSuite) TestLifecycle_MarkdownArrow() {
 	env.WaitForState(s.T(), ns, domain.ArrowStateRunning, 120*time.Second)
 	env.WaitForState(s.T(), ns, domain.ArrowStateReady, 120*time.Second)
 
+	env.WaitForIdleQueue(s.T())
 	s.Equal(http.StatusAccepted, tc.Uninstall(ns, nil))
 	env.WaitForState(s.T(), ns, domain.ArrowStateAbsent, 120*time.Second)
 }
@@ -295,6 +293,7 @@ func (s *LifecycleSuite) TestLifecycle_ReinstallAfterUninstall() {
 	s.Equal(http.StatusAccepted, tc.Install(ns, nil))
 	env.WaitForState(s.T(), ns, domain.ArrowStateReady, 120*time.Second)
 
+	env.WaitForIdleQueue(s.T())
 	s.Equal(http.StatusAccepted, tc.Uninstall(ns, nil))
 	env.WaitForState(s.T(), ns, domain.ArrowStateAbsent, 120*time.Second)
 
@@ -417,18 +416,14 @@ func (s *LifecycleSuite) TestLifecycle_RuntimeFreshAfterReAdd() {
 	s.Equal(http.StatusAccepted, tc.Install(ns, nil))
 	env.WaitForState(s.T(), ns, domain.ArrowStateReady, 120*time.Second)
 
-	// Confirm LastReturn is populated after install.
 	detail := kit.WaitForLastReturn(s.T(), tc, ns, 0, 120*time.Second)
 	s.Require().NotNil(detail.LastReturn, "LastReturn must be set after install")
 
+	env.WaitForIdleQueue(s.T())
 	s.Equal(http.StatusAccepted, tc.Uninstall(ns, nil))
 	env.WaitForState(s.T(), ns, domain.ArrowStateAbsent, 120*time.Second)
 	s.Equal(http.StatusOK, tc.Remove(ns))
 
-	// Re-add and verify the runtime eventually starts fresh — no stale
-	// LastReturn. The forget cascade behind Remove is durable but asynchronous
-	// (internal/app/repositories/cascade), so this polls rather than asserting
-	// on the very next read.
 	s.Equal(http.StatusCreated, tc.Add(ns))
 	freshDetail := kit.WaitForDetail(
 		s.T(), tc, ns, "the re-added arrow to start fresh with no stale LastReturn", 120*time.Second,

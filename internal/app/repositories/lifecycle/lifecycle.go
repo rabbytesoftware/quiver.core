@@ -3,27 +3,45 @@ package lifecycle
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/commits"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/entrance"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/hold"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/holding"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/jobrunner"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/leftover"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/retarget"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/settle"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/verb"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-// Lifecycle orchestrates what moves an arrow through its runtime: installs
-// with their dependencies, uninstalls, executions, stops, and updates with
-// their per-row bracket and the commit that settles them.
 type Lifecycle interface {
-	// Install installs ns after its dependencies and reports whether it began
-	// an install: false when the row is already installed.
+	verb.Switching
+	verb.Cancelling
+	verb.Leaving
+	verb.Working
+	verb.Tidying
+	entrance.Naming
+
 	Install(
 		ctx context.Context,
 		ns domain.Namespace,
 		vars map[string]string,
-	) (bool, error)
+	) (job downloadjob.Job, queued bool, err error)
+	Update(
+		ctx context.Context,
+		ns domain.Namespace,
+		vars map[string]string,
+	) (job downloadjob.Job, queued bool, err error)
 	Uninstall(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -35,113 +53,186 @@ type Lifecycle interface {
 		method string,
 		vars map[string]string,
 	) error
-	// Update updates ns to what is ahead of it and reports whether an update
-	// started: false when nothing is newer, an idempotent no-op no runtime
-	// event will follow.
-	Update(
-		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
-	) (bool, error)
 	Stop(
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	// Reset forgets the runtime aggregate, clearing a runtime stuck in a
-	// transient state. The catalog entry (if any) is left intact so the arrow
-	// can be re-installed.
 	Reset(
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	// Recheck re-resolves what is ahead of ns. A row that is not installed is
-	// advanced to it in the catalog; an installed one is left where it is,
-	// since only Update runs the update steps that move it.
 	Recheck(
 		ctx context.Context,
 		ns domain.Namespace,
 	) (models.UpdateResult, error)
-	// Settling reports whether an update of ns began and has not committed
-	// yet. Its runtime may already read ready or outdated: the commit that
-	// advances the row runs after the update's steps ended.
-	Settling(ns domain.Namespace) bool
-	// HoldBadge tells a version check whether to leave ns's badge alone:
-	// while ns settles, the row still names the target about to be stamped.
-	HoldBadge(ns domain.Namespace) bool
-	// UpdateTarget reports the target the update of ns in flight began
-	// toward: the release its run builds, whatever the row records since.
-	UpdateTarget(ns domain.Namespace) (domain.Available, bool)
-	// Drain waits for every update commit in flight and refuses new ones,
-	// so a shutdown never closes the stores under a commit. When ctx ends
-	// first it aborts them and reports why: those rows stay outdated and
-	// their next update runs again.
-	Drain(ctx context.Context) error
-	// Start subscribes the reactions to a runtime's end: the dependency
-	// cascades of a stop or an uninstall, and the settling of an update.
+	Settling(
+		ns domain.Namespace,
+	) bool
+	HoldBadge(
+		ns domain.Namespace,
+	) bool
+	UpdateTarget(
+		ns domain.Namespace,
+	) (domain.Available, bool)
+	Drain(
+		ctx context.Context,
+	) error
 	Start() error
 }
 
-// Arrow is what the lifecycle needs from the arrow catalog.
-type Arrow interface {
-	bracket.Arrow
-	settle.Arrow
-	deps.Arrow
-}
-
-// Runtime is what the lifecycle needs from the runtime repository.
-type Runtime interface {
-	bracket.Runtime
-	settle.Runtime
-	deps.Runtime
-	OnRuntimeEnded(fn func(
-		ctx context.Context,
-		rt domainRuntime.ArrowRuntime,
-	)) error
-}
-
-// Graph is what the lifecycle needs from the dependency graph.
-type Graph interface {
-	bracket.Graph
-	deps.Graph
-}
-
 type lifecycle struct {
+	*ownSwitcher
+	*withdrawer
+	entrance.Entrance
+
+	arrow    Arrow
 	runtime  Runtime
+	queue    Queue
+	names    hold.Hold
 	targets  bracket.Targets
 	commits  commits.Commits
 	settler  settle.Settler
 	deps     deps.Deps
 	updater  bracket.Updater
 	advancer bracket.Advancer
+	jobs     jobrunner.JobRunner
 }
 
 func New(
 	arrow Arrow,
 	runtime Runtime,
 	graph Graph,
+	folders Folders,
+	ports Ports,
+	queue Queue,
+	downloadsRoot string,
+	own OwnRow,
 ) Lifecycle {
+	turned := newTurnedRuntime(runtime)
 	targets := bracket.NewTargets()
 	inFlight := commits.New()
-	settler := settle.New(arrow, runtime, targets, inFlight)
-	depsRunner := deps.New(arrow, runtime, graph, targets, settler.OnUpdateEnded)
-
-	return &lifecycle{
-		runtime:  runtime,
-		targets:  targets,
-		commits:  inFlight,
-		settler:  settler,
-		deps:     depsRunner,
-		updater:  bracket.NewUpdater(arrow, runtime, targets, settler, depsRunner),
-		advancer: bracket.NewAdvancer(arrow, runtime, graph, targets),
+	held := holding.New(downloadsRoot)
+	names, needs := hold.New(), hold.NewNeeds()
+	entered := entrance.New(names, graph)
+	guarded := &enteredRuntime{Runtime: turned, names: names}
+	withdrawing := &withdrawer{runtime: runtime, queue: queue, holding: held, needs: needs, inTurn: turned.inTurn}
+	targetDeps := deps.NewTargetDeps(arrow, guarded, graph, withdrawing.Withdraw)
+	settler := settle.New(arrow, runtime, targets, inFlight, targetDeps, held)
+	withdrawing.restore = settler.RestoreInterrupted
+	services := service.New(arrow, guarded, graph)
+	ends := &updateEnd{settler: settler}
+	dependencies := deps.New(arrow, guarded, graph, targets, entered, services, withdrawing.Withdraw, ends.OnUpdateEnded)
+	updater := bracket.NewUpdater(arrow, turned, graph, targets, settler, dependencies, services, held, queue, entered)
+	switching := retarget.New(
+		arrow, turned, folders, ports, dependencies, targetDeps, held, queue, queue, names, needs, entered, settler.Settling,
+	)
+	ends.switching = switching
+	performers := map[downloadjob.Verb]jobrunner.Performer{
+		downloadjob.VerbInstall: dependencies,
+		downloadjob.VerbUpdate:  updater,
+		downloadjob.VerbSwitch:  switching,
 	}
+	left := leftover.New(runtime, dependencies)
+	jobs := jobrunner.New(queue, runtime, performers, held, left.Lives, runtime.ResumeRecovery, afterwards)
+	withdrawing.abandon, withdrawing.running, withdrawing.letGo = jobs.Abandon, left.Running, switching.LetGo
+	enqueuing := &enqueuer{arrow: arrow, queue: queue, holding: held, deps: dependencies, updater: updater}
+	ordinary := &switcher{enqueuer: enqueuing, retarget: switching}
+	return &lifecycle{
+		ownSwitcher: &ownSwitcher{switcher: ordinary, own: own, runtime: runtime, names: names},
+		withdrawer:  withdrawing,
+		Entrance:    entered,
+		arrow:       arrow,
+		runtime:     runtime,
+		queue:       queue,
+		names:       names,
+		targets:     targets,
+		commits:     inFlight,
+		settler:     settler,
+		deps:        dependencies,
+		updater:     updater,
+		advancer:    bracket.NewAdvancer(arrow, runtime, graph, targets),
+		jobs:        jobs,
+	}
+}
+
+func (l *lifecycle) enter(
+	ctx context.Context,
+	op string,
+	ns domain.Namespace,
+) (row domain.Namespace, leave func(), err error) {
+	return l.pass(ctx, op, ns, l.EnterName)
+}
+
+func (l *lifecycle) use(
+	ctx context.Context,
+	op string,
+	ns domain.Namespace,
+) (row domain.Namespace, leave func(), err error) {
+	return l.pass(ctx, op, ns, l.UseName)
+}
+
+func (l *lifecycle) pass(
+	ctx context.Context,
+	op string,
+	ns domain.Namespace,
+	enter func(
+		op string,
+		ns domain.Namespace,
+	) (leave func(), err error),
+) (row domain.Namespace, leave func(), err error) {
+	row, err = l.arrow.ResolveCatalogued(ctx, ns)
+	if err != nil {
+		return "", nil, fmt.Errorf("%s: %w", op, err)
+	}
+	leave, err = enter(op, row)
+	if err != nil {
+		return "", nil, fmt.Errorf("%s: %w", op, err)
+	}
+	return row, leave, nil
 }
 
 func (l *lifecycle) Install(
 	ctx context.Context,
 	ns domain.Namespace,
 	vars map[string]string,
-) (bool, error) {
-	return l.deps.Install(ctx, ns, vars)
+) (job downloadjob.Job, queued bool, err error) {
+	row, leave, err := l.enter(ctx, "install", ns)
+	if err != nil {
+		return downloadjob.Job{}, false, err
+	}
+	defer leave()
+	return l.enqueuer.Install(ctx, row, vars)
+}
+
+func (l *lifecycle) Switch(
+	ctx context.Context,
+	ns domain.Namespace,
+	selector string,
+	vars map[string]string,
+) (job downloadjob.Job, queued bool, err error) {
+	l.runtime.LookForApps(ctx)
+	job, queued, err = l.ownSwitcher.Switch(ctx, ns, selector, vars)
+	if queued {
+		l.jobs.Wake()
+	}
+	return job, queued, err
+}
+
+func (l *lifecycle) RefreshSwitch(
+	ctx context.Context,
+	ns domain.Namespace,
+) (version *domain.Arrow, isSwitching bool, err error) {
+	return l.retarget.RefreshVersion(ctx, ns)
+}
+
+func (l *lifecycle) CancelJob(
+	ctx context.Context,
+	id string,
+) error {
+	if l.jobs.Cancel(id) || l.retarget.Cancel(id) {
+		return nil
+	}
+	return l.withdrawer.CancelJob(ctx, id)
 }
 
 func (l *lifecycle) Uninstall(
@@ -149,7 +240,25 @@ func (l *lifecycle) Uninstall(
 	ns domain.Namespace,
 	vars map[string]string,
 ) error {
-	return l.deps.Uninstall(ctx, ns, vars)
+	row, leave, err := l.enter(ctx, "uninstall", ns)
+	if err != nil {
+		return err
+	}
+	defer leave()
+	l.runtime.LookForApps(ctx)
+	return l.deps.Uninstall(ctx, row, vars)
+}
+
+func (l *lifecycle) Remove(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	row, leave, err := l.enter(ctx, "remove", ns)
+	if err != nil {
+		return err
+	}
+	defer leave()
+	return l.deps.Remove(ctx, row)
 }
 
 func (l *lifecycle) Execute(
@@ -158,57 +267,212 @@ func (l *lifecycle) Execute(
 	method string,
 	vars map[string]string,
 ) error {
-	return l.updater.Execute(ctx, ns, method, vars)
+	switch method {
+	case domain.MethodInstall:
+		_, _, err := l.Install(ctx, ns, vars)
+		return err
+	case domain.MethodUpdate:
+		_, _, err := l.Update(ctx, ns, vars)
+		return err
+	case domain.MethodUninstall:
+		return l.Uninstall(ctx, ns, vars)
+	case domain.MethodStop:
+		return l.Stop(ctx, ns)
+	}
+	row, leave, err := l.use(ctx, "execute", ns)
+	if err != nil {
+		return err
+	}
+	defer leave()
+	l.runtime.LookForApps(ctx)
+	return l.updater.Execute(ctx, row, method, vars)
 }
 
 func (l *lifecycle) Update(
 	ctx context.Context,
 	ns domain.Namespace,
 	vars map[string]string,
-) (bool, error) {
-	return l.updater.Update(ctx, ns, vars)
+) (job downloadjob.Job, queued bool, err error) {
+	row, leave, err := l.enter(ctx, "update", ns)
+	if err != nil {
+		return downloadjob.Job{}, false, err
+	}
+	defer leave()
+	l.runtime.LookForApps(ctx)
+	return l.enqueuer.Update(ctx, row, vars)
 }
 
 func (l *lifecycle) Stop(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	return l.deps.Stop(ctx, ns)
+	row, leave, err := l.use(ctx, "stop", ns)
+	if err != nil {
+		return err
+	}
+	defer leave()
+	return l.deps.Stop(ctx, row)
 }
 
 func (l *lifecycle) Reset(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	return l.updater.Reset(ctx, ns)
+	leave, err := l.EnterName("reset", ns)
+	if err != nil {
+		return err
+	}
+	defer leave()
+	if err := l.updater.Reset(ctx, ns); err != nil {
+		return err
+	}
+	l.jobs.Abandon(ns)
+	return nil
 }
 
 func (l *lifecycle) Recheck(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (models.UpdateResult, error) {
-	return l.advancer.Recheck(ctx, ns)
+	row, leave, err := l.enter(ctx, "update", ns)
+	if err != nil {
+		return models.UpdateResult{}, err
+	}
+	defer leave()
+	return l.advancer.Recheck(ctx, row)
 }
 
-func (l *lifecycle) Settling(ns domain.Namespace) bool {
-	return l.settler.Settling(ns)
+func (l *lifecycle) Dependents(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domain.Namespace, error) {
+	return l.deps.Dependents(ctx, ns)
 }
 
-func (l *lifecycle) HoldBadge(ns domain.Namespace) bool {
-	return l.settler.HoldBadge(ns)
+func (l *lifecycle) Settling(
+	ns domain.Namespace,
+) bool {
+	return l.names.IsTaken(ns) || l.settler.Settling(ns)
 }
 
-func (l *lifecycle) UpdateTarget(ns domain.Namespace) (domain.Available, bool) {
+func (l *lifecycle) HoldBadge(
+	ns domain.Namespace,
+) bool {
+	return l.names.IsTaken(ns) || l.settler.HoldBadge(ns)
+}
+
+func (l *lifecycle) UpdateTarget(
+	ns domain.Namespace,
+) (domain.Available, bool) {
 	return l.targets.Peek(ns)
 }
 
-func (l *lifecycle) Drain(ctx context.Context) error {
+func (l *lifecycle) Drain(
+	ctx context.Context,
+) error {
 	return l.commits.Drain(ctx)
 }
 
+func (l *lifecycle) RetireLeft(
+	ctx context.Context,
+) {
+	l.settler.RetireLeft(ctx)
+}
+
+func (l *lifecycle) Methods(
+	ctx context.Context,
+	arrow domain.Arrow,
+) ([]domain.MethodEntry, error) {
+	return l.deps.Methods(ctx, arrow)
+}
+
+func (l *lifecycle) StopUnneededServices(
+	ctx context.Context,
+) {
+	l.deps.StopUnneeded(ctx)
+}
+
+func (l *lifecycle) OnEndedLate(
+	ctx context.Context,
+) {
+	l.jobs.Wake()
+	l.StopUnneededServices(ctx)
+}
+
+func (l *lifecycle) OnTakenAway(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	l.ForgetInstalled(ctx, ns)
+	return l.deps.RetireNeedsOf(ctx, ns)
+}
+
 func (l *lifecycle) Start() error {
-	if err := l.runtime.OnRuntimeEnded(l.deps.OnRuntimeEnded); err != nil {
+	if err := l.runtime.OnRuntimeEnded(l.onRuntimeEnded); err != nil {
 		return fmt.Errorf("lifecycle: subscribe runtime ended: %w", err)
 	}
+	wake := func(context.Context, downloadjob.Queue) { l.jobs.Wake() }
+	if err := l.queue.OnChanged(wake); err != nil {
+		return fmt.Errorf("lifecycle: subscribe queue changed: %w", err)
+	}
 	return nil
+}
+
+func (l *lifecycle) onRuntimeEnded(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) {
+	if isUninstalled(rt) {
+		l.ForgetInstalled(ctx, rt.Ref)
+	}
+	l.deps.OnRuntimeEnded(ctx, rt)
+}
+
+func isUninstalled(
+	rt domainRuntime.ArrowRuntime,
+) bool {
+	return rt.LastReturn != nil && rt.LastReturn.Method == domain.MethodUninstall && rt.LastReturn.Succeeded()
+}
+
+func (l *lifecycle) RecoverJobs(
+	ctx context.Context,
+) {
+	l.jobs.Recover(ctx)
+}
+
+func (l *lifecycle) GoOnWithJobs(
+	ctx context.Context,
+) {
+	l.finishRenames(ctx)
+	l.jobs.GoOn()
+}
+
+func (l *lifecycle) finishRenames(
+	ctx context.Context,
+) {
+	queue, err := l.queue.Queue(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "lifecycle: renames that were cut off wait for the next start", "err", err)
+		return
+	}
+	l.retarget.FinishRenames(ctx, queue.Jobs)
+}
+
+func (l *lifecycle) StartJobs(
+	ctx context.Context,
+) {
+	l.jobs.Start(ctx)
+}
+
+func (l *lifecycle) StopJobs(
+	ctx context.Context,
+) error {
+	return l.jobs.Stop(ctx)
+}
+
+func afterwards(
+	pause time.Duration,
+	then func(),
+) {
+	time.AfterFunc(pause, then)
 }

@@ -2,48 +2,45 @@ package wizard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
-	goruntime "runtime"
-	"strings"
 	"sync"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/probe"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/reach"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runner"
 	wizrt "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf"
-	wizstep "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/sighting"
 	stepdeps "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/dependencies"
 	stepdownload "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/download"
 	stepexpose "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/expose"
-	stepextract "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/extract"
-	stepportable "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/portable"
-	steprun "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/run"
-	stepsignal "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/signal"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/stopping"
 )
 
-// maxProbeDuration bounds every Probe call regardless of what its steps'
-// manifest declares, or fails to declare. A probe runs synchronously on
-// Add's own request goroutine (POST /v0/arrow/:ns), not on a supervised,
-// cancellable-on-shutdown execution the way _install/_update do — so an
-// undeclared or generous per-step timeout would otherwise block that
-// endpoint for as long as the manifest's steps take, one manifest author's
-// mistake away from indefinitely. A preinstalled check is meant to be a
-// quick detect-or-not; this ceiling makes that true even if a future
-// validator gap or a bypassed one lets an unbounded step through.
-const maxProbeDuration = 30 * time.Second
-
-// Re-exports from internal/models — public API of the wizard package.
 type (
 	Event      = models.Event
 	EventKind  = models.EventKind
 	Execution  = models.Execution
 	RunRequest = models.RunRequest
+	Output     = models.Output
+	Passage    = models.Passage
 	PathStatus = shelf.PathStatus
+	FetchError = stepdownload.FetchError
+
+	DetectRequest    = models.DetectRequest
+	Detection        = models.Detection
+	RecogniseRequest = models.RecogniseRequest
+	Recognition      = models.Recognition
 )
 
 const (
@@ -51,60 +48,101 @@ const (
 	EventKindStepCompleted = models.EventKindStepCompleted
 	EventKindStepFailed    = models.EventKindStepFailed
 	EventKindPID           = models.EventKindPID
+	EventKindLeft          = models.EventKindLeft
+	EventKindUnended       = models.EventKindUnended
 	EventKindEnded         = models.EventKindEnded
 	EventKindSurface       = models.EventKindSurface
 	EventKindSurfaceClosed = models.EventKindSurfaceClosed
+)
+
+const (
+	RecognitionArrow    = models.RecognitionArrow
+	RecognitionNobody   = models.RecognitionNobody
+	RecognitionStranger = models.RecognitionStranger
 )
 
 var (
 	ErrUnknownStepType = models.ErrUnknownStepType
 	ErrShuttingDown    = models.ErrShuttingDown
 	ErrVacuousProbe    = models.ErrVacuousProbe
+	ErrNotRecognised   = stopping.ErrNotRecognised
 
 	// ErrChecksumMismatch is what a failed fetch step's event carries when the
 	// downloaded content did not match the checksum its manifest declares.
 	ErrChecksumMismatch = stepdownload.ErrChecksumMismatch
+
+	ErrNoApp = shelf.ErrNoApp
+)
+
+const (
+	endPatience  = 30 * time.Second
+	stepPatience = 30 * time.Second
+	attachPoll   = time.Second
+	rounding     = 2 * time.Second
 )
 
 type Wizard interface {
-	// Start executes req.Steps in a background goroutine and returns immediately.
-	// Events are delivered on the returned Execution; the goroutine exits when all
-	// steps finish or ctx is cancelled.
 	Start(
 		ctx context.Context,
 		req RunRequest,
 	) Execution
 
-	// Probe runs req.Steps on the calling goroutine and returns nil only when
-	// every one of them succeeded. It is the ask-a-question counterpart to
-	// Start: no goroutine, no Execution, no events, no PID reporting and no
-	// supervision — the answer is the return value, and the first failing step
-	// is the answer. req.Method is ignored; a probe is not a lifecycle method
-	// and can never be invoked as one.
-	//
-	// It is shutdown-aware exactly as the one-shot lifecycle methods are: a
-	// probe that arrives once Shutdown has begun is refused with
-	// ErrShuttingDown, and one already running is cancelled and waited for.
-	// That is the whole reason this is not simply a helper over Start —
-	// IsOneShotMethod would classify a probe as a supervised process and leave
-	// it running past the daemon's own shutdown.
 	Probe(
 		ctx context.Context,
 		req RunRequest,
 	) error
 
-	// Shutdown cancels every active one-shot execution (_install, _uninstall,
-	// _update, _stop) and waits for those goroutines to exit. It neither
-	// cancels nor waits for an _execute or custom-method execution — those
-	// are supervised processes meant to outlive the daemon's own shutdown.
-	// If ctx expires before every one-shot goroutine finishes, Shutdown
-	// returns ctx.Err() but cleanup continues in the background.
+	Fetch(
+		ctx context.Context,
+		req RunRequest,
+		report func(progress downloadjob.Progress),
+	) error
+
+	FetchSize(
+		ctx context.Context,
+		req RunRequest,
+	) (downloadjob.Size, error)
+
 	Shutdown(
 		ctx context.Context,
 	) error
 
-	// ProcessAlive reports whether the process with the given PID is still running.
-	ProcessAlive(pid int) bool
+	IsTaken(
+		pid int,
+	) bool
+
+	IsSameProcess(
+		process domainRuntime.ProcessID,
+	) bool
+
+	Living(
+		process domainRuntime.Process,
+	) *domainRuntime.Process
+
+	Recognise(
+		ctx context.Context,
+		request RecogniseRequest,
+	) (domainRuntime.Process, Recognition)
+
+	Successor(
+		ctx context.Context,
+		process domainRuntime.Process,
+	) (domainRuntime.Process, bool)
+
+	Attach(
+		ctx context.Context,
+		process domainRuntime.Process,
+	) Execution
+
+	Detect(
+		ctx context.Context,
+		requests []DetectRequest,
+	) ([]Detection, error)
+
+	EndProcess(
+		ctx context.Context,
+		process domainRuntime.Process,
+	) error
 
 	PathStatus(
 		ctx context.Context,
@@ -112,27 +150,27 @@ type Wizard interface {
 	SetupPath(
 		ctx context.Context,
 	) (PathStatus, error)
+
+	HasApp(
+		ctx context.Context,
+		workdir string,
+	) (bool, error)
 }
 
-// DispatchFn is the untyped handler signature used in the dispatch table.
-type DispatchFn = func(context.Context, wizstep.Request, domainstep.Step) error
-
 type wizard struct {
-	dispatch     map[domainstep.StepType]DispatchFn
-	runtime      wizrt.Runtime
-	shelf        shelf.Shelf
-	exposer      stepexpose.Handler
-	shutdownCtx  context.Context
-	cancel       context.CancelFunc
-	wg           sync.WaitGroup // tracks one-shot executions and probes; see IsOneShotMethod
-	shutdownOnce sync.Once
-	done         chan struct{}
-	mu           sync.Mutex
-	shutting     bool
+	runner  runner.Runner
+	runtime wizrt.Runtime
+	shelf   shelf.Shelf
+	work    shutdown.Group
+	running sync.Map
+
+	stopping stopping.Stopping
 }
 
 type options struct {
-	shelf []shelf.Option
+	shelf    []shelf.Option
+	ticker   wizrt.Ticker
+	patience time.Duration
 }
 
 type Option func(*options)
@@ -145,44 +183,30 @@ func WithSandboxHome(
 	return func(o *options) { o.shelf = append(o.shelf, shelf.WithSandboxHome(home)) }
 }
 
-// depExec is the app-layer function that resolves DependenciesSteps;
-// pass nil to treat dependency steps as no-ops.
 func New(
 	depExec stepdeps.Executor,
 	extractMaxBytes int64,
 	opts ...Option,
 ) (Wizard, error) {
-	rt, err := wizrt.New()
-	if err != nil {
-		return nil, err
-	}
-
-	cfg := options{}
+	cfg := options{ticker: wizrt.NewTicker, patience: stepPatience}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
+
+	rt, err := wizrt.New(cfg.ticker)
+	if err != nil {
+		return nil, err
+	}
 	sh := shelf.New(cfg.shelf...)
 
-	shutdownCtx, cancel := context.WithCancel(context.Background()) // #nosec G118 -- cancel is stored in w.cancel and called in Shutdown
-
+	steps := runner.New(rt, sh, depExec, extractMaxBytes, cfg.patience)
 	w := &wizard{
-		runtime:     rt,
-		shelf:       sh,
-		exposer:     stepexpose.NewHandler(sh),
-		shutdownCtx: shutdownCtx,
-		cancel:      cancel,
-		dispatch:    make(map[domainstep.StepType]DispatchFn),
-		done:        make(chan struct{}),
+		runner:  steps,
+		runtime: rt,
+		shelf:   sh,
+		work:    shutdown.NewGroup(),
 	}
-
-	adapt(w.dispatch, domainstep.StepTypeRun, steprun.NewHandler(rt))
-	adapt(w.dispatch, domainstep.StepTypeFetch, stepdownload.NewHandler())
-	adapt(w.dispatch, domainstep.StepTypeSignal, stepsignal.NewHandler(rt))
-	adapt(w.dispatch, domainstep.StepTypeDependencies, stepdeps.NewHandler(depExec))
-	adapt(w.dispatch, domainstep.StepTypeExtract, stepextract.NewHandler(extractMaxBytes))
-	adapt(w.dispatch, domainstep.StepTypePortable, stepportable.NewHandler(extractMaxBytes))
-	adapt(w.dispatch, domainstep.StepTypeUnexpose, wizstep.Handler[domainstep.UnexposeStep](w.exposer))
-
+	w.stopping = stopping.New(steps, rt, w.Recognise)
 	return w, nil
 }
 
@@ -190,171 +214,81 @@ func (w *wizard) Start(
 	ctx context.Context,
 	req RunRequest,
 ) Execution {
-	exec := models.NewExecution()
-
-	w.mu.Lock()
-	if w.shutting {
-		w.mu.Unlock()
-		exec.Finish(domainRuntime.ExecutionOutcomeCancelled)
-		return exec
+	exec := models.NewExecution(len(req.Steps))
+	w.note(req, exec)
+	run := func(ctx context.Context) { w.perform(ctx, req, exec) }
+	if !w.starterOf(req)(ctx, admitted(ctx, req, run)) {
+		w.finish(req, exec, domainRuntime.ExecutionOutcomeCancelled)
 	}
-	// A supervised process — the standard _execute method, or any custom
-	// method a manifest declares under `methods:` — must outlive the
-	// daemon's own shutdown: that is the entire premise the crash-recovery
-	// path (RecoverTransients / RecordDetached) is built on, since it only
-	// makes sense if such a process can already be alive-but-unmonitored
-	// when the daemon comes back. Only the four one-shot lifecycle methods
-	// are cancelled on shutdown; every other method name, known or custom,
-	// survives by default. A surviving execution is counted in neither w.wg
-	// nor w.shutdownCtx's cancellation, so Shutdown neither waits for it nor
-	// asks it to exit.
-	//
-	// An execution that holds a ui surface is the exception: its interface is
-	// reached only through this daemon's proxy and crash recovery cannot hand
-	// the surface to the next daemon (RecordDetached drops the execution, and
-	// with it the surface and the pid a stop would signal). Surviving would
-	// leave an arrow app running that nothing can reach or stop, so it ends
-	// with the daemon, like a one-shot method.
-	oneShot := IsOneShotMethod(req.Method) || opensSurface(req.Steps)
-	if oneShot {
-		w.wg.Add(1)
-	}
-	go func() {
-		if oneShot {
-			defer w.wg.Done()
-		}
-
-		runCtx, runCancel := context.WithCancel(ctx)
-		defer runCancel()
-
-		if oneShot {
-			stop := context.AfterFunc(w.shutdownCtx, runCancel)
-			defer stop()
-		}
-
-		outcome := w.runSteps(runCtx, req, exec)
-		exec.Finish(outcome)
-	}()
-	w.mu.Unlock()
-
 	return exec
 }
 
-// Probe runs req's steps as a yes/no question. A probe that has no workdir
-// yet (a preinstalled check, before anything exists for its namespace) runs
-// in a scratch directory of its own, never the daemon's working directory.
+func (w *wizard) perform(
+	ctx context.Context,
+	req RunRequest,
+	exec *models.ExecutionImpl,
+) {
+	if req.Method == domain.MethodStop {
+		w.finish(req, exec, w.stop(ctx, req, exec))
+		return
+	}
+	w.finish(req, exec, w.runner.Run(ctx, req, w.targetOf(req.Process), exec))
+}
+
+func (w *wizard) finish(
+	req RunRequest,
+	exec *models.ExecutionImpl,
+	outcome domainRuntime.ExecutionOutcome,
+) {
+	exec.Finish(outcome)
+	w.running.CompareAndDelete(req.ID, exec)
+}
+
+func (w *wizard) note(
+	req RunRequest,
+	exec *models.ExecutionImpl,
+) {
+	if req.ID == "" {
+		return
+	}
+	w.running.Store(req.ID, exec)
+}
+
+func (w *wizard) targetOf(
+	process domainRuntime.Process,
+) models.Target {
+	if !process.IsIdentified() {
+		return nil
+	}
+	return reach.New(w.runtime.Program(process))
+}
+
+func (w *wizard) stop(
+	ctx context.Context,
+	req RunRequest,
+	exec *models.ExecutionImpl,
+) domainRuntime.ExecutionOutcome {
+	found, _ := w.running.Load(req.Stops)
+	stopped, _ := found.(*models.ExecutionImpl)
+	return w.stopping.Stop(ctx, req, stopped, exec)
+}
+
 func (w *wizard) Probe(
 	ctx context.Context,
 	req RunRequest,
 ) error {
-	if err := checkProbeAnswerable(req); err != nil {
+	if err := probe.Check(req); err != nil {
 		return err
 	}
 
-	if err := w.enterProbe(); err != nil {
-		return err
-	}
-	defer w.wg.Done()
-
-	if req.WorkDir == "" {
-		scratch, err := os.MkdirTemp("", "quiver-probe-*")
-		if err != nil {
-			return fmt.Errorf("probe: scratch directory: %w", err)
-		}
-		defer os.RemoveAll(scratch) //nolint:errcheck // a leftover empty temp directory is harmless
-		req.WorkDir = scratch
-	}
-
-	runCtx, cancel := context.WithTimeout(ctx, maxProbeDuration)
-	defer cancel()
-	stop := context.AfterFunc(w.shutdownCtx, cancel)
-	defer stop()
-
-	for i, s := range req.Steps {
-		if err := runCtx.Err(); err != nil {
-			return fmt.Errorf("probe step %d: %w", i, err)
-		}
-		if err := w.executeStep(runCtx, req, s, nil); err != nil {
-			return fmt.Errorf("probe step %d: %w", i, err)
-		}
-	}
-
-	return nil
-}
-
-// checkProbeAnswerable refuses a probe that could only ever say yes, before it
-// claims a shutdown slot or spawns anything. See ErrVacuousProbe: a probe's
-// success is a decision to skip installing software, so a question nothing
-// could answer must come back "not detected", never "already installed".
-//
-// Only run steps are examined. A fetch with no URL and a signal with no PID
-// fail on their own; an empty command is the one shape that succeeds.
-func checkProbeAnswerable(
-	req RunRequest,
-) error {
-	if len(req.Steps) == 0 {
-		return fmt.Errorf("probe: no steps: %w", ErrVacuousProbe)
-	}
-
-	osArch := currentOSArch().String()
-	for i, s := range req.Steps {
-		run, ok := s.(domainstep.RunStep)
-		if !ok {
-			continue
-		}
-		if run.Command.Resolve(osArch) == "" {
-			return fmt.Errorf("probe step %d: empty command: %w", i, ErrVacuousProbe)
-		}
-	}
-
-	return nil
-}
-
-// currentOSArch is the platform key every Overrideable in a step is resolved
-// against.
-func currentOSArch() domain.OS {
-	return domain.OS(goruntime.GOOS + "/" + goruntime.GOARCH)
-}
-
-// enterProbe claims a slot in the shutdown wait group, or refuses when the
-// wizard is already shutting down. The caller owns w.wg.Done on success.
-func (w *wizard) enterProbe() error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-
-	if w.shutting {
+	answer := make(chan error, 1)
+	started := w.work.Go(ctx, func(ctx context.Context) {
+		answer <- probe.Probe(ctx, req, w.runner.Execute)
+	})
+	if !started {
 		return ErrShuttingDown
 	}
-	w.wg.Add(1)
-
-	return nil
-}
-
-// opensSurface reports whether any of steps gives its run an interface.
-func opensSurface(steps []domainstep.Step) bool {
-	for _, s := range steps {
-		if run, ok := s.(domainstep.RunStep); ok && run.UI != nil {
-			return true
-		}
-	}
-	return false
-}
-
-// IsOneShotMethod reports whether method is one of the four one-shot
-// lifecycle methods the wizard cancels on shutdown and waits for in
-// Shutdown. Every other method name — including _execute and any
-// manifest-defined custom method — is a supervised process expected to
-// survive the daemon's own shutdown. Exported so a test harness that must
-// distinguish the same two cases (e.g. deciding which spawned processes it
-// is responsible for cleaning up itself) does not need to duplicate this
-// whitelist.
-func IsOneShotMethod(method string) bool {
-	switch method {
-	case domain.MethodInstall, domain.MethodUninstall, domain.MethodUpdate, domain.MethodStop:
-		return true
-	default:
-		return false
-	}
+	return <-answer
 }
 
 // Plan returns the steps a run of method executes for arrow on os: steps, plus
@@ -369,8 +303,175 @@ func Plan(
 	return stepexpose.Plan(method, arrow.Targets[os].Expose, arrow.Media.Icon, steps)
 }
 
-func (w *wizard) ProcessAlive(pid int) bool {
-	return w.runtime.ProcessAlive(pid)
+func (w *wizard) IsTaken(
+	pid int,
+) bool {
+	return w.runtime.IsTaken(pid)
+}
+
+func (w *wizard) IsSameProcess(
+	process domainRuntime.ProcessID,
+) bool {
+	return w.runtime.IsRunning(process)
+}
+
+func (w *wizard) Living(
+	process domainRuntime.Process,
+) *domainRuntime.Process {
+	return w.runtime.Living(process)
+}
+
+func (w *wizard) Recognise(
+	ctx context.Context,
+	request RecogniseRequest,
+) (domainRuntime.Process, Recognition) {
+	if request.PID == os.Getpid() {
+		return domainRuntime.Process{}, RecognitionNobody
+	}
+	began, err := w.runtime.BeganAt(request.PID)
+	if errors.Is(err, wizrt.ErrNobody) {
+		return domainRuntime.Process{}, RecognitionNobody
+	}
+	isTimeKnown := err == nil && !request.Before.IsZero()
+	if !isTimeKnown {
+		return domainRuntime.Process{}, RecognitionStranger
+	}
+
+	process, isOwn := w.ownProgram(ctx, request)
+	isLater := began.After(request.Before.Add(rounding))
+	if isOwn && !isLater {
+		return process, RecognitionArrow
+	}
+	if !isOwn && w.isTakenLater(request) {
+		return domainRuntime.Process{}, RecognitionNobody
+	}
+	return domainRuntime.Process{}, RecognitionStranger
+}
+
+func (w *wizard) isTakenLater(
+	request RecogniseRequest,
+) bool {
+	since, err := w.runtime.TakenSince(request.PID)
+	return err == nil && since.After(request.Before.Add(rounding))
+}
+
+func (w *wizard) ownProgram(
+	ctx context.Context,
+	request RecogniseRequest,
+) (domainRuntime.Process, bool) {
+	found, err := w.runtime.Identify(request.PID)
+	if err != nil || request.WorkDir == "" {
+		return domainRuntime.Process{}, false
+	}
+	own := w.shelf.Own(ctx, request.WorkDir)
+	program := w.runtime.Program(domainRuntime.Process{Family: domainRuntime.Family{ProcessID: found, Own: own}})
+	program.Look()
+	left := program.Left()
+	if left == nil || !sighting.Belongs(program.Rest(), w.runtime.PlacesOf, own) {
+		return domainRuntime.Process{}, false
+	}
+	return *left, true
+}
+
+func (w *wizard) Successor(
+	ctx context.Context,
+	process domainRuntime.Process,
+) (domainRuntime.Process, bool) {
+	later, err := w.runtime.Successors(process)
+	if err != nil {
+		slog.WarnContext(ctx, "wizard: who goes on for a process can't be read", "pid", process.PID, "err", err)
+		return domainRuntime.Process{}, false
+	}
+	isAnothers := w.runtime.IsTaken(process.Group)
+	if isAnothers || !sighting.Belongs(later, w.runtime.PlacesOf, process.Own) {
+		return domainRuntime.Process{}, false
+	}
+
+	process.First, process.ProcessID = process.FirstOne(), sighting.Oldest(later).ProcessID
+	program := w.runtime.Program(process)
+	program.Look()
+	left := program.Left()
+	if left == nil {
+		return domainRuntime.Process{}, false
+	}
+	return *left, true
+}
+
+func (w *wizard) Attach(
+	ctx context.Context,
+	process domainRuntime.Process,
+) Execution {
+	exec := models.NewExecution(1)
+	program := w.runtime.Program(process)
+	if !w.work.Go(ctx, func(
+		ctx context.Context,
+	) {
+		follow(ctx, program, exec)
+	}) {
+		exec.Release()
+	}
+	return exec
+}
+
+func follow(
+	ctx context.Context,
+	program wizrt.Program,
+	exec *models.ExecutionImpl,
+) {
+	moved := func(
+		process domainRuntime.Process,
+	) {
+		exec.Emit(Event{Kind: EventKindPID, Process: process})
+	}
+	if !program.Follow(ctx, attachPoll, moved) {
+		exec.Release()
+		return
+	}
+	if left := program.Present(); len(left) > 0 {
+		exec.Emit(Event{Kind: EventKindLeft, Left: left})
+	}
+	exec.Finish(domainRuntime.ExecutionOutcomeUnknown)
+}
+
+func (w *wizard) EndProcess(
+	ctx context.Context,
+	process domainRuntime.Process,
+) error {
+	return w.runtime.End(ctx, process, endPatience)
+}
+
+func (w *wizard) Detect(
+	ctx context.Context,
+	requests []DetectRequest,
+) ([]Detection, error) {
+	if len(requests) == 0 {
+		return nil, nil
+	}
+	running, err := w.runtime.Running(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("wizard: detect: %w", err)
+	}
+
+	var found []Detection
+	for _, request := range requests {
+		found = w.appendDetection(ctx, found, running, request)
+	}
+	return found, nil
+}
+
+func (w *wizard) appendDetection(
+	ctx context.Context,
+	found []Detection,
+	running []wizrt.Entry,
+	request DetectRequest,
+) []Detection {
+	program, ok := sighting.Sighting(running, w.shelf.Programs(ctx, request.WorkDir, request.Desktop))
+	if !ok {
+		return found
+	}
+	return append(found, Detection{Namespace: request.Namespace, Process: domainRuntime.Process{
+		Family: domainRuntime.Family{ProcessID: program.ProcessID, Own: w.shelf.Own(ctx, request.WorkDir)},
+	}})
 }
 
 func (w *wizard) PathStatus(
@@ -388,171 +489,5 @@ func (w *wizard) SetupPath(
 func (w *wizard) Shutdown(
 	ctx context.Context,
 ) error {
-	w.shutdownOnce.Do(func() {
-		w.mu.Lock()
-		w.shutting = true
-		w.cancel()
-		w.mu.Unlock()
-		go func() {
-			w.wg.Wait()
-			close(w.done)
-		}()
-	})
-
-	select {
-	case <-w.done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
-func (w *wizard) runSteps(
-	ctx context.Context,
-	req RunRequest,
-	exec *models.ExecutionImpl,
-) domainRuntime.ExecutionOutcome {
-	for i := 0; i < len(req.Steps); i++ {
-		if ctx.Err() != nil {
-			return domainRuntime.ExecutionOutcomeCancelled
-		}
-
-		if batch := leadingExposeSteps(req.Steps[i:]); len(batch) > 0 {
-			w.expose(ctx, req, i, batch, exec)
-			i += len(batch) - 1
-			continue
-		}
-
-		s := req.Steps[i]
-		exec.Emit(Event{Kind: EventKindStepStarted, StepIndex: i})
-		err := w.executeStep(ctx, req, s, exec.Emit)
-
-		if err == nil {
-			exec.Emit(Event{Kind: EventKindStepCompleted, StepIndex: i})
-			continue
-		}
-
-		if ctx.Err() != nil {
-			return domainRuntime.ExecutionOutcomeCancelled
-		}
-
-		exec.Emit(Event{Kind: EventKindStepFailed, StepIndex: i, Err: err})
-		if s.ExitOnFailure() {
-			return domainRuntime.ExecutionOutcomeFailed
-		}
-		slog.WarnContext(ctx, "wizard: non-fatal step failed", "ns", req.Namespace, "step", i, "type", s.Type(), "err", err)
-	}
-
-	if ctx.Err() != nil {
-		return domainRuntime.ExecutionOutcomeCancelled
-	}
-
-	return domainRuntime.ExecutionOutcomeSuccess
-}
-
-// executeStep dispatches one step. emit may be nil, which is how a probe runs:
-// there is no Execution to carry mid-step events on, and handlers already treat
-// a nil Emit as "nobody is listening".
-func (w *wizard) executeStep(
-	ctx context.Context,
-	req RunRequest,
-	s domainstep.Step,
-	emit func(models.Event),
-) error {
-	fn, ok := w.dispatch[s.Type()]
-	if !ok {
-		return ErrUnknownStepType
-	}
-
-	sr := stepRequest(req, emit)
-	if err := w.provisionApp(ctx, &sr, s); err != nil {
-		return err
-	}
-	return fn(ctx, sr, s)
-}
-
-// provisionApp gives a run step that names ${ARROW_APP} the executable of the
-// app the arrow exposed. It fails the step, with a message saying why, when
-// there is none, instead of starting a command with an empty path.
-func (w *wizard) provisionApp(
-	ctx context.Context,
-	sr *wizstep.Request,
-	s domainstep.Step,
-) error {
-	run, ok := s.(domainstep.RunStep)
-	if !ok || !strings.Contains(run.Command.Resolve(sr.OSArch.String()), "${"+domain.VarArrowApp+"}") {
-		return nil
-	}
-	app, err := w.shelf.AppEntry(ctx, sr.WorkDir)
-	if err != nil {
-		return fmt.Errorf("start: %w", err)
-	}
-	vars := make(map[string]string, len(sr.Vars)+1)
-	for k, v := range sr.Vars {
-		vars[k] = v
-	}
-	vars[domain.VarArrowApp] = app
-	sr.Vars = vars
-	return nil
-}
-
-func stepRequest(
-	req RunRequest,
-	emit func(models.Event),
-) wizstep.Request {
-	return wizstep.Request{
-		NSKey:   req.Namespace.String(),
-		WorkDir: req.WorkDir,
-		Vars:    req.Variables,
-		OSArch:  currentOSArch(),
-		PID:     req.PID,
-		Emit:    emit,
-	}
-}
-
-func leadingExposeSteps(
-	steps []domainstep.Step,
-) []domainstep.ExposeStep {
-	var batch []domainstep.ExposeStep
-	for _, s := range steps {
-		e, ok := s.(domainstep.ExposeStep)
-		if !ok {
-			break
-		}
-		batch = append(batch, e)
-	}
-	return batch
-}
-
-func (w *wizard) expose(
-	ctx context.Context,
-	req RunRequest,
-	first int,
-	batch []domainstep.ExposeStep,
-	exec *models.ExecutionImpl,
-) {
-	results := w.exposer.Expose(ctx, stepRequest(req, exec.Emit), batch)
-	for k, res := range results {
-		exec.Emit(Event{Kind: EventKindStepStarted, StepIndex: first + k})
-		if res.Err != nil {
-			exec.Emit(Event{Kind: EventKindStepFailed, StepIndex: first + k, Err: res.Err})
-			slog.WarnContext(ctx, "wizard: expose step failed", "ns", req.Namespace, "step", first+k, "err", res.Err)
-			continue
-		}
-		exec.Emit(Event{Kind: EventKindStepCompleted, StepIndex: first + k, Note: res.Note})
-	}
-}
-
-func adapt[S domainstep.Step](
-	dispatch map[domainstep.StepType]DispatchFn,
-	t domainstep.StepType,
-	h wizstep.Handler[S],
-) {
-	dispatch[t] = func(ctx context.Context, req wizstep.Request, s domainstep.Step) error {
-		typed, ok := s.(S)
-		if !ok {
-			return fmt.Errorf("adapt: step type mismatch: expected %T, got %T", *new(S), s)
-		}
-		return h.Execute(ctx, req, typed)
-	}
+	return w.work.Stop(ctx)
 }

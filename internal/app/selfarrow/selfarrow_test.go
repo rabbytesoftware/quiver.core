@@ -188,7 +188,9 @@ func TestChannel_ConfiguredOverridesTheBuild(t *testing.T) {
 	}
 }
 
-func TestEnsureRegistered_ConfiguredChannel_IsTheIdentity(t *testing.T) {
+func TestEnsureRegistered_ConfiguredChannel_IsTheIdentity(
+	t *testing.T,
+) {
 	m, adopted, _, _ := recordingCatalog()
 
 	channel := selfarrow.Channel("rc", "stable")
@@ -196,7 +198,7 @@ func TestEnsureRegistered_ConfiguredChannel_IsTheIdentity(t *testing.T) {
 
 	require.Len(t, *adopted, 1)
 	assert.Equal(t, selfNs().WithRef("rc"), (*adopted)[0].ns)
-	assert.Equal(t, domain.SelectorOrderedChannel, (*adopted)[0].kind, "a release tag published under another name is a member of an ordered channel")
+	assert.Equal(t, domain.SelectorChannel, (*adopted)[0].kind, "whether the configured channel is a rolling tag is read from the repository, not from the build that runs")
 }
 
 // Earlier builds filed the core under other identities; after adopting the
@@ -587,6 +589,50 @@ func TestEnsureRegistered_RowLeftOutOfTheLibrary_IsRepaired(t *testing.T) {
 	row, err := ax.Get(ctx, ns.String())
 	require.NoError(t, err)
 	assert.True(t, row.UserInstalled)
+}
+
+func TestEnsureRegistered_AChannelTheBuildIsNoMemberOf_LosesItsMisjudgedRow(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name    string
+		version string
+		stored  domain.SelectorKind
+		removed []domain.Namespace
+	}{
+		{"a rolling tag stored as an ordered channel", "stable-26.5", domain.SelectorOrderedChannel, []domain.Namespace{selfNs().WithRef("nightly-latest")}},
+		{"a row that is right", "stable-26.5", domain.SelectorPointerChannel, nil},
+		{"a build of that channel", "nightly-latest", domain.SelectorOrderedChannel, nil},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			row := models.VersionView{Namespace: selfNs().WithRef("nightly-latest"), Metadata: domain.Arrow{SelectorKind: tc.stored}}
+			m, adopted, removed, _ := recordingCatalog(models.ArrowView{Namespace: selfNs(), Versions: []models.VersionView{row}})
+
+			require.NoError(t, selfarrow.EnsureRegistered(t.Context(), m, &mocks.MockRuntime{}, tc.version, "c1", "nightly-latest"))
+
+			assert.Equal(t, tc.removed, *removed)
+			assert.Len(t, *adopted, 1)
+		})
+	}
+}
+
+func TestEnsureRegistered_AMisjudgedRowThatStays_IsAFailure(
+	t *testing.T,
+) {
+	row := models.VersionView{Namespace: selfNs().WithRef("nightly-latest"), Metadata: domain.Arrow{SelectorKind: domain.SelectorOrderedChannel}}
+	m, adopted, _, _ := recordingCatalog(models.ArrowView{Namespace: selfNs(), Versions: []models.VersionView{row}})
+	m.RemoveFn = func(
+		context.Context,
+		domain.Namespace,
+	) error {
+		return assert.AnError
+	}
+
+	err := selfarrow.EnsureRegistered(t.Context(), m, &mocks.MockRuntime{}, "stable-26.5", "c1", "nightly-latest")
+
+	require.ErrorIs(t, err, assert.AnError)
+	assert.Empty(t, *adopted)
 }
 
 func TestPromoteRunningBinary_CopiesExecutableToSelfPath(t *testing.T) {

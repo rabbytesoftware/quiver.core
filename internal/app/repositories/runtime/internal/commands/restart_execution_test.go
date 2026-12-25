@@ -14,7 +14,9 @@ import (
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
-func TestRestartExecution_CurrentExecution_ResetsStepsKeepsRun(t *testing.T) {
+func TestRestartExecution_CurrentExecution_ResetsStepsKeepsRun(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := testNs()
 	old := []domainStep.Step{
@@ -27,6 +29,8 @@ func TestRestartExecution_CurrentExecution_ResetsStepsKeepsRun(t *testing.T) {
 		Steps:       old,
 		Variables:   map[string]string{"K": "v"},
 		WorkDir:     "/tmp/w",
+		JobID:       "job-1",
+		Holding:     "/held",
 	})
 	require.NoError(t, err)
 	_, err = ax.Send(context.Background(), commands.AdvanceStep{
@@ -37,7 +41,7 @@ func TestRestartExecution_CurrentExecution_ResetsStepsKeepsRun(t *testing.T) {
 		Error:       new(string),
 	})
 	require.NoError(t, err)
-	_, err = ax.Send(context.Background(), commands.RecordPID{Namespace: ns, ExecutionID: "exec-1", PID: 42})
+	_, err = ax.Send(context.Background(), commands.RecordPID{Namespace: ns, ExecutionID: "exec-1", Process: started(42)})
 	require.NoError(t, err)
 
 	fresh := []domainStep.Step{domainStep.NewFetchStep("new", "https://x/a", "a", "sha256:bb", "1m", true)}
@@ -55,6 +59,8 @@ func TestRestartExecution_CurrentExecution_ResetsStepsKeepsRun(t *testing.T) {
 	assert.Equal(t, "exec-1", got.Execution.ID)
 	assert.Equal(t, domain.MethodInstall, got.Execution.Method)
 	assert.Equal(t, "/tmp/w", got.Execution.WorkDir)
+	assert.Equal(t, "job-1", got.Execution.JobID)
+	assert.Equal(t, "/held", got.Execution.Holding)
 	assert.Equal(t, map[string]string{"K": "v"}, got.Execution.Variables)
 	assert.Zero(t, got.Execution.PID)
 	require.Len(t, got.Execution.Steps, 1)
@@ -88,4 +94,24 @@ func TestRestartExecution_Identity(t *testing.T) {
 	assert.Equal(t, testNs().String(), cmd.AggregateID())
 	assert.Equal(t, "runtime.step_advanced."+testNs().String(), cmd.EventName())
 	assert.True(t, cmd.ShouldSnapshot())
+}
+
+func TestRestartExecution_KeepsThePortsAndWhoStartedIt(
+	t *testing.T,
+) {
+	restart := commands.RestartExecution{Namespace: testNs(), ExecutionID: "run"}
+	run := domainRuntime.Execution{ID: "run", Method: domain.MethodExecute, Ports: []string{"GAME_PORT"}, Service: true}
+
+	got := restart.EmitEvent(&domainRuntime.ArrowRuntime{Ref: testNs(), State: domain.ArrowStateRunning, Execution: &run})
+
+	run.Steps = []domainRuntime.StepProgress{}
+	assert.Equal(t, domainRuntime.ArrowRuntime{Ref: testNs(), State: domain.ArrowStateRunning, Execution: &run}, got)
+}
+
+func TestRestartExecution_WithARunBeside_CarriesItAndTheProcess(
+	t *testing.T,
+) {
+	row := busyRow(domain.ArrowStateInstalling, domain.MethodInstall)
+
+	assertCarriesTheRunBeside(t, row, commands.RestartExecution{Namespace: testNs(), ExecutionID: "main"}, heldProcess())
 }

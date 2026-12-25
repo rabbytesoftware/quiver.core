@@ -10,7 +10,7 @@ import (
 	asynxModels "github.com/char2cs/asynx/models"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	surfacecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/surface"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -20,96 +20,89 @@ const (
 	surfaceProbeMaxInterval = 2 * time.Second
 )
 
-// probeSurface polls until the surface answers, then records Ready. It has no
-// deadline of its own: a slow first start still becomes ready. It stops as
-// soon as s is no longer the open surface of executionID: the run that opened
-// it exited, or the aggregate moved on to another execution.
-func probeSurface(
+type surfaceProbe struct {
+	axRuntime   asynx.Asynx[domainRuntime.ArrowRuntime]
+	ns          domain.Namespace
+	executionID string
+	surface     domainRuntime.Surface
+	isReady     func(
+		ctx context.Context,
+		ns domain.Namespace,
+		s domainRuntime.Surface,
+	) bool
+	pause func(
+		ctx context.Context,
+		length time.Duration,
+	) bool
+}
+
+func (p *surfaceProbe) run(
 	ctx context.Context,
-	hooks CatalogHooks,
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	ns string,
-	executionID string,
-	s domainRuntime.Surface,
-	interval time.Duration,
-	maxInterval time.Duration,
 ) {
-	if s.Ready || hooks.SurfaceReady == nil {
-		return
-	}
-	ctx = context.WithoutCancel(ctx)
-	wait := interval
-	for surfaceOpen(ctx, axRuntime, ns, executionID, s) {
-		if hooks.SurfaceReady(ctx, domain.Namespace(ns), s) {
-			s.Ready = true
-			recordReady(ctx, axRuntime, ns, executionID, s)
+	wait := surfaceProbeInterval
+	for p.isOpen(ctx) {
+		if p.recordIfReady(ctx) || !p.pause(ctx, wait) {
 			return
 		}
-		time.Sleep(wait)
-		wait = nextProbeInterval(wait, maxInterval)
+		wait = min(wait*2, surfaceProbeMaxInterval)
 	}
-	slog.DebugContext(ctx, "runtime: surface probe stopped, surface gone", "ns", ns)
+	slog.DebugContext(ctx, "runtime: surface probe stopped, surface gone", "ns", p.ns)
 }
 
-func nextProbeInterval(
-	current time.Duration,
-	ceiling time.Duration,
-) time.Duration {
-	return min(current*2, ceiling)
-}
-
-// surfaceOpen reports whether s is still the surface executionID has open,
-// ignoring Ready: a later run of the same execution may have opened another
-// one, which this probe must leave alone.
-func surfaceOpen(
+func (p *surfaceProbe) recordIfReady(
 	ctx context.Context,
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	ns string,
-	executionID string,
-	s domainRuntime.Surface,
 ) bool {
-	rt, err := axRuntime.Get(ctx, ns)
-	if err != nil || rt.Execution == nil || rt.Execution.ID != executionID || rt.Execution.Surface == nil {
+	if !p.isReady(ctx, p.ns, p.surface) {
 		return false
 	}
-	open := *rt.Execution.Surface
-	open.Ready, s.Ready = false, false
-	return open == s
+	p.recordReady(ctx)
+	return true
 }
 
-// recordReady treats every rejection that means the execution is gone (ended,
-// replaced or the store shutting down) as routine.
-func recordReady(
+func (p *surfaceProbe) isOpen(
 	ctx context.Context,
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	ns string,
-	executionID string,
-	s domainRuntime.Surface,
+) bool {
+	rt, err := p.axRuntime.Get(ctx, p.ns.String())
+	if err != nil {
+		return false
+	}
+	run := rt.Run(p.executionID)
+	if run == nil || run.Surface == nil {
+		return false
+	}
+	open := *run.Surface
+	open.Ready = p.surface.Ready
+	return open == p.surface
+}
+
+func (p *surfaceProbe) recordReady(
+	ctx context.Context,
 ) {
-	err := sendRetryingConflicts(ctx, axRuntime, runtimecmds.SetSurface{
-		Namespace:   domain.Namespace(ns),
-		ExecutionID: executionID,
-		Surface:     s,
+	ready := p.surface
+	ready.Ready = true
+	err := SendRetryingConflicts(ctx, p.axRuntime, surfacecmds.Set{
+		Namespace:   p.ns,
+		ExecutionID: p.executionID,
+		Surface:     ready,
 	})
 	switch {
 	case err == nil:
-	case errors.Is(err, asynxModels.ErrValidation), errors.Is(err, asynxModels.ErrShuttingDown):
-		slog.DebugContext(ctx, "runtime: surface ready dropped, execution gone", "ns", ns, "err", err)
+	case errors.Is(err, asynxModels.ErrValidation), errors.Is(err, asynxModels.ErrShuttingDown), ctx.Err() != nil:
+		slog.DebugContext(ctx, "runtime: surface ready dropped, execution gone", "ns", p.ns, "err", err)
 	default:
-		slog.ErrorContext(ctx, "runtime: recording surface ready failed", "ns", ns, "err", err)
+		slog.ErrorContext(ctx, "runtime: recording surface ready failed", "ns", p.ns, "err", err)
 	}
 }
 
-// sendSurface reports whether the aggregate has moved on to another execution.
 func sendSurface(
 	ctx context.Context,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	ns string,
+	ns domain.Namespace,
 	executionID string,
 	s domainRuntime.Surface,
 ) bool {
-	err := sendRetryingConflicts(ctx, axRuntime, runtimecmds.SetSurface{
-		Namespace:   domain.Namespace(ns),
+	err := SendRetryingConflicts(ctx, axRuntime, surfacecmds.Set{
+		Namespace:   ns,
 		ExecutionID: executionID,
 		Surface:     s,
 	})
@@ -120,33 +113,34 @@ func sendSurface(
 		slog.DebugContext(ctx, "runtime: surface dropped, execution superseded", "ns", ns)
 		return true
 	}
+	if isRefusedByAGoneRow(ctx, axRuntime, ns, err) {
+		slog.DebugContext(ctx, "runtime: surface dropped, its row is gone", "ns", ns)
+		return false
+	}
 	slog.ErrorContext(ctx, "runtime: sendSurface failed", "ns", ns, "err", err)
 	return false
 }
 
-// closeSurface clears the surface of executionID and reports whether the
-// aggregate has moved on to another execution, in which case the surface
-// was never this drain's to clear nor its socket to release.
 func closeSurface(
 	ctx context.Context,
 	hooks CatalogHooks,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	ns string,
+	ns domain.Namespace,
 	executionID string,
 ) bool {
-	err := sendRetryingConflicts(ctx, axRuntime, runtimecmds.ClearSurface{
-		Namespace:   domain.Namespace(ns),
+	err := SendRetryingConflicts(ctx, axRuntime, surfacecmds.Clear{
+		Namespace:   ns,
 		ExecutionID: executionID,
 	})
 	if errors.Is(err, apperrors.ErrExecutionSuperseded) {
 		slog.DebugContext(ctx, "runtime: surface clear dropped, execution superseded", "ns", ns)
 		return true
 	}
-	if err != nil {
+	if err != nil && !isRefusedByAGoneRow(ctx, axRuntime, ns, err) {
 		slog.ErrorContext(ctx, "runtime: clearing surface failed", "ns", ns, "err", err)
 	}
 	if hooks.CloseSurface != nil {
-		hooks.CloseSurface(domain.Namespace(ns))
+		hooks.CloseSurface(ns)
 	}
 	return false
 }

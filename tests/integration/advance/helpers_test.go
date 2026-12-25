@@ -28,8 +28,6 @@ const wait = 120 * time.Second
 const (
 	installMarker = "install-marker"
 	updateRefs    = "update-refs"
-	holdFile      = "hold"
-	releaseFile   = "release"
 )
 
 // fixture is a repo owned by one test: its tags move, so it is never shared.
@@ -83,10 +81,30 @@ func release(content []byte, tag string) []byte {
 	return []byte(string(content) + "\n# " + tag + "\n")
 }
 
-func (s *AdvanceSuite) install(env *kit.Env, tc *kit.TypedClient, ns string) {
+func (s *AdvanceSuite) install(
+	env *kit.Env,
+	tc *kit.TypedClient,
+	ns string,
+) {
 	s.Require().Equal(http.StatusCreated, tc.Add(ns))
 	s.Require().Equal(http.StatusAccepted, tc.Install(ns, nil))
 	env.WaitForState(s.T(), ns, domain.ArrowStateReady, wait)
+	env.WaitForIdleQueue(s.T())
+}
+
+func (s *AdvanceSuite) unfinishedJob(
+	env *kit.Env,
+) (id string) {
+	queue, err := env.CLIClient(s.T()).Downloads(s.T().Context())
+	s.Require().NoError(err)
+	unfinished := []string{}
+	for _, job := range queue.Jobs {
+		if job.FinishedAt == nil {
+			unfinished = append(unfinished, job.ID)
+		}
+	}
+	s.Require().Len(unfinished, 1)
+	return unfinished[0]
 }
 
 func (s *AdvanceSuite) detail(tc *kit.TypedClient, ns string) dto.ArrowDetailDTO {
@@ -103,8 +121,11 @@ func (s *AdvanceSuite) checkAvailable(tc *kit.TypedClient, ns string) *dto.Avail
 	return result.Available
 }
 
-func (s *AdvanceSuite) update(tc *kit.TypedClient, ns string) {
-	s.Require().Equal(http.StatusAccepted, tc.Execute(ns, domain.MethodUpdate, nil))
+func (s *AdvanceSuite) update(
+	tc *kit.TypedClient,
+	ns string,
+) {
+	s.Require().Equal(http.StatusAccepted, tc.Execute(ns, domain.MethodUpdate, kit.NotHeld().Vars()))
 }
 
 // waitAdvanced waits until the row stands at commit with nothing ahead of it
@@ -206,4 +227,14 @@ func (p *detailPoller) stop() (int, []int) {
 
 func (p *detailPoller) halt() {
 	p.once.Do(func() { close(p.done) })
+}
+
+func (s *AdvanceSuite) updateHeld(
+	tc *kit.TypedClient,
+	ns string,
+) kit.HeldStep {
+	held := kit.NewHeldStep(s.T())
+	s.Require().Equal(http.StatusAccepted, tc.Execute(ns, domain.MethodUpdate, held.Vars()))
+	held.WaitBegun(s.T())
+	return held
 }

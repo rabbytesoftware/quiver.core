@@ -1,0 +1,25 @@
+schema: "arrow@v0"
+metadata:
+  name: killed-switch 1
+  description: An arrow whose second version never finishes its update
+targets:
+  "*":
+    lifecycle:
+      install:
+        - type: run
+          title: Install
+          command: echo 1 > version
+          timeout: 20s
+          exit_on_failure: true
+      update:
+        - type: run
+          title: Update
+          command: echo 1 > version
+          timeout: 700s
+          exit_on_failure: true
+      uninstall:
+        - type: run
+          title: Uninstall
+          command: echo uninstalled
+          timeout: 20s
+          exit_on_failure: false

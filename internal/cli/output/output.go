@@ -14,38 +14,47 @@ package output
 
 import (
 	dto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
 )
+
+const OutcomeSuccess = "success"
 
 // Action is a mutation's verb.
 type Action string
 
-// The mutations. Each names the operation a command performs, not the HTTP
-// method that carries it. ActionUse is local-only: it switches the active
-// context and never reaches the daemon.
 const (
 	ActionAdd      Action = "add"
+	ActionCancel   Action = "cancel"
 	ActionFollow   Action = "follow"
+	ActionNow      Action = "now"
+	ActionPause    Action = "pause"
 	ActionRefresh  Action = "refresh"
 	ActionRemove   Action = "remove"
+	ActionResume   Action = "resume"
 	ActionRevoke   Action = "revoke"
 	ActionUnfollow Action = "unfollow"
 	ActionUpdate   Action = "update"
 	ActionUse      Action = "use"
 )
 
-// Past returns the verb's past tense, for the one-line table rendering
-// ("added github.com/u/r"). The forms are spelled out rather than derived:
-// suffix arithmetic on English verbs is right only by accident.
 func (a Action) Past() string {
 	switch a {
 	case ActionAdd:
 		return "added"
+	case ActionCancel:
+		return "cancelled"
 	case ActionFollow:
 		return "followed"
+	case ActionNow:
+		return "moved to the front"
+	case ActionPause:
+		return "paused"
 	case ActionRefresh:
 		return "refreshed"
 	case ActionRemove:
 		return "removed"
+	case ActionResume:
+		return "resumed"
 	case ActionRevoke:
 		return "revoked"
 	case ActionUnfollow:
@@ -130,31 +139,18 @@ func NewCatalog(arrows []ArrowRow, collections []CollectionRow, query string) Ca
 	}
 }
 
-// Run is the terminal result of a lifecycle method: install, run, stop,
-// update, uninstall, or a custom method from the manifest.
-//
-// Steps reuses the API's StepProgressDTO rather than restating it. The daemon
-// already has a shape for a step and a second one here would be two
-// vocabularies for one concept.
 type Run struct {
-	// Subject is the namespace the method ran against.
-	Subject string `json:"subject" yaml:"subject"`
-	// Method is the method invoked, under the name the user typed.
-	Method string `json:"method" yaml:"method"`
-	// Outcome is the daemon's verdict: success, failed, or cancelled.
-	Outcome string `json:"outcome" yaml:"outcome"`
-	// State is the arrow's state once the method finished.
-	State string `json:"state" yaml:"state"`
-	// Steps are the steps the run executed, in order.
-	Steps []dto.StepProgressDTO `json:"steps" yaml:"steps"`
-	// Error is the failing step's message, absent on success.
-	Error string `json:"error,omitempty" yaml:"error,omitempty"`
-	// At is when the run finished, in RFC3339.
-	At string `json:"at" yaml:"at"`
+	Subject string                `json:"subject" yaml:"subject"`
+	Method  string                `json:"method" yaml:"method"`
+	Outcome string                `json:"outcome" yaml:"outcome"`
+	State   string                `json:"state" yaml:"state"`
+	Steps   []dto.StepProgressDTO `json:"steps" yaml:"steps"`
+	Version string                `json:"version,omitempty" yaml:"version,omitempty"`
+	Error   string                `json:"error,omitempty" yaml:"error,omitempty"`
+	At      string                `json:"at" yaml:"at"`
 }
 
-// OK reports whether the run succeeded.
-func (r Run) OK() bool { return r.Outcome == "success" }
+func (r Run) OK() bool { return r.Outcome == OutcomeSuccess }
 
 // NoOp is the payload of a method the daemon completed as an idempotent
 // no-op — an install of an already-installed arrow, say. It is a distinct
@@ -167,14 +163,8 @@ type NoOp struct {
 	At      string `json:"at" yaml:"at"`
 }
 
-// Watch is the payload of `quiver watch`: every runtime snapshot the daemon
-// pushed while the command was attached, in arrival order.
-//
-// Events are ArrowRuntimeDTOs unchanged. An observation already has a shape;
-// what watch adds is only that there were several of them, and their order.
 type Watch struct {
-	// Subject is the namespace or glob the stream was opened on.
-	Subject string `json:"subject" yaml:"subject"`
-	// Events are the snapshots received, oldest first, never nil.
-	Events []dto.ArrowRuntimeDTO `json:"events" yaml:"events"`
+	Subject string                `json:"subject" yaml:"subject"`
+	Events  []dto.ArrowRuntimeDTO `json:"events" yaml:"events"`
+	Jobs    []download.JobDTO     `json:"jobs" yaml:"jobs"`
 }

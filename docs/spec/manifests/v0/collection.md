@@ -243,7 +243,7 @@ sequenceDiagram
         end
     end
     Repo-->>UC: *Collection
-    UC->>UC: enrich each arrow via arrowRepo.ResolveManifest
+    UC->>UC: enrich each arrow via arrowRepo
     UC-->>API: CollectionDetailDTO
     API-->>Client: 200 JSON
 ```
@@ -266,8 +266,8 @@ sequenceDiagram
     UC->>Repo: Get(ctx, ns)
     Repo-->>UC: *Collection
     loop for each arrow in coll.Arrows
-        UC->>Arrows: ResolveManifest(ctx, arrow.ns)
-        Note over UC: retried up to config.arrows.auto_retry.retries
+        UC->>Arrows: ResolveFoundManifest(ctx, arrow.ns), a local one ResolveManifest
+        Note over UC: each is asked once
         Note over UC: failures collected into FailedArrows
     end
     UC->>Repo: Follow(ctx, ns, coll, failedArrows)
@@ -277,15 +277,17 @@ sequenceDiagram
     UC-->>API: 201 Created
 ```
 
-Warming the manifest cache of every referenced arrow is part of Follow rather than Get so search and the collection screen can read every member the moment the user subscribes. `ResolveManifest` previews through the vault and never writes the arrow catalog: the catalog is the user's library, and a subscription must not fill it with every arrow the Collection lists. A member enters the catalog only when the user adds or installs it. Auto-retry behaviour is driven by `config.arrows.auto_retry` (`enabled` + `retries`); a count of `0` retries means a single attempt with no fallback.
+Warming the manifest cache of every referenced arrow is part of Follow rather than Get so search and the collection screen can read every member the moment the user subscribes. Reading a member previews through the vault and never writes the arrow catalog: the catalog is the user's library, and a subscription must not fill it with every arrow the Collection lists. A member enters the catalog only when the user adds or installs it.
+
+The person named the Collection, not each member, so a member in another repository is read from raw files only and never cloned (its refs are still listed, when it is pinned at a channel or a constraint); on a host without raw files it stays unresolved until somebody names it. A local member is a file of the repository that was named and is read like the Collection itself. Nothing is asked twice in one Follow: a host that asks to wait isn't asked for the other members either, and is asked again at the first look after that wait ([manifold.md](../../manifold.md) §4).
 
 Already-followed namespaces return `apperrors.ErrAlreadyExists` (mapped to HTTP 409) — `FollowCollection.Validate` rejects re-application of the command at the asynx layer.
 
 ### 6.3 FailedArrows
 
-When a referenced arrow fails to resolve during Follow, its namespace is appended to `coll.FailedArrows` instead of failing the whole Follow. The Follow command persists the aggregate with this list intact; subsequent `GET` enrichment uses the list to skip per-arrow `ResolveManifest` calls and emit `Resolved: false` entries with no name or description fields populated.
+When a referenced arrow fails to resolve during Follow, its namespace is appended to `coll.FailedArrows` instead of failing the whole Follow. The Follow command persists the aggregate with this list intact; a later `GET` asks for these members again, like for every other, and answers `Resolved: false` without name or description for those it still can't read.
 
-This keeps a Collection partially usable: the user sees every reference — namespace and ref included, since those come from the manifest and not from the failed lookup — with a flag distinguishing the ones that resolved cleanly from the ones that didn't. There is no automatic retry of failed arrows post-Follow; recovery happens on the next Follow re-issue or out-of-band arrow seed.
+This keeps a Collection partially usable: the user sees every reference — namespace and ref included, since those come from the manifest and not from the failed lookup — with a flag distinguishing the ones that resolved cleanly from the ones that didn't. Nothing retries by itself: a member that failed is asked for again at the next look.
 
 ---
 
@@ -331,7 +333,7 @@ The vault stores the **resolved** aggregate, not the raw YAML — derivation has
 | `Vault.DeleteCollection(ctx, ns)` | Idempotent removal of `collection.json`. Workdir trees and arrow caches are not touched. |
 | `Vault.ListCachedCollections(ctx)` | Walks `namespacesPath` for any directory containing `collection.json` and returns its namespace. Used by `List(followed=false)` to surface cached-but-not-followed collections. |
 
-Sweep behaviour: `sweepQuivers` walks `namespacesPath`, reads only the `cached_at` field of each `collection.json`, and deletes entries older than `ttl`. Arrow workdirs derived under the collection are not affected by collection sweeping — they are independent vault entries with their own TTLs.
+Sweep behaviour: `sweepCollections` deletes the cached collections older than `ttl`. It never looks inside an arrow's workdir, and leaves a `collection.json` that isn't a cached collection alone ([vault.md](../../vault.md) §6.3).
 
 ---
 
@@ -405,7 +407,7 @@ media:        { icon: string, banner: string }   # the member's own, from its re
 
 Neither shape carries a `version`. The Collection's own ref is the `@ref` on its `namespace`; a member's ref is the `@ref` on the member's `namespace`. A scalar restating either would be a copy of the field beside it, and on a member it would be worse than redundant: it was populated only on the resolved branch, so two entries pinned at the same ref reported it differently depending on whether an unrelated manifest fetch had succeeded.
 
-`resolved: false` indicates either an arrow that lives in `FailedArrows` (was never resolvable at follow time) or an arrow whose post-Follow `ResolveManifest` returned an error during enrichment. Name and description are populated on a best-effort basis from the underlying arrow's manifest when resolution succeeded; `namespace` comes from the Collection manifest and is present either way.
+`resolved: false` means that the member's manifest couldn't be read for this answer, whether or not it could when the Collection was followed. Name and description are populated on a best-effort basis from the underlying arrow's manifest when resolution succeeded; `namespace` comes from the Collection manifest and is present either way.
 
 ### 9.3 Validation response
 

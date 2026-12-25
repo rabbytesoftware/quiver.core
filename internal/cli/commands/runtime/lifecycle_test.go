@@ -6,11 +6,15 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
+	"github.com/rabbytesoftware/quiver.core/internal/cli/client"
+	"github.com/rabbytesoftware/quiver.core/internal/cli/commands/clierr"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/output"
 )
 
@@ -160,6 +164,25 @@ func TestStop_PostsStop(t *testing.T) {
 	_, err := runCLI(t, f, "json", "stop", testNS)
 	require.NoError(t, err)
 	assert.Contains(t, strings.Join(f.recorded(), "\n"), "POST /v0/runtime/github.com%2Fuser%2Fapp/stop")
+}
+
+func TestStop_ArrowGoesOn_FailsAndSaysWhy(
+	t *testing.T,
+) {
+	why := "the program is still running"
+	f := &fakeDaemon{t: t, wsScript: []apidto.ArrowRuntimeDTO{
+		{Namespace: testNS, State: "stopping", ActiveRun: &apidto.RunRecordDTO{Method: "_stop"}},
+		{Namespace: testNS, State: "running", ActiveRun: &apidto.RunRecordDTO{Method: "_execute"}, LastReturn: &apidto.ReturnDTO{
+			ExecutionID: "stop-1", Method: "_stop", Outcome: "failed",
+			Steps: []apidto.StepProgressDTO{{Status: "failed", Title: "Stop", Type: "signal", Error: &why}},
+		}},
+	}}
+
+	out, err := runCLI(t, f, "json", "stop", testNS)
+
+	require.EqualError(t, err, "stop "+testNS+": failed at step 1/1 \"Stop\": "+why+" (state running)")
+	assert.Equal(t, client.ExitFailed, clierr.ExitCode(err))
+	assert.Empty(t, out)
 }
 
 func TestUninstall_YesFlagSkipsConfirmation(t *testing.T) {
@@ -411,4 +434,22 @@ func TestInstall_TTYStreamClosesWithoutTerminal(t *testing.T) {
 		"install", testNS)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "stream closed before install completed")
+}
+
+func TestInstall_AFailedDownloadEndsTheCommand(
+	t *testing.T,
+) {
+	hold := make(chan struct{})
+	t.Cleanup(func() { close(hold) })
+	queues := make(chan download.QueueDTO, 1)
+	queues <- download.QueueDTO{Jobs: []download.JobDTO{{
+		ID: "job-1", Stage: "failed", FinishedAt: new(time.Time{}),
+		Failure: &download.FailureDTO{Code: "download_failed", Message: "a file could not be downloaded"},
+	}}}
+	close(queues)
+	f := &fakeDaemon{t: t, wsHold: hold, jobID: "job-1", queues: queues}
+
+	_, err := runCLI(t, f, "json", "install", testNS)
+
+	assert.EqualError(t, err, "install "+testNS+": a file could not be downloaded")
 }

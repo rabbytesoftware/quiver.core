@@ -65,7 +65,7 @@ channels:
 
   runtime:
     address: /v0/runtime
-    description: ArrowRuntime — all arrows. Triggered by runtime.Begin, runtime.Advance, runtime.MarkStopping, runtime.End.
+    description: ArrowRuntime — all arrows. Triggered by every change of a run, of the run beside the arrow, and of the arrow's state.
     messages:
       runtime:
         $ref: '#/components/messages/ArrowRuntimeMessage'
@@ -80,6 +80,32 @@ channels:
       runtime:
         $ref: '#/components/messages/ArrowRuntimeMessage'
 
+  download:
+    address: /v0/download
+    description: >
+      The download queue. The whole queue is sent when a client connects and on
+      every change. Progress is sent only for the job that is downloading, at
+      most four times a second. A client that falls behind is disconnected and
+      gets the whole queue again when it reconnects.
+    messages:
+      downloadQueue:
+        $ref: '#/components/messages/DownloadQueueMessage'
+      downloadProgress:
+        $ref: '#/components/messages/DownloadProgressMessage'
+  output:
+    address: /v0/runtime/{namespace}/output
+    description: >
+      What one method of one arrow prints. The first message is the tail, what is
+      printed later follows it, and ended is the last message. A connection that
+      closes without ended was cut: connect again. Query: method (execute by
+      default) and tail (200 lines by default, 5000 at most).
+    parameters:
+      namespace:
+        $ref: '#/components/parameters/Namespace'
+    messages:
+      output:
+        $ref: '#/components/messages/OutputMessage'
+
   consoleLogs:
     address: /v0/console/logs
     description: >
@@ -92,11 +118,23 @@ channels:
         $ref: '#/components/messages/ConsoleLogMessage'
 
 operations:
+  receiveOutput:
+    action: receive
+    channel:
+      $ref: '#/channels/output'
+    summary: Output of one method, the tail then live
+
   receiveConsoleLogs:
     action: receive
     channel:
       $ref: '#/channels/consoleLogs'
     summary: Daemon log records, replay then live
+
+  receiveDownload:
+    action: receive
+    channel:
+      $ref: '#/channels/download'
+    summary: The download queue and the progress of its current download
 
   receiveArrow:
     action: receive
@@ -154,11 +192,29 @@ components:
       payload:
         $ref: '#/components/schemas/CollectionEvent'
 
+    DownloadQueueMessage:
+      name: DownloadQueue
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/DownloadQueueEvent'
+
+    DownloadProgressMessage:
+      name: DownloadProgress
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/DownloadProgressEvent'
+
     ConsoleLogMessage:
       name: ConsoleLog
       contentType: application/json
       payload:
         $ref: '#/components/schemas/ConsoleFrame'
+
+    OutputMessage:
+      name: Output
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/OutputEvent'
 
     ArrowRuntimeMessage:
       name: ArrowRuntime
@@ -167,6 +223,25 @@ components:
         $ref: '#/components/schemas/ArrowRuntime'
 
   schemas:
+    OutputEvent:
+      type: object
+      required:
+        - event
+        - method
+        - execution_id
+      properties:
+        event:
+          type: string
+          enum: [output, ended]
+        method:
+          type: string
+          description: The method, without an underscore.
+        execution_id:
+          type: string
+        text:
+          type: string
+          description: What was printed. Only on output.
+
     ConsoleFrame:
       type: object
       required:
@@ -195,6 +270,93 @@ components:
           type: boolean
           description: On ready, set when since is newer than the daemon's newest record, which means it restarted.
 
+    DownloadQueueEvent:
+      type: object
+      required: [event, paused, jobs]
+      properties:
+        event:
+          type: string
+          const: queue
+        paused:
+          type: boolean
+          description: Belongs to the queue. While it is true nothing downloads.
+        jobs:
+          type: array
+          items:
+            $ref: '#/components/schemas/DownloadJob'
+
+    DownloadJob:
+      type: object
+      required: [id, namespace, verb, target_ref, stage, position, files, received, total, queued_at]
+      properties:
+        id:
+          type: string
+        namespace:
+          type: string
+        verb:
+          type: string
+          enum: [install, update, switch]
+        target_ref:
+          type: string
+        switch_to:
+          type: string
+          description: Only on a switch, the namespace the row will have.
+        waiting_for:
+          type: string
+          description: Only while the job waits for an open app, the namespace of the arrow whose app has to be closed before the job goes on. The stage stays installing.
+        stage:
+          type: string
+          enum: [queued, downloading, installing, done, failed, cancelled]
+        position:
+          type: [integer, 'null']
+          description: 0 is the front. Null once the steps started.
+        files:
+          type: integer
+        received:
+          type: integer
+          description: Bytes of this job that are on the disk now.
+        total:
+          type: [integer, 'null']
+          description: Null until the sizes were asked, or when a server doesn't tell.
+        queued_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
+          description: Only on finished jobs.
+        failure:
+          type: object
+          description: Only on failed jobs.
+          required: [code, message]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            detail:
+              type: object
+              additionalProperties: true
+
+    DownloadProgressEvent:
+      type: object
+      required: [event, job_id, received, total, rate, eta_seconds]
+      properties:
+        event:
+          type: string
+          const: progress
+        job_id:
+          type: string
+        received:
+          type: integer
+        total:
+          type: [integer, 'null']
+        rate:
+          type: integer
+          description: Bytes a second.
+        eta_seconds:
+          type: [integer, 'null']
+
     ArrowEvent:
       type: object
       required:
@@ -208,7 +370,7 @@ components:
             - removed
           description: >
             Discriminant for the catalog operation.
-            "upserted" — arrow was added, advanced, had its manifest refreshed, was marked installed or uninstalled, or had a version check recorded.
+            "upserted" — arrow was added, took over from another version of itself, was advanced, had its manifest refreshed, was marked installed or uninstalled, had a version check recorded, learned another number of stars, or had its folder measured.
             "removed"  — arrow was deleted; only namespace is meaningful.
         namespace:
           type: string
@@ -244,6 +406,15 @@ components:
           allOf:
             - $ref: '#/components/schemas/Inference'
           description: Present only when origin is "inferred".
+        replaces:
+          type: string
+          description: The namespace of the row this one takes over from, only on the "upserted" of a switch to another version.
+        stars:
+          type: integer
+          description: Stars of the repository on its host; omitted while unknown, never 0 in its place.
+        startable:
+          type: boolean
+          description: Whether the arrow can be started on the machine the daemon runs on, false also when its install placed no app to start; always present on "upserted", omitted on "removed".
 
     Inference:
       type: object
@@ -253,6 +424,33 @@ components:
       properties:
         generator:
           type: string
+        confidence:
+          type: string
+          enum:
+            - high
+            - medium
+            - low
+        warnings:
+          type: array
+          items:
+            type: string
+        platforms:
+          type: object
+          description: By os/arch, the level and the warnings of that platform alone; omitted on a manifest made before platforms were kept apart.
+          additionalProperties:
+            $ref: '#/components/schemas/PlatformInference'
+        general_warnings:
+          type: array
+          description: Warnings that belong to the whole arrow; omitted when empty.
+          items:
+            type: string
+
+    PlatformInference:
+      type: object
+      required:
+        - confidence
+        - warnings
+      properties:
         confidence:
           type: string
           enum:
@@ -286,6 +484,9 @@ components:
           type:
             - string
             - "null"
+        output:
+          type: string
+          description: The last lines a failed run step printed.
         note:
           type: string
           description: Present on a completed step that did nothing worth failing over, such as an auto expose entry that found nothing to expose.
@@ -304,6 +505,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/StepProgress'
+        steps_skipped:
+          type: boolean
+          description: True for a stop whose steps couldn't be run, because neither the arrow's folder nor what the run recorded of it could be used. Nothing was signalled then, and the program may go on running. Omitted otherwise.
         variables:
           type: object
           additionalProperties:
@@ -342,6 +546,9 @@ components:
         execution_id:
           type: string
           description: The run this return ended; omitted for a return recorded before returns carried one.
+        job_id:
+          type: string
+          description: The download job the run belonged to; omitted for a run without a job.
         method:
           type: string
         outcome:
@@ -350,10 +557,14 @@ components:
             - success
             - failed
             - cancelled
+            - unknown
         steps:
           type: array
           items:
             $ref: '#/components/schemas/StepProgress'
+        steps_skipped:
+          type: boolean
+          description: True for a stop whose steps couldn't be run, because neither the arrow's folder nor what the run recorded of it could be used. Nothing was signalled then, and the program may go on running. Omitted otherwise.
         variables:
           type: object
           additionalProperties:
@@ -382,7 +593,7 @@ components:
             - uninstalling
             - removed
             - outdated
-        execution:
+        active_run:
           anyOf:
             - type: "null"
             - $ref: '#/components/schemas/Execution'
@@ -392,6 +603,12 @@ components:
             - type: "null"
             - $ref: '#/components/schemas/LastReturn'
           description: Last completed execution, null if no execution has ever completed
+        side_run:
+          $ref: '#/components/schemas/Execution'
+          description: The method that runs beside the running arrow. Absent when there is none.
+        last_side_return:
+          $ref: '#/components/schemas/LastReturn'
+          description: How the last run beside the arrow ended.
 
     CollectionEvent:
       type: object

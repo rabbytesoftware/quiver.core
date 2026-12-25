@@ -2,83 +2,60 @@ package repositories
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
-	"sync/atomic"
 	"time"
 
 	"github.com/char2cs/asynx"
 	gormdb "gorm.io/gorm"
 
-	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	apphub "github.com/rabbytesoftware/quiver.core/internal/app/hub"
-	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	repoarrow "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/keepfolder"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/cascade"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/collection"
 	repoconfig "github.com/rabbytesoftware/quiver.core/internal/app/repositories/config"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/device"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/downloadqueue"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/pairingcode"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/recommendation"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/refresh"
+	"github.com/rabbytesoftware/quiver.core/internal/app/selfarrow"
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
 	"github.com/rabbytesoftware/quiver.core/internal/core/metadata"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	authdomain "github.com/rabbytesoftware/quiver.core/internal/domain/auth"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/provider"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/surface"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/transcript"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
 type Container struct {
-	Arrow      repoarrow.Arrow
-	Runtime    runtime.Runtime
-	Collection collection.Collection
-	Graph      graph.Graph
-	Lifecycle  lifecycle.Lifecycle
-	Cascade    cascade.Cascade
-	Discovery  discovery.Discovery
-	// Recommendation is nil when Discovery is: it refreshes through it.
+	Arrow          repoarrow.Arrow
+	Runtime        runtime.Runtime
+	Collection     collection.Collection
+	Graph          graph.Graph
+	Lifecycle      lifecycle.Lifecycle
+	Cascade        cascade.Cascade
+	Discovery      discovery.Discovery
 	Recommendation recommendation.Recommendation
 	Config         repoconfig.Config
 	PairingCode    pairingcode.PairingCode
 	Device         device.Device
-}
-
-type repoOpts struct {
-	versionCheckInterval *time.Duration
-}
-
-// Option configures repositories.New.
-type Option func(*repoOpts)
-
-// WithVersionCheckInterval overrides arrows.version_check_interval, the
-// period of the installed rows' version check; zero turns it off.
-func WithVersionCheckInterval(
-	d time.Duration,
-) Option {
-	return func(o *repoOpts) { o.versionCheckInterval = &d }
-}
-
-func resolveOpts(
-	opts []Option,
-) repoOpts {
-	cfg := repoOpts{}
-	for _, o := range opts {
-		o(&cfg)
-	}
-
-	return cfg
+	Downloads      downloadqueue.DownloadQueue
+	usage          repoarrow.KeepUsage
+	folders        keepfolder.Folders
 }
 
 func New(
@@ -92,101 +69,155 @@ func New(
 	w wizardPkg.Wizard,
 	surfaces surface.Surface,
 	nb netbridge.Netbridge,
+	transcript transcript.Transcript,
 	os domain.OS,
 	hub apphub.WebSocketHub,
 	providers []provider.Provider,
 	listRuntimeAggregates runtime.ListRuntimeAggregatesFn,
 	axPairingCode asynx.Asynx[authdomain.PairingCode],
 	axDevice asynx.Asynx[authdomain.Device],
-	deviceDB *gormdb.DB,
+	deviceDBPath string,
+	axDownload asynx.Asynx[downloadjob.Queue],
+	downloadsRoot string,
 	opts ...Option,
 ) (*Container, error) {
 	cfg := resolveOpts(opts)
-	cat, err := repoarrow.New(db, axArrow, v, m, hub, arrowOptions(w, axRuntime, os, cfg.versionCheckInterval)...)
-	if err != nil {
-		return nil, fmt.Errorf("repositories: arrow: %w", err)
-	}
-
-	// cat.ResolveManifest, not a raw asynx+manifold lookup: it is the same
-	// vault-aware resolver GetManifest/GetReadme/GetDetail already resolve
-	// through, so a manifest fetched once for one endpoint serves the graph
-	// walk too instead of every /dependencies call paying its own live
-	// manifold fetch for the same namespace.
-	g, err := graph.New(db, os, cat.ResolveManifest)
-	if err != nil {
-		return nil, fmt.Errorf("repositories: graph: %w", err)
+	c := &Container{Config: repoconfig.New(), folders: v}
+	if err := c.openCatalog(db, axArrow, v, m, hub, os, arrowOptions(w, axRuntime, os, cfg.versionCheckInterval)); err != nil {
+		return nil, fmt.Errorf("repositories: %w", err)
 	}
 
 	coll, err := collection.NewFromDBPath(axCollection, collectionDBPath, v, m)
 	if err != nil {
 		return nil, fmt.Errorf("repositories: quiver: %w", err)
 	}
+	c.Collection = coll
 
-	targets := &updateTargets{}
-	rt, err := newRuntime(cat, axArrow, axRuntime, w, surfaces, nb, v, g, os, listRuntimeAggregates, targets.lookup)
+	targets, switches := refresh.NewUpdateTargets(), refresh.NewSwitches()
+	runs := func() (runtime.Runtime, error) {
+		return newRuntime(
+			c.Arrow, axArrow, axRuntime, w, surfaces, nb, transcript, v, c.Graph, os, listRuntimeAggregates, targets.Lookup,
+			switches, cfg.appWatchInterval,
+		)
+	}
+	err = inOrder(
+		func() error { return c.openRuntime(db, runs) },
+		func() error { return c.openSearch(db, providers, m, v) },
+		func() error { return c.openAuth(axPairingCode, axDevice, deviceDBPath) },
+		func() error { return c.openLifecycle(axDownload, downloadsRoot, v, nb, cfg.build) },
+	)
 	if err != nil {
 		discardCollection(coll)
-		return nil, fmt.Errorf("repositories: runtime: %w", err)
+		return nil, fmt.Errorf("repositories: %w", err)
 	}
 
+	targets.Set(c.Lifecycle.UpdateTarget)
+	switches.Set(c.Lifecycle.RefreshSwitch)
+	if err := c.wire(); err != nil {
+		discardCollection(coll)
+		return nil, err
+	}
+	return c, nil
+}
+
+func inOrder(
+	steps ...func() error,
+) error {
+	for _, step := range steps {
+		if err := step(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Container) openCatalog(
+	db *gormdb.DB,
+	axArrow asynx.Asynx[domain.Arrow],
+	v vault.Vault,
+	m manifold.Manifold,
+	hub apphub.WebSocketHub,
+	os domain.OS,
+	opts []repoarrow.Option,
+) error {
+	cat, err := repoarrow.New(db, axArrow, v, m, hub, opts...)
+	if err != nil {
+		return fmt.Errorf("arrow: %w", err)
+	}
+	g, err := graph.New(db, os, cat.ResolveManifest)
+	if err != nil {
+		return fmt.Errorf("graph: %w", err)
+	}
+	c.Arrow, c.Graph = cat, g
+	return nil
+}
+
+func (c *Container) openRuntime(
+	db *gormdb.DB,
+	runs func() (runtime.Runtime, error),
+) error {
+	rt, err := runs()
+	if err != nil {
+		return fmt.Errorf("runtime: %w", err)
+	}
 	fc, err := cascade.New(db, rt.Forget)
 	if err != nil {
-		discardCollection(coll)
-		return nil, fmt.Errorf("repositories: cascade: %w", err)
+		return fmt.Errorf("cascade: %w", err)
 	}
+	c.Runtime, c.Cascade = rt, fc
+	return nil
+}
 
-	disc, err := newDiscovery(providers, m, v, cat)
+func (c *Container) openSearch(
+	db *gormdb.DB,
+	providers []provider.Provider,
+	m manifold.Manifold,
+	v vault.Vault,
+) error {
+	disc, err := newDiscovery(providers, m, v, c.Arrow)
 	if err != nil {
-		discardCollection(coll)
-		return nil, fmt.Errorf("repositories: discovery: %w", err)
+		return fmt.Errorf("discovery: %w", err)
 	}
-
-	rec, err := newRecommendation(db, disc, v, cat)
+	rec, err := newRecommendation(db, disc, v, c.Arrow)
 	if err != nil {
-		discardCollection(coll)
-		return nil, fmt.Errorf("repositories: recommendation: %w", err)
+		return fmt.Errorf("recommendation: %w", err)
 	}
+	c.Discovery, c.Recommendation = disc, rec
+	return nil
+}
 
+func (c *Container) openLifecycle(
+	axDownload asynx.Asynx[downloadjob.Queue],
+	downloadsRoot string,
+	v vault.Vault,
+	nb netbridge.Netbridge,
+	build selfarrow.Build,
+) error {
+	downloads, err := downloadqueue.New(axDownload)
+	if err != nil {
+		return err
+	}
+	c.Downloads = downloads
+	follower := selfarrow.NewFollower(c.Arrow, c.Runtime, c.Config, build)
+	c.Lifecycle = lifecycle.New(c.Arrow, c.Runtime, c.Graph, v, nb, downloads, downloadsRoot, follower)
+	return nil
+}
+
+func (c *Container) openAuth(
+	axPairingCode asynx.Asynx[authdomain.PairingCode],
+	axDevice asynx.Asynx[authdomain.Device],
+	deviceDBPath string,
+) error {
 	pc, err := pairingcode.New(axPairingCode)
 	if err != nil {
-		discardCollection(coll)
-		return nil, fmt.Errorf("repositories: pairingcode: %w", err)
+		return fmt.Errorf("pairingcode: %w", err)
 	}
-
-	dev, err := device.New(deviceDB, axDevice)
+	dev, err := device.NewFromDBPath(axDevice, deviceDBPath)
 	if err != nil {
-		discardCollection(coll)
-		return nil, fmt.Errorf("repositories: device: %w", err)
+		return fmt.Errorf("device: %w", err)
 	}
-
-	lc := lifecycle.New(cat, rt, g)
-	targets.set(lc.UpdateTarget)
-
-	c := &Container{
-		Arrow:          cat,
-		Runtime:        rt,
-		Collection:     coll,
-		Graph:          g,
-		Lifecycle:      lc,
-		Cascade:        fc,
-		Discovery:      disc,
-		Recommendation: rec,
-		Config:         repoconfig.New(),
-		PairingCode:    pc,
-		Device:         dev,
-	}
-
-	if err := c.wireCallbacks(); err != nil {
-		discardCollection(coll)
-		return nil, err
-	}
-
-	if err := c.wireLifecycle(); err != nil {
-		discardCollection(coll)
-		return nil, err
-	}
-
-	return c, nil
+	c.PairingCode, c.Device = pc, dev
+	return nil
 }
 
 func newRuntime(
@@ -196,14 +227,19 @@ func newRuntime(
 	w wizardPkg.Wizard,
 	surfaces surface.Surface,
 	nb netbridge.Netbridge,
+	transcript transcript.Transcript,
 	v vault.Vault,
 	g graph.Graph,
 	os domain.OS,
 	listRuntimeAggregates runtime.ListRuntimeAggregatesFn,
-	updateTarget func(domain.Namespace) (domain.Available, bool),
+	updateTarget func(
+		ns domain.Namespace,
+	) (domain.Available, bool),
+	switches refresh.Switches,
+	appWatchInterval *time.Duration,
 ) (runtime.Runtime, error) {
 	return runtime.New(
-		arrowGetter(axArrow),
+		arrowIn(axArrow),
 		cat.Get,
 		axRuntime,
 		w,
@@ -213,167 +249,16 @@ func newRuntime(
 		cat.MarkInstalled,
 		cat.MarkUninstalled,
 		cat.MarkLastUsed,
-		dependentsChecker(g),
-		catalogLister(cat),
+		everyArrowIn(cat),
 		os,
 		listRuntimeAggregates,
-		manifestRefresher(cat, updateTarget),
+		refresh.ManifestRefresh(cat, updateTarget, switches),
+		transcript,
+		appWatchInterval,
+		cat.RecordApp,
 	)
 }
 
-// manifestRefresher stages the manifest of the release a run builds, read
-// again from its host: the row's installed release for an install, and for an
-// update the target the update began toward — never the row's Available,
-// which a check may have moved past it since. A rolling release re-published
-// under the same tag drafts new digests this way.
-func manifestRefresher(
-	cat repoarrow.Arrow,
-	updateTarget func(domain.Namespace) (domain.Available, bool),
-) runtime.RefreshManifestFn {
-	return func(ctx context.Context, ns domain.Namespace, method string) error {
-		row, err := cat.Get(ctx, ns)
-		if err != nil {
-			return fmt.Errorf("refresh manifest %s: %w", ns, err)
-		}
-		release := domain.Available{Ref: row.Resolved.Ref, Commit: row.Resolved.Commit}
-		if method == domain.MethodUpdate {
-			target, ok := updateTarget(ns)
-			if !ok {
-				return fmt.Errorf("refresh manifest %s: no update in flight: %w", ns, apperrors.ErrStateViolation)
-			}
-			release = target
-		}
-		if _, err := cat.RefreshToTarget(ctx, ns, release); err != nil {
-			return fmt.Errorf("refresh manifest %s: %w", ns, err)
-		}
-		return nil
-	}
-}
-
-// updateTargets hands the runtime, built before the lifecycle, the lifecycle's
-// remembered update targets once it exists.
-type updateTargets struct {
-	of atomic.Pointer[func(domain.Namespace) (domain.Available, bool)]
-}
-
-func (u *updateTargets) set(
-	of func(domain.Namespace) (domain.Available, bool),
-) {
-	u.of.Store(&of)
-}
-
-func (u *updateTargets) lookup(
-	ns domain.Namespace,
-) (domain.Available, bool) {
-	of := u.of.Load()
-	if of == nil {
-		return domain.Available{}, false
-	}
-	return (*of)(ns)
-}
-
-// arrowOptions assembles what the arrow repository needs from the runtime
-// side, handed over as closures since runtime.New itself takes the arrow
-// repository's MarkInstalled and friends, so neither can be constructed first.
-func arrowOptions(
-	w wizardPkg.Wizard,
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	os domain.OS,
-	versionCheckInterval *time.Duration,
-) []repoarrow.Option {
-	opts := []repoarrow.Option{
-		repoarrow.WithVersionOutdatedSync(runtime.SetVersionOutdated(axRuntime)),
-	}
-	if versionCheckInterval != nil {
-		opts = append(opts, repoarrow.WithVersionCheckInterval(*versionCheckInterval))
-	}
-
-	return append(opts, preinstalledDetection(w, axRuntime, os)...)
-}
-
-// preinstalledDetection wires Add-time preinstalled detection into the arrow
-// repository, or nothing when there is no wizard to probe with. It runs as a
-// direct, synchronous probe-then-mark on the Add caller's own goroutine,
-// not a reaction to arrow.added.*: a reaction would have to re-probe inside
-// an asynx projection worker, risking the cross-instance circular wait
-// internal/app/container.go's newAsynx documents. Probe, not Start, since
-// this is a question, not a process meant to outlive daemon shutdown.
-func preinstalledDetection(
-	w wizardPkg.Wizard,
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	os domain.OS,
-) []repoarrow.Option {
-	if w == nil {
-		return nil
-	}
-
-	return []repoarrow.Option{
-		repoarrow.WithPreinstalledDetection(
-			os,
-			preinstalledProbe(w),
-			runtime.MarkPreinstalled(axRuntime),
-			runtime.ForgetPreinstalled(axRuntime),
-		),
-	}
-}
-
-// preinstalledProbe adapts the wizard's synchronous runner to the narrow
-// function the arrow repository takes; there is no workdir or PID, since the
-// namespace has no aggregate yet to have allocated either.
-func preinstalledProbe(
-	w wizardPkg.Wizard,
-) repoarrow.PreinstalledProbeFn {
-	return func(
-		ctx context.Context,
-		ns domain.Namespace,
-		steps domainStep.StepList,
-		vars map[string]string,
-	) error {
-		return w.Probe(ctx, wizardPkg.RunRequest{
-			Namespace: ns,
-			Variables: vars,
-			Steps:     steps,
-		})
-	}
-}
-
-// arrowGetter hands the runtime a read of the arrow aggregate without handing
-// it the aggregate.
-func arrowGetter(
-	axArrow asynx.Asynx[domain.Arrow],
-) func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error) {
-	return func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error) {
-		got, err := axArrow.Get(ctx, ns.String())
-		if err != nil {
-			return nil, err
-		}
-		return &got, nil
-	}
-}
-
-// dependentsChecker asks the graph whether anything still needs ns. No arrow is
-// excluded: the runtime asks on behalf of nobody in particular.
-func dependentsChecker(
-	g graph.Graph,
-) runtime.HasDependentsFn {
-	return func(ctx context.Context, ns domain.Namespace) (bool, error) {
-		return g.HasDependents(ctx, ns, domain.Namespace(""))
-	}
-}
-
-func catalogLister(
-	cat repoarrow.Arrow,
-) func(ctx context.Context) ([]models.ArrowView, error) {
-	return func(ctx context.Context) ([]models.ArrowView, error) {
-		return cat.List(ctx, nil)
-	}
-}
-
-// newDiscovery reads the search settings once, per CLAUDE.md §15.2, and gives
-// the pipeline a catalog lookup so an arrow the machine already knows is
-// flagged rather than dropped. Discovery cannot verify anything without a
-// manifold to parse with and a vault to write to, so a container built without
-// them has no discovery rather than a half-built one.
 func newDiscovery(
 	providers []provider.Provider,
 	m manifold.Manifold,
@@ -386,7 +271,7 @@ func newDiscovery(
 
 	search := config.GetSearch()
 
-	return discovery.New(providers, m, v, catalogHas(cat), discovery.Config{
+	return discovery.New(providers, m, v, knownTo(cat), discovery.Config{
 		Topics:           metadata.GetDiscovery().Topics,
 		PerProviderLimit: search.PerProviderLimit,
 		FetchConcurrency: search.FetchConcurrency,
@@ -397,9 +282,6 @@ func newDiscovery(
 	})
 }
 
-// newRecommendation reads the recommendation settings once, per CLAUDE.md
-// §15.2. It refreshes through discovery, so a container without discovery has no
-// recommendation rather than one that can never fill.
 func newRecommendation(
 	db *gormdb.DB,
 	disc discovery.Discovery,
@@ -410,55 +292,7 @@ func newRecommendation(
 		return nil, nil
 	}
 
-	cfg := config.GetRecommendation()
-
-	return recommendation.New(db, disc, v, catalogHas(cat), recommendation.Config{
-		Enabled:         cfg.Enabled,
-		RefreshInterval: cfg.RefreshInterval,
-		CandidateBudget: cfg.CandidateBudget,
-		MinEntries:      cfg.MinEntries,
-		Shelves:         shelvesOf(cfg.Shelves),
-	})
-}
-
-func shelvesOf(
-	configured []config.RecommendationShelf,
-) []recommendation.ShelfConfig {
-	shelves := make([]recommendation.ShelfConfig, 0, len(configured))
-	for _, shelf := range configured {
-		sources := make([]recommendation.SourceConfig, 0, len(shelf.Sources))
-		for _, source := range shelf.Sources {
-			sources = append(sources, recommendation.SourceConfig{
-				Host:         source.Host,
-				Sort:         source.Sort,
-				MinStars:     source.MinStars,
-				MaxStars:     source.MaxStars,
-				PushedWithin: source.PushedWithin,
-			})
-		}
-		shelves = append(shelves, recommendation.ShelfConfig{
-			ID:      shelf.ID,
-			Title:   shelf.Title,
-			Limit:   shelf.Limit,
-			Sources: sources,
-		})
-	}
-	return shelves
-}
-
-func catalogHas(
-	cat repoarrow.Arrow,
-) discovery.KnownFn {
-	return func(ctx context.Context, ns domain.Namespace) (bool, error) {
-		_, err := cat.Get(ctx, ns)
-		if err == nil {
-			return true, nil
-		}
-		if errors.Is(err, apperrors.ErrNotFound) {
-			return false, nil
-		}
-		return false, fmt.Errorf("catalog has %s: %w", ns, err)
-	}
+	return recommendation.New(db, disc, v, knownTo(cat), recommendation.ConfigFrom(config.GetRecommendation()))
 }
 
 // discardCollection closes the collections database opened by NewFromDBPath when
@@ -473,31 +307,15 @@ func discardCollection(coll collection.Collection) {
 	}
 }
 
-// Shutdown drains every aggregate, blocking until in-flight commands have been
-// persisted or ctx expires.
-//
-// Cascade drains first: its background goroutine calls Runtime.Forget, so it
-// must finish (or be cut off) before Runtime itself shuts down underneath it.
-//
-// Runtime drains next and Arrow last. When an install finishes, the runtime
-// reaction's onEnd writes arrow.MarkInstalled and only then commits
-// EndExecution (runtime/internal/hooks.go). Draining Arrow first would lose
-// MarkInstalled while EndExecution still commits, leaving a ready runtime whose
-// arrow carries no installed ref — nothing reconciles that. Draining Runtime
-// first makes EndExecution the write that fails instead, so the runtime stays
-// in `installing`, which RecoverTransients re-drives on the next boot
-// (runtime/internal/recovery.go).
-//
-// Every phase runs even when an earlier one fails, and each gets its own share of
-// ctx rather than all three sharing it: an arrow whose process refuses to die
-// makes the runtime drain spend the whole budget, and with a shared context
-// Collection and Arrow would then be handed a dead one and skip their drain
-// entirely — right before the adapters close the databases under them.
-func (c *Container) Shutdown(ctx context.Context) error {
+func (c *Container) Shutdown(
+	ctx context.Context,
+) error {
 	return shutdown.Split(ctx, "repositories", []shutdown.Phase{
 		{Name: "recommendation shutdown", Run: c.shutdownRecommendation},
 		{Name: "cascade shutdown", Run: c.Cascade.Shutdown},
 		{Name: "runtime shutdown", Run: c.Runtime.Shutdown},
+		{Name: "downloads shutdown", Run: c.Downloads.Shutdown},
+		{Name: "usage shutdown", Run: c.shutdownUsage},
 		{Name: "collection shutdown", Run: c.Collection.Shutdown},
 		{Name: "arrow shutdown", Run: c.Arrow.Shutdown},
 		{Name: "pairingcode shutdown", Run: c.PairingCode.Shutdown},
@@ -528,12 +346,25 @@ func (c *Container) StartRecommendation(
 	c.Recommendation.Start(ctx)
 }
 
-// RecoverForgetCascade finishes any forget cascade a prior crash left pending.
-// Call once at boot, before anything else touches the namespaces involved —
-// mirrors runtimeRepository.Start's use of RecoverTransients
-// (runtime/internal/recovery.go) for the same crash-recovery role on the other
-// side of an arrow removal.
-func (c *Container) RecoverForgetCascade(ctx context.Context) {
+func (c *Container) KeepFolder(
+	ctx context.Context,
+) {
+	if err := keepfolder.KeepFolder(ctx, c.Arrow, c.Runtime, c.folders); err != nil {
+		slog.ErrorContext(ctx, "repositories: folders of an earlier layout", "err", err)
+	}
+}
+
+func (c *Container) KeepEdge(
+	ctx context.Context,
+) {
+	if err := graph.KeepEdge(ctx, c.Arrow, c.Graph); err != nil {
+		slog.ErrorContext(ctx, "repositories: dependency edges from the catalog", "err", err)
+	}
+}
+
+func (c *Container) RecoverForgetCascade(
+	ctx context.Context,
+) {
 	if err := c.Cascade.Drain(ctx); err != nil {
 		slog.ErrorContext(ctx, "repositories: forget cascade recovery", "err", err)
 	}
@@ -568,10 +399,16 @@ func (c *Container) wireCallbacks() error {
 	return nil
 }
 
-// wireLifecycle lets a version check hold the badge of a row whose update is
-// settling, and subscribes the lifecycle's reactions to a runtime's end.
 func (c *Container) wireLifecycle() error {
 	c.Arrow.HoldBadgeWhile(c.Lifecycle.HoldBadge)
+	forget := func(ctx context.Context, ns domain.Namespace) error {
+		c.Lifecycle.ForgetInstalled(ctx, ns)
+		return nil
+	}
+	if err := c.Arrow.OnArrowRemoved(forget); err != nil {
+		return fmt.Errorf("repositories: wire OnArrowRemoved: %w", err)
+	}
+	c.Arrow.GuardNames(c.Lifecycle)
 
 	if err := c.Lifecycle.Start(); err != nil {
 		return fmt.Errorf("repositories: wire lifecycle: %w", err)
@@ -580,78 +417,29 @@ func (c *Container) wireLifecycle() error {
 	return nil
 }
 
-func (c *Container) RegisterHubProjections(hub apphub.WebSocketHub) error {
-	if err := c.Runtime.OnRuntimeBegun(func(_ context.Context, rt domainRuntime.ArrowRuntime) {
-		hub.BroadcastArrowRuntime(rt)
-	}); err != nil {
-		return fmt.Errorf("repositories: hub OnRuntimeBegun: %w", err)
+func (c *Container) wire() error {
+	if err := c.wireCallbacks(); err != nil {
+		return err
 	}
-
-	if err := c.Runtime.OnRuntimeEndedDurable(func(_ context.Context, rt domainRuntime.ArrowRuntime) {
-		hub.BroadcastArrowRuntime(rt)
-	}); err != nil {
-		return fmt.Errorf("repositories: hub OnRuntimeEnded: %w", err)
+	if err := c.wireLifecycle(); err != nil {
+		return err
 	}
+	return c.wireUsage()
+}
 
-	if err := c.Runtime.OnRuntimeRecovered(func(_ context.Context, rt domainRuntime.ArrowRuntime) {
-		hub.BroadcastArrowRuntime(rt)
-	}); err != nil {
-		return fmt.Errorf("repositories: hub OnRuntimeRecovered: %w", err)
+func (c *Container) wireUsage() error {
+	c.usage = repoarrow.NewKeepUsage(c.Arrow)
+	if err := c.Runtime.OnRuntimeEnded(c.usage.AfterRun); err != nil {
+		return fmt.Errorf("repositories: wire usage: %w", err)
 	}
-
-	if err := c.Runtime.OnRuntimeDetached(func(_ context.Context, rt domainRuntime.ArrowRuntime) {
-		hub.BroadcastArrowRuntime(rt)
-	}); err != nil {
-		return fmt.Errorf("repositories: hub OnRuntimeDetached: %w", err)
-	}
-
-	if err := c.Runtime.OnRuntimeSurfaceSet(func(_ context.Context, rt domainRuntime.ArrowRuntime) {
-		hub.BroadcastArrowRuntime(rt)
-	}); err != nil {
-		return fmt.Errorf("repositories: hub OnRuntimeSurfaceSet: %w", err)
-	}
-
-	if err := c.Runtime.OnRuntimePIDRecorded(func(_ context.Context, rt domainRuntime.ArrowRuntime) {
-		hub.BroadcastArrowRuntime(rt)
-	}); err != nil {
-		return fmt.Errorf("repositories: hub OnRuntimePIDRecorded: %w", err)
-	}
-
-	if err := c.Runtime.OnRuntimeOutdated(func(_ context.Context, rt domainRuntime.ArrowRuntime) {
-		hub.BroadcastArrowRuntime(rt)
-	}); err != nil {
-		return fmt.Errorf("repositories: hub OnRuntimeOutdated: %w", err)
-	}
-
-	if err := c.Runtime.OnRuntimeOutdatedCleared(func(_ context.Context, rt domainRuntime.ArrowRuntime) {
-		hub.BroadcastArrowRuntime(rt)
-	}); err != nil {
-		return fmt.Errorf("repositories: hub OnRuntimeOutdatedCleared: %w", err)
-	}
-
-	if err := c.Runtime.OnRuntimeStepAdvanced(func(_ context.Context, rt domainRuntime.ArrowRuntime) {
-		hub.BroadcastArrowRuntime(rt)
-	}); err != nil {
-		return fmt.Errorf("repositories: hub OnRuntimeStepAdvanced: %w", err)
-	}
-
-	if err := c.Runtime.OnRuntimePreinstalled(func(_ context.Context, rt domainRuntime.ArrowRuntime) {
-		hub.BroadcastArrowRuntime(rt)
-	}); err != nil {
-		return fmt.Errorf("repositories: hub OnRuntimePreinstalled: %w", err)
-	}
-
-	if err := c.Collection.OnCollectionFollowed(func(_ context.Context, q domain.Collection) {
-		hub.BroadcastCollection(apphub.CollectionEvent{Kind: apphub.CatalogUpserted, Collection: q})
-	}); err != nil {
-		return fmt.Errorf("repositories: hub OnCollectionFollowed: %w", err)
-	}
-
-	if err := c.Collection.OnCollectionUnfollowed(func(_ context.Context, ns domain.Namespace) {
-		hub.BroadcastCollection(apphub.CollectionEvent{Kind: apphub.CatalogRemoved, Collection: domain.Collection{Namespace: ns}})
-	}); err != nil {
-		return fmt.Errorf("repositories: hub OnCollectionUnfollowed: %w", err)
-	}
-
 	return nil
+}
+
+func (c *Container) shutdownUsage(
+	ctx context.Context,
+) error {
+	if c.usage == nil {
+		return nil
+	}
+	return c.usage.Shutdown(ctx)
 }

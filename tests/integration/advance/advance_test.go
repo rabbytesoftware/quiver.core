@@ -11,10 +11,12 @@ package advance_test
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -175,7 +177,9 @@ func (s *AdvanceSuite) TestAdvance_MovedMidUpdate_StaysOutdated() {
 	f := s.rollingFixture()
 	installed := s.tagCommit(f, "nightly")
 	reads := &liveReads{returned: make(chan struct{}, 16)}
-	env := s.NewEnv(kit.WithManifoldWrapper(func(inner manifold.Manifold) manifold.Manifold {
+	env := s.NewEnv(kit.WithManifoldWrapper(func(
+		inner manifold.Manifold,
+	) manifold.Manifold {
 		reads.Manifold = inner
 		return reads
 	}))
@@ -185,13 +189,12 @@ func (s *AdvanceSuite) TestAdvance_MovedMidUpdate_StaysOutdated() {
 	s.install(env, tc, ns)
 	first := s.moveTag(f, "nightly")
 
-	s.touchWorkFile(env, ns, holdFile)
-	s.update(tc, ns)
+	held := s.updateHeld(tc, ns)
 	env.WaitForState(s.T(), ns, domain.ArrowStateUpdating, wait)
 	reads.drain()
 	second := s.moveTag(f, "nightly")
 	s.NotEqual(first, second)
-	s.touchWorkFile(env, ns, releaseFile)
+	held.LetGo(s.T())
 
 	reads.waitOne(s.T())
 	reads.watchFetchesAt(first)
@@ -208,6 +211,7 @@ func (s *AdvanceSuite) TestAdvance_MovedMidUpdate_StaysOutdated() {
 	s.Require().NotNil(rechecked)
 	s.Equal(second, rechecked.Commit, "the next check records where the tag moved to")
 
+	env.WaitForIdleQueue(s.T())
 	s.update(tc, ns)
 	s.waitAdvanced(tc, ns, second)
 	s.Equal([]string{"nightly", "nightly"}, s.updateRuns(env, ns))
@@ -281,10 +285,6 @@ func (m *liveReads) waitOne(t *testing.T) {
 	}
 }
 
-// TestAdvance_EndToEndBracket_SecondUpdateIsANoOp walks the whole bracket
-// through the API: the update itself re-resolves the moved tag, runs the
-// steps, advances the row, clears the badge, and a second update finds
-// nothing ahead and runs nothing.
 func (s *AdvanceSuite) TestAdvance_EndToEndBracket_SecondUpdateIsANoOp() {
 	f := s.rollingFixture()
 	env := s.NewEnv()
@@ -302,6 +302,7 @@ func (s *AdvanceSuite) TestAdvance_EndToEndBracket_SecondUpdateIsANoOp() {
 	s.Equal("success", advanced.LastReturn.Outcome)
 	env.WaitForState(s.T(), ns, domain.ArrowStateReady, wait)
 
+	env.WaitForIdleQueue(s.T())
 	s.Equal(http.StatusOK, tc.Execute(ns, domain.MethodUpdate, nil),
 		"nothing newer is an idempotent no-op: no runtime event will follow")
 
@@ -425,8 +426,6 @@ func (s *AdvanceSuite) TestAdvance_TwoSelectorsOneRef_AreIndependentRows() {
 	s.Equal(map[string]string{"stable": "v1.4.0", "v1.3.0": "v1.3.0"}, resolved)
 }
 
-// A seeded row is the shape data written before selector kinds existed has:
-// no stored kind and no resolved commit. It must act as a pin of its own ref.
 func (s *AdvanceSuite) TestAdvance_LegacyZeroKindRow_ActsAsPin() {
 	manifest := s.stableManifest()
 	f := s.newFixture("stable-tool", "v1.2.0", manifest)
@@ -448,6 +447,7 @@ func (s *AdvanceSuite) TestAdvance_LegacyZeroKindRow_ActsAsPin() {
 	s.Equal("pin", legacy.SelectorKind)
 	s.Empty(legacy.InstalledCommit)
 
+	env.WaitForIdleQueue(s.T())
 	s.update(tc, ns)
 	s.waitAdvanced(tc, ns, tagged)
 	s.Nil(s.checkAvailable(tc, ns), "once its commit is known, an unmoved pin is current")
@@ -457,6 +457,7 @@ func (s *AdvanceSuite) TestAdvance_LegacyZeroKindRow_ActsAsPin() {
 	s.Require().NotNil(available)
 	s.Equal(dto.AvailableDTO{Ref: "v1.2.0", Commit: moved}, *available)
 
+	env.WaitForIdleQueue(s.T())
 	s.Require().Equal(http.StatusAccepted, tc.Uninstall(ns, nil))
 	env.WaitForState(s.T(), ns, domain.ArrowStateAbsent, wait)
 	s.Require().Equal(http.StatusOK, tc.Remove(ns))
@@ -466,7 +467,7 @@ func (s *AdvanceSuite) TestAdvance_LegacyZeroKindRow_ActsAsPin() {
 	s.Empty(items)
 }
 
-func (s *AdvanceSuite) TestAdvance_SecondUpdateWhileFirstRuns_IsRejected() {
+func (s *AdvanceSuite) TestAdvance_SecondUpdateWhileFirstRuns_IsTheSameJob() {
 	f := s.rollingFixture()
 	env := s.NewEnv()
 	tc := env.TypedClient(s.T())
@@ -475,14 +476,13 @@ func (s *AdvanceSuite) TestAdvance_SecondUpdateWhileFirstRuns_IsRejected() {
 	s.install(env, tc, ns)
 	moved := s.moveTag(f, "nightly")
 
-	s.touchWorkFile(env, ns, holdFile)
-	s.update(tc, ns)
+	held := s.updateHeld(tc, ns)
 	env.WaitForState(s.T(), ns, domain.ArrowStateUpdating, wait)
 
-	s.Equal(http.StatusUnprocessableEntity, tc.Execute(ns, domain.MethodUpdate, nil),
-		"one row runs one update bracket at a time")
+	second := kit.Begin(s.T(), env.CLIClient(s.T()), ns, domain.MethodUpdate)
+	s.Equal(second, kit.Begin(s.T(), env.CLIClient(s.T()), ns, domain.MethodUpdate))
 
-	s.touchWorkFile(env, ns, releaseFile)
+	held.LetGo(s.T())
 	s.waitAdvanced(tc, ns, moved)
 	s.Equal([]string{"nightly"}, s.updateRuns(env, ns))
 }
@@ -520,10 +520,93 @@ func (s *AdvanceSuite) TestAdvance_RunningArrowIsStoppedBeforeAdvance() {
 	s.Equal([]string{"nightly"}, s.updateRuns(env, ns))
 }
 
-// The target gains a service: the row lands outdated with the dependency sync
-// pending, the sync installs the new dependency, and only then do the
-// target's own update steps run. Both steps append to one log, so the order
-// they ran in is recorded by the processes themselves.
+func (s *AdvanceSuite) runningStable(
+	manifest []byte,
+) (*kit.Env, *kit.TypedClient, fixture) {
+	f := s.newFixture("stable-tool", "v1.2.0", manifest)
+	env := s.NewEnv()
+	tc := env.TypedClient(s.T())
+	s.install(env, tc, f.ns("stable"))
+	s.Require().Equal(http.StatusAccepted, tc.Execute(f.ns("stable"), domain.MethodExecute, nil))
+	env.WaitForState(s.T(), f.ns("stable"), domain.ArrowStateRunning, wait)
+	return env, tc, f
+}
+
+func (s *AdvanceSuite) TestAdvance_ANumberInUseForAPortOfTheTargetLeavesTheRunningArrowAlone() {
+	env, tc, f := s.runningStable(s.stableManifest())
+	ns := f.ns("stable")
+	v130 := s.publish(f, "v1.3.0", []byte(string(s.stableManifest())+"netbridge:\n  - name: QUERY_PORT\n    protocol: tcp\n"))
+	other, err := net.Listen("tcp4", "0.0.0.0:0")
+	s.Require().NoError(err)
+	taken := map[string]string{"QUERY_PORT": strconv.Itoa(other.Addr().(*net.TCPAddr).Port)}
+
+	s.Equal(http.StatusUnprocessableEntity, tc.Execute(ns, domain.MethodUpdate, taken))
+
+	s.Equal(string(domain.ArrowStateRunning), s.detail(tc, ns).State)
+	s.NotContains(env.StateHistory(ns), string(domain.ArrowStateStopping))
+	s.Require().NoError(other.Close())
+	s.Equal(http.StatusAccepted, tc.Execute(ns, domain.MethodUpdate, taken))
+	s.waitAdvanced(tc, ns, v130)
+}
+
+func (s *AdvanceSuite) TestAdvance_AReleaseWithoutAManifestLeavesTheRunningArrowAlone() {
+	env, tc, f := s.runningStable(s.stableManifest())
+	ns := f.ns("stable")
+	s.Repos.Mutate(func() { kit.AddManifestlessReleaseToRepo(s.T(), f.storer, "v1.3.0") })
+
+	s.Equal(http.StatusNotFound, tc.Execute(ns, domain.MethodUpdate, nil))
+
+	s.Equal(string(domain.ArrowStateRunning), s.detail(tc, ns).State)
+	s.NotContains(env.StateHistory(ns), string(domain.ArrowStateStopping))
+}
+
+func (s *AdvanceSuite) TestAdvance_AMissingValueOfTheTargetLeavesTheRunningArrowAlone() {
+	env, tc, f := s.runningStable(s.stableManifest())
+	ns := f.ns("stable")
+	asking := strings.ReplaceAll(string(s.stableManifest()), "command: echo update-ran", `command: echo "${TOKEN}" >> "${WORKDIR}/tokens"; echo update-ran`)
+	asking = strings.Replace(asking, "variables:\n", "variables:\n  - name: TOKEN\n    type: string\n", 1)
+	v130 := s.publish(f, "v1.3.0", []byte(asking))
+
+	s.Equal(http.StatusUnprocessableEntity, tc.Execute(ns, domain.MethodUpdate, nil))
+
+	s.Equal(string(domain.ArrowStateRunning), s.detail(tc, ns).State)
+	s.NotContains(env.StateHistory(ns), string(domain.ArrowStateStopping))
+	s.Equal(http.StatusAccepted, tc.Execute(ns, domain.MethodUpdate, map[string]string{"TOKEN": "x"}))
+	s.waitAdvanced(tc, ns, v130)
+	tokens, _ := s.workFile(env, ns, "tokens")
+	s.Equal("x\n", tokens)
+}
+
+func (s *AdvanceSuite) TestAdvance_ATargetForAnotherPlatformLeavesTheRunningArrowAlone() {
+	env, tc, f := s.runningStable(s.stableManifest())
+	ns := f.ns("stable")
+	s.publish(f, "v1.3.0", []byte(strings.ReplaceAll(string(s.stableManifest()), `"*":`, "windows/arm64:")))
+
+	s.Equal(http.StatusUnprocessableEntity, tc.Execute(ns, domain.MethodUpdate, nil))
+
+	s.Equal(string(domain.ArrowStateRunning), s.detail(tc, ns).State)
+	s.NotContains(env.StateHistory(ns), string(domain.ArrowStateStopping))
+}
+
+func (s *AdvanceSuite) TestAdvance_ANumberInUseLeavesTheRunningArrowAlone() {
+	manifest := []byte(string(s.stableManifest()) + "netbridge:\n  - name: SERVE_PORT\n    protocol: tcp\n")
+	env, tc, f := s.runningStable(manifest)
+	ns := f.ns("stable")
+	v130 := s.publish(f, "v1.3.0", manifest)
+	other, err := net.Listen("tcp4", "0.0.0.0:0")
+	s.Require().NoError(err)
+	taken := strconv.Itoa(other.Addr().(*net.TCPAddr).Port)
+
+	s.Equal(http.StatusUnprocessableEntity, tc.Execute(ns, domain.MethodUpdate, map[string]string{"SERVE_PORT": taken}))
+	s.Equal(http.StatusUnprocessableEntity, tc.Execute(ns, domain.MethodUpdate, map[string]string{"SERVE_PORT": "minecraft"}))
+
+	s.Equal(string(domain.ArrowStateRunning), s.detail(tc, ns).State)
+	s.NotContains(env.StateHistory(ns), string(domain.ArrowStateStopping))
+	s.Require().NoError(other.Close())
+	s.Equal(http.StatusAccepted, tc.Execute(ns, domain.MethodUpdate, map[string]string{"SERVE_PORT": taken}))
+	s.waitAdvanced(tc, ns, v130)
+}
+
 func (s *AdvanceSuite) TestAdvance_GainedDependency_SyncedBeforeUpdateSteps() {
 	logPath := filepath.Join(s.T().TempDir(), "events")
 	testName := s.T().Name()
@@ -547,14 +630,15 @@ func (s *AdvanceSuite) TestAdvance_GainedDependency_SyncedBeforeUpdateSteps() {
 
 	s.update(tc, ns)
 	advanced := s.waitAdvanced(tc, ns, v2)
-	env.WaitForState(s.T(), depNS, domain.ArrowStateRunning, wait)
+	env.WaitForState(s.T(), depNS, domain.ArrowStateReady, wait)
 
+	s.NotContains(env.StateHistory(depNS), string(domain.ArrowStateRunning), "an update starts no service")
 	s.Equal("v2", advanced.ResolvedRef)
 	s.Require().NotNil(advanced.LastReturn)
 	s.Equal(domain.MethodUpdate, advanced.LastReturn.Method)
 	s.Equal("success", advanced.LastReturn.Outcome)
 
-	events, err := os.ReadFile(logPath) // #nosec G304 -- a temp file this test owns
+	events, err := os.ReadFile(logPath)
 	s.Require().NoError(err)
 	s.Equal([]string{"dependency-installed", "update-ran"}, strings.Fields(string(events)),
 		"the gained dependency is installed before the update steps run")

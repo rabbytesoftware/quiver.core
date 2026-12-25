@@ -19,6 +19,7 @@ const (
 	StepDone
 	// StepFailed is a step that terminated in failure.
 	StepFailed
+	StepCancelled
 )
 
 // Step is one entry in a lifecycle run.
@@ -39,10 +40,10 @@ func Steps(steps []Step, t theme.Theme) string {
 	return b.String()
 }
 
-// stepGlyph covers every StepState with no default, which is what the
-// exhaustive linter requires. The trailing return is unreachable for valid
-// values and exists only to satisfy the compiler.
-func stepGlyph(s StepState, t theme.Theme) string {
+func stepGlyph(
+	s StepState,
+	t theme.Theme,
+) string {
 	switch s {
 	case StepPending:
 		return t.Muted.Render("·")
@@ -50,6 +51,8 @@ func stepGlyph(s StepState, t theme.Theme) string {
 		return t.Active.Render("▸")
 	case StepDone:
 		return t.OK.Render("✓")
+	case StepCancelled:
+		return t.Muted.Render("–")
 	case StepFailed:
 		return t.Fail.Render("✗")
 	}

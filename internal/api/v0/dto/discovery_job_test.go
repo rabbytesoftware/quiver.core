@@ -11,6 +11,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
+	"github.com/rabbytesoftware/quiver.core/tests/contractexample"
 )
 
 func TestDiscoveryJobStartedDTOFrom(t *testing.T) {
@@ -99,4 +100,12 @@ func TestDiscoveryJobDTOFrom_SubSecondRetryRoundsDown(t *testing.T) {
 	require.Len(t, d.Providers, 1)
 	assert.Zero(t, d.Providers[0].RetryAfter)
 	assert.Equal(t, "error", d.Providers[0].Reason)
+}
+
+func TestDiscoverRequestDTO_InsideOneApp_MatchesContract(
+	t *testing.T,
+) {
+	contractexample.ContractExample(t, "testdata/contract/discover_request.json", dto.DiscoverRequestDTO{
+		Q: "jira", Extends: "github.com/char2cs/crowbar", Type: "extension",
+	})
 }

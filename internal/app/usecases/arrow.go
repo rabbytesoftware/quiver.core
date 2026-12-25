@@ -11,11 +11,15 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	runtimerepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/switching"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
-// ArrowUsecase is the public contract for arrow read/write operations.
 type ArrowUsecase interface {
+	switching.Switching
+
 	Add(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -25,19 +29,11 @@ type ArrowUsecase interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-
-	// AdoptInstalled registers ns's identity, named as for Add, as already
-	// installed at resolvedRef, a ref its selector could resolve to. The
-	// runtime is left alone.
 	AdoptInstalled(
 		ctx context.Context,
 		ns domain.Namespace,
 		resolvedRef string,
 	) error
-
-	// Update re-resolves what is ahead of ns. A row that is not installed is
-	// advanced to it in the catalog; an installed one is left where it is,
-	// since only POST /runtime/:ns/update runs the update steps that move it.
 	Update(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -58,6 +54,11 @@ type ArrowUsecase interface {
 		ns domain.Namespace,
 	) (*models.ArrowDetailDTO, error)
 
+	MeasureUsage(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (diskusage.Usage, error)
+
 	GetManifest(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -67,12 +68,6 @@ type ArrowUsecase interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (string, error)
-
-	HasDependents(
-		ctx context.Context,
-		ns domain.Namespace,
-		excludeNs domain.Namespace,
-	) (bool, error)
 
 	GetDependents(
 		ctx context.Context,
@@ -143,29 +138,7 @@ func (u *arrowUsecase) Remove(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	ns, err := u.arrow.ResolveCatalogued(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("remove: %w", err)
-	}
-
-	state, err := u.runtime.GetState(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("remove: get state: %w", err)
-	}
-
-	if state.IsActive() {
-		return fmt.Errorf("remove: %w", apperrors.ErrStateViolation)
-	}
-
-	hasDeps, err := u.graph.HasDependents(ctx, ns, "")
-	if err != nil {
-		return fmt.Errorf("remove: check dependents: %w", err)
-	}
-	if hasDeps {
-		return fmt.Errorf("remove: %w", apperrors.ErrDependentsExist)
-	}
-
-	return u.arrow.Remove(ctx, ns)
+	return u.lifecycle.Remove(ctx, ns)
 }
 
 func (u *arrowUsecase) Update(
@@ -173,6 +146,18 @@ func (u *arrowUsecase) Update(
 	ns domain.Namespace,
 ) (models.UpdateResult, error) {
 	return u.lifecycle.Recheck(ctx, ns)
+}
+
+func (u *arrowUsecase) Switch(
+	ctx context.Context,
+	ns domain.Namespace,
+	selector string,
+	userVars map[string]string,
+) (job downloadjob.Job, queued bool, err error) {
+	if err := rejectReservedVariables(userVars); err != nil {
+		return downloadjob.Job{}, false, fmt.Errorf("switch: %w", err)
+	}
+	return u.lifecycle.Switch(ctx, ns, selector, userVars)
 }
 
 func (u *arrowUsecase) List(
@@ -183,14 +168,30 @@ func (u *arrowUsecase) List(
 	if err != nil {
 		return nil, err
 	}
-	for i, view := range views {
-		for j, ver := range view.Versions {
-			if state, stateErr := u.runtime.GetState(ctx, ver.Namespace); stateErr == nil {
-				views[i].Versions[j].State = state
-			}
-		}
+	for _, view := range views {
+		u.fillStates(ctx, view.Versions)
 	}
-	return mappers.ArrowListDTOsFrom(views), nil
+	return mappers.ArrowListDTOsFrom(views, domain.CurrentOS()), nil
+}
+
+func (u *arrowUsecase) fillStates(
+	ctx context.Context,
+	versions []models.VersionView,
+) {
+	for i, version := range versions {
+		versions[i].State = u.stateOf(ctx, version)
+	}
+}
+
+func (u *arrowUsecase) stateOf(
+	ctx context.Context,
+	version models.VersionView,
+) domain.ArrowState {
+	state, err := u.runtime.GetState(ctx, version.Namespace)
+	if err != nil {
+		return version.State
+	}
+	return state
 }
 
 func (u *arrowUsecase) Get(
@@ -208,19 +209,25 @@ func (u *arrowUsecase) GetDetail(
 	if err != nil {
 		return nil, err
 	}
-	// view.Metadata.Namespace, not the caller's own ns: a bare namespace (no
-	// @ref) is resolved to the tracked ref by u.arrow.GetDetail above, but
-	// the runtime repository's aggregates are keyed by the exact ref-
-	// qualified namespace string -- passing the caller's still-bare ns
-	// through looks up an aggregate that was never written, silently
-	// reading back Absent for an arrow that is genuinely installed.
 	rt, _ := u.runtime.GetRuntime(ctx, view.Metadata.Namespace)
 	if rt != nil {
 		view.State = rt.State
 		view.ActiveRun = rt.Execution
 		view.LastReturn = rt.LastReturn
 	}
-	return mappers.ArrowDetailDTOFrom(view), nil
+	detail := mappers.ArrowDetailDTOFrom(view)
+	detail.Methods, err = u.lifecycle.Methods(ctx, view.Metadata)
+	if err != nil {
+		return nil, fmt.Errorf("get detail: %w", err)
+	}
+	return detail, nil
+}
+
+func (u *arrowUsecase) MeasureUsage(
+	ctx context.Context,
+	ns domain.Namespace,
+) (diskusage.Usage, error) {
+	return u.arrow.MeasureUsage(ctx, ns)
 }
 
 func (u *arrowUsecase) GetManifest(
@@ -248,19 +255,15 @@ func (u *arrowUsecase) GetReadme(
 	return arrow.Readme, nil
 }
 
-func (u *arrowUsecase) HasDependents(
-	ctx context.Context,
-	ns domain.Namespace,
-	excludeNs domain.Namespace,
-) (bool, error) {
-	return u.graph.HasDependents(ctx, ns, excludeNs)
-}
-
 func (u *arrowUsecase) GetDependents(
 	ctx context.Context,
 	ns domain.Namespace,
 ) ([]domain.Namespace, error) {
-	return u.graph.GetDependents(ctx, ns)
+	row, err := u.arrow.ResolveCatalogued(ctx, ns)
+	if err != nil {
+		return nil, fmt.Errorf("get dependents: %w", err)
+	}
+	return u.lifecycle.Dependents(ctx, row)
 }
 
 func (u *arrowUsecase) GetDependencies(

@@ -5,27 +5,15 @@ import (
 
 	asynxModels "github.com/char2cs/asynx/models"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands/internal/row"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-// RecoverInterrupted resets an arrow stuck in a transient state to a safe stable
-// state after a crash or unexpected shutdown.
-//
-// Recovery mapping:
-//
-//	installing   → absent  (install didn't finish; binaries not guaranteed)
-//	uninstalling → absent  (partial uninstall = treat as not installed)
-//	updating     → absent  (partial update = unsafe; needs reinstall)
-//	running      → ready   (dead-PID path; alive-PID path uses RecordDetached instead)
-//	stopping     → ready   (stop interrupted; process is gone after crash)
-//	draining     → ready   (drain cascade interrupted; deps already cleaned up by their own recovery)
-//
-// ArrowStateDetached is intentionally excluded: arrows already in detached are
-// stable and idempotent (Validate rejects them). Their process survived the crash
-// and is handled separately via RecordDetached on startup.
 type RecoverInterrupted struct {
-	Namespace domain.Namespace
+	Namespace    domain.Namespace
+	ExecutionID  string
+	IsDependency bool
 }
 
 func (c RecoverInterrupted) AggregateID() string {
@@ -40,9 +28,18 @@ func (c RecoverInterrupted) ShouldSnapshot() bool {
 	return true
 }
 
-func (c RecoverInterrupted) Validate(current *domainRuntime.ArrowRuntime) error {
+func (c RecoverInterrupted) Validate(
+	current *domainRuntime.ArrowRuntime,
+) error {
 	if current == nil || current.Ref == "" {
 		return fmt.Errorf("recover interrupted: %w", asynxModels.ErrValidation)
+	}
+	if executionOf(current).ID != c.ExecutionID {
+		return row.Superseded("recover interrupted")
+	}
+	isFree := current.State == domain.ArrowStateDetached && current.Process != nil && !current.Process.IsIdentified()
+	if isFree {
+		return nil
 	}
 	switch current.State {
 	case domain.ArrowStateInstalling,
@@ -61,30 +58,33 @@ func (c RecoverInterrupted) Validate(current *domainRuntime.ArrowRuntime) error 
 	return fmt.Errorf("recover interrupted: %w", asynxModels.ErrValidation)
 }
 
-func (c RecoverInterrupted) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	return domainRuntime.ArrowRuntime{
-		Ref:        c.Namespace,
-		State:      stableStateFor(current.State),
-		Execution:  nil,
-		LastReturn: current.LastReturn,
-	}
+func (c RecoverInterrupted) EmitEvent(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
+	next := row.Carried(current)
+	next.Ref = c.Namespace
+	next.State = c.stateAfter(current.State)
+	next.Execution = nil
+	next.Process = nil
+	next.NeedsLeft = next.State == domain.ArrowStateAbsent && current.State == domain.ArrowStateUninstalling
+	return next
 }
 
-func stableStateFor(s domain.ArrowState) domain.ArrowState {
-	switch s {
-	case domain.ArrowStateInstalling,
-		domain.ArrowStateUninstalling,
-		domain.ArrowStateUpdating:
+func (c RecoverInterrupted) stateAfter(
+	interrupted domain.ArrowState,
+) domain.ArrowState {
+	wasTakenAway := c.IsDependency && interrupted == domain.ArrowStateUninstalling
+	if wasTakenAway || interrupted == domain.ArrowStateInstalling {
 		return domain.ArrowStateAbsent
-	case domain.ArrowStateRunning,
-		domain.ArrowStateStopping,
-		domain.ArrowStateDraining,
-		domain.ArrowStateAbsent,
-		domain.ArrowStateReady,
-		domain.ArrowStateDetached,
-		domain.ArrowStateRemoved,
-		domain.ArrowStateOutdated:
-		return domain.ArrowStateReady
 	}
 	return domain.ArrowStateReady
+}
+
+func executionOf(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.Execution {
+	if current == nil || current.Execution == nil {
+		return domainRuntime.Execution{}
+	}
+	return *current.Execution
 }

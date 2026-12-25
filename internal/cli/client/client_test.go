@@ -290,21 +290,25 @@ func TestGetCollection_DecodesDetail(t *testing.T) {
 
 // ─── runtime ─────────────────────────────────────────────────────────────────
 
-func TestExecuteMethod_PostsVariables(t *testing.T) {
+func TestExecuteMethod_PostsVariables(
+	t *testing.T,
+) {
 	srv, rec := fakeDaemon(t, http.StatusAccepted, `{"success":true}`)
 	c := newClient(t, srv)
 
-	_, err := c.ExecuteMethod(context.Background(), "github.com/user/a", "install", map[string]string{"PORT": "8080"})
+	_, _, err := c.ExecuteMethod(context.Background(), "github.com/user/a", "install", map[string]string{"PORT": "8080"})
 	require.NoError(t, err)
 	assert.Equal(t, "/v0/runtime/github.com%2Fuser%2Fa/install", rec.path)
 	assert.Contains(t, rec.body, `"PORT":"8080"`)
 }
 
-func TestExecuteMethod_NoVariablesSendsNoBody(t *testing.T) {
+func TestExecuteMethod_NoVariablesSendsNoBody(
+	t *testing.T,
+) {
 	srv, rec := fakeDaemon(t, http.StatusAccepted, `{"success":true}`)
 	c := newClient(t, srv)
 
-	_, err := c.ExecuteMethod(context.Background(), "github.com/user/a", "stop", nil)
+	_, _, err := c.ExecuteMethod(context.Background(), "github.com/user/a", "stop", nil)
 	require.NoError(t, err)
 	assert.Empty(t, rec.body)
 }
@@ -319,22 +323,45 @@ func TestRefreshArrow_PatchesManifest(t *testing.T) {
 	assert.Equal(t, "/v0/arrow/github.com%2Fuser%2Fa", rec.path)
 }
 
-func TestExecuteMethod_StartedTrueOn202(t *testing.T) {
-	srv, _ := fakeDaemon(t, http.StatusAccepted, `{"success":true}`)
-	c := newClient(t, srv)
+func TestExecuteMethod_SaysWhatStarted(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name    string
+		status  int
+		answer  string
+		jobID   string
+		started bool
+	}{
+		{"a job", http.StatusAccepted, `{"success":true,"data":{"job_id":"a"}}`, "a", true},
+		{"a run without a job", http.StatusAccepted, `{"success":true}`, "", true},
+		{"nothing", http.StatusOK, `{"success":true}`, "", false},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _ := fakeDaemon(t, tc.status, tc.answer)
 
-	started, err := c.ExecuteMethod(context.Background(), "github.com/user/a", "install", nil)
-	require.NoError(t, err)
-	assert.True(t, started, "202 Accepted means work started")
+			jobID, started, err := newClient(t, srv).ExecuteMethod(t.Context(), "github.com/user/a", "install", nil)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.jobID, jobID)
+			assert.Equal(t, tc.started, started)
+		})
+	}
 }
 
-func TestExecuteMethod_StartedFalseOn200(t *testing.T) {
-	srv, _ := fakeDaemon(t, http.StatusOK, `{"success":true}`)
-	c := newClient(t, srv)
+func TestExecuteMethod_AnAnswerItCannotRead_IsAnError(
+	t *testing.T,
+) {
+	for _, answer := range []string{"not json", `{"success":true,"data":[]}`} {
+		t.Run(answer, func(t *testing.T) {
+			srv, _ := fakeDaemon(t, http.StatusAccepted, answer)
 
-	started, err := c.ExecuteMethod(context.Background(), "github.com/user/a", "install", nil)
-	require.NoError(t, err)
-	assert.False(t, started, "200 OK means the request was a no-op")
+			_, _, err := newClient(t, srv).ExecuteMethod(t.Context(), "github.com/user/a", "install", nil)
+
+			assert.ErrorContains(t, err, "client: decode")
+		})
+	}
 }
 
 func TestGetRuntime_DecodesSnapshot(t *testing.T) {
@@ -364,9 +391,11 @@ func TestListRuntimes_DecodesSnapshots(t *testing.T) {
 
 // ─── error mapping ───────────────────────────────────────────────────────────
 
-func TestAPIError_NotFoundCarriesMessage(t *testing.T) {
+func TestAPIError_NotFoundCarriesMessage(
+	t *testing.T,
+) {
 	srv, _ := fakeDaemon(t, http.StatusNotFound,
-		`{"success":false,"error":"not found","namespace":"github.com/user/a"}`)
+		`{"success":false,"error":"not found","code":"not_found","namespace":"github.com/user/a"}`)
 	c := newClient(t, srv)
 
 	_, err := c.GetArrow(context.Background(), "github.com/user/a")
@@ -376,6 +405,7 @@ func TestAPIError_NotFoundCarriesMessage(t *testing.T) {
 	require.True(t, errors.As(err, &apiErr))
 	assert.Equal(t, http.StatusNotFound, apiErr.Status)
 	assert.Equal(t, "not found", apiErr.Message)
+	assert.Equal(t, "not_found", apiErr.Code)
 	assert.Equal(t, "github.com/user/a", apiErr.Namespace)
 	assert.Equal(t, 1, client.ExitCode(err))
 }
@@ -397,8 +427,10 @@ func TestExitCode_NilIsZero(t *testing.T) {
 	assert.Equal(t, 0, client.ExitCode(nil))
 }
 
-func TestEnvelope_SuccessFalseWithOKStatusErrors(t *testing.T) {
-	srv, _ := fakeDaemon(t, http.StatusOK, `{"success":false,"error":"drifted"}`)
+func TestEnvelope_SuccessFalseWithOKStatusErrors(
+	t *testing.T,
+) {
+	srv, _ := fakeDaemon(t, http.StatusOK, `{"success":false,"error":"drifted","code":"internal"}`)
 	c := newClient(t, srv)
 
 	_, err := c.ListArrows(context.Background(), nil)
@@ -406,6 +438,7 @@ func TestEnvelope_SuccessFalseWithOKStatusErrors(t *testing.T) {
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, http.StatusOK, apiErr.Status)
 	assert.Equal(t, "drifted", apiErr.Message)
+	assert.Equal(t, "internal", apiErr.Code)
 }
 
 // ─── coverage: remaining branches ───────────────────────────────────────────
@@ -491,11 +524,13 @@ func TestConnError_ErrorAndUnwrap(t *testing.T) {
 	assert.True(t, errors.Is(e, inner))
 }
 
-func TestExecuteMethod_DaemonDownIsConnError(t *testing.T) {
+func TestExecuteMethod_DaemonDownIsConnError(
+	t *testing.T,
+) {
 	c, err := client.New("tcp://127.0.0.1:1")
 	require.NoError(t, err)
 
-	_, err = c.ExecuteMethod(context.Background(), "github.com/user/a", "install", map[string]string{"K": "v"})
+	_, _, err = c.ExecuteMethod(context.Background(), "github.com/user/a", "install", map[string]string{"K": "v"})
 	assert.Equal(t, 3, client.ExitCode(err))
 }
 

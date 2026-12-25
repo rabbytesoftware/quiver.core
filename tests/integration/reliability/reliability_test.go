@@ -23,8 +23,6 @@ func TestReliabilityIntegration(t *testing.T) {
 	suite.Run(t, new(ReliabilitySuite))
 }
 
-// TestReliability_StepTimeout: install an arrow whose step sleeps 5s with 200ms timeout.
-// Arrow must reach a terminal non-installing state (absent after failed install).
 func (s *ReliabilitySuite) TestReliability_StepTimeout() {
 	env := s.NewEnv()
 	tc := env.TypedClient(s.T())
@@ -38,21 +36,20 @@ func (s *ReliabilitySuite) TestReliability_StepTimeout() {
 	env.WaitForState(s.T(), ns, domain.ArrowStateAbsent, 60*time.Second)
 }
 
-// TestReliability_ServiceSelfTermination: execute step exits immediately (exit 0).
-// Quiver must detect process death and return the arrow to ready.
 func (s *ReliabilitySuite) TestReliability_ServiceSelfTermination() {
-	env := s.NewEnv()
+	held, env := kit.NewHeldStep(s.T()), s.NewEnv()
 	tc := env.TypedClient(s.T())
 	ns := kit.NSFor("quiver-test/tool-self-terminating", "v1")
-
 	s.Equal(http.StatusCreated, tc.Add(ns))
 	env.WaitForArrow(s.T(), ns, 120*time.Second)
 	s.Equal(http.StatusAccepted, tc.Install(ns, nil))
 	env.WaitForState(s.T(), ns, domain.ArrowStateReady, 60*time.Second)
 
-	s.Equal(http.StatusAccepted, tc.Execute(ns, "execute", nil))
+	s.Equal(http.StatusAccepted, tc.Execute(ns, "execute", held.Vars()))
+	held.WaitBegun(s.T())
 	env.WaitForState(s.T(), ns, domain.ArrowStateRunning, 120*time.Second)
-	// Process exits immediately — Quiver must detect it and return to ready.
+	held.LetGo(s.T())
+
 	env.WaitForState(s.T(), ns, domain.ArrowStateReady, 120*time.Second)
 }
 
@@ -74,8 +71,6 @@ func (s *ReliabilitySuite) TestReliability_NetbridgePortConflict() {
 	env.WaitForState(s.T(), nsB, domain.ArrowStateReady, 60*time.Second)
 }
 
-// TestReliability_RapidChurn: install/uninstall the same arrow 10 times.
-// After all cycles the arrow must be absent with no dangling runtime.
 func (s *ReliabilitySuite) TestReliability_RapidChurn() {
 	env := s.NewEnv()
 	tc := env.TypedClient(s.T())
@@ -86,6 +81,7 @@ func (s *ReliabilitySuite) TestReliability_RapidChurn() {
 	for i := 0; i < 10; i++ {
 		s.Equal(http.StatusAccepted, tc.Install(ns, nil))
 		env.WaitForState(s.T(), ns, domain.ArrowStateReady, 60*time.Second)
+		env.WaitForIdleQueue(s.T())
 		s.Equal(http.StatusAccepted, tc.Uninstall(ns, nil))
 		env.WaitForState(s.T(), ns, domain.ArrowStateAbsent, 60*time.Second)
 	}
@@ -112,13 +108,9 @@ func (s *ReliabilitySuite) TestReliability_AddRemoveWithoutInstall() {
 	s.Equal(string(domain.ArrowStateAbsent), detail.State)
 }
 
-// TestReliability_OrphanDepNotCleaned: install A (auto-installs deps).
-// Explicitly install dep B (now user-owned). Uninstall A.
-// B must remain ready — user-owned arrows are never orphan-cleaned.
 func (s *ReliabilitySuite) TestReliability_OrphanDepNotCleaned() {
 	env := s.NewEnv()
 	tc := env.TypedClient(s.T())
-	// composed-c depends on quiver-test/tool-a (tool) and quiver-test/service-b (service).
 	nsA := kit.NSFor("quiver-test/composed-c", "v1")
 	nsDep := kit.NSFor("quiver-test/tool-a", "v1")
 
@@ -127,12 +119,10 @@ func (s *ReliabilitySuite) TestReliability_OrphanDepNotCleaned() {
 	env.WaitForState(s.T(), nsDep, domain.ArrowStateReady, 120*time.Second)
 	env.WaitForState(s.T(), nsA, domain.ArrowStateReady, 120*time.Second)
 
-	// Explicitly install the dep — it becomes user-owned. It is already ready
-	// from A's install, so no execution begins and the daemon answers 200.
 	s.Equal(http.StatusOK, tc.Install(nsDep, nil))
 	env.WaitForState(s.T(), nsDep, domain.ArrowStateReady, 60*time.Second)
 
-	// Uninstall A — dep must survive.
+	env.WaitForIdleQueue(s.T())
 	s.Equal(http.StatusAccepted, tc.Uninstall(nsA, nil))
 	env.WaitForState(s.T(), nsA, domain.ArrowStateAbsent, 60*time.Second)
 

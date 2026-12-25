@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,9 +23,11 @@ import (
 
 const testNSKey = "test/user/repo/arrow"
 
-func newTestHandler(t *testing.T) wizstep.Handler[domainstep.RunStep] {
+func newTestHandler(
+	t *testing.T,
+) wizstep.Handler[domainstep.RunStep] {
 	t.Helper()
-	rt, err := runtime.New()
+	rt, err := runtime.New(runtime.NewTicker)
 	require.NoError(t, err)
 	return steprun.NewHandler(rt)
 }
@@ -65,7 +68,29 @@ func TestHandler_Execute_Timeout(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestHandler_Execute_EmitsPIDEvent(t *testing.T) {
+func TestHandler_Execute_SavingItsNumberTakesNothingFromItsTimeout(
+	t *testing.T,
+) {
+	isLimited := true
+	req := testReq()
+	req.Record = func(
+		ctx context.Context,
+		_ domainRuntime.Process,
+	) error {
+		_, isLimited = ctx.Deadline()
+		return nil
+	}
+	s := domainstep.NewRunStep("sleep", "sleep 10", false, "50ms", true)
+
+	err := newTestHandler(t).Execute(t.Context(), req, s)
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.False(t, isLimited)
+}
+
+func TestHandler_Execute_EmitsPIDEvent(
+	t *testing.T,
+) {
 	h := newTestHandler(t)
 	var emitted []models.Event
 	req := wizstep.Request{
@@ -81,7 +106,7 @@ func TestHandler_Execute_EmitsPIDEvent(t *testing.T) {
 
 	require.Len(t, emitted, 1)
 	assert.Equal(t, models.EventKindPID, emitted[0].Kind)
-	assert.Greater(t, emitted[0].PID, 0)
+	assert.True(t, emitted[0].Process.IsIdentified())
 }
 
 func TestHandler_Execute_ContextCancelled(t *testing.T) {
@@ -322,11 +347,10 @@ func TestHandler_Execute_UINilEmit_NoPanic(t *testing.T) {
 	})
 }
 
-// capturingRuntime records the config a step is started with, so the two
-// properties that matter can be asserted without running a shell: what reaches
-// the process, and what does not. sh and cmd.exe disagree on every construct a
-// shell-based assertion would use, and neither disagreement is Quiver's.
-type capturingRuntime struct{ got *runtime.Config }
+type capturingRuntime struct {
+	runtime.Runtime
+	got *runtime.Config
+}
 
 func (r *capturingRuntime) Start(
 	_ context.Context,
@@ -335,16 +359,6 @@ func (r *capturingRuntime) Start(
 	r.got = cfg
 	return nil, errors.New("captured")
 }
-
-func (r *capturingRuntime) SignalPID(
-	_ context.Context,
-	_ int,
-	_ domainstep.SignalKind,
-) error {
-	return nil
-}
-
-func (r *capturingRuntime) ProcessAlive(_ int) bool { return false }
 
 func capturedConfig(
 	t *testing.T,
@@ -386,8 +400,10 @@ func TestHandler_Execute_VarsNeverReachTheProcessEnvironment(t *testing.T) {
 	assert.Empty(t, cfg.Env)
 }
 
-// errRuntime is a runtime.Runtime whose Start always fails.
-type errRuntime struct{ err error }
+type errRuntime struct {
+	runtime.Runtime
+	err error
+}
 
 func (r errRuntime) Start(
 	_ context.Context,
@@ -395,16 +411,6 @@ func (r errRuntime) Start(
 ) (runtime.Process, error) {
 	return nil, r.err
 }
-
-func (r errRuntime) SignalPID(
-	_ context.Context,
-	_ int,
-	_ domainstep.SignalKind,
-) error {
-	return nil
-}
-
-func (r errRuntime) ProcessAlive(_ int) bool { return false }
 
 func TestHandler_Execute_StartError(t *testing.T) {
 	wantErr := errors.New("start failed")
@@ -516,4 +522,100 @@ func TestHandler_Execute_NoWorkDir_IsRefused(t *testing.T) {
 
 	require.ErrorIs(t, err, steprun.ErrNoWorkDir)
 	assert.NoFileExists(t, marker)
+}
+
+func TestHandler_Execute_HandsOnWhatIsTheArrowsOwn(
+	t *testing.T,
+) {
+	self, err := os.Executable()
+	require.NoError(t, err)
+	rt := &capturingRuntime{}
+	asked := 0
+	req := wizstep.Request{WorkDir: t.TempDir(), Own: []string{"/opt/app"}, Patience: time.Minute, Placed: func(
+		context.Context,
+	) []string {
+		asked++
+		return []string{self}
+	}}
+
+	_ = steprun.NewHandler(rt).Execute(t.Context(), req, domainstep.NewRunStep("captured", "echo hi", false, "5s", true))
+
+	require.NotNil(t, rt.got)
+	assert.Equal(t, req.Own, rt.got.Own)
+	assert.Equal(t, time.Minute, rt.got.Patience)
+	assert.Zero(t, asked, "nobody has to look before something is left behind")
+	assert.True(t, rt.got.IsApart(runtime.Entry{Path: self}))
+	assert.False(t, rt.got.IsApart(runtime.Entry{Path: filepath.Join(t.TempDir(), filepath.Base(self))}))
+	assert.Equal(t, 1, asked)
+}
+
+type undyingProcess struct {
+	runtime.Process
+}
+
+func (undyingProcess) Wait(
+	_ context.Context,
+	moved func(
+		process domainRuntime.Process,
+	),
+) error {
+	moved(domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 2, Birth: "1"}}})
+	return context.DeadlineExceeded
+}
+
+func (undyingProcess) Left() []domainRuntime.ProcessID {
+	return nil
+}
+
+type undyingRuntime struct {
+	runtime.Runtime
+	living bool
+}
+
+func (undyingRuntime) Start(
+	context.Context,
+	*runtime.Config,
+) (runtime.Process, error) {
+	return undyingProcess{}, nil
+}
+
+func (r undyingRuntime) Living(
+	process domainRuntime.Process,
+) *domainRuntime.Process {
+	if !r.living {
+		return nil
+	}
+	return &process
+}
+
+func recordedReq() (wizstep.Request, *[]models.Event) {
+	req, told := testReq(), &[]models.Event{}
+	req.Emit = func(ev models.Event) { *told = append(*told, ev) }
+	return req, told
+}
+
+func TestHandler_Execute_WhatOutlivesItsKill_IsTold(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		living bool
+		want   []models.EventKind
+	}{
+		"it lives": {true, []models.EventKind{models.EventKindPID, models.EventKindUnended}},
+		"it ended": {false, []models.EventKind{models.EventKindPID}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			req, told := recordedReq()
+			handler, stuck := steprun.NewHandler(undyingRuntime{living: tc.living}), domainstep.NewRunStep("stuck", "stuck", false, "", true)
+
+			err := handler.Execute(t.Context(), req, stuck)
+
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.Equal(t, tc.want, kinds(*told))
+			assert.Equal(t, 2, (*told)[len(*told)-1].Process.PID)
+		})
+	}
 }

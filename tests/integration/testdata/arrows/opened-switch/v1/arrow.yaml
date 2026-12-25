@@ -1,0 +1,52 @@
+schema: "arrow@v0"
+metadata:
+  name: opened-switch 1
+  description: An app that stays open while its arrow is switched
+variables:
+  - name: GATES
+    default: ""
+targets:
+  "linux/*":
+    lifecycle:
+      install:
+        - type: run
+          title: Install
+          command: mkdir -p "$(dirname app/sleep)" && cp "$(command -v sleep)" app/sleep
+      update:
+        - type: run
+          title: Update
+          command: echo 1 > version
+      uninstall:
+        - type: run
+          title: Uninstall
+          command: echo uninstalled
+      execute:
+        - type: run
+          title: Open
+          command: app/sleep 3600
+    expose:
+      desktop:
+        - name: Opened
+          path: "${INSTALL_PATH}/app/sleep"
+  "darwin/*":
+    lifecycle:
+      install:
+        - type: run
+          title: Install
+          command: mkdir -p "$(dirname Opened.app/Contents/MacOS/sleep)" && cp "$(command -v sleep)" Opened.app/Contents/MacOS/sleep
+      update:
+        - type: run
+          title: Update
+          command: echo 1 > version
+      uninstall:
+        - type: run
+          title: Uninstall
+          command: echo uninstalled
+      execute:
+        - type: run
+          title: Open
+          command: Opened.app/Contents/MacOS/sleep 3600
+    expose:
+      desktop:
+        - name: Opened
+          path: "${INSTALL_PATH}/Opened.app"

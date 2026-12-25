@@ -1,0 +1,17 @@
+schema: "arrow@v0"
+metadata:
+  name: quiver-test.killed-install
+  description: Arrow whose install has an interface of its own and lasts until it is ended
+targets:
+  "*":
+    lifecycle:
+      install:
+        - type: run
+          command: echo "${ARROW_UI_LISTEN}"; sleep 3600
+          title: Install
+          ui:
+            title: Window
+      uninstall:
+        - type: run
+          command: echo uninstalled
+          title: Uninstall

@@ -2,27 +2,20 @@ package vault
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
+
+	"github.com/rabbytesoftware/quiver.core/internal/engine/vault/internal/index"
 )
 
-// sweep runs both retention tiers: manifest bytes expire on a fixed clock from
-// their write, index rows on a sliding clock reset by every re-save. A row that
-// outlives its bytes is a supported state — GetArrow refetches.
-//
-// A closed index is not a sweep failure: the vault was shut down while this pass
-// was already running, and the rows it would have evicted are gone with the
-// process.
 func (s *store) sweep() {
 	s.sweepArrows()
-	s.sweepQuivers()
+	s.sweepCollections()
 
-	err := s.withIndex(func(i *index) error { return i.evictExpired(s.clock()) })
+	err := s.withIndex(func(i *index.Index) error { return i.EvictExpired(s.clock()) })
 	if err != nil && !errors.Is(err, ErrClosed) {
 		slog.WarnContext(context.Background(), "vault sweep: evict index rows", "err", err)
 	}
@@ -61,41 +54,15 @@ func (s *store) sweepCacheEntry(name string) {
 	_ = deleteCacheEntry(s, name)
 }
 
-func (s *store) sweepQuivers() {
-	_ = filepath.WalkDir(s.namespacesPath, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return filepath.SkipAll
-			}
-			return nil
-		}
-		if d.IsDir() || d.Name() != quiverFilename {
-			return nil
-		}
-		cachedAt, err := readQuiverCachedAt(path)
-		if err != nil || s.clock().Sub(cachedAt) <= s.ttl {
-			return nil
-		}
-		rel, err := filepath.Rel(s.namespacesPath, filepath.Dir(path))
-		if err != nil {
-			return nil
-		}
-		_ = deleteCollection(s, collectionNamespace(filepath.ToSlash(rel), path))
-		return nil
-	})
-}
-
-// readQuiverCachedAt reads only the cached_at timestamp from a quiver.json file.
-func readQuiverCachedAt(path string) (time.Time, error) {
-	data, err := os.ReadFile(path) // #nosec G304 -- path comes from WalkDir under namespacesPath
+func (s *store) sweepCollections() {
+	cached, err := s.cachedCollections(isRowFolder)
 	if err != nil {
-		return time.Time{}, err
+		slog.WarnContext(context.Background(), "vault sweep: look for collections", "err", err)
 	}
-	var v struct {
-		CachedAt time.Time `json:"cached_at"`
+	for _, collection := range cached {
+		if s.clock().Sub(collection.cachedAt) <= s.ttl {
+			continue
+		}
+		_ = deleteCollection(s, collection.ns)
 	}
-	if err := json.Unmarshal(data, &v); err != nil {
-		return time.Time{}, err
-	}
-	return v.CachedAt, nil
 }

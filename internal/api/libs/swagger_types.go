@@ -20,9 +20,10 @@ type QueryResponse struct {
 	Data    any  `json:"data,omitempty"`
 }
 
-// ErrResponse is the envelope returned on errors.
 type ErrResponse struct {
-	Success   bool   `json:"success"`
-	Error     string `json:"error"`
-	Namespace string `json:"namespace,omitempty"`
+	Success   bool           `json:"success"`
+	Error     string         `json:"error"`
+	Code      string         `json:"code,omitempty"`
+	Detail    map[string]any `json:"detail,omitempty"`
+	Namespace string         `json:"namespace,omitempty"`
 }

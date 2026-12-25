@@ -6,11 +6,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"net/url"
 	"os"
 	"path"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -64,46 +62,28 @@ func (h *handler) Execute(
 	req wizstep.Request,
 	s domainstep.FetchStep,
 ) error {
-	stepCtx := ctx
-	var cancel context.CancelFunc
-
-	var downloadOpts []config.Option
-
-	if ts := s.Timeout.Resolve(req.OSArch.String()); ts != "" {
-		d, err := time.ParseDuration(ts)
-		if err != nil {
-			return fmt.Errorf("invalid timeout %q: %w", ts, err)
-		}
-
-		stepCtx, cancel = context.WithTimeout(ctx, d)
-		defer cancel()
-
-		// Disable the HTTP client's own Timeout so the context deadline is the
-		// sole authority. Without this, the default 30s client timeout fires
-		// before any step timeout longer than 30s can take effect.
-		downloadOpts = append(downloadOpts, config.WithTimeout(0))
+	timeout, err := timeoutOf(req, s)
+	if err != nil {
+		return fmt.Errorf("invalid timeout %q: %w", s.Timeout.Resolve(req.OSArch.String()), err)
 	}
 
-	dst := req.Expand(s.To.Resolve(req.OSArch.String()))
-	if !filepath.IsAbs(dst) {
-		dst = filepath.Join(req.WorkDir, dst)
-	}
-
-	src := req.Expand(s.URL.Resolve(req.OSArch.String()))
-	if err := requireHTTP(src); err != nil {
+	from := sourceOf(req, s)
+	if err := requireHTTP(from.url); err != nil {
 		return err
 	}
 
+	dst := req.ResolvePath(s.To.Resolve(req.OSArch.String()))
 	staged, err := stagingPath(dst)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(staged) //nolint:errcheck // gone already once it replaced dst
+	defer func() { _ = os.Remove(staged) }()
 
-	if err := fns.Download(stepCtx, src, staged, nil, downloadOpts...); err != nil {
-		return err
+	taken, err := takeHeld(ctx, req, from, staged, dst)
+	if err == nil && !taken {
+		err = downloadTo(ctx, from, timeout, staged)
 	}
-	if err := h.verify(stepCtx, req, s, src, staged); err != nil {
+	if err != nil {
 		return err
 	}
 	keepMode(staged, dst)
@@ -114,25 +94,47 @@ func (h *handler) Execute(
 	return nil
 }
 
-// verify checks the staged download against the step's checksum, if it
-// declares one. A download that fails it never reaches the destination, so
-// whatever the destination held before stays.
-func (h *handler) verify(
+func takeHeld(
 	ctx context.Context,
 	req wizstep.Request,
-	s domainstep.FetchStep,
-	src string,
+	from source,
+	staged string,
+	dst string,
+) (bool, error) {
+	if req.Holding == "" || !from.known() {
+		return false, nil
+	}
+	held := from.heldIn(req.Holding)
+	if _, whole := held.whole(); !whole {
+		return false, nil
+	}
+	return true, held.takeTo(ctx, staged, dst)
+}
+
+func downloadTo(
+	ctx context.Context,
+	from source,
+	timeout time.Duration,
 	staged string,
 ) error {
-	rawChecksum := s.Checksum.Resolve(req.OSArch.String())
-	checksum := req.Expand(rawChecksum)
-	if checksum != "" {
-		return verifyChecksum(ctx, staged, checksum, src)
+	if timeout == 0 {
+		return downloadWithin(ctx, from, staged)
 	}
-	if strings.Contains(rawChecksum, "${") {
-		return fmt.Errorf("download: checksum: %q: %w", rawChecksum, ErrChecksumUnresolved)
+	limited, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return downloadWithin(limited, from, staged, config.WithTimeout(0))
+}
+
+func downloadWithin(
+	ctx context.Context,
+	from source,
+	staged string,
+	opts ...config.Option,
+) error {
+	if err := fns.Download(ctx, from.url, staged, nil, opts...); err != nil {
+		return err
 	}
-	return nil
+	return from.verify(ctx, staged)
 }
 
 func verifyChecksum(
@@ -150,10 +152,10 @@ func verifyChecksum(
 	if err != nil {
 		return fmt.Errorf("download: checksum: open %s: %w", file, err)
 	}
-	defer rc.Close() //nolint:errcheck
+	defer func() { _ = rc.Close() }()
 
 	digest := sha256.New()
-	if _, err := io.Copy(digest, rc); err != nil {
+	if err := copyUntilCancelled(ctx, digest, rc); err != nil {
 		return fmt.Errorf("download: checksum: read %s: %w", file, err)
 	}
 
@@ -185,6 +187,12 @@ func expectedDigest(
 		return "", fmt.Errorf("download: checksum: %q: %w", algorithm, ErrUnsupportedChecksumAlgorithm)
 	}
 	return digest, nil
+}
+
+func hasLiteralDigest(
+	checksum string,
+) bool {
+	return checksum != "" && !strings.HasPrefix(strings.TrimSpace(checksum), sha256SumsPrefix)
 }
 
 func publishedDigest(

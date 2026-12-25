@@ -1,5 +1,3 @@
-// Package runtime implements the lifecycle and observation commands:
-// install, run, stop, uninstall, update, ps, status, watch.
 package runtime
 
 import (
@@ -10,8 +8,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/cli/commands/session"
 )
 
-// Commands builds the install/run/stop/uninstall/update/ps/status/watch
-// commands.
 type Commands interface {
 	Cmd() []*cobra.Command
 	// RunMethod executes one method — a lifecycle verb or a manifest-defined
@@ -36,12 +32,9 @@ func New(
 	return &commands{sess: sess, rb: rb}
 }
 
-// Cmd returns the eight lifecycle and observation commands as root-level
-// commands — none of them nest under a shared parent, the same reasoning
-// as system.Commands.
 func (c *commands) Cmd() []*cobra.Command {
 	return append(
-		clierr.AllowInConsole(c.installCmd(), c.runCmd(), c.stopCmd(), c.uninstallCmd(), c.updateCmd(), c.psCmd(), c.statusCmd()),
+		clierr.AllowInConsole(c.installCmd(), c.runCmd(), c.stopCmd(), c.uninstallCmd(), c.updateCmd(), c.switchCmd(), c.psCmd(), c.statusCmd(), c.outputCmd()),
 		c.watchCmd(),
 	)
 }

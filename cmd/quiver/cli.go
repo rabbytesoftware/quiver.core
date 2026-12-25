@@ -2,29 +2,62 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"os"
+	"slices"
 
 	"github.com/charmbracelet/x/term"
 
+	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/client"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/daemon"
 	"github.com/rabbytesoftware/quiver.core/internal/core/gateway"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
-// newCLIDeps wires the command tree to the real process environment.
+const clearLine = "\r\033[K"
+
 func newCLIDeps() commands.Deps {
 	return commands.Deps{
 		Version: version,
 		IsTTY:   stdoutIsTTY,
-		EnsureDaemon: func(ctx context.Context) error {
+		EnsureDaemon: func(
+			ctx context.Context,
+		) error {
 			mgr, err := daemon.NewManager()
 			if err != nil {
 				return err
 			}
+			mgr.Say = sayTo(os.Stderr, lineStartOf(os.Stderr))
 			return mgr.Ensure(ctx)
 		},
 	}
+}
+
+func sayTo(
+	stderr io.Writer,
+	lineStart string,
+) func(
+	line string,
+) {
+	return func(
+		line string,
+	) {
+		_, _ = fmt.Fprintln(stderr, lineStart+"quiver:", line)
+	}
+}
+
+func lineStartOf(
+	stderr *os.File,
+) string {
+	if !fileIsTTY(stderr) {
+		return ""
+	}
+	return clearLine
 }
 
 func stdoutIsTTY() bool {
@@ -54,31 +87,70 @@ func shouldManageDaemon(args []string) bool {
 	return true
 }
 
-// stopIdleDaemon terminates a CLI-booted local daemon once nothing is
-// active, honoring the promise that the daemon shuts down on its own. An
-// update still settling counts as active: its steps ended, but the commit
-// that advances its row has not landed yet.
-// Every step is best-effort: a daemon that cannot be probed is left alone.
-func stopIdleDaemon(ctx context.Context, mgr *daemon.Manager) {
-	if _, err := mgr.ReadPID(); err != nil {
-		return
-	}
-	if !mgr.IsLive() {
-		return
-	}
-
-	cli, err := client.New(gateway.LocalURI(mgr.Socket))
+func tidyDaemon(
+	ctx context.Context,
+	stderr io.Writer,
+) {
+	mgr, err := daemon.NewManager()
 	if err != nil {
 		return
 	}
+	if err := stopIdleDaemon(ctx, mgr); err != nil {
+		_, _ = fmt.Fprintln(stderr, "quiver:", err)
+	}
+}
+
+func stopIdleDaemon(
+	ctx context.Context,
+	mgr *daemon.Manager,
+) error {
+	if !mgr.HasStarted() {
+		return nil
+	}
+	core, err := client.New(gateway.LocalURI(mgr.Socket))
+	if err != nil {
+		return err
+	}
+	idle, err := isIdle(ctx, core)
+	if _, isSilent := errors.AsType[*client.ConnError](err); isSilent {
+		return mgr.ForgetUnlessHeld()
+	}
+	if err != nil || !idle {
+		return nil
+	}
+	return mgr.Stop(ctx)
+}
+
+func isIdle(
+	ctx context.Context,
+	cli *client.Client,
+) (bool, error) {
 	runtimes, err := cli.ListRuntimes(ctx)
 	if err != nil {
-		return
+		return false, err
 	}
-	for _, rt := range runtimes {
-		if commands.IsActiveState(rt.State) || rt.Settling {
-			return
-		}
+	if slices.ContainsFunc(runtimes, isBusy) {
+		return false, nil
 	}
-	_ = mgr.Stop()
+	queue, err := cli.Downloads(ctx)
+	if err != nil {
+		return false, err
+	}
+	return !hasWork(queue), nil
+}
+
+func isBusy(
+	rt apidto.ArrowRuntimeDTO,
+) bool {
+	return commands.IsActiveState(rt.State) || rt.Settling
+}
+
+func hasWork(
+	queue download.QueueDTO,
+) bool {
+	return slices.ContainsFunc(queue.Jobs, func(job download.JobDTO) bool {
+		stage := downloadjob.Stage(job.Stage)
+		goesOn := stage.Waiting() && !queue.Paused
+		return goesOn || stage == downloadjob.StageInstalling
+	})
 }
