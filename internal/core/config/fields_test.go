@@ -21,7 +21,6 @@ func changedConfig() ConfigData {
 		},
 		Vault: Vault{SweepInterval: "1s", TTL: "1s", IndexTTL: "1s"},
 		Arrows: Arrows{
-			AutoRetry:            ArrowAutoRetry{Enabled: false, Retries: 99},
 			VersionCheckTTL:      "1s",
 			VersionCheckInterval: "1s",
 			AppWatchInterval:     "9s",
@@ -62,8 +61,6 @@ func TestKeys_CoverEveryDocumentedSetting(
 		"vault.sweep_interval",
 		"vault.ttl",
 		"vault.index_ttl",
-		"arrows.auto_retry.enabled",
-		"arrows.auto_retry.retries",
 		"arrows.version_check_ttl",
 		"arrows.version_check_interval",
 		"arrows.app_watch_interval",
@@ -155,12 +152,12 @@ func TestSetField_DecodesEveryType(
 			},
 		},
 		{
-			key: "arrows.auto_retry.retries",
+			key: "auth.redeem_rate_limit",
 			raw: "9",
 			want: func(
 				c ConfigData,
 			) bool {
-				return c.Arrows.AutoRetry.Retries == 9
+				return c.Auth.RedeemRateLimit == 9
 			},
 		},
 		{
@@ -319,11 +316,6 @@ func TestValidate_ReportsOffendingKey(
 		) {
 			c.Vault.IndexTTL = ""
 		}, "vault.index_ttl"},
-		{"retries", func(
-			c *ConfigData,
-		) {
-			c.Arrows.AutoRetry.Retries = -1
-		}, "arrows.auto_retry.retries"},
 		{"version check ttl", func(
 			c *ConfigData,
 		) {
@@ -427,11 +419,12 @@ func TestValidate_PortRangeInverted(t *testing.T) {
 	assert.Equal(t, "netbridge.ephemeral_port_end", errs[0].Key)
 }
 
-func TestValidate_BooleansNeverReported(t *testing.T) {
+func TestValidate_BooleansNeverReported(
+	t *testing.T,
+) {
 	data := Defaults()
 	data.Netbridge.Enabled = false
 	data.Logger.Enabled = false
-	data.Arrows.AutoRetry.Enabled = false
 
 	assert.Empty(t, Validate(data))
 }

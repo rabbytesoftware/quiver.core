@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
 )
 
 func Describe(
@@ -50,7 +51,7 @@ func namedErrors() []namedError {
 		{ErrAlreadyExists, CodeAlreadyExists, nil},
 		{ErrStateViolation, CodeStateViolation, stateViolationSentence},
 		{ErrMethodNotFound, CodeMethodNotFound, nil},
-		{ErrFetchFailed, CodeFetchFailed, nil},
+		{ErrFetchFailed, CodeFetchFailed, fetchFailedSentence},
 		{ErrInvalidNamespace, CodeInvalidNamespace, nil},
 		{ErrDependentsExist, CodeDependentsExist, nil},
 		{ErrPlatformNotSupported, CodePlatformNotSupported, constantSentence("no target for the current platform")},
@@ -85,6 +86,18 @@ func constantSentence(
 	return func(error) string {
 		return text
 	}
+}
+
+func fetchFailedSentence(
+	err error,
+) string {
+	if errors.Is(err, resolver.ErrRepositoryTooLarge) {
+		return "fetch failed: the repository is too large"
+	}
+	if errors.Is(err, resolver.ErrManifestTooLarge) {
+		return "fetch failed: the manifest is too large"
+	}
+	return ErrFetchFailed.Error()
 }
 
 func stateViolationSentence(

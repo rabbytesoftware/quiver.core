@@ -146,7 +146,7 @@ For an arrow namespace, the resolver derives:
 
 For a Collection namespace (always three segments), the resolver tries `COLLECTION.md` then `collection.yaml`.
 
-The platform supports multiple fetch strategies — direct HTTP for known platforms (currently github.com, gitlab.com, bitbucket.org), and Git clone as a fallback. Custom domains are supported by the resolver chain even though there is no special discovery mechanism for them today.
+The platform supports multiple fetch strategies — direct HTTP for known platforms (currently github.com, gitlab.com, bitbucket.org), and a fetch through git as a fallback for what a person names. Custom domains are supported by the resolver chain even though there is no special discovery mechanism for them today.
 
 ### Identity rules
 

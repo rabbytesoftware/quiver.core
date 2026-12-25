@@ -14,10 +14,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	arrowinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/cataloguing"
-	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/measuring"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/starcheck"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/validation"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/versioncheck"
@@ -51,6 +48,10 @@ type Arrow interface {
 		ns domain.Namespace,
 	) (*domain.Arrow, error)
 	ResolveManifest(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error)
+	ResolveFoundManifest(
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Arrow, error)
@@ -201,10 +202,8 @@ type Arrow interface {
 
 type arrowService struct {
 	advance.Advancer
-	cataloguing.Cataloguing
 	versioncheck.VersionCheck
 	versioncheck.Badge
-	starcheck.StarCheck
 	measuring.Measuring
 	arrowinternal.Hooks
 
@@ -254,11 +253,9 @@ func newService(
 		preinstalled: o.preinstalled,
 	}
 	s.Badge = versioncheck.NewBadge(axArrow, o.versionOutdatedSync)
-	s.Advancer = advance.New(r, axArrow, v, m, s.Sync)
-	s.VersionCheck = versioncheck.New(r, axArrow, s.Advancer, s.Badge)
-	s.StarCheck = starcheck.New(r, axArrow, v, m, time.Now)
+	s.Advancer = advance.New(r, axArrow, v, m, s.markIfPreinstalled, s.Sync)
+	s.VersionCheck = versioncheck.New(r, axArrow, s.Advancer, s.Badge, m, time.Now)
 	s.Measuring = measuring.New(r, axArrow, v)
-	s.Cataloguing = cataloguing.New(r, axArrow, s.markIfPreinstalled, s.KnownStars)
 	s.watch = watch.New(watch.Interval(o.versionCheckInterval), s.CheckInstalledVersions)
 	return s
 }
@@ -278,7 +275,7 @@ func (s *arrowService) announceRefreshed(
 	if hub == nil {
 		return
 	}
-	arrow.Stars, _ = s.KnownStars(context.Background(), arrow.Namespace)
+	arrow.Stars, _ = s.store.KnownStars(context.Background(), arrow.Namespace)
 	arrow.AppPlaced = s.recordedApp(context.Background(), arrow.Namespace)
 	hub.BroadcastArrow(apphub.ArrowEvent{Kind: apphub.CatalogUpserted, Arrow: arrow})
 }
@@ -323,9 +320,8 @@ func (s *arrowService) showStars(
 	ctx context.Context,
 	arrow *domain.Arrow,
 ) {
-	s.CheckStars(ctx, *arrow)
 	if arrow.Stars == nil {
-		arrow.Stars, _ = s.KnownStars(ctx, arrow.Namespace)
+		arrow.Stars, _ = s.store.KnownStars(ctx, arrow.Namespace)
 	}
 }
 
@@ -353,6 +349,13 @@ func (s *arrowService) ResolveManifest(
 	return s.store.ResolveManifest(ctx, ns)
 }
 
+func (s *arrowService) ResolveFoundManifest(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	return s.store.ResolveFoundManifest(ctx, ns)
+}
+
 func (s *arrowService) ResolveCatalogued(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -374,47 +377,18 @@ func (s *arrowService) ValidateManifest(
 	return validation.Validation(s.manifold.ParseArrow(data)), nil
 }
 
-// MarkInstalled stays on Send. It is called from inside a runtime projection,
-// and waiting there would close the circular wait newAsynx documents
-// (internal/app/container.go): an arrow worker blocked on axRuntime for the
-// forget cascade while a runtime worker blocks on axArrow for this. Nothing
-// reads the install stamp before the runtime reports the arrow ready anyway.
-func (s *arrowService) MarkInstalled(
-	ctx context.Context,
-	ns domain.Namespace,
-	at time.Time,
-) error {
-	_, err := s.axArrow.Send(ctx, arrowcmds.MarkInstalled{
-		Namespace:   ns,
-		InstalledAt: at,
-	})
-	return err
-}
-
-// MarkUninstalled stays on Send for the same reason MarkInstalled does: it is
-// sent from the same runtime projection, so waiting here would close the same
-// circular wait.
-func (s *arrowService) MarkUninstalled(
+func (s *arrowService) Remove(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	_, err := s.axArrow.Send(ctx, arrowcmds.MarkUninstalled{Namespace: ns})
-	return err
-}
-
-// MarkLastUsed stays on Send for the same reason MarkInstalled does: it is
-// sent from the same runtime projection, so waiting here would close the same
-// circular wait.
-func (s *arrowService) MarkLastUsed(
-	ctx context.Context,
-	ns domain.Namespace,
-	at time.Time,
-) error {
-	_, err := s.axArrow.Send(ctx, arrowcmds.MarkLastUsed{
-		Namespace:  ns,
-		LastUsedAt: at,
-	})
-	return err
+	exists, err := s.axArrow.Exists(ctx, ns.String())
+	if err != nil {
+		return fmt.Errorf("remove: %w", err)
+	}
+	if !exists {
+		return fmt.Errorf("remove: %w", apperrors.ErrNotFound)
+	}
+	return s.Forget(ctx, ns)
 }
 
 func (s *arrowService) Forget(
@@ -427,17 +401,16 @@ func (s *arrowService) Forget(
 func (s *arrowService) Shutdown(
 	ctx context.Context,
 ) error {
-	s.stopChecks(ctx)
+	s.stopMeasuring(ctx)
 	s.store.Stop()
 	return s.axArrow.Shutdown(ctx)
 }
 
-func (s *arrowService) stopChecks(
+func (s *arrowService) stopMeasuring(
 	ctx context.Context,
 ) {
 	half, cancel := shutdown.Share(ctx, 2)
 	defer cancel()
-	s.StopCheckingStars(half)
 	s.StopMeasuring(half)
 }
 

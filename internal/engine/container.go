@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"path/filepath"
 	"time"
 
@@ -124,6 +125,10 @@ func New(
 		return nil, fmt.Errorf("engine container: %w", err)
 	}
 
+	if err := manifold.RemoveLeftClones(dirs.clones); err != nil {
+		slog.WarnContext(ctx, "engine container: remove the clones an earlier Core left", "err", err)
+	}
+
 	es, err := sqlite.NewEventStore(filepath.Join(
 		dirs.events,
 		"netbridge.db",
@@ -190,7 +195,7 @@ func New(
 
 	return &Container{
 		Vault:      v,
-		Manifold:   manifold.New(fetchTimeout, hostLookup(providers), manifoldCacheTTL, manifold.WithFletcher(config.GetManifold().Fletcher.Enabled)),
+		Manifold:   manifold.New(fetchTimeout, hostLookup(providers), manifoldCacheTTL, manifold.WithCloneFolder(dirs.clones), manifold.WithFletcher(config.GetManifold().Fletcher.Enabled)),
 		Wizard:     wiz,
 		Netbridge:  nb,
 		DepTree:    deptree.New(),
@@ -222,6 +227,7 @@ type engineDirs struct {
 	store  string
 	run    string
 	output string
+	clones string
 }
 
 func resolveDirs(
@@ -240,6 +246,9 @@ func resolveDirs(
 	}
 	if dirs.output, err = dirIn(cfg.homeDir, paths.Output, paths.OutputAt); err != nil {
 		return dirs, fmt.Errorf("output dir: %w", err)
+	}
+	if dirs.clones, err = dirIn(cfg.homeDir, paths.Clones, paths.ClonesAt); err != nil {
+		return dirs, fmt.Errorf("clones dir: %w", err)
 	}
 
 	return dirs, nil

@@ -1,6 +1,8 @@
 package logger_test
 
 import (
+	"bufio"
+	"bytes"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
 	"github.com/rabbytesoftware/quiver.core/internal/core/logger"
 	"github.com/rabbytesoftware/quiver.core/internal/core/logring"
+	"github.com/rabbytesoftware/quiver.core/internal/core/metadata"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 )
 
@@ -76,35 +79,40 @@ func TestParseLevel_Default_ReturnsInfo(t *testing.T) {
 	assert.Equal(t, slog.LevelInfo, logger.ParseLevel(""))
 }
 
-func TestBuildHandler_LogsPathError_FallsBackToStderr(t *testing.T) {
+func TestBuildHandler_LogsPathError_FallsBackToStderr(
+	t *testing.T,
+) {
 	cfg := config.Logger{Enabled: false, Level: "info"}
-	roller, handler := logger.BuildHandler("", cfg)
-	assert.Nil(t, roller)
+	handler, end := logger.BuildHandler("", cfg)
 	assert.NotNil(t, handler)
+	assert.NoError(t, end())
 }
 
-func TestBuildHandler_PathsLogsError_FallsBackToStderr(t *testing.T) {
+func TestBuildHandler_PathsLogsError_FallsBackToStderr(
+	t *testing.T,
+) {
 	if runtime.GOOS == "windows" {
 		t.Skip("resolveHome on Windows uses user.Current(), not HOME env var")
 	}
-	// Force os.UserHomeDir() to fail so paths.Logs() returns an error,
-	// causing buildHandler to fall back to a stderr TextHandler.
 	t.Setenv("HOME", "/dev/null/nonexistent")
 
 	cfg := config.Logger{Enabled: true, Level: "info"}
-	roller, handler := logger.BuildHandler("", cfg)
-	assert.Nil(t, roller)
+	handler, end := logger.BuildHandler("", cfg)
 	assert.NotNil(t, handler)
+	assert.NoError(t, end())
 }
 
-func TestBuildHandler_At_UsesProvidedHome(t *testing.T) {
+func TestBuildHandler_At_UsesProvidedHome(
+	t *testing.T,
+) {
 	home := t.TempDir()
 	cfg := config.Logger{Enabled: true, Level: "info"}
-	roller, handler := logger.BuildHandler(home, cfg)
-	require.NotNil(t, roller)
-	assert.NotNil(t, handler)
-	assert.Contains(t, roller.Filename, home)
-	_ = roller.Close()
+	handler, end := logger.BuildHandler(home, cfg)
+
+	slog.New(handler).Info("where am I")
+
+	require.NoError(t, end())
+	assert.FileExists(t, filepath.Join(metadata.GetLogsPathAt(home), "Quiver.log"))
 }
 
 func TestInit_Wrap_DecoratesTheDefaultHandler(
@@ -123,4 +131,91 @@ func TestInit_Wrap_DecoratesTheDefaultHandler(
 	defer stream.Close()
 	require.NoError(t, shutdown())
 	assert.Equal(t, "captured", stream.Replay()[0].Msg)
+}
+
+func TestInitAt_LogsGoOnWhereSomebodyTakesThem(
+	t *testing.T,
+) {
+	t.Run("in the file when nobody reads stdout", func(
+		t *testing.T,
+	) {
+		home := t.TempDir()
+		reader := stdoutPipe(t)
+		require.NoError(t, reader.Close())
+		shutdown := logger.InitAt(home, config.Logger{Enabled: true, Level: "info"})
+
+		slog.Info("still here")
+
+		require.NoError(t, shutdown())
+		written, err := os.ReadFile(filepath.Join(metadata.GetLogsPathAt(home), "Quiver.log"))
+		require.NoError(t, err)
+		assert.Contains(t, string(written), "still here")
+	})
+	t.Run("in the file when nobody takes anything from stdout", func(
+		t *testing.T,
+	) {
+		const lines = 5000
+		home := t.TempDir()
+		stdoutPipe(t)
+		shutdown := logger.InitAt(home, config.Logger{Enabled: true, Level: "info"})
+
+		for range lines {
+			slog.Info("still here")
+		}
+
+		require.NoError(t, shutdown())
+		written, err := os.ReadFile(filepath.Join(metadata.GetLogsPathAt(home), "Quiver.log"))
+		require.NoError(t, err)
+		assert.Equal(t, lines, bytes.Count(written, []byte("still here")))
+	})
+	t.Run("on stdout when the file can't be written", func(
+		t *testing.T,
+	) {
+		home := t.TempDir()
+		reader := stdoutPipe(t)
+		require.NoError(t, os.MkdirAll(filepath.Join(metadata.GetLogsPathAt(home), "Quiver.log"), 0o750))
+		shutdown := logger.InitAt(home, config.Logger{Enabled: true, Level: "info"})
+
+		slog.Info("still here")
+
+		_ = shutdown()
+		line, err := bufio.NewReader(reader).ReadString('\n')
+		require.NoError(t, err)
+		assert.Contains(t, line, "still here")
+	})
+}
+
+func stdoutPipe(
+	t *testing.T,
+) *os.File {
+	t.Helper()
+	reader, writer, err := os.Pipe()
+	require.NoError(t, err)
+	stdout := os.Stdout
+	previous := slog.Default()
+	os.Stdout = writer
+	t.Cleanup(func() {
+		os.Stdout = stdout
+		slog.SetDefault(previous)
+		_ = writer.Close()
+		_ = reader.Close()
+	})
+	return reader
+}
+
+func TestInitAt_ALineAfterTheEnd_OpensNoFile(
+	t *testing.T,
+) {
+	before := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(before) })
+	home := t.TempDir()
+	end := logger.InitAt(home, config.Logger{Enabled: true, Level: "info"})
+	slog.Info("in time")
+	require.NoError(t, end())
+	path := filepath.Join(home, "logs", "Quiver.log")
+	require.NoError(t, os.Remove(path))
+
+	slog.Info("late")
+
+	assert.NoFileExists(t, path)
 }

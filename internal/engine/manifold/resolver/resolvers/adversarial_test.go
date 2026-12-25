@@ -52,6 +52,15 @@ func lsRemotePeeled(t *testing.T, dir string) map[string]string {
 	return tags
 }
 
+func requireGit(
+	t *testing.T,
+) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git CLI not installed")
+	}
+}
+
 func TestAdversarial_Refs_AnnotatedRollingTagRecordsTheCommit(
 	t *testing.T,
 ) {

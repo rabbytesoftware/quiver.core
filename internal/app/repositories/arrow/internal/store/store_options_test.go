@@ -18,8 +18,16 @@ func TestResolveOptions_AppliesThemInOrder(
 	t *testing.T,
 ) {
 	var reported []string
-	first := WithRefreshed(func(domain.Arrow) { reported = append(reported, "first") })
-	second := WithRefreshed(func(domain.Arrow) { reported = append(reported, "second") })
+	first := WithRefreshed(func(
+		domain.Arrow,
+	) {
+		reported = append(reported, "first")
+	})
+	second := WithRefreshed(func(
+		domain.Arrow,
+	) {
+		reported = append(reported, "second")
+	})
 
 	resolveOptions([]Option{first, second}).onRefreshed(domain.Arrow{})
 

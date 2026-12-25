@@ -226,3 +226,19 @@ func TestOutput_QuiverHomeSet_IsUnderIt(
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(home, "output"), got)
 }
+
+func TestClones_IsUnderTheHome(
+	t *testing.T,
+) {
+	home := t.TempDir()
+	t.Setenv("QUIVER_HOME", home)
+
+	usual, err := paths.Clones()
+	require.NoError(t, err)
+	at, err := paths.ClonesAt(home)
+	require.NoError(t, err)
+
+	assert.Equal(t, filepath.Join(home, "clones"), usual)
+	assert.Equal(t, usual, at)
+	assert.DirExists(t, usual)
+}

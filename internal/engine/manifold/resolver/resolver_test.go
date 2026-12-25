@@ -18,46 +18,58 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver/resolvers"
 )
 
-func TestNew_WithZeroTimeout(t *testing.T) {
-	r := New(0, nil)
+func TestNew_WithZeroTimeout(
+	t *testing.T,
+) {
+	r := New(0, nil, "")
 	if r == nil {
 		t.Fatal("New(0) returned nil")
 	}
 }
 
-func TestNew_WithCustomTimeout(t *testing.T) {
-	r := New(10*time.Second, nil)
+func TestNew_WithCustomTimeout(
+	t *testing.T,
+) {
+	r := New(10*time.Second, nil, "")
 	if r == nil {
 		t.Fatal("New(10s) returned nil")
 	}
 }
 
-func TestResolveArrow_InvalidNamespace_Empty(t *testing.T) {
-	r := New(5*time.Second, nil)
+func TestResolveArrow_InvalidNamespace_Empty(
+	t *testing.T,
+) {
+	r := New(5*time.Second, nil, "")
 	_, _, err := r.ResolveArrow(context.Background(), domain.Namespace(""))
 	if err == nil {
 		t.Fatal("expected error for empty namespace")
 	}
 }
 
-func TestResolveArrow_InvalidNamespace_TwoSegments(t *testing.T) {
-	r := New(5*time.Second, nil)
+func TestResolveArrow_InvalidNamespace_TwoSegments(
+	t *testing.T,
+) {
+	r := New(5*time.Second, nil, "")
 	_, _, err := r.ResolveArrow(context.Background(), domain.Namespace("github.com/user"))
 	if err == nil {
 		t.Fatal("expected error for two-segment namespace")
 	}
 }
 
-func TestResolveCollection_InvalidNamespace_Empty(t *testing.T) {
-	r := New(5*time.Second, nil)
+func TestResolveCollection_InvalidNamespace_Empty(
+	t *testing.T,
+) {
+	r := New(5*time.Second, nil, "")
 	_, err := r.ResolveCollection(context.Background(), domain.Namespace(""))
 	if err == nil {
 		t.Fatal("expected error for empty namespace")
 	}
 }
 
-func TestResolveCollection_InvalidNamespace_TwoSegments(t *testing.T) {
-	r := New(5*time.Second, nil)
+func TestResolveCollection_InvalidNamespace_TwoSegments(
+	t *testing.T,
+) {
+	r := New(5*time.Second, nil, "")
 	_, err := r.ResolveCollection(context.Background(), domain.Namespace("github.com/user"))
 	if err == nil {
 		t.Fatal("expected error for two-segment namespace")
@@ -121,29 +133,36 @@ func TestFetchManifest_FirstFetcherSucceeds(t *testing.T) {
 	}
 }
 
-func TestFetchManifest_FirstFetcherFails_SecondSucceeds(t *testing.T) {
-	fetcher1 := &stubFetcher{
-		canResolve: true,
-		data:       nil,
-		err:        resolvers.ErrFetchFailed,
+func TestFetchManifest_FirstFetcherWithoutTheManifest(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name          string
+		firstErr      error
+		wantData      []byte
+		wantErr       error
+		wantSecondRan bool
+	}{
+		{name: "absent there, the second is asked", firstErr: resolvers.ErrNotFound, wantData: []byte("manifest"), wantSecondRan: true},
+		{name: "failed, the second is asked", firstErr: resolvers.ErrFetchFailed, wantData: []byte("manifest"), wantSecondRan: true},
+		{name: "too large there, too large everywhere", firstErr: resolvers.ErrManifestTooLarge, wantErr: resolvers.ErrManifestTooLarge},
 	}
-	fetcher2 := &stubFetcher{
-		canResolve: true,
-		data:       []byte("manifest"),
-		err:        nil,
-	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			second := &stubFetcher{canResolve: true, data: []byte("manifest")}
+			r := &resolver{
+				timeout:  5 * time.Second,
+				fetchers: []resolvers.Fetcher{&stubFetcher{canResolve: true, err: tc.firstErr}, second},
+			}
 
-	r := &resolver{
-		timeout:  5 * time.Second,
-		fetchers: []resolvers.Fetcher{fetcher1, fetcher2},
-	}
+			data, _, err := r.fetchManifest(context.Background(), "github.com/user/repo", []string{"arrow.yaml"})
 
-	data, _, err := r.fetchManifest(context.Background(), domain.Namespace("github.com/user/repo"), []string{"arrow.yaml"})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if string(data) != "manifest" {
-		t.Errorf("data = %q, want manifest", data)
+			require.ErrorIs(t, err, tc.wantErr)
+			assert.Equal(t, tc.wantData, data)
+			assert.Equal(t, tc.wantSecondRan, second.called)
+		})
 	}
 }
 
@@ -282,8 +301,10 @@ func TestResolveArrow_WithAUID(t *testing.T) {
 	}
 }
 
-func TestResolveArrow_InvalidNamespace_BadFormat(t *testing.T) {
-	r := New(5*time.Second, nil)
+func TestResolveArrow_InvalidNamespace_BadFormat(
+	t *testing.T,
+) {
+	r := New(5*time.Second, nil, "")
 	_, _, err := r.ResolveArrow(context.Background(), domain.Namespace("invalid"))
 	if err == nil {
 		t.Fatal("expected error for invalid namespace format")
@@ -406,8 +427,10 @@ func TestResolveArrowAt_MarkdownFirst(t *testing.T) {
 	}
 }
 
-func TestResolveArrowAt_EmptyPath_ReturnsError(t *testing.T) {
-	r := New(5*time.Second, nil)
+func TestResolveArrowAt_EmptyPath_ReturnsError(
+	t *testing.T,
+) {
+	r := New(5*time.Second, nil, "")
 	_, _, err := r.ResolveArrowAt(
 		context.Background(),
 		domain.Namespace("github.com/rabbytesoftware/quiver.essentials/appimage-runtime"),
@@ -418,8 +441,10 @@ func TestResolveArrowAt_EmptyPath_ReturnsError(t *testing.T) {
 	}
 }
 
-func TestResolveArrowAt_InvalidNamespace_ReturnsError(t *testing.T) {
-	r := New(5*time.Second, nil)
+func TestResolveArrowAt_InvalidNamespace_ReturnsError(
+	t *testing.T,
+) {
+	r := New(5*time.Second, nil, "")
 	_, _, err := r.ResolveArrowAt(context.Background(), domain.Namespace("invalid"), "tools/x")
 	if err == nil {
 		t.Fatal("expected error for invalid namespace format")
@@ -483,57 +508,69 @@ func statusServer(
 	status int,
 ) hosts.Lookup {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(
+		w http.ResponseWriter,
+		_ *http.Request,
+	) {
 		w.WriteHeader(status)
 	}))
 	t.Cleanup(server.Close)
-	return func(_ domain.Namespace) (hosts.Host, bool) {
+	return func(
+		_ domain.Namespace,
+	) (hosts.Host, bool) {
 		return rawHost{base: server.URL}, true
 	}
 }
 
-func TestFetchManifest_ClassifiesAbsence(t *testing.T) {
-	gitNoneFound := fmt.Errorf("%w: none of [ARROW.md arrow.yaml] found", resolvers.ErrNotFound)
-	gitCloneFailed := fmt.Errorf("%w: clone https://example: dial tcp: i/o timeout", resolvers.ErrFetchFailed)
+func requireAll(
+	t *testing.T,
+	err error,
+	wanted []error,
+) {
+	t.Helper()
+	for _, want := range wanted {
+		require.ErrorIs(t, err, want)
+	}
+}
+
+func TestFetchManifest_ClassifiesAbsence(
+	t *testing.T,
+) {
+	refless := domain.Namespace("github.com/user/repo")
+	pinned := refless.WithRef("v1.0.0")
+	noneFound := fmt.Errorf("%w: none of [ARROW.md arrow.yaml] found", resolvers.ErrNotFound)
+	cloneFailed := fmt.Errorf("%w: clone https://example: dial tcp: i/o timeout", resolvers.ErrFetchFailed)
 
 	testCases := []struct {
-		name              string
-		namespace         domain.Namespace
-		httpStatus        int
-		gitErr            error
-		wantManifestMiss  bool
-		wantIs            error
-		wantGitErr        error
-		wantGitFetcherRan bool
+		name             string
+		namespace        domain.Namespace
+		httpStatus       int
+		gitErr           error
+		wantManifestMiss bool
+		wantIs           []error
+		wantGitRan       bool
 	}{
-		{name: "http 404 and git none found", namespace: "github.com/user/repo", httpStatus: http.StatusNotFound, gitErr: gitNoneFound, wantManifestMiss: true, wantIs: resolvers.ErrNotFound, wantGitFetcherRan: true},
-		{name: "http 500 and git not found", namespace: "github.com/user/repo@v1.0.0", httpStatus: http.StatusInternalServerError, gitErr: gitNoneFound, wantIs: resolvers.ErrFetchFailed, wantGitFetcherRan: true},
-		{name: "http 503 and git not found", namespace: "github.com/user/repo@v1.0.0", httpStatus: http.StatusServiceUnavailable, gitErr: gitNoneFound, wantIs: resolvers.ErrFetchFailed, wantGitFetcherRan: true},
-		{name: "http rate limited and git not found", namespace: "github.com/user/repo@v1.0.0", httpStatus: http.StatusTooManyRequests, gitErr: gitNoneFound, wantIs: resolvers.ErrFetchFailed, wantGitFetcherRan: true},
-		{name: "refless http 404 and git transport failure", namespace: "github.com/user/repo", httpStatus: http.StatusNotFound, gitErr: gitCloneFailed, wantIs: resolvers.ErrFetchFailed, wantGitErr: gitCloneFailed, wantGitFetcherRan: true},
-		{name: "pinned ref http 404 skips git transport failure", namespace: "github.com/user/repo@v1.0.0", httpStatus: http.StatusNotFound, gitErr: gitCloneFailed, wantManifestMiss: true, wantIs: resolvers.ErrNotFound, wantGitFetcherRan: false},
+		{name: "http 404 and git none found", namespace: refless, httpStatus: http.StatusNotFound, gitErr: noneFound, wantManifestMiss: true, wantIs: []error{resolvers.ErrNotFound}, wantGitRan: true},
+		{name: "http 500 and git not found", namespace: pinned, httpStatus: http.StatusInternalServerError, gitErr: noneFound, wantIs: []error{resolvers.ErrFetchFailed}, wantGitRan: true},
+		{name: "http 503 and git not found", namespace: pinned, httpStatus: http.StatusServiceUnavailable, gitErr: noneFound, wantIs: []error{resolvers.ErrFetchFailed}, wantGitRan: true},
+		{name: "http rate limited and git not found", namespace: pinned, httpStatus: http.StatusTooManyRequests, gitErr: noneFound, wantIs: []error{resolvers.ErrFetchFailed}, wantGitRan: true},
+		{name: "http rate limited and git transport failure", namespace: pinned, httpStatus: http.StatusTooManyRequests, gitErr: cloneFailed, wantIs: []error{resolvers.ErrFetchFailed, cloneFailed}, wantGitRan: true},
+		{name: "refless http 404 and git transport failure", namespace: refless, httpStatus: http.StatusNotFound, gitErr: cloneFailed, wantIs: []error{resolvers.ErrFetchFailed, cloneFailed}, wantGitRan: true},
+		{name: "pinned ref http 404 skips git", namespace: pinned, httpStatus: http.StatusNotFound, gitErr: cloneFailed, wantManifestMiss: true, wantIs: []error{resolvers.ErrNotFound}},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			gitFetcher := &stubFetcher{canResolve: true, err: tc.gitErr}
-			r := &resolver{
-				timeout: 5 * time.Second,
-				fetchers: []resolvers.Fetcher{
-					resolvers.NewHTTP(statusServer(t, tc.httpStatus)),
-					gitFetcher,
-				},
-			}
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			git := &stubFetcher{canResolve: true, err: tc.gitErr}
+			rawFiles := resolvers.NewHTTP(statusServer(t, tc.httpStatus))
+			r := &resolver{timeout: 5 * time.Second, fetchers: []resolvers.Fetcher{rawFiles, git}}
 
 			_, _, err := r.ResolveArrow(context.Background(), tc.namespace)
 
-			require.Error(t, err)
-			assert.ErrorIs(t, err, tc.wantIs)
+			requireAll(t, err, tc.wantIs)
 			assert.Equal(t, tc.wantManifestMiss, errors.Is(err, ErrManifestNotFound))
-			assert.Equal(t, tc.wantGitFetcherRan, gitFetcher.called,
-				"a pinned ref absent at the http fetcher must short-circuit before trying git")
-			if tc.wantGitErr != nil {
-				assert.ErrorIs(t, err, tc.wantGitErr)
-			}
+			assert.Equal(t, tc.wantGitRan, git.called)
 		})
 	}
 }
