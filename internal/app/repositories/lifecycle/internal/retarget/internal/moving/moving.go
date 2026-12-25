@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
@@ -146,7 +145,7 @@ func giveUp(
 	if !isLasting(reason) && !errors.Is(reason, apperrors.ErrStateViolation) {
 		return reason
 	}
-	for _, move := range slices.Backward(done) {
+	for _, move := range done {
 		if err := move(ctx, to, from); err != nil {
 			return &undoneError{reason: reason, cause: err}
 		}

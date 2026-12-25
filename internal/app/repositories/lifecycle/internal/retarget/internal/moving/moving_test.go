@@ -225,14 +225,14 @@ func TestGoOn_AMoveThatCanNeverPass_IsUndone(
 			"the state", "state to nightly", apperrors.ErrAlreadyExists,
 			[]string{
 				"folder stable nightly", "ports stable nightly", "output stable nightly", "state stable nightly",
-				"output nightly stable", "ports nightly stable", "folder nightly stable",
+				"folder nightly stable", "ports nightly stable", "output nightly stable",
 			},
 		},
 		{
 			"the row", "row", apperrors.ErrAlreadyExists,
 			[]string{
 				"folder stable nightly", "ports stable nightly", "output stable nightly", "state stable nightly",
-				"state nightly stable", "output nightly stable", "ports nightly stable", "folder nightly stable",
+				"folder nightly stable", "ports nightly stable", "output nightly stable", "state nightly stable",
 			},
 		},
 	}
@@ -265,7 +265,7 @@ func TestGoOn_WhatCanPassLater_IsNotGivenUp(
 		{
 			"a move that can't be undone yet",
 			map[string]error{"state to nightly": apperrors.ErrAlreadyExists, "ports to stable": assert.AnError},
-			map[string]domain.Namespace{"folder": nightly, "ports": nightly, "output": stable, "state": stable},
+			map[string]domain.Namespace{"folder": stable, "ports": nightly, "output": nightly, "state": stable},
 		},
 		{"the old row can't go yet", map[string]error{"remove": assert.AnError}, allAt(nightly)},
 	}
