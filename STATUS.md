@@ -1,5 +1,5 @@
-WORKING the rounds of 50e8a28e, 4a5e20d3 and f45b543b are running. FINISHED before: 2dd27fb1, da23a83a
-2026-12-25T03:26:37Z
+WORKING the rounds of 50e8a28e, 4a5e20d3 and bf128839 are running. FINISHED before: 2dd27fb1, da23a83a
+2026-12-25T03:32:03Z
 
 Hashes: claude/atlantis-pr-misc-runaway 2dd27fb1 (on 1414726d), merged back into claude/atlantis-runaway da23a83a.
 
@@ -13,7 +13,7 @@ None.
 |---|---|---|
 | claude/atlantis-ends (39, 40, 43) | 50e8a28e | pushed, its round is running |
 | claude/atlantis-own-update (41) | 4a5e20d3 | pushed, its round is running |
-| claude/atlantis-misc (42) | f45b543b | pushed, its round comes after those two |
+| claude/atlantis-misc (42, and the steps below) | bf128839 | pushed, its round comes after those two |
 
 ### 39. A program that ended before its kill
 
@@ -53,6 +53,12 @@ None.
 - `tree_windows.go`, `endOne`: after a refusal the handle is waited on within the same patience. Only one that is still there is a failure, with the refusal as its reason.
 - Test: `TestEndOne_TheSystemRefuses_OnlyOneThatIsStillThereIsAFailure`, with a real program and the refusal put in behind a field of `tree`, because it can't be brought about for certain. Compiled with `GOOS=windows go test -c`; it hasn't run on Windows yet.
 - `process/base_process.go`, `endFirstAlone`: the first process is waited for whatever the refusal said, and only when it goes on is the rest ended with it. `TestEndFirstAlone_TheSystemRefuses_OnlyOneThatGoesOnIsKilledWithTheRest` fails 20 of 20 times without it, on Linux, with the refusal put in.
+
+### A fault of my own from point 30: steps that never end
+
+- `tests/kit/held_step_unix.go`, from 8da8872a: the step of a simulated crash waits on a pipe of the test. When the test was over nobody opened that pipe any more, so its shell waited for good, without using a processor. Each run of the crash tests left four; I found 515 of them here, all of my own runs. My earlier "no process left" was about the pairs of Cores, and the crash tests weren't looked at for this.
+- Mend: when the test ends it opens both pipes and closes them, so whoever still waits goes on and ends. Three runs of the crash suite leave 12 shells at 2dd27fb1 and none at bf128839.
+- It is on claude/atlantis-misc only. claude/atlantis-pr-misc-runaway, claude/atlantis-runaway and claude/atlantis-ends have the same file without it, so it should go where they go.
 
 ## Fault 1: neither Core leaves
 
