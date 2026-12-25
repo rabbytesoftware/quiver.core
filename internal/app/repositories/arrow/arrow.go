@@ -178,6 +178,7 @@ type Arrow interface {
 	Shutdown(
 		ctx context.Context,
 	) error
+
 	OnArrowAdded(
 		fn func(
 			ctx context.Context,
