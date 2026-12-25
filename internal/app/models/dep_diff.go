@@ -18,3 +18,14 @@ func (d DepDiff) Lost() []domain.Namespace {
 	}
 	return lost
 }
+
+func (d DepDiff) Gained() []domain.Namespace {
+	gained := make([]domain.Namespace, 0, len(d.Added)+len(d.Constrained))
+	for _, edge := range d.Added {
+		gained = append(gained, edge.Identity())
+	}
+	for _, changed := range d.Constrained {
+		gained = append(gained, changed.After())
+	}
+	return gained
+}

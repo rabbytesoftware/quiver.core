@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -64,11 +65,7 @@ func (d *Dropping) DroppedBy(
 	if err != nil {
 		return nil, err
 	}
-	kept, err := d.MeantBy(ctx, *target.Arrow)
-	if err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(dropped, func(ns domain.Namespace) bool { return slices.Contains(kept, ns) }), nil
+	return slices.DeleteFunc(slices.Clone(dropped), target.Arrow.Targets[d.platform].Needs), nil
 }
 
 func (d *Dropping) neededBefore(
@@ -76,6 +73,9 @@ func (d *Dropping) neededBefore(
 	ns domain.Namespace,
 ) ([]domain.Namespace, error) {
 	row, err := d.Rows.Get(ctx, ns)
+	if errors.Is(err, apperrors.ErrNotFound) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", ns, err)
 	}
@@ -112,10 +112,9 @@ func (d *Dropping) Mark(
 	if err != nil {
 		return nil, err
 	}
-	kept := target.Targets[d.platform].Meant(rows)
 	for _, declared := range lost {
 		ns, found := domain.DependencyEdge{Namespace: declared}.Meant(rows)
-		if !found || slices.Contains(kept, ns) || slices.Contains(dropped, ns) {
+		if !found || target.Targets[d.platform].Needs(ns) || slices.Contains(dropped, ns) {
 			continue
 		}
 		if err := d.Library.MarkDropped(ctx, ns); err != nil {
@@ -129,13 +128,33 @@ func (d *Dropping) Mark(
 func (d *Dropping) Yield(
 	ctx context.Context,
 	dropped []domain.Namespace,
+	gained []domain.Namespace,
 ) error {
 	for _, ns := range dropped {
 		if err := d.yield(ctx, ns); err != nil {
 			return fmt.Errorf("make way for what replaces %s: %w", ns, err)
 		}
 	}
+	rows, err := d.rows(ctx)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.InstalledAt.IsZero() || !isVersionOfAny(row.Namespace, gained) {
+			continue
+		}
+		if err := d.Names.YieldNames(ctx, row.Namespace); err != nil {
+			return fmt.Errorf("make way for another version of %s: %w", row.Namespace, err)
+		}
+	}
 	return nil
+}
+
+func isVersionOfAny(
+	ns domain.Namespace,
+	arrows []domain.Namespace,
+) bool {
+	return slices.ContainsFunc(arrows, func(arrow domain.Namespace) bool { return arrow.BareNamespace() == ns.BareNamespace() })
 }
 
 func (d *Dropping) yield(
@@ -194,12 +213,24 @@ func (d *Dropping) Restore(
 	takers = slices.DeleteFunc(takers, func(ns domain.Namespace) bool { return slices.Contains(needed, ns) })
 	failures := []error{}
 	for _, row := range rows {
-		if !slices.Contains(needed, row.Namespace) {
+		if slices.Contains(takers, row.Namespace) {
 			continue
 		}
-		failures = append(failures, d.takeBack(ctx, row, takers))
+		failures = append(failures, d.restore(ctx, row, needed, takers))
 	}
 	return errors.Join(failures...)
+}
+
+func (d *Dropping) restore(
+	ctx context.Context,
+	row domain.Arrow,
+	needed []domain.Namespace,
+	takers []domain.Namespace,
+) error {
+	if !slices.Contains(needed, row.Namespace) {
+		return d.keep(ctx, row.Namespace, takers)
+	}
+	return d.takeBack(ctx, row, takers)
 }
 
 func (d *Dropping) takeBack(

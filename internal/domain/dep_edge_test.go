@@ -51,19 +51,13 @@ func TestDependencyEdge_Means(
 	}
 }
 
-func row(
-	selector string,
-	installed time.Time,
-	dropped bool,
-) domain.Arrow {
-	return domain.Arrow{Namespace: domain.Namespace("github.com/acme/library").WithRef(selector), InstalledAt: installed, Dropped: dropped}
-}
-
 func TestDependencyEdge_Meant(
 	t *testing.T,
 ) {
 	const library = domain.Namespace("github.com/acme/library")
-	first, second := time.Unix(1, 0), time.Unix(2, 0)
+	older, newer := library.WithRef("v1"), library.WithRef("v2")
+	installedAt := time.Unix(1, 0)
+	installed := domain.Arrow{Namespace: older, InstalledAt: installedAt}
 	testCases := []struct {
 		name     string
 		selector string
@@ -72,13 +66,14 @@ func TestDependencyEdge_Meant(
 		found    bool
 	}{
 		{"nothing is there", "", nil, "", false},
-		{"another selector", "v3", []domain.Arrow{row("v1", first, false)}, "", false},
-		{"its selector", "V1", []domain.Arrow{row("v2", second, false), row("v1", first, true)}, library.WithRef("v1"), true},
-		{"the one that isn't marked", "", []domain.Arrow{row("v2", second, true), row("v1", first, false)}, library.WithRef("v1"), true},
-		{"the first of two that aren't", "", []domain.Arrow{row("v2", second, false), row("v1", first, false)}, library.WithRef("v2"), true},
-		{"the oldest of two that are", "", []domain.Arrow{row("v2", second, true), row("v1", first, true)}, library.WithRef("v1"), true},
-		{"one that is installed", "", []domain.Arrow{row("v2", time.Time{}, false), row("v1", first, true)}, library.WithRef("v1"), true},
-		{"none is installed", "", []domain.Arrow{row("v2", time.Time{}, false), row("v1", time.Time{}, false)}, library.WithRef("v2"), true},
+		{"another selector", "v3", []domain.Arrow{installed}, "", false},
+		{"its selector", "V1", []domain.Arrow{{Namespace: newer, InstalledAt: installedAt}, installed}, older, true},
+		{"the first that is installed", "", []domain.Arrow{{Namespace: newer, InstalledAt: installedAt}, installed}, newer, true},
+		{"one that isn't installed", "", []domain.Arrow{{Namespace: newer}, installed}, older, true},
+		{"one an update brought", "", []domain.Arrow{{Namespace: newer, InstalledAt: installedAt, Brought: true}, installed}, older, true},
+		{"one an update dropped", "", []domain.Arrow{{Namespace: newer, InstalledAt: installedAt, Dropped: true}, installed}, newer, true},
+		{"only one an update brought", "", []domain.Arrow{{Namespace: newer, InstalledAt: installedAt, Brought: true}, {Namespace: older}}, newer, true},
+		{"none is installed", "", []domain.Arrow{{Namespace: newer}, {Namespace: older}}, newer, true},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

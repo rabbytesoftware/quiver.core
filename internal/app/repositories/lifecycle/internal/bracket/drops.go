@@ -15,6 +15,7 @@ type Drops interface {
 	Yield(
 		ctx context.Context,
 		dropped []domain.Namespace,
+		gained []domain.Namespace,
 	) error
 	Return(
 		ctx context.Context,

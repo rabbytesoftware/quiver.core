@@ -109,6 +109,7 @@ manifold contexts) — in those uses the installation fields stay zero.
 | `LastUsedAt`           | `time.Time`                         | Timestamp written when an `_execute` run completes successfully; zero if the arrow has never been run. |
 | `UserInstalled`        | `bool`                              | True when a user explicitly installed this arrow; false for deps.     |
 | `Dropped`              | `bool`                              | True from the update that drops this dependency, or that installs it anew, until it is uninstalled or something needs it. |
+| `Brought`              | `bool`                              | True for a marked row that was installed after it was marked: an update brought it and isn't recorded yet. Set with `InstalledAt`, ends with `Dropped`. |
 | `SelectorKind`         | `SelectorKind`                      | How the selector is followed: `pin` (the zero value), `channel`, `constraint`, `commit`, refined by the ref it named at creation (`pin:tag`, `pin:branch`, `channel:ordered`, `channel:pointer`, `channel:branch`; `Family()` maps back). Decided at creation and stored. |
 | `Resolved`             | `Resolved{Ref, Commit, Fingerprint}`| What is installed: the ref, its full commit, and a fingerprint (the commit today). Moved only by an advance or an adoption. |
 | `Available`            | `*Available{Ref, Commit}`           | What the last version check found ahead of `Resolved`; `nil` when current. "Outdated" is derived from it. |

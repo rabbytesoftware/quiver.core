@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -242,6 +243,7 @@ func TestDroppedBy(
 		{"what was needed before an update that was cut off", downloadjob.VerbUpdate, func(now *shelf) {
 			now.kept, now.needs = domain.Available{Ref: "v1", Commit: "c1"}, []domain.Namespace{newer}
 		}, []domain.Namespace{newer}, nil},
+		{"the row is gone", downloadjob.VerbUpdate, func(now *shelf) { now.refused["get"] = apperrors.ErrNotFound }, nil, nil},
 		{"the row can't be read", downloadjob.VerbUpdate, func(now *shelf) { now.refused["get"] = assert.AnError }, nil, assert.AnError},
 		{"the library can't be read", downloadjob.VerbUpdate, func(now *shelf) { now.refused["list"] = assert.AnError }, nil, assert.AnError},
 	}
@@ -260,17 +262,6 @@ func TestDroppedBy(
 	}
 }
 
-func TestDroppedBy_WhatWasNeededIsKnownButNotWhatIs(
-	t *testing.T,
-) {
-	now := newShelf()
-	now.kept, now.target, now.refused["list"] = domain.Available{Ref: "v1", Commit: "c1"}, naming(tools), assert.AnError
-
-	_, err := now.dropping().DroppedBy(t.Context(), downloadjob.Job{Namespace: app, Verb: downloadjob.VerbUpdate})
-
-	require.ErrorIs(t, err, assert.AnError)
-}
-
 func TestYield_OnlyWhatNothingNeedsMakesWay(
 	t *testing.T,
 ) {
@@ -286,17 +277,31 @@ func TestYield_OnlyWhatNothingNeedsMakesWay(
 		{"that can't be read", func(now *shelf) { now.refused["who needs it"] = assert.AnError }, nil, assert.AnError},
 		{"its row can't be read", func(now *shelf) { now.refused["get"] = assert.AnError }, nil, assert.AnError},
 		{"its names can't be moved", func(now *shelf) { now.refused["yield"] = assert.AnError }, []string{yielded}, assert.AnError},
+		{"the library can't be read", func(now *shelf) { now.refused["list"] = assert.AnError }, []string{yielded}, assert.AnError},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			now := newShelf()
 			tc.change(now)
 
-			require.ErrorIs(t, now.dropping().Yield(t.Context(), []domain.Namespace{library}), tc.err)
+			require.ErrorIs(t, now.dropping().Yield(t.Context(), []domain.Namespace{library}, []domain.Namespace{gone}), tc.err)
 
 			assert.Equal(t, tc.want, now.calls)
 		})
 	}
+}
+
+func TestYield_OtherVersionsMakeWayForOneThatIsNew(
+	t *testing.T,
+) {
+	now := newShelf()
+	now.rows[newer] = domain.Arrow{Namespace: newer}
+
+	require.NoError(t, now.dropping().Yield(t.Context(), nil, []domain.Namespace{newer}))
+	assert.Equal(t, []string{"yield " + library.String()}, now.calls)
+	now.refused["yield"] = assert.AnError
+
+	require.ErrorIs(t, now.dropping().Yield(t.Context(), nil, []domain.Namespace{newer}), assert.AnError)
 }
 
 func TestReturn_WhatTheTargetNeedsHasItsNames(
@@ -372,4 +377,17 @@ func naming(
 	ns domain.Namespace,
 ) *domain.Arrow {
 	return &domain.Arrow{Targets: map[domain.OS]domain.Target{domain.OSLinuxAMD64: {Tools: []domain.DependencyEdge{{Namespace: ns}}}}}
+}
+
+func TestRestore_AnotherVersionHasItsNamesBackToo(
+	t *testing.T,
+) {
+	now := newShelf()
+	now.rows[asked], now.states[asked] = domain.Arrow{Namespace: asked, Dropped: true}, domain.ArrowStateReady
+	replaced := *naming(tools)
+	replaced.Namespace = app
+
+	require.NoError(t, now.dropping().Restore(t.Context(), replaced, []domain.Namespace{library}))
+
+	assert.Equal(t, []string{"regain " + library.String(), "needed " + library.String(), "regain " + asked.String()}, now.calls)
 }

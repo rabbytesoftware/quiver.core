@@ -3,6 +3,7 @@ package bracket
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -33,8 +34,9 @@ func (d drops) Mark(
 func (d drops) Yield(
 	_ context.Context,
 	dropped []domain.Namespace,
+	gained []domain.Namespace,
 ) error {
-	return d.note("yield", dropped)
+	return d.note("yield", append(slices.Clone(dropped), gained...))
 }
 
 func (d drops) Return(
@@ -73,7 +75,7 @@ func TestStage_WhatIsDroppedIsMarkedBeforeAndMakesWayAfter(
 ) {
 	const (
 		marked  = "mark[" + string(droppedLibrary) + "]"
-		yielded = "yield[" + string(droppedLibrary) + "]"
+		yielded = "yield[" + string(droppedLibrary) + " github.com/acme/library@v2.*]"
 	)
 	testCases := []struct {
 		name    string

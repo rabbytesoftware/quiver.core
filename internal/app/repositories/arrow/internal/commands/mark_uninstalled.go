@@ -40,6 +40,6 @@ func (c MarkUninstalled) EmitEvent(
 	updated := *current
 	updated.InstalledAt = time.Time{}
 	updated.Usage = nil
-	updated.Dropped = false
+	updated.Dropped, updated.Brought = false, false
 	return updated
 }

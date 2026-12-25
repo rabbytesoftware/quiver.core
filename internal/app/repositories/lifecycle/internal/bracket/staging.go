@@ -13,7 +13,8 @@ func (u *updater) stage(
 	current *domain.Arrow,
 	target manifest.Fetched,
 ) (*domain.Arrow, error) {
-	dropped, err := u.drops.Mark(ctx, u.graph.DiffDeps(current, target.Arrow).Lost(), *target.Arrow)
+	diff := u.graph.DiffDeps(current, target.Arrow)
+	dropped, err := u.drops.Mark(ctx, diff.Lost(), *target.Arrow)
 	if err != nil {
 		return nil, err
 	}
@@ -21,5 +22,5 @@ func (u *updater) stage(
 	if err != nil {
 		return nil, err
 	}
-	return staged, u.drops.Yield(ctx, dropped)
+	return staged, u.drops.Yield(ctx, dropped, diff.Gained())
 }

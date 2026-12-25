@@ -37,6 +37,6 @@ func (c MarkNeeded) EmitEvent(
 	current *domain.Arrow,
 ) domain.Arrow {
 	next := *current
-	next.Dropped = false
+	next.Dropped, next.Brought = false, false
 	return next
 }

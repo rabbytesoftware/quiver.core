@@ -48,20 +48,6 @@ func (e DependencyEdge) Meant(
 	if len(matching) == 0 {
 		return "", false
 	}
-	installed := slices.DeleteFunc(slices.Clone(matching), func(version Arrow) bool { return version.InstalledAt.IsZero() })
-	if len(installed) == 0 {
-		return matching[0].Namespace, true
-	}
-	standing := slices.IndexFunc(installed, func(version Arrow) bool { return !version.Dropped })
-	if standing >= 0 {
-		return installed[standing].Namespace, true
-	}
-	return slices.MinFunc(installed, byInstall).Namespace, true
-}
-
-func byInstall(
-	one Arrow,
-	other Arrow,
-) int {
-	return one.InstalledAt.Compare(other.InstalledAt)
+	standing := slices.IndexFunc(matching, func(version Arrow) bool { return !version.InstalledAt.IsZero() && !version.Brought })
+	return matching[max(standing, 0)].Namespace, true
 }

@@ -117,7 +117,17 @@ func (y *Yielding) GiveBack(
 	}
 	failures := []error{y.putBack(ctx, l, workdir, from)}
 	for i, place := range y.places(l) {
-		failures = append(failures, y.giveBackTo(l, place, filepath.Join(workdir, aside, strconv.Itoa(i)), takers))
+		failures = append(failures, y.giveBackTo(l, place, filepath.Join(workdir, aside, strconv.Itoa(i)), takers)...)
+	}
+	return worstOf(failures)
+}
+
+func worstOf(
+	failures []error,
+) error {
+	broken := slices.DeleteFunc(slices.Clone(failures), func(failure error) bool { return errors.Is(failure, ErrTaken) })
+	if err := errors.Join(broken...); err != nil {
+		return err
 	}
 	return errors.Join(failures...)
 }
@@ -144,16 +154,15 @@ func (y *Yielding) giveBackTo(
 	place string,
 	kept string,
 	takers map[string]string,
-) error {
+) (failures []error) {
 	entries, err := entriesIn(kept)
 	if err != nil {
-		return err
+		return []error{err}
 	}
-	failures := []error{}
 	for _, entry := range entries {
 		failures = append(failures, y.giveBack(l, entry, filepath.Join(place, filepath.Base(entry)), takers))
 	}
-	return errors.Join(failures...)
+	return failures
 }
 
 func entriesIn(

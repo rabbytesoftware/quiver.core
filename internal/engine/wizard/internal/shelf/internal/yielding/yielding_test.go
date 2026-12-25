@@ -328,3 +328,20 @@ func TestForget(
 	assert.NoDirExists(t, filepath.Join(d.owner.Workdir, aside))
 	assert.NoError(t, d.giveBack(t, refuse))
 }
+
+func TestGiveBack_AFailureIsNotTakenForANameThatIsHeld(
+	t *testing.T,
+) {
+	d := newDesk(t)
+	d.link()
+	require.NoError(t, d.names.yielding(os.Rename).SetAside(t.Context(), models.Layout{}, d.owner))
+	d.write(t, "stranger")
+	d.names.notPutBack = assert.AnError
+
+	err := d.giveBack(t, os.Rename)
+
+	require.ErrorIs(t, err, assert.AnError)
+	require.NotErrorIs(t, err, ErrTaken)
+	d.names.notPutBack = nil
+	assert.ErrorIs(t, d.giveBack(t, os.Rename), ErrTaken)
+}

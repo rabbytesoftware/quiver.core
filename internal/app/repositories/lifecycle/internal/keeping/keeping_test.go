@@ -12,6 +12,8 @@ import (
 
 const wantServer = "want github.com/acme/server@stable"
 
+var installedAt = time.Unix(1, 0)
+
 func TestMarkParent(
 	t *testing.T,
 ) {
@@ -186,23 +188,30 @@ func TestIsNeeded_WhoseManifestCounts(
 	}
 }
 
-func TestIsNeeded_ANameWithoutASelectorMeansOneRow(
+func TestIsNeeded_ANameWithoutASelector(
 	t *testing.T,
 ) {
 	newer := server.WithRef("v2.*")
-	family := newFamily()
-	family.linked = nil
-	family.rows = []domain.Arrow{
-		{Namespace: newer, InstalledAt: time.Unix(2, 0), Dropped: true},
-		{Namespace: server, InstalledAt: time.Unix(1, 0)},
-		naming(maps, domain.OSLinuxAMD64, server.BareNamespace()),
+	testCases := []struct {
+		name   string
+		asked  domain.Arrow
+		beside []domain.Arrow
+		want   bool
+	}{
+		{"keeps every version", domain.Arrow{Namespace: newer, Dropped: true}, []domain.Arrow{{Namespace: server, InstalledAt: installedAt}}, true},
+		{"not one an update brought beside it", domain.Arrow{Namespace: newer, Dropped: true, Brought: true}, []domain.Arrow{{Namespace: server, InstalledAt: installedAt}}, false},
+		{"one an update brought, when there is no other", domain.Arrow{Namespace: newer, Dropped: true, Brought: true}, nil, true},
 	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			family := newFamily()
+			tc.asked.InstalledAt, family.linked = installedAt, nil
+			family.rows = append([]domain.Arrow{tc.asked, naming(maps, domain.OSLinuxAMD64, server.BareNamespace())}, tc.beside...)
 
-	stands, err := family.keeping().IsNeeded(t.Context(), family.rows[1], "")
-	require.NoError(t, err)
-	goes, err := family.keeping().IsNeeded(t.Context(), family.rows[0], "")
+			needed, err := family.keeping().IsNeeded(t.Context(), tc.asked, "")
 
-	require.NoError(t, err)
-	assert.True(t, stands)
-	assert.False(t, goes)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, needed)
+		})
+	}
 }

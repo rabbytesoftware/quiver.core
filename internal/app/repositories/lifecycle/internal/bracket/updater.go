@@ -191,13 +191,16 @@ func (u *updater) keepInstalled(
 ) error {
 	installed, err := u.arrow.InstalledManifest(ctx, current.Namespace)
 	if err != nil {
-		return err
+		return fmt.Errorf("read what is installed: %w", err)
 	}
 	installed.Needs, err = u.look.MeantBy(ctx, current)
 	if err != nil {
-		return err
+		return fmt.Errorf("what is needed so far: %w", err)
 	}
-	return u.manifests.KeepInstalled(current.Namespace, installed)
+	if err := u.manifests.KeepInstalled(current.Namespace, installed); err != nil {
+		return fmt.Errorf("keep what is installed: %w", err)
+	}
+	return nil
 }
 
 func (u *updater) stopAndBegin(

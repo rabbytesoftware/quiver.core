@@ -646,8 +646,8 @@ sequenceDiagram
    failed update has lost nothing. A changed selector (`lib@v1.*` to `lib@v2.*`) is both: the
    row of the new one is installed and the old row is marked. When the same row answers to both
    declarations, as for one without a selector, nothing changes. A declaration
-   without a selector means one row (`DependencyEdge.Meant`): the installed one that isn't marked,
-   or, when all are, the oldest. The rows the installed version names are worked out once, before
+   without a selector that is lost means one row (`DependencyEdge.Meant`): the installed one it
+   resolves to, leaving out what an update brought that isn't recorded yet (`Brought`). The rows the installed version names are worked out once, before
    anything is marked, and kept with its manifest, so a restore knows them after a crash as well.
    A row the user asked for isn't marked. Two updates that drop the same row go one after the
    other: the job of the second stays `queued` until the first is recorded or undone, as one whose

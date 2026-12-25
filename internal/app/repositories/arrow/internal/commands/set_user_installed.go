@@ -38,6 +38,6 @@ func (c SetUserInstalled) EmitEvent(
 ) domain.Arrow {
 	updated := *current
 	updated.UserInstalled = true
-	updated.Dropped = false
+	updated.Dropped, updated.Brought = false, false
 	return updated
 }

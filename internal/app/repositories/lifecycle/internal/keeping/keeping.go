@@ -41,7 +41,7 @@ func (k *Keeping) IsNeeded(
 	arrow domain.Arrow,
 	leaving domain.Namespace,
 ) (bool, error) {
-	naming, err := k.naming(ctx, arrow.Namespace)
+	naming, err := k.naming(ctx, arrow)
 	if err != nil {
 		return false, err
 	}
@@ -53,20 +53,31 @@ func (k *Keeping) IsNeeded(
 
 func (k *Keeping) naming(
 	ctx context.Context,
-	ns domain.Namespace,
+	arrow domain.Arrow,
 ) (naming []domain.Namespace, err error) {
 	arrows, err := k.Library.List(ctx, nil)
 	if err != nil {
-		return nil, fmt.Errorf("who needs %s: %w", ns, err)
+		return nil, fmt.Errorf("who needs %s: %w", arrow.Namespace, err)
 	}
 	versions := models.VersionsOf(arrows)
 	for _, version := range versions {
-		if !slices.Contains(version.Targets[k.platform].Meant(versions), ns) {
+		if !names(version.Targets[k.platform], arrow, versions) {
 			continue
 		}
 		naming = append(naming, version.Namespace)
 	}
 	return naming, nil
+}
+
+func names(
+	target domain.Target,
+	arrow domain.Arrow,
+	versions []domain.Arrow,
+) bool {
+	if !arrow.Brought {
+		return target.Needs(arrow.Namespace)
+	}
+	return slices.Contains(target.Meant(versions), arrow.Namespace)
 }
 
 func (k *Keeping) isAnyHere(

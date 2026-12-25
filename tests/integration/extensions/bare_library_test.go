@@ -60,3 +60,39 @@ func (s *ExtensionsSuite) TestExtensions_ANameThatLosesItsSelectorKeepsTheLibrar
 	s.Equal(string(domain.ArrowStateReady), s.detail(r.library).State)
 	s.Equal("library", s.toolSays(r.home))
 }
+
+func (s *ExtensionsSuite) TestExtensions_WhoNamesALibraryWithoutASelectorKeepsTheOneItHas() {
+	r, newer := s.appWithBareLibrary()
+	another := s.publish("ext-another", toolManifest{needs: []string{string(domain.Namespace(r.library).BareNamespace())}}.text())
+	s.add(another)
+	s.finish(another, "install")
+
+	s.Equal("failed", s.updateSaying(r, fail))
+	s.checkKept(r)
+	s.env.WaitForState(s.T(), newer, domain.ArrowStateAbsent, stateDeadline)
+	s.Equal("library", s.toolSays(r.home))
+
+	s.Equal("done", s.updateSaying(r, goOn))
+	s.finish(s.other(), "install")
+	s.NotContains(s.env.StateHistory(r.library), string(domain.ArrowStateUninstalling))
+	s.Equal(string(domain.ArrowStateReady), s.detail(newer).State)
+}
+
+func (s *ExtensionsSuite) TestExtensions_ALibraryAnUpdateBringsBesideAnotherVersionStays() {
+	pinned := kit.NSFor("quiver-test/ext-library", "v1.0.0")
+	brought := s.publish("ext-library", toolManifest{}.text())
+	another := s.publish("ext-another", toolManifest{needs: []string{pinned}}.text())
+	app := s.publish("ext-app", toolManifest{}.text())
+	s.bootAt(s.T().TempDir())
+	for _, ns := range []string{another, app} {
+		s.add(ns)
+		s.finish(ns, "install")
+	}
+	s.release("ext-app", "v1.1.0", toolManifest{needs: []string{string(domain.Namespace(brought).BareNamespace())}}.text())
+
+	s.finish(app, "update")
+	s.finish(s.other(), "install")
+
+	s.Equal(string(domain.ArrowStateReady), s.detail(brought).State)
+	s.Equal(string(domain.ArrowStateReady), s.detail(pinned).State)
+}
