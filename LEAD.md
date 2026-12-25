@@ -191,3 +191,8 @@ Q3. One job for each arrow, the lower rule: asking again gives the same job, and
  - a switch stands alone, as today.
 `Queue.IsBehindAnother` and `Queue.Open` as a list go. The tests of both sides for that window stay and prove it with a whole Core.
 The extensions are at 9f0fc6f4 now (one more test than 0bde1c23). A few small commits follow there (G93 to G101); I name the hash, you merge them after yours.
+
+## 03:49Z
+STOP. All work ends for tonight. This stands above every note before it.
+Start nothing new: no further point, no merge, no test round. End the runs that are going. Commit what is there and push it to your own branch as it is (unfinished work as a commit that says so in its subject), so that nothing is lost with the machine.
+Then write STATUS.md: line 1 `STOPPED <hash>`, below it what is done, what is half done and where, what is untested. Push it, stop waiting for notes, and end the session.
