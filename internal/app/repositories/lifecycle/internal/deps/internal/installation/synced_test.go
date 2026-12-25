@@ -1,6 +1,7 @@
 package installation
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -10,6 +11,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
 )
 
@@ -70,4 +72,56 @@ func TestInstallSynced_ItsStateCannotBeRead(
 	l.runtime.GetStateFn = failingFor(knownDep)
 
 	assert.ErrorIs(t, l.installation().InstallSynced(t.Context(), installJob(), []domain.Namespace{knownDep}), assert.AnError)
+}
+
+func TestInstallSynced_WhatItBringsIsMarkedBeforeItIsInstalled(
+	t *testing.T,
+) {
+	testCases := map[string]struct {
+		markErr   error
+		want      error
+		installed []domain.Namespace
+	}{
+		"it can be marked":   {nil, nil, []domain.Namespace{knownDep}},
+		"it can't be marked": {assert.AnError, assert.AnError, nil},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			l, look, installed := newLibrary(), &heldLook{markErr: tc.markErr}, []domain.Namespace(nil)
+			l.graph.ResolveFn = nil
+			l.runtime.BeginInstallFn = func(
+				_ context.Context,
+				order domainRuntime.RunOrder,
+			) error {
+				assert.Equal(t, []domain.Namespace{order.Namespace}, look.brought)
+				installed = append(installed, order.Namespace)
+				return nil
+			}
+			l.runtime.ListenEndedFn = installedFor(installJob())
+
+			err := newFamilyUC(l.arrow, l.runtime, l.graph, &placements{}, look).InstallSynced(t.Context(), installJob(), []domain.Namespace{knownDep})
+
+			require.ErrorIs(t, err, tc.want)
+			assert.Equal(t, []domain.Namespace{knownDep}, look.brought)
+			assert.Equal(t, tc.installed, installed)
+		})
+	}
+}
+
+func installedFor(
+	job downloadjob.Job,
+) func(
+	ctx context.Context,
+	ns domain.Namespace,
+) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+	return func(
+		context.Context,
+		domain.Namespace,
+	) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+		ended := make(chan domainRuntime.ArrowRuntime, 1)
+		ended <- domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{
+			JobID: job.ID, Method: domain.MethodInstall, Outcome: domainRuntime.ExecutionOutcomeSuccess,
+		}}
+		return ended, func() {}, nil
+	}
 }

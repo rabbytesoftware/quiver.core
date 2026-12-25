@@ -215,3 +215,61 @@ func TestIsNeeded_ANameWithoutASelector(
 		})
 	}
 }
+
+func TestIsNeeded_WhatTheFilesOfAnArrowMayNeed(
+	t *testing.T,
+) {
+	testCases := map[string]struct {
+		kept    domain.Namespace
+		keeper  domain.Namespace
+		leaving domain.Namespace
+		want    bool
+	}{
+		"this version":                {server, maps, "", true},
+		"any version":                 {server.BareNamespace(), maps, "", true},
+		"another version":             {server.WithRef("v2.*"), maps, "", false},
+		"of an arrow that leaves":     {server, maps, maps, false},
+		"of one that isn't installed": {server, idle, "", false},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			family := newFamily()
+			family.linked = nil
+			family.kept = map[domain.Namespace][]domain.Namespace{tc.keeper: {tc.kept}}
+
+			needed, err := family.keeping().IsNeeded(t.Context(), domain.Arrow{Namespace: server}, tc.leaving)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, needed)
+		})
+	}
+}
+
+func TestIsNeeded_ACommitIsKeptInAnyCase(
+	t *testing.T,
+) {
+	family := newFamily()
+	family.linked = nil
+	family.kept = map[domain.Namespace][]domain.Namespace{maps: {server.WithRef("89ABCDEF0123456789ABCDEF0123456789ABCDEF")}}
+
+	needed, err := family.keeping().IsNeeded(t.Context(), domain.Arrow{Namespace: server.WithRef("89abcdef0123456789abcdef0123456789abcdef")}, "")
+
+	require.NoError(t, err)
+	assert.True(t, needed)
+}
+
+func TestIsNeeded_KeepersThatCannotBeRead(
+	t *testing.T,
+) {
+	for _, call := range []string{"rows", "runtime"} {
+		t.Run(call, func(t *testing.T) {
+			family := newFamily()
+			family.linked, family.errors[call] = nil, assert.AnError
+
+			needed, err := family.keeping().IsNeeded(t.Context(), domain.Arrow{Namespace: server}, "")
+
+			require.ErrorIs(t, err, assert.AnError)
+			assert.False(t, needed)
+		})
+	}
+}
