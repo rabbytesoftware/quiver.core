@@ -1,7 +1,6 @@
 package logger
 
 import (
-	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -49,35 +48,29 @@ func initAt(
 	cfg config.Logger,
 	wrap []func(slog.Handler) slog.Handler,
 ) func() error {
-	outputs, handler := buildHandler(homeDir, cfg)
+	handler, end := buildHandler(homeDir, cfg)
 	for _, decorate := range wrap {
 		handler = decorate(handler)
 	}
 	slog.SetDefault(slog.New(handler))
-	return func() error { return closeAll(outputs) }
+	return end
 }
 
-func closeAll(
-	outputs []io.Closer,
-) error {
-	var errs []error
-	for _, output := range outputs {
-		errs = append(errs, output.Close())
-	}
-	return errors.Join(errs...)
+func nothingToEnd() error {
+	return nil
 }
 
 func buildHandler(
 	homeDir string,
 	cfg config.Logger,
-) ([]io.Closer, slog.Handler) {
+) (handler slog.Handler, end func() error) {
 	opts := &slog.HandlerOptions{Level: parseLevel(cfg.Level)}
 	if !cfg.Enabled {
-		return nil, slog.NewTextHandler(os.Stderr, opts)
+		return slog.NewTextHandler(os.Stderr, opts), nothingToEnd
 	}
 	logsPath, err := logsIn(homeDir)
 	if err != nil {
-		return nil, slog.NewTextHandler(os.Stderr, opts)
+		return slog.NewTextHandler(os.Stderr, opts), nothingToEnd
 	}
 
 	file := &lumberjack.Logger{
@@ -86,9 +79,8 @@ func buildHandler(
 		Compress:  true,
 		LocalTime: true,
 	}
-	stdout := newOutlet(os.Stdout)
-	both := &tee{outputs: []io.Writer{file, stdout}}
-	return []io.Closer{stdout, file}, slog.NewJSONHandler(both, opts)
+	both := &tee{outputs: []io.WriteCloser{file, newOutlet(os.Stdout)}}
+	return slog.NewJSONHandler(both, opts), both.Close
 }
 
 func logsIn(
