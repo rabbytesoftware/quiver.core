@@ -173,19 +173,24 @@ func TestReconnection_StopsWithItsContextAtTheLastRefusal(
 	) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		core := &fakeCore{refuses: true}
-		left := mostReturns
-		core.onRefusal = func() {
-			left--
-			if left == 0 {
-				cancel()
-			}
-		}
+		core := &fakeCore{refuses: true, onRefusal: atTheLastOf(mostReturns, cancel)}
 
 		_, err := core.reconnection().UntilItEnds(ctx)
 
 		require.Equal(t, context.Canceled, err)
 	})
+}
+
+func atTheLastOf(
+	left int,
+	do func(),
+) func() {
+	return func() {
+		left--
+		if left == 0 {
+			do()
+		}
+	}
 }
 
 func TestReconnection_Version(
