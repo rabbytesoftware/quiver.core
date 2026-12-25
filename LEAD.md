@@ -88,3 +88,6 @@ Switching has its last state: e72c9814 (S31 to S34 on 0d4b9d51). Its last short 
 
 ## 00:01Z
 Switching gets one more small state (S35 to S38; S38 are the two nested tests, so leave those to it). e72c9814 can be joined as it is, the rest comes as a merge on top.
+
+## 00:05Z
+Output's small state is written and read: baaa8037 (83 and 84 on 6ea4305c); only its own last run is still going. Merge it into claude/atlantis-corejoin now, with the sentence of netbridge.md (1.25 seconds), run what it touches with -race, the flood test under load and the coverage job of CI once, and name the hash on STATUS line 1. Then it goes up into the downloads and the switching.
