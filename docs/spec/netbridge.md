@@ -197,7 +197,7 @@ The app layer starts it once the rows are recovered. It is stopped first thing a
 
 ### Shutdown
 
-A phase of the shutdown gets a share of the time, at least about 1.4 seconds for the whole runtime repository, and more when the phases before it needed less. No wait here takes all of what its phase has left (`shutdown.Share`), so the event stores after it can still drain:
+A phase of the shutdown gets a share of the time, at least about 1.25 seconds for the whole runtime repository, and more when the phases before it needed less. No wait here takes all of what its phase has left (`shutdown.Share`), so the event stores after it can still drain:
 
 | Wait | Has | If the router doesn't answer |
 |---|---|---|
