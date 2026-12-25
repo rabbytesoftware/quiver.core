@@ -163,7 +163,8 @@ func (f following) conclusion(
 		show(err.Error(), component.StepFailed)
 		return res, nil
 	}
-	if version != job.TargetRef {
+	namesAnother := version != "" && version != job.TargetRef
+	if namesAnother {
 		return lifecycle.Result{}, jobError{subject: f.job.subject, message: "the job is done, but " + ns + " is at " + version + " and not at " + job.TargetRef}
 	}
 	res.Version = version

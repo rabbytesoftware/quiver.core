@@ -284,6 +284,18 @@ func TestFollowing_TheRowIsAtAnotherVersion_IsAnError(
 	require.EqualError(t, last.Err, "install github.com/user/app: the job is done, but github.com/user/app is at v1 and not at v2")
 }
 
+func TestFollowing_ARowThatNamesNoVersion_IsNoError(
+	t *testing.T,
+) {
+	run := followingOf(ended("done", nil), returned("success"))
+	run.arrow = (&returningCore{}).GetArrow
+
+	last := lastOf(run.stream(t.Context()))
+
+	require.NoError(t, last.Err)
+	assert.Equal(t, output.Run{Outcome: "success"}, outcomeOf(last.Final))
+}
+
 func TestFollowing_CoreLeavesOnceTheJobIsDone_IsAskedAgain(
 	t *testing.T,
 ) {
