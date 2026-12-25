@@ -116,3 +116,9 @@ To your question about test files over 500 lines: the limit is for source files 
 
 ## 01:52Z
 At ed8370c1: internal/app/repositories/arrow/internal/store/named.go and searching.go are new files without a named.go / searching.go test beside them; give each its test file and move the tests of these functions there. option.go:5, `type Option func(*storeOptions)`, needs one parameter a line.
+
+## 01:52Z
+33 and 34 are read and good: one place writes a row, one check asks for the stars. ed8370c1 goes to the pull request now, so CI runs on it while you go on. Left:
+35. The interfaces these commits changed still have comments on their methods: `Store` (store.go:64 to :161) and `Arrow` (arrow.go:145 to :196). They go, and `OnArrowAdded`, `OnArrowUpdated`, `OnArrowRemoved` (arrow.go:196 to :206) and `Option` (store/option.go:5) get one parameter a line. What a comment said that a caller must know goes into docs/spec if it isn't there.
+36. A test beside store/named.go and store/searching.go: move what tests them now.
+37. The commands of ci.yml, exactly: `make fmt` leaves no diff (gofumpt and goimports), `golangci-lint run ./...` over everything with the version named there, gosec. Then the round without the crash load, pairs and blocked hosts, as said before, and FINISHED with the numbers of the round on 8da8872a too.
