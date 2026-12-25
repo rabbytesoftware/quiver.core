@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 )
@@ -34,20 +35,48 @@ func (e DependencyEdge) Selector() string {
 	return e.Namespace.Ref()
 }
 
-func (e DependencyEdge) Means(
+func (e DependencyEdge) Allows(
 	ns Namespace,
 ) bool {
 	selector := e.Selector()
 	return e.Namespace.BareNamespace() == ns.BareNamespace() && (selector == "" || strings.EqualFold(selector, ns.Ref()))
 }
 
-func (e DependencyEdge) Meant(
+func (e DependencyEdge) StandsFor(
 	versions []Arrow,
-) (meant Namespace, found bool) {
-	matching := slices.DeleteFunc(slices.Clone(versions), func(version Arrow) bool { return !e.Means(version.Namespace) })
-	if len(matching) == 0 {
+) (row Namespace, found bool) {
+	allowed := slices.DeleteFunc(slices.Clone(versions), func(version Arrow) bool { return !e.Allows(version.Namespace) })
+	if len(allowed) == 0 {
 		return "", false
 	}
-	standing := slices.IndexFunc(matching, func(version Arrow) bool { return !version.InstalledAt.IsZero() && !version.Brought })
-	return matching[max(standing, 0)].Namespace, true
+	return slices.MinFunc(allowed, byPreference).Namespace, true
+}
+
+func byPreference(
+	one Arrow,
+	other Arrow,
+) int {
+	return cmp.Or(
+		trueFirst(one.stands(), other.stands()),
+		trueFirst(one.UserInstalled, other.UserInstalled),
+		other.InstalledAt.Compare(one.InstalledAt),
+		cmp.Compare(other.Namespace, one.Namespace),
+	)
+}
+
+func (a Arrow) stands() bool {
+	return !a.InstalledAt.IsZero() && !a.Brought
+}
+
+func trueFirst(
+	one bool,
+	other bool,
+) int {
+	if one == other {
+		return 0
+	}
+	if one {
+		return -1
+	}
+	return 1
 }

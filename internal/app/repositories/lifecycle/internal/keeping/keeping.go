@@ -75,9 +75,9 @@ func names(
 	versions []domain.Arrow,
 ) bool {
 	if !arrow.Brought {
-		return target.Needs(arrow.Namespace)
+		return target.Allows(arrow.Namespace)
 	}
-	return slices.Contains(target.Meant(versions), arrow.Namespace)
+	return slices.Contains(target.StandsFor(versions), arrow.Namespace)
 }
 
 func (k *Keeping) isAnyHere(

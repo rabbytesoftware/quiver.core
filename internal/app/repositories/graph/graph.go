@@ -301,7 +301,7 @@ func namesVersion(
 	row store.DepEdgeRow,
 	ns domain.Namespace,
 ) bool {
-	return ns.Ref() == "" || domain.DependencyEdge{Namespace: ns.BareNamespace(), Constraint: row.ToVersion}.Means(ns)
+	return ns.Ref() == "" || domain.DependencyEdge{Namespace: ns.BareNamespace(), Constraint: row.ToVersion}.Allows(ns)
 }
 
 func (g *graphService) SyncDependencies(

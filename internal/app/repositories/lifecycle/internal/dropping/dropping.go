@@ -80,7 +80,7 @@ func (d *Dropping) droppedFor(
 		return nil, err
 	}
 	for _, row := range rows {
-		stays := row.UserInstalled || target.Targets[d.platform].Needs(row.Namespace)
+		stays := row.UserInstalled || target.Targets[d.platform].Allows(row.Namespace)
 		if stays || !slices.Contains(needed, row.Namespace) {
 			continue
 		}
@@ -108,7 +108,7 @@ func (d *Dropping) NeededBefore(
 	if err != nil {
 		return nil, err
 	}
-	return arrow.Targets[d.platform].Meant(rows), nil
+	return arrow.Targets[d.platform].StandsFor(rows), nil
 }
 
 func releaseOf(
@@ -334,7 +334,7 @@ func (d *Dropping) namedBy(
 	known []domain.Namespace,
 ) (named []domain.Arrow) {
 	for _, row := range rows {
-		if slices.Contains(known, row.Namespace) || !arrow.Targets[d.platform].Needs(row.Namespace) {
+		if slices.Contains(known, row.Namespace) || !arrow.Targets[d.platform].Allows(row.Namespace) {
 			continue
 		}
 		named = append(named, row)

@@ -90,7 +90,7 @@ func (d *Dropping) takersFrom(
 	ns domain.Namespace,
 ) (from []domain.Namespace) {
 	for _, row := range rows {
-		if row.Namespace == ns || !row.Dropped && !row.Targets[d.platform].Needs(ns) {
+		if row.Namespace == ns || !row.Dropped && !row.Targets[d.platform].Allows(ns) {
 			continue
 		}
 		from = append(from, row.Namespace)
