@@ -458,7 +458,7 @@ func seedSelectorRow(
 func TestProjectUsage_WritesReadModelAndAnnounces(
 	t *testing.T,
 ) {
-	for _, topic := range []string{"arrow.user_installed.", "arrow.last_used."} {
+	for _, topic := range []string{"arrow.user_installed.", "arrow.last_used.", "arrow.dropped.", "arrow.needed."} {
 		t.Run(topic, func(t *testing.T) {
 			assert.Equal(t, []apphub.CatalogEventKind{apphub.CatalogUpserted}, announcedOn(t, topic))
 		})
@@ -506,9 +506,62 @@ func TestRegisterReactions_SubscriptionRefused_ReturnsError(
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := arrowinternal.RegisterReactions(tc.axArrow, &arrowStoreMocks.MockCQRS{}, nil, nil)
+			_, err := arrowinternal.RegisterReactions(tc.axArrow, &arrowStoreMocks.MockCQRS{}, nil, nil, namesNothing)
 
 			require.ErrorIs(t, err, refused)
 		})
 	}
+}
+
+type naming struct {
+	name  string
+	topic string
+	write error
+	keep  error
+	want  []string
+}
+
+func TestProjectNaming_WhatAnArrowNamesIsKeptOnceItsRowIsWritten(
+	t *testing.T,
+) {
+	testCases := []naming{
+		{"an arrow that is added", "arrow.added.", nil, nil, []string{"row", "names"}},
+		{"an arrow that advances", "arrow.advanced.", nil, nil, []string{"row", "names"}},
+		{"a manifest that is staged", "arrow.manifest_refreshed.", nil, nil, []string{"row", "names"}},
+		{"what can't be kept", "arrow.added.", nil, assert.AnError, []string{"row", "names"}},
+		{"a row that can't be written", "arrow.added.", assert.AnError, nil, []string{"row"}},
+		{"another change", "arrow.installed.", nil, nil, []string{"row"}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.want, happenedOn(t, tc)) })
+	}
+}
+
+func happenedOn(
+	t *testing.T,
+	tc naming,
+) (order []string) {
+	t.Helper()
+	axArrow := newTestAsynxArrow(t)
+	t.Cleanup(func() { assert.NoError(t, axArrow.Shutdown(context.Background())) })
+	happened := make(chan string, 2)
+	store := &arrowStoreMocks.MockCQRS{ProjectFn: func(context.Context, domain.Arrow) error {
+		happened <- "row"
+		return tc.write
+	}}
+	keep := func(context.Context, domain.Arrow) error {
+		happened <- "names"
+		return tc.keep
+	}
+	_, err := arrowinternal.RegisterReactions(axArrow, store, nil, nil, keep)
+	require.NoError(t, err)
+
+	_, err = axArrow.SendWait(t.Context(), emitArrowCmd{ns: testNs(), eventName: tc.topic + testNs().String()})
+	require.NoError(t, err)
+	axArrow.WaitPublish()
+	close(happened)
+	for one := range happened {
+		order = append(order, one)
+	}
+	return order
 }

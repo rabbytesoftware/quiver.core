@@ -66,7 +66,7 @@ The Arrow channel additionally honours a `user_installed` query filter (see § 4
 
 Pushes an `ArrowDTO` whenever the catalog mutates: an arrow is added, advanced to a new version, has its manifest refreshed, is marked installed or uninstalled, has a version check recorded, learns another number of stars, has its folder measured after an install or an update, is promoted to user-installed, is used, or is forgotten. Routes are registered in `internal/api/v0/endpoints/arrows/routes.go` via `ws.Dispatch`, which forwards to the WS broadcaster when the request carries `Upgrade: websocket`.
 
-**Triggers:** `arrow.added.*`, `arrow.advanced.*`, `arrow.manifest_refreshed.*`, `arrow.installed.*`, `arrow.uninstalled.*`, `arrow.available_checked.*`, `arrow.stars_checked.*`, `arrow.measured.*`, `arrow.user_installed.*`, `arrow.last_used.*`, plus the asynx `OnForget` hook when an arrow is deleted.
+**Triggers:** `arrow.added.*`, `arrow.advanced.*`, `arrow.manifest_refreshed.*`, `arrow.installed.*`, `arrow.uninstalled.*`, `arrow.available_checked.*`, `arrow.stars_checked.*`, `arrow.measured.*`, `arrow.user_installed.*`, `arrow.last_used.*`, `arrow.dropped.*`, `arrow.needed.*`, plus the asynx `OnForget` hook when an arrow is deleted.
 
 It also pushes an `upserted` frame with `user_installed: false` when a cached manifest that had expired is served and then refreshed from its host in the background, or when a view of a refless namespace answered from the vault is re-checked behind the answer and the namespace now stands at another commit, for an arrow that has no catalog row. The frame is the signal to re-read `GET /v0/arrow/{ns}` and any collection that lists it.
 
@@ -282,7 +282,7 @@ The mapping is implemented in two places: the arrow repository's own subscribers
 | `arrow.advanced.*` | catalog projection | `arrowEventDTO` | `"upserted"` |
 | `arrow.manifest_refreshed.*` | catalog projection | `arrowEventDTO` | `"upserted"` |
 | `arrow.installed.*`, `arrow.uninstalled.*` | catalog projection | `arrowEventDTO` | `"upserted"` |
-| `arrow.available_checked.*`, `arrow.stars_checked.*`, `arrow.measured.*`, `arrow.user_installed.*`, `arrow.last_used.*` | catalog projection | `arrowEventDTO` | `"upserted"` |
+| `arrow.available_checked.*`, `arrow.stars_checked.*`, `arrow.measured.*`, `arrow.user_installed.*`, `arrow.last_used.*`, `arrow.dropped.*`, `arrow.needed.*` | catalog projection | `arrowEventDTO` | `"upserted"` |
 | `OnForget(Arrow)` | catalog projection | `arrowEventDTO` | `"removed"` |
 
 The broadcast is gated on the read-model write — if it fails, no broadcast fires.

@@ -30,6 +30,7 @@ type Arrow struct {
 	Readme         string              `yaml:"readme,omitempty" json:"readme,omitempty"`
 	InstalledAt    time.Time           `json:"installed_at"`
 	UserInstalled  bool                `json:"user_installed"`
+	Dropped        bool                `json:"dropped,omitempty" yaml:"-"`
 	LastUsedAt     time.Time           `json:"last_used_at"`
 	SelectorKind   SelectorKind        `json:"selector_kind,omitempty" yaml:"selector_kind,omitempty"`
 	Resolved       Resolved            `json:"resolved" yaml:"resolved"`

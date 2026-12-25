@@ -20,6 +20,8 @@ type reactions struct {
 	vault vault.Vault
 	hub   apphub.WebSocketHub
 	hooks *hooks
+
+	keepNamed func(ctx context.Context, arrow domain.Arrow) error
 }
 
 func RegisterReactions(
@@ -27,8 +29,9 @@ func RegisterReactions(
 	store arrowstore.Store,
 	v vault.Vault,
 	hub apphub.WebSocketHub,
+	keepNamed func(ctx context.Context, arrow domain.Arrow) error,
 ) (Hooks, error) {
-	r := &reactions{store: store, vault: v, hub: hub, hooks: &hooks{}}
+	r := &reactions{store: store, vault: v, hub: hub, hooks: &hooks{}, keepNamed: keepNamed}
 	topics := []struct {
 		topic   string
 		project asynxModels.DurableHandler[domain.Arrow]
@@ -43,6 +46,8 @@ func RegisterReactions(
 		{"arrow.measured.*", r.projectMeasured},
 		{"arrow.user_installed.*", r.projectUsage},
 		{"arrow.last_used.*", r.projectUsage},
+		{"arrow.dropped.*", r.projectUsage},
+		{"arrow.needed.*", r.projectUsage},
 	}
 
 	for _, t := range topics {
@@ -88,18 +93,32 @@ func (r *reactions) project(
 	return nil
 }
 
+func (r *reactions) projectNaming(
+	ctx context.Context,
+	arrow domain.Arrow,
+	react func(ctx context.Context, arrow domain.Arrow),
+) error {
+	if err := r.project(ctx, arrow, react); err != nil {
+		return err
+	}
+	if err := r.keepNamed(ctx, arrow); err != nil {
+		return fmt.Errorf("catalog projection: what %s names: %w", arrow.Namespace, err)
+	}
+	return nil
+}
+
 func (r *reactions) projectAdded(
 	ctx context.Context,
 	evt asynxModels.Event[domain.Arrow],
 ) error {
-	return r.project(ctx, evt.Aggregate, r.hooks.runAdded)
+	return r.projectNaming(ctx, evt.Aggregate, r.hooks.runAdded)
 }
 
 func (r *reactions) projectUpdated(
 	ctx context.Context,
 	evt asynxModels.Event[domain.Arrow],
 ) error {
-	return r.project(ctx, evt.Aggregate, r.hooks.runUpdated)
+	return r.projectNaming(ctx, evt.Aggregate, r.hooks.runUpdated)
 }
 
 func (r *reactions) projectInstallStamp(

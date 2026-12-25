@@ -17,6 +17,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/cataloguing"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/dropping"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/measuring"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/starcheck"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
@@ -31,6 +32,7 @@ import (
 )
 
 type Arrow interface {
+	Drops
 	Extensions
 	Releases
 
@@ -212,6 +214,7 @@ type arrowService struct {
 	starcheck.StarCheck
 	measuring.Measuring
 	arrowinternal.Hooks
+	*dropping.Dropping
 
 	store        arrowstore.Store
 	axArrow      asynx.Asynx[domain.Arrow]
@@ -237,7 +240,7 @@ func New(
 	}
 
 	s = newService(r, axArrow, v, m, resolveOptions(opts))
-	s.Hooks, err = arrowinternal.RegisterReactions(axArrow, r, v, hub)
+	s.Hooks, err = arrowinternal.RegisterReactions(axArrow, r, v, hub, s.KeepNamed)
 	if err != nil {
 		return nil, err
 	}
@@ -264,6 +267,7 @@ func newService(
 	s.VersionCheck = versioncheck.New(r, axArrow, s.Advancer, s.Badge)
 	s.StarCheck = starcheck.New(r, axArrow, v, m, time.Now)
 	s.Measuring = measuring.New(r, axArrow, v)
+	s.Dropping = dropping.New(r, axArrow, domain.CurrentOS())
 	s.Cataloguing = cataloguing.New(r, axArrow, s.markIfPreinstalled, s.KnownStars, s.NewestFitting)
 	s.watch = watch.New(watch.Interval(o.versionCheckInterval), s.CheckInstalledVersions)
 	return s

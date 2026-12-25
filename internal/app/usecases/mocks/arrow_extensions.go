@@ -7,6 +7,8 @@ import (
 )
 
 type MockArrowExtensions struct {
+	MockArrowDrops
+
 	VersionsFn func(
 		ctx context.Context,
 		ns domain.Namespace,

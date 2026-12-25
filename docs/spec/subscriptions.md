@@ -52,13 +52,14 @@ The arrow repository claims exactly one subscriber per arrow topic (`RegisterRea
 |---|---|---|---|
 | `arrow.added.*` | `projectAdded` | `OnArrowAdded` | Read-model write + `hub.BroadcastArrow` (upserted) |
 | `arrow.advanced.*` | `projectUpdated` | `OnArrowUpdated` | Read-model write + broadcast |
-| `arrow.manifest_refreshed.*` | `projectUpdated` | `OnArrowUpdated` | Read-model write + broadcast |
+| `arrow.manifest_refreshed.*` | `projectUpdated` | `OnArrowUpdated` | Read-model write + broadcast. This one, `arrow.added.*` and `arrow.advanced.*` then end the `Dropped` mark of what the manifest names |
 | `arrow.installed.*` | `projectInstallStamp` | — | Read-model write (stamps `InstalledAt`) + broadcast |
 | `arrow.uninstalled.*` | `projectInstallStamp` | — | Read-model write (clears `InstalledAt`) + broadcast |
 | `arrow.available_checked.*` | `projectVersionCheck` | — | Read-model write (`Available`) + broadcast |
 | `arrow.stars_checked.*` | `projectStars` | — | Read-model write (`Stars`, `StarsCheckedAt`) + broadcast |
 | `arrow.measured.*` | `projectMeasured` | — | Read-model write (`Usage`) + broadcast |
 | `arrow.user_installed.*` | `projectUsage` | — | Read-model write (`UserInstalled`) + broadcast |
+| `arrow.dropped.*`, `arrow.needed.*` | `projectUsage` | — | Read-model write (`Dropped`) + broadcast |
 | `arrow.last_used.*` | `projectUsage` | — | Read-model write (`LastUsedAt`) + broadcast |
 | `OnForget` | `projectForgotten` | — | Read-model delete, then `OnArrowRemoved` callbacks, vault `DeleteWorkDir`, broadcast (removed) |
 
@@ -192,7 +193,7 @@ The hub fans out to all registered API-version `Subscriber`s. The current v0 sub
 |---|---|---|
 | `arrow.added.*`, `arrow.advanced.*`, `arrow.manifest_refreshed.*` | `/v0/arrow`, `/v0/arrow/:ns` | `dto.ArrowDTO` |
 | `arrow.installed.*`, `arrow.uninstalled.*` | `/v0/arrow`, `/v0/arrow/:ns` | `dto.ArrowDTO` |
-| `arrow.available_checked.*`, `arrow.user_installed.*`, `arrow.last_used.*` | `/v0/arrow`, `/v0/arrow/:ns` | `dto.ArrowDTO` |
+| `arrow.available_checked.*`, `arrow.user_installed.*`, `arrow.last_used.*`, `arrow.dropped.*`, `arrow.needed.*` | `/v0/arrow`, `/v0/arrow/:ns` | `dto.ArrowDTO` |
 | Asynx forget on arrow | `/v0/arrow`, `/v0/arrow/:ns` | `dto.ArrowDTO` |
 | `runtime.begun.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
 | `runtime.step_advanced.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |

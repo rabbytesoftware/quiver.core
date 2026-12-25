@@ -58,6 +58,8 @@ Removal is performed via `axArrow.Forget(namespace)`, not a dedicated command. T
 |---|---|---|---|---|
 | `AddArrow` | `arrow.added.<ns>` | yes | `current == nil` (aggregate must not exist) | namespace |
 | `SetUserInstalled` | `arrow.user_installed.<ns>` | yes | `current != nil` | namespace |
+| `MarkDropped` | `arrow.dropped.<ns>` | yes | `current != nil` | namespace |
+| `MarkNeeded` | `arrow.needed.<ns>` | yes | `current != nil` | namespace |
 | `MarkInstalled` | `arrow.installed.<ns>` | yes | `current != nil` | namespace |
 | `MarkUninstalled` | `arrow.uninstalled.<ns>` | yes | `current != nil` | namespace |
 | `MarkLastUsed` | `arrow.last_used.<ns>` | yes | `current != nil` | namespace |
@@ -70,6 +72,10 @@ Removal is performed via `axArrow.Forget(namespace)`, not a dedicated command. T
 ### `AddArrow` (`arrow.added`)
 
 Triggered when the app layer has resolved the selector against the remote, fetched the manifest at the target commit, and parsed it into the domain model — or, for an adoption, parsed manifest bytes it already holds. The command writes a fresh `Arrow` aggregate carrying meta, variables, netbridge port definitions, the per-OS targets map, what it extends, the types of extension it accepts, the readme, the user-install flag, the `SelectorKind`, the initial `Resolved`, and the stars already known with the time they were checked (another row of the repository has them, or a search found them). It rejects re-adding an existing aggregate; if the aggregate already exists the repository instead emits `SetUserInstalled` so a transitive dependency that the user later requests directly is promoted in place.
+
+### `MarkDropped` / `MarkNeeded` (`arrow.dropped`, `arrow.needed`)
+
+Set and end `Dropped`, which says that an update dropped this dependency and that it may go when nothing needs it ([usecases.md](usecases.md), "The turn of a parent"). The first is sent by the update, the second when something turns out to need the row, or when an arrow whose manifest names it is written (`arrow/internal/dropping`). A row with `UserInstalled` is never marked, and `SetUserInstalled` and `MarkUninstalled` end the mark too.
 
 ### `SetUserInstalled` (`arrow.user_installed`)
 

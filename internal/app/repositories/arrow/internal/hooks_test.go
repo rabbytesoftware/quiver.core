@@ -18,6 +18,13 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
+func namesNothing(
+	context.Context,
+	domain.Arrow,
+) error {
+	return nil
+}
+
 func registerHooks(
 	t *testing.T,
 	r arrowstore.Store,
@@ -26,7 +33,7 @@ func registerHooks(
 	hub apphub.WebSocketHub,
 ) arrowinternal.Hooks {
 	t.Helper()
-	hooks, err := arrowinternal.RegisterReactions(axArrow, r, v, hub)
+	hooks, err := arrowinternal.RegisterReactions(axArrow, r, v, hub, namesNothing)
 	require.NoError(t, err)
 	return hooks
 }

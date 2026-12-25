@@ -8,7 +8,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-// SetUserInstalled promotes an existing Arrow aggregate to user-installed status.
 type SetUserInstalled struct {
 	Namespace domain.Namespace
 }
@@ -39,5 +38,6 @@ func (c SetUserInstalled) EmitEvent(
 ) domain.Arrow {
 	updated := *current
 	updated.UserInstalled = true
+	updated.Dropped = false
 	return updated
 }
