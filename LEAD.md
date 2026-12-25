@@ -258,3 +258,6 @@ The reviews of a11de9f3 are in. The handover is gone cleanly and the three cases
 73. No test waits on synctest's clock: idle_watch_internal_test.go:17, :19 (`watchIdle` takes an `after(limit, then)` with `Reset` and `Stop`; the test checks the `Reset` and calls the kept `then`); speed_floor_internal_test.go:41, :53 (`speedFloor` takes `now`); resume_test.go:297 (the same clock through the config, `trickle.Read` moves it); reconnection_test.go:110-123 (the pause is handed in).
 74. reconnection.go:108-117 `pause` is `core/tick.Pause`: use that one.
 Only what these touch with -race, the integration packages of selfupdate and downloads, and the coverage job once at the end. Then FINISHED.
+
+## 01:11Z
+dc44944c, internal/cli/commands/runtime/following.go:166: `version != job.TargetRef` also fails a job that went through when the row has no resolved ref. An install's target is `row.Resolved.RefOr(ns.Ref())` (lifecycle/internal/deps/install_planner.go:129), and an install records no version on the row, so for a row without one (versioning.md §13.3, installed before its first check) `ResolvedRef` stays "" and `quiver install` ends with "the job is done, but X is at  and not at v1.2.0". A row that names no version can't name another one: compare only when `version` isn't empty, with a test.
