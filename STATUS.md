@@ -1,3 +1,10 @@
+WORKING settling the 70 files
+2026-12-25T22:33:07Z
+
+Report, code only. The merge of claude/atlantis-ext-lifecycle 0bde1c23 on claude/atlantis-corejoin-ext goes on from 86b5b249. It doesn't build yet.
+
+# Report of the session before
+
 STOPPED 86b5b249b85ff4444194c40947bef37dcbf9f82c
 2026-12-25T03:53:06Z
 
