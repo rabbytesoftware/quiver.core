@@ -122,3 +122,6 @@ At ed8370c1: internal/app/repositories/arrow/internal/store/named.go and searchi
 35. The interfaces these commits changed still have comments on their methods: `Store` (store.go:64 to :161) and `Arrow` (arrow.go:145 to :196). They go, and `OnArrowAdded`, `OnArrowUpdated`, `OnArrowRemoved` (arrow.go:196 to :206) and `Option` (store/option.go:5) get one parameter a line. What a comment said that a caller must know goes into docs/spec if it isn't there.
 36. A test beside store/named.go and store/searching.go: move what tests them now.
 37. The commands of ci.yml, exactly: `make fmt` leaves no diff (gofumpt and goimports), `golangci-lint run ./...` over everything with the version named there, gosec. Then the round without the crash load, pairs and blocked hosts, as said before, and FINISHED with the numbers of the round on 8da8872a too.
+
+## 01:54Z
+38. CI on ed8370c1, lint: internal/app/repositories/arrow/stars_test.go:142:32 and :143:22, QF1008, the embedded field `Arrow` can go from the selector. It goes with 35 to 37; push that state as soon as `make fmt`, the whole lint, gosec and the tests of the touched packages pass, and name it `PUSHED <hash>` in STATUS before the round ends.
