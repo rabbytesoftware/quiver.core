@@ -65,11 +65,7 @@ func TestNormalise_ArbitraryScoresMapToUnitRange(
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := Normalise(tc.in)
-			require.Len(t, got, len(tc.want))
-			for i, want := range tc.want {
-				assert.InDelta(t, want, got[i], 1e-9, "index %d", i)
-			}
+			assert.InDeltaSlice(t, tc.want, Normalise(tc.in), 1e-9)
 		})
 	}
 }
