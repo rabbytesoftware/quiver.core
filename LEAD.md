@@ -148,3 +148,9 @@ STATUS: `CHECKED <branch> <hash>` for each as soon as its full round is through;
 43, your question: yes, base_process.go endFirstAlone waits for its first process the same way before it calls the refusal a failure. Same branch, same kind of test.
 40: two reads in a row that find nobody are enough; a chain that hands over faster than a look, again and again, is written down as a limit in docs/spec/runtime.md, one sentence.
 45. When 1f0eca50's successor, f9cb52d4 and f45b543b are through: `CHECKED <branch> <hash>` each. Their CI on macOS and Windows comes with the pull requests.
+
+## 03:44Z
+Two small ones from a real Windows, both on a branch of their own, claude/atlantis-words, from 6b7392ab:
+46. Starting without a needed value answers "required variable not provided" and not which one. describe.go: `missing_variable` gives the whole text, as `reserved_variable` and `invalid_config` do; variables.go:305 names it already. docs/spec/http-api.md:95 follows.
+47. A switch (and every other move of an arrow's files) while a program holds one of them open fails with "openat <file>: file exists". Say what is wrong: the file and that it is in use. Look where the "file exists" comes from: on Windows a rename over an open file is refused with an access or sharing violation, so "exists" is a second attempt's answer that hides the first. The first cause is the one to tell. A test on Windows with an open handle.
+Then `CHECKED claude/atlantis-words <hash>`.
