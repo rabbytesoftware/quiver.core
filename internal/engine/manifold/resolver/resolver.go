@@ -19,11 +19,6 @@ type Resolver interface {
 		namespace domain.Namespace,
 	) ([]byte, string, error)
 
-	ResolveFoundArrow(
-		ctx context.Context,
-		namespace domain.Namespace,
-	) ([]byte, string, error)
-
 	ResolveArrowAt(
 		ctx context.Context,
 		namespace domain.Namespace,
@@ -34,6 +29,8 @@ type Resolver interface {
 		ctx context.Context,
 		namespace domain.Namespace,
 	) ([]byte, error)
+
+	RawFilesOnly() Resolver
 }
 
 func RemoveLeftClones(
@@ -43,9 +40,9 @@ func RemoveLeftClones(
 }
 
 type resolver struct {
-	timeout    time.Duration
-	fetchers   []resolvers.Fetcher
-	unattended []resolvers.Fetcher
+	timeout  time.Duration
+	fetchers []resolvers.Fetcher
+	rawFiles resolvers.Fetcher
 }
 
 func New(
@@ -59,9 +56,9 @@ func New(
 
 	rawFiles := resolvers.NewHTTP(lookup)
 	return &resolver{
-		timeout:    timeout,
-		fetchers:   []resolvers.Fetcher{rawFiles, resolvers.NewGit(cloneFolder)},
-		unattended: []resolvers.Fetcher{rawFiles},
+		timeout:  timeout,
+		fetchers: []resolvers.Fetcher{rawFiles, resolvers.NewGit(cloneFolder)},
+		rawFiles: rawFiles,
 	}
 }
 
@@ -75,12 +72,8 @@ func (r *resolver) ResolveArrow(
 	return r.fetchManifest(ctx, namespace, []string{"ARROW.md", "arrow.yaml"})
 }
 
-func (r *resolver) ResolveFoundArrow(
-	ctx context.Context,
-	namespace domain.Namespace,
-) ([]byte, string, error) {
-	rawFilesOnly := &resolver{timeout: r.timeout, fetchers: r.unattended}
-	return rawFilesOnly.ResolveArrow(ctx, namespace)
+func (r *resolver) RawFilesOnly() Resolver {
+	return &resolver{timeout: r.timeout, fetchers: []resolvers.Fetcher{r.rawFiles}, rawFiles: r.rawFiles}
 }
 
 func (r *resolver) ResolveArrowAt(

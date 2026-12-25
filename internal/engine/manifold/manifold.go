@@ -212,7 +212,8 @@ func (m *manifold) ResolveFoundArrow(
 	ctx context.Context,
 	namespace domain.Namespace,
 ) (*domain.Arrow, []byte, string, error) {
-	raw, filename, err := m.rsv.ResolveFoundArrow(ctx, namespace)
+	rawFilesOnly := &manifold{rsv: m.rsv.RawFilesOnly(), parser: m.parser}
+	raw, filename, err := rawFilesOnly.resolveArrowBytes(ctx, namespace)
 	return m.arrowFrom(ctx, namespace, raw, filename, err)
 }
 

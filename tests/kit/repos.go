@@ -25,6 +25,7 @@ import (
 	"github.com/go-git/go-git/v5/storage/memory"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver/resolvers"
 )
 
@@ -470,11 +471,8 @@ func (r *testResolver) ResolveArrow(ctx context.Context, ns domain.Namespace) ([
 	return nil, "", err
 }
 
-func (r *testResolver) ResolveFoundArrow(
-	ctx context.Context,
-	ns domain.Namespace,
-) ([]byte, string, error) {
-	return r.ResolveArrow(ctx, ns)
+func (r *testResolver) RawFilesOnly() resolver.Resolver {
+	return r
 }
 
 func (r *testResolver) ResolveArrowAt(_ context.Context, ns domain.Namespace, path string) ([]byte, string, error) {

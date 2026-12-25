@@ -77,11 +77,8 @@ func (h *CloneOnlyHost) ResolveArrow(
 	return data, "ARROW.md", nil
 }
 
-func (h *CloneOnlyHost) ResolveFoundArrow(
-	_ context.Context,
-	_ domain.Namespace,
-) ([]byte, string, error) {
-	return nil, "", resolver.ErrFetchFailed
+func (h *CloneOnlyHost) RawFilesOnly() resolver.Resolver {
+	return &CloneOnlyHost{}
 }
 
 func (h *CloneOnlyHost) ResolveArrowAt(
