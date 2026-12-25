@@ -142,3 +142,6 @@ Where the packages in internal folders of a whole layer go in the parts after mi
 ## 01:49Z
 - Lint of CI is `golangci-lint run ./...` with v2.12.1 over everything, not only what is new. On ea90e808: `New` in internal/app/container.go:198 (101 lines) and `New` in internal/app/repositories/container.go:66 (105) are over the 100 of funlen, and the format of graph_test.go. Split both by what they put together, with names that say it (not a cut to get under the number); the extensions add to both, so leave room. Then gosec as the CI job runs it (see ci.yml, Code Quality & Security), since that step never ran there. From now on run exactly the commands of ci.yml for a hash you name.
 - This comes before the merges of misc: push it to claude/atlantis-corejoin-switch as soon as build, lint, gosec, `make fmt` and the tests of the touched packages pass, and name it `PR5 <hash>` in STATUS.
+
+## 01:52Z
+- For the misc merges take ed8370c1 (points 28 to 34, cataloguing and starcheck are gone in it) in place of 8da8872a: one merge up a part instead of two. A few lines (comments, tests) follow later on top.
