@@ -94,3 +94,8 @@ Output's small state is written and read: baaa8037 (83 and 84 on 6ea4305c); only
 
 ## 00:08Z
 Output gets one more small state, tests only (85: five tests of the recording empty the file through a handle that may only append, which Windows refuses). Take it on top of baaa8037 before you name the hash for the pull request, so that Windows is asked once.
+
+## 00:15Z
+Switching is through its reviews: 46968410 is its last state (S14 to S38). Join that one into claude/atlantis-corejoin-switch, on the newest claude/atlantis-corejoin-downloads. Three tests nest four levels and are yours to flatten: lifecycle/enqueuer_test.go:330, runtime/internal/send_retry_test.go:438, runtime/internal/supersession_test.go:218. TestStop_TheAppAndTheBrowserItOpenedBothRun_OnlyTheAppEnds, which failed now and then there, is the output's in the joined state.
+Output's own last state gets 85 and 86 (tests on Windows, the real path of a program on macOS); 54107521 stays as it is until that is there, and the switching doesn't wait for it.
+Order from here: 1. switching; 2. output's last state into claude/atlantis-corejoin, then up; 3. the downloads' last state (58 to 65) when it is FINISHED; 4. extensions when G69 to G72 are. Name each checked state on STATUS line 1 with its branch.
