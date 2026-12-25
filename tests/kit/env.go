@@ -408,6 +408,7 @@ func BuildEnv(
 			cancel()
 		},
 	}
+	t.Cleanup(func() { killRecorded(pids, engines.Wizard) })
 	t.Cleanup(e.Close)
 	return e
 }
