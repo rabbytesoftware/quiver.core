@@ -47,6 +47,17 @@ func (l *Links) UnlinkExtension(
 	return nil
 }
 
+func (l *Links) RenameLinked(
+	ctx context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+) error {
+	if err := l.writer.Rename(ctx, from.String(), to.String()); err != nil {
+		return fmt.Errorf("links of %s: %w", from, err)
+	}
+	return nil
+}
+
 func (l *Links) ExtensionsOf(
 	ctx context.Context,
 	parent domain.Namespace,

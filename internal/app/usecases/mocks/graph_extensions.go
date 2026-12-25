@@ -16,6 +16,11 @@ type MockGraphExtensions struct {
 		ctx context.Context,
 		extension domain.Namespace,
 	) error
+	RenameLinkedFn func(
+		ctx context.Context,
+		from domain.Namespace,
+		to domain.Namespace,
+	) error
 	ExtensionsOfFn func(
 		ctx context.Context,
 		parent domain.Namespace,
@@ -43,6 +48,17 @@ func (m *MockGraphExtensions) UnlinkExtension(
 ) error {
 	if m.UnlinkExtensionFn != nil {
 		return m.UnlinkExtensionFn(ctx, extension)
+	}
+	return nil
+}
+
+func (m *MockGraphExtensions) RenameLinked(
+	ctx context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+) error {
+	if m.RenameLinkedFn != nil {
+		return m.RenameLinkedFn(ctx, from, to)
 	}
 	return nil
 }

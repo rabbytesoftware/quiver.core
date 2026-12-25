@@ -168,7 +168,7 @@ func (a *advancer) Advance(
 	if err != nil {
 		return fmt.Errorf("advance %s: %w", ns, err)
 	}
-	if err := a.checkBrought(ctx, ns, read.Arrow); err != nil {
+	if err := a.RequireAccepted(ctx, ns, read.Arrow); err != nil {
 		return fmt.Errorf("advance: %w", err)
 	}
 	leave, err := a.door.EnterNeeds("advance", read.Arrow)

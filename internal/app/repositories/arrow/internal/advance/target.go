@@ -107,7 +107,7 @@ func (a *advancer) FetchTarget(
 	if err != nil {
 		return manifest.Fetched{}, err
 	}
-	if err := a.checkBrought(ctx, ns, fetched.Arrow); err != nil {
+	if err := a.RequireAccepted(ctx, ns, fetched.Arrow); err != nil {
 		return manifest.Fetched{}, fmt.Errorf("fetch target: %w", err)
 	}
 	return fetched, nil

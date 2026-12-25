@@ -14,6 +14,11 @@ type MockSwitchedArrow struct {
 		ns domain.Namespace,
 		release domain.Available,
 	) (manifest.Fetched, error)
+	RequireAcceptedFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		version *domain.Arrow,
+	) error
 	FetchVersionFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -67,4 +72,15 @@ func (m *MockSwitchedArrow) ReleaseName(
 	domain.Namespace,
 ) error {
 	return nil
+}
+
+func (m *MockSwitchedArrow) RequireAccepted(
+	ctx context.Context,
+	ns domain.Namespace,
+	version *domain.Arrow,
+) error {
+	if m.RequireAcceptedFn == nil {
+		return nil
+	}
+	return m.RequireAcceptedFn(ctx, ns, version)
 }

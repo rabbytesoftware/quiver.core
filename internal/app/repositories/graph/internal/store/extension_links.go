@@ -45,6 +45,38 @@ func (l *ExtensionLinks) Delete(
 	return nil
 }
 
+func (l *ExtensionLinks) Rename(
+	ctx context.Context,
+	from string,
+	to string,
+) error {
+	err := l.db.WithContext(ctx).Transaction(func(
+		tx *gorm.DB,
+	) error {
+		return errors.Join(renameParent(tx, from, to), renameExtension(tx, from, to))
+	})
+	if err != nil {
+		return fmt.Errorf("rename extension links: %w", err)
+	}
+	return nil
+}
+
+func renameParent(
+	tx *gorm.DB,
+	from string,
+	to string,
+) error {
+	return tx.Model(&ExtensionLinkRow{}).Where("parent = ?", from).Update("parent", to).Error
+}
+
+func renameExtension(
+	tx *gorm.DB,
+	from string,
+	to string,
+) error {
+	return tx.Model(&ExtensionLinkRow{}).Where("extension = ?", from).Update("extension", to).Error
+}
+
 func (l *ExtensionLinks) To(
 	ctx context.Context,
 	parent string,

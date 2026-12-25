@@ -17,4 +17,9 @@ type Versions interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (manifest.Fetched, error)
+	RequireAccepted(
+		ctx context.Context,
+		ns domain.Namespace,
+		version *domain.Arrow,
+	) error
 }

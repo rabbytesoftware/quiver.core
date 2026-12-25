@@ -68,6 +68,11 @@ type Graph interface {
 		extension domain.Namespace,
 	) error
 
+	RenameLinked(
+		ctx context.Context,
+		from domain.Namespace,
+		to domain.Namespace,
+	) error
 	ExtensionsOf(
 		ctx context.Context,
 		parent domain.Namespace,

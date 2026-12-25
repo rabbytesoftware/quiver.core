@@ -29,6 +29,7 @@ type admission struct {
 	arrow      Arrow
 	runtime    Runtime
 	dependents Dependents
+	extensions Extensions
 	changes    Changes
 	settling   func(
 		ns domain.Namespace,
@@ -39,12 +40,15 @@ func New(
 	arrow Arrow,
 	runtime Runtime,
 	dependents Dependents,
+	extensions Extensions,
 	changes Changes,
 	settling func(
 		ns domain.Namespace,
 	) bool,
 ) Admission {
-	return &admission{arrow: arrow, runtime: runtime, dependents: dependents, changes: changes, settling: settling}
+	return &admission{
+		arrow: arrow, runtime: runtime, dependents: dependents, extensions: extensions, changes: changes, settling: settling,
+	}
 }
 
 func (a *admission) Admit(
@@ -65,7 +69,24 @@ func (a *admission) Admit(
 	if err := a.refuseListed(ctx, job, rt); err != nil {
 		return Plan{}, err
 	}
+	if err := a.refuseUnfit(ctx, job.Namespace, target.Arrow); err != nil {
+		return Plan{}, err
+	}
 	return a.plan(ctx, job, rt, target.Arrow)
+}
+
+func (a *admission) refuseUnfit(
+	ctx context.Context,
+	ns domain.Namespace,
+	target *domain.Arrow,
+) error {
+	if err := a.arrow.RequireAccepted(ctx, ns, target); err != nil {
+		return fmt.Errorf("is %s accepted: %w", target.Namespace, err)
+	}
+	if err := a.extensions.RequireNoneStranded(ctx, ns, target); err != nil {
+		return fmt.Errorf("what extends %s: %w", ns, err)
+	}
+	return nil
 }
 
 func (a *admission) refuseBusy(

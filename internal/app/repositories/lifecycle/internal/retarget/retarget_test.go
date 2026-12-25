@@ -72,7 +72,7 @@ func newWorld() *world {
 }
 
 func (w *world) retarget() *retarget {
-	return New(w, w, w, w, w, w, w, w, w, w, w.names, w, w, func(domain.Namespace) bool { return w.isSettling }).(*retarget)
+	return New(w, w, w, w, w, w, w, w, w, w, w, w, w.names, w, w, func(domain.Namespace) bool { return w.isSettling }).(*retarget)
 }
 
 func switchOver(
@@ -143,7 +143,7 @@ func TestRename_ARowNothingIsInstalledFrom(
 
 	require.NoError(t, r.Rename(t.Context(), job))
 
-	assert.Equal(t, []string{"folder", "retarget", "remove"}, w.calls)
+	assert.Equal(t, []string{"folder", "retarget", "links of stable to nightly", "remove"}, w.calls)
 	assert.Equal(t, afterTheSwitch().folders, w.folders)
 	assert.Equal(t, afterTheSwitch().rows, w.rows)
 	assert.True(t, w.names.areFree())

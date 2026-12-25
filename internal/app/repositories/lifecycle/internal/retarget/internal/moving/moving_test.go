@@ -33,6 +33,7 @@ type library struct {
 	held    []domain.Namespace
 	states  map[domain.Namespace]domain.ArrowState
 	onHold  func()
+	linked  domain.Namespace
 }
 
 func newLibrary() *library {
@@ -40,11 +41,26 @@ func newLibrary() *library {
 		rows:    map[domain.Namespace]domain.Namespace{stable: ""},
 		places:  map[string]domain.Namespace{"folder": stable, "ports": stable, "output": stable, "state": stable},
 		failing: map[string]error{},
+		linked:  stable,
 	}
 }
 
 func (l *library) moving() moving.Moving {
-	return moving.New(l, l, l, l)
+	return moving.New(l, l, l, l, l)
+}
+
+func (l *library) RenameLinked(
+	_ context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+) error {
+	if err := l.failing["links"]; err != nil {
+		return err
+	}
+	if _, isListed := l.rows[to]; isListed && l.linked == from {
+		l.linked = to
+	}
+	return nil
 }
 
 func (l *library) carry(
@@ -239,6 +255,7 @@ func TestGoOn_AMoveThatCanNeverPass_IsUndone(
 			assert.Equal(t, tt.calls, l.calls)
 			assert.Equal(t, allAt(stable), l.places)
 			assert.Equal(t, map[domain.Namespace]domain.Namespace{stable: ""}, l.rows)
+			assert.Equal(t, stable, l.linked)
 		})
 	}
 }
@@ -257,6 +274,7 @@ func TestGoOn_WhatCanPassLater_IsNotGivenUp(
 			map[string]error{"state to nightly": apperrors.ErrAlreadyExists, "ports to stable": assert.AnError},
 			map[string]domain.Namespace{"folder": stable, "ports": nightly, "output": nightly, "state": stable},
 		},
+		{"its extensions can't follow yet", map[string]error{"links": assert.AnError}, allAt(nightly)},
 		{"the old row can't go yet", map[string]error{"remove": assert.AnError}, allAt(nightly)},
 	}
 	for _, tt := range tests {
@@ -274,6 +292,7 @@ func TestGoOn_WhatCanPassLater_IsNotGivenUp(
 			require.NoError(t, l.moving().GoOn(t.Context(), job(), readable))
 			assert.Equal(t, allAt(nightly), l.places)
 			assert.Equal(t, map[domain.Namespace]domain.Namespace{nightly: stable}, l.rows)
+			assert.Equal(t, nightly, l.linked)
 		})
 	}
 }

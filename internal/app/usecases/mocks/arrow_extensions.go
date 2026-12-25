@@ -21,6 +21,11 @@ type MockArrowExtensions struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Arrow, bool)
+	RequireAcceptedFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		version *domain.Arrow,
+	) error
 	NewestAcceptedFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -67,4 +72,15 @@ func (m *MockArrowExtensions) NewestAccepted(
 		return nil, nil
 	}
 	return m.NewestAcceptedFn(ctx, ns, accepts)
+}
+
+func (m *MockArrowExtensions) RequireAccepted(
+	ctx context.Context,
+	ns domain.Namespace,
+	version *domain.Arrow,
+) error {
+	if m.RequireAcceptedFn == nil {
+		return nil
+	}
+	return m.RequireAcceptedFn(ctx, ns, version)
 }

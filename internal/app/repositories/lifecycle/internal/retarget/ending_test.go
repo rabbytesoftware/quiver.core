@@ -268,7 +268,7 @@ func TestCarryOut_EveryMoveInItsOrder(
 
 	assert.Equal(t, []string{
 		"look for apps", "make way", "install added", "return", "run",
-		"look for apps", "folder", "ports", "output", "inherit", "retarget", "remove",
+		"look for apps", "folder", "ports", "output", "inherit", "retarget", "links of stable to nightly", "remove",
 		"badge nightly", "measure nightly",
 	}, w.calls)
 	assert.Equal(t, afterTheSwitch(), w.result())

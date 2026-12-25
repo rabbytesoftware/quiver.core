@@ -21,11 +21,12 @@ func TestRename_CutOffAnywhere_IsFinishedAtTheNextStart(
 		folder domain.Namespace
 		want   rows
 		place  domain.Namespace
+		linked domain.Namespace
 	}{
-		{"nothing was cut off", rows{nightly: ""}, nil, nightly, rows{nightly: ""}, nightly},
-		{"a rename that is long over", rows{nightly: stable}, rows{nightly: stable}, nightly, rows{nightly: stable}, nightly},
-		{"before the new row was written", rows{stable: ""}, rows{nightly: stable}, nightly, rows{stable: ""}, stable},
-		{"before the old row was removed", rows{stable: "", nightly: stable}, rows{nightly: stable}, nightly, rows{nightly: stable}, nightly},
+		{"nothing was cut off", rows{nightly: ""}, nil, nightly, rows{nightly: ""}, nightly, stable},
+		{"a rename that is long over", rows{nightly: stable}, rows{nightly: stable}, nightly, rows{nightly: stable}, nightly, stable},
+		{"before the new row was written", rows{stable: ""}, rows{nightly: stable}, nightly, rows{stable: ""}, stable, stable},
+		{"before the old row was removed", rows{stable: "", nightly: stable}, rows{nightly: stable}, nightly, rows{nightly: stable}, nightly, nightly},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -36,6 +37,7 @@ func TestRename_CutOffAnywhere_IsFinishedAtTheNextStart(
 
 			assert.Equal(t, tt.want, l.rows)
 			assert.Equal(t, tt.place, l.places["folder"])
+			assert.Equal(t, tt.linked, l.linked)
 		})
 	}
 }
@@ -56,7 +58,7 @@ func TestFinishRenames_WhatCannotBeRead_StopsNoOther(
 func TestFinishRenames_Failures_ChangeNothing(
 	t *testing.T,
 ) {
-	for _, failing := range []string{"list", "moved folders", "hold", "folder to nightly", "remove", "state of stable"} {
+	for _, failing := range []string{"list", "moved folders", "hold", "folder to nightly", "links", "remove", "state of stable"} {
 		t.Run(failing, func(t *testing.T) {
 			l := newLibrary()
 			l.rows[nightly] = stable
@@ -67,6 +69,17 @@ func TestFinishRenames_Failures_ChangeNothing(
 			assert.Equal(t, map[domain.Namespace]domain.Namespace{stable: "", nightly: stable}, l.rows)
 		})
 	}
+}
+
+func TestRename_ItsExtensionsFollow(
+	t *testing.T,
+) {
+	l := newLibrary()
+
+	require.NoError(t, l.moving().Rename(t.Context(), stable, nightly, models.Release{}))
+
+	assert.Equal(t, nightly, l.linked)
+	assert.Equal(t, map[domain.Namespace]domain.Namespace{nightly: stable}, l.rows)
 }
 
 func TestRename_ARowThatCannotBeWritten_GivesTheFolderBack(

@@ -238,3 +238,39 @@ func TestNewExtensionRow(
 		})
 	}
 }
+
+func TestRequireAccepted_AnotherVersionOfAnExtension(
+	t *testing.T,
+) {
+	testCases := map[string]struct {
+		version *domain.Arrow
+		check   advance.FitCheck
+		want    error
+	}{
+		"it fits":          {jiraManifest("Newer"), fitting, nil},
+		"it doesn't fit":   {jiraManifest("Newer"), refuseAll, apperrors.ErrExtensionNotAccepted},
+		"nothing is newer": {jiraManifest("Installed"), refuseAll, nil},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			axArrow := newTestAsynxArrow(t)
+			before := seedExtension(t, axArrow)
+
+			cat := newTestable(&arrowStoreMocks.MockCQRS{}, axArrow, &mocks.Vault{}, nil, withFitCheck(tc.check))
+
+			err := cat.RequireAccepted(t.Context(), rollingNs(), tc.version)
+
+			require.ErrorIs(t, err, tc.want)
+			assert.Equal(t, before, rowOf(t, axArrow))
+		})
+	}
+}
+
+func fitting(
+	context.Context,
+	domain.Namespace,
+	*domain.Arrow,
+	*domain.Arrow,
+) error {
+	return nil
+}

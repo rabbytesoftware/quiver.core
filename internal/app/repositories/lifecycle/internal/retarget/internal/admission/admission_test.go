@@ -29,6 +29,7 @@ type library struct {
 	isSettling bool
 	failing    map[string]error
 	prepared   []domainRuntime.RunOrder
+	judgements []string
 }
 
 func (l *library) Exists(
@@ -76,6 +77,31 @@ func (l *library) Compare(
 	return []domain.Namespace{java}, []domain.Namespace{redis}, l.failing["compare"]
 }
 
+func (l *library) RequireAccepted(
+	_ context.Context,
+	ns domain.Namespace,
+	version *domain.Arrow,
+) error {
+	return l.judged("accepted", ns, version)
+}
+
+func (l *library) RequireNoneStranded(
+	_ context.Context,
+	ns domain.Namespace,
+	version *domain.Arrow,
+) error {
+	return l.judged("stranded", ns, version)
+}
+
+func (l *library) judged(
+	call string,
+	ns domain.Namespace,
+	version *domain.Arrow,
+) error {
+	l.judgements = append(l.judgements, call+" "+ns.Ref()+" at "+version.Namespace.Ref())
+	return l.failing[call]
+}
+
 func newLibrary(
 	state domain.ArrowState,
 ) *library {
@@ -91,7 +117,7 @@ func (l *library) admit(
 ) (admission.Plan, error) {
 	job := downloadjob.Job{ID: "a", Namespace: stable, SwitchTo: nightly, Target: domain.Available{Ref: "nightly", Commit: "c9"}}
 	isSettling := func(domain.Namespace) bool { return l.isSettling }
-	return admission.New(l, l, l, l, isSettling).Admit(ctx, job, manifest.Fetched{Arrow: &domain.Arrow{Namespace: nightly}})
+	return admission.New(l, l, l, l, l, isSettling).Admit(ctx, job, manifest.Fetched{Arrow: &domain.Arrow{Namespace: nightly}})
 }
 
 func TestAdmit_WhatItWouldChange(
@@ -120,6 +146,7 @@ func TestAdmit_WhatItWouldChange(
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
 			assert.Equal(t, tt.prepared, l.prepared)
+			assert.Equal(t, []string{"accepted stable at nightly", "stranded stable at nightly"}, l.judgements)
 		})
 	}
 }
@@ -200,6 +227,8 @@ func TestAdmit_Refusals(
 			apperrors.ErrMethodRunning,
 		},
 		{"another arrow names this version", func(l *library) { l.needing = []domain.Namespace{java} }, apperrors.ErrVersionNeeded},
+		{"the arrow it extends accepts it no longer", failingWith("accepted", apperrors.ErrExtensionNotAccepted), apperrors.ErrExtensionNotAccepted},
+		{"what extends it would not fit any more", failingWith("stranded", apperrors.ErrExtensionNotAccepted), apperrors.ErrExtensionNotAccepted},
 		{"a value is missing", failingWith("prepare", apperrors.ErrMissingVariable), apperrors.ErrMissingVariable},
 		{"the new version needs itself", failingWith("compare", apperrors.ErrInvalidManifest), apperrors.ErrInvalidManifest},
 		{"the runtime can't be read", failingWith("runtime", assert.AnError), assert.AnError},

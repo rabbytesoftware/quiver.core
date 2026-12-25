@@ -16,7 +16,7 @@ type FitCheck func(
 	brought *domain.Arrow,
 ) error
 
-func (a *advancer) checkBrought(
+func (a *advancer) RequireAccepted(
 	ctx context.Context,
 	ns domain.Namespace,
 	brought *domain.Arrow,

@@ -106,6 +106,34 @@ func TestExtensions_NameTheRowThatCouldNotBeRead(
 
 	assert.ErrorContains(t, linked.LinkExtension(over, mapsRow, serverRow), "link github.com/acme/maps@stable")
 	assert.ErrorContains(t, linked.UnlinkExtension(over, mapsRow), "unlink github.com/acme/maps@stable")
+	assert.ErrorContains(t, linked.RenameLinked(over, serverRow, mapsRow), "links of github.com/acme/server@stable")
 	assert.ErrorContains(t, extensionsErr, "extensions of github.com/acme/server@stable")
 	assert.ErrorContains(t, parentErr, "parent of github.com/acme/maps@stable")
+}
+
+func TestExtensions_FollowANameThatIsSwitched(
+	t *testing.T,
+) {
+	const grand = domain.Namespace("github.com/acme/grand@stable")
+	ctx, nightly := t.Context(), serverRow.WithRef("nightly")
+	linked := newLinkedGraph(t, mapsRow, skinsRow)
+	require.NoError(t, linked.LinkExtension(ctx, serverRow, grand))
+
+	for range 2 {
+		require.NoError(t, linked.RenameLinked(ctx, serverRow, nightly))
+	}
+
+	extensions, err := linked.ExtensionsOf(ctx, nightly)
+	require.NoError(t, err)
+	parent, found, err := linked.ParentOf(ctx, nightly)
+	require.NoError(t, err)
+	left, err := linked.ExtensionsOf(ctx, serverRow)
+	require.NoError(t, err)
+	_, isLeft, err := linked.ParentOf(ctx, serverRow)
+	require.NoError(t, err)
+	assert.Equal(t, []domain.Namespace{mapsRow, skinsRow}, extensions)
+	assert.Equal(t, grand, parent)
+	assert.True(t, found)
+	assert.Empty(t, left)
+	assert.False(t, isLeft)
 }

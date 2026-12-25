@@ -34,6 +34,7 @@ type moving struct {
 	runtime Runtime
 	folders Folders
 	ports   Ports
+	links   Links
 }
 
 func New(
@@ -41,8 +42,9 @@ func New(
 	runtime Runtime,
 	folders Folders,
 	ports Ports,
+	links Links,
 ) Moving {
-	return &moving{arrow: arrow, runtime: runtime, folders: folders, ports: ports}
+	return &moving{arrow: arrow, runtime: runtime, folders: folders, ports: ports, links: links}
 }
 
 func (m *moving) GoOn(
@@ -85,8 +87,8 @@ func (m *moving) leaveOld(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
-	if err := m.removeOld(ctx, job.Namespace); err != nil {
-		return fmt.Errorf("remove the old row %s: %w", job.Namespace, err)
+	if err := m.giveUpName(ctx, job.Namespace, job.SwitchTo); err != nil {
+		return err
 	}
 	return m.Settle(ctx, job.SwitchTo, nil)
 }
@@ -168,6 +170,20 @@ func (m *moving) reservedPorts(
 	return m.ports.Reassign(ctx, from.String(), to.String())
 }
 
+func (m *moving) giveUpName(
+	ctx context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+) error {
+	if err := m.links.RenameLinked(ctx, from, to); err != nil {
+		return fmt.Errorf("move the extensions of %s: %w", from, err)
+	}
+	if err := m.removeOld(ctx, from); err != nil {
+		return fmt.Errorf("remove the old row %s: %w", from, err)
+	}
+	return nil
+}
+
 func (m *moving) removeOld(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -192,7 +208,7 @@ func (m *moving) Rename(
 	if err := m.arrow.Retarget(ctx, from, to, release); err != nil {
 		return errors.Join(err, m.folder(ctx, to, from))
 	}
-	return m.removeOld(ctx, from)
+	return m.giveUpName(ctx, from, to)
 }
 
 func (m *moving) Settle(

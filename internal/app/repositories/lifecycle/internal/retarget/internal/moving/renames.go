@@ -123,7 +123,7 @@ func (m *moving) finishHeld(
 	if err := m.folder(ctx, half.from, half.to); err != nil {
 		return err
 	}
-	return m.removeOld(ctx, half.from)
+	return m.giveUpName(ctx, half.from, half.to)
 }
 
 func isInstalled(

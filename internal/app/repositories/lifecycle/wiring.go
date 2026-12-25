@@ -74,7 +74,7 @@ func New(
 		arrow, turned, graph, targets, settler, dependencies, services, stranding, held, queue, entered, drops, drops, drops,
 	)
 	switching := retarget.New(
-		arrow, turned, folders, ports, dependencies, keeps, drops, drops, held, queue, holds, needs, entered, settler.Settling,
+		arrow, turned, folders, ports, graph, dependencies, keeps, stranding, drops, drops, held, queue, holds, needs, entered, settler.Settling,
 	)
 	ends.Switching = switching
 	performers := map[downloadjob.Verb]jobrunner.Performer{

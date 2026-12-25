@@ -15,4 +15,9 @@ type Arrow interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Arrow, error)
+	RequireAccepted(
+		ctx context.Context,
+		ns domain.Namespace,
+		version *domain.Arrow,
+	) error
 }
