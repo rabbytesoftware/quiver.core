@@ -39,6 +39,7 @@ func New(
 }
 
 func (y *Yielding) SetAside(
+	ctx context.Context,
 	l models.Layout,
 	owner models.Claim,
 ) error {
@@ -50,7 +51,7 @@ func (y *Yielding) SetAside(
 	if err != nil {
 		return err
 	}
-	if err := note(owner.Workdir, folders); err != nil {
+	if err := y.setFoldersAside(ctx, owner.Workdir, folders); err != nil {
 		return err
 	}
 	for _, loc := range claimed {
@@ -98,7 +99,7 @@ func (y *Yielding) setAside(
 	if err != nil {
 		return err
 	}
-	return y.rename(loc, filepath.Join(kept, filepath.Base(loc)))
+	return y.move(loc, filepath.Join(kept, filepath.Base(loc)))
 }
 
 func (y *Yielding) GiveBack(
@@ -114,7 +115,7 @@ func (y *Yielding) GiveBack(
 	if err != nil {
 		return err
 	}
-	failures := []error{y.putBack(ctx, workdir)}
+	failures := []error{y.putBack(ctx, l, workdir, from)}
 	for i, place := range y.places(l) {
 		failures = append(failures, y.giveBackTo(l, place, filepath.Join(workdir, aside, strconv.Itoa(i)), takers))
 	}
@@ -144,7 +145,7 @@ func (y *Yielding) giveBackTo(
 	kept string,
 	takers map[string]string,
 ) error {
-	entries, err := filepath.Glob(filepath.Join(kept, "*", "*"))
+	entries, err := entriesIn(kept)
 	if err != nil {
 		return err
 	}
@@ -153,6 +154,38 @@ func (y *Yielding) giveBackTo(
 		failures = append(failures, y.giveBack(l, entry, filepath.Join(place, filepath.Base(entry)), takers))
 	}
 	return errors.Join(failures...)
+}
+
+func entriesIn(
+	kept string,
+) (entries []string, err error) {
+	folders, err := namesIn(kept)
+	if err != nil {
+		return nil, err
+	}
+	for _, folder := range folders {
+		names, err := namesIn(filepath.Join(kept, folder))
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range names {
+			entries = append(entries, filepath.Join(kept, folder, name))
+		}
+	}
+	return entries, nil
+}
+
+func namesIn(
+	folder string,
+) (names []string, err error) {
+	entries, err := os.ReadDir(folder)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names, err
 }
 
 func (y *Yielding) giveBack(
@@ -165,7 +198,7 @@ func (y *Yielding) giveBack(
 	if err != nil || !isFree {
 		return err
 	}
-	if err := y.rename(entry, loc); err != nil {
+	if err := y.move(entry, loc); err != nil {
 		return fmt.Errorf("give %s back: %w", loc, err)
 	}
 	return os.Remove(filepath.Dir(entry))

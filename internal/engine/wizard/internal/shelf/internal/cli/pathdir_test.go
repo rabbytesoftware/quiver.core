@@ -186,7 +186,7 @@ func TestPathDir_Remove_ReadError(t *testing.T) {
 	require.ErrorIs(t, err, boom)
 }
 
-func TestPathDir_ItsFoldersCanBeNamedAndPutBack(
+func TestPathDir_ItsFoldersCanBeTakenDownAndPutBack(
 	t *testing.T,
 ) {
 	f := newPathDirFixture(t)
@@ -197,7 +197,8 @@ func TestPathDir_ItsFoldersCanBeNamedAndPutBack(
 	folders, err := f.exposer.ClaimedFolders(layout, models.NamespaceClaim(mocks.BareA))
 	require.NoError(t, err)
 	assert.Equal(t, []string{own}, folders)
-	f.UserPath.Value = `C:\Windows`
+	require.NoError(t, f.exposer.TakeDown(t.Context(), strings.ToUpper(own)))
+	assert.Equal(t, []string{`C:\Windows`}, f.entries())
 	require.NoError(t, f.exposer.PutBack(t.Context(), own))
 
 	assert.Equal(t, []string{`C:\Windows`, own}, f.entries())

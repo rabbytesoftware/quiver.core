@@ -69,6 +69,7 @@ func New(
 	adapt(r.dispatch, domainstep.StepTypeUnexpose, wizstep.Handler[domainstep.UnexposeStep](r.exposer))
 	adapt(r.dispatch, naming.StepTypeYield, stepexpose.NewYieldHandler(sh))
 	adapt(r.dispatch, naming.StepTypeRegain, stepexpose.NewRegainHandler(sh))
+	adapt(r.dispatch, naming.StepTypeSettle, stepexpose.NewSettleHandler(sh))
 
 	return r
 }

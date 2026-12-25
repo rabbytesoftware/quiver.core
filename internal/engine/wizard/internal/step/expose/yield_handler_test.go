@@ -13,6 +13,15 @@ import (
 type names struct {
 	workdir string
 	from    []string
+	settled string
+}
+
+func (n *names) Settle(
+	_ context.Context,
+	workdir string,
+) error {
+	n.settled = workdir
+	return assert.AnError
 }
 
 func (n *names) Yield(

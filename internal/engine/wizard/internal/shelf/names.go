@@ -20,17 +20,21 @@ type Names interface {
 		workdir string,
 		from []string,
 	) error
+	Settle(
+		ctx context.Context,
+		workdir string,
+	) error
 }
 
 func (s *shelf) Yield(
-	_ context.Context,
+	ctx context.Context,
 	workdir string,
 ) error {
 	l, owner, err := s.ownerOf(workdir)
 	if err != nil {
 		return fmt.Errorf("shelf: yield %s: %w", workdir, err)
 	}
-	if err := s.yielding().SetAside(l, owner); err != nil {
+	if err := s.yielding().SetAside(ctx, l, owner); err != nil {
 		return fmt.Errorf("shelf: yield %s: %w", workdir, err)
 	}
 	return nil
@@ -52,6 +56,19 @@ func (s *shelf) Regain(
 	}
 	if err := s.yielding().GiveBack(ctx, l, owner.Workdir, claims); err != nil {
 		return fmt.Errorf("shelf: regain %s: %w", workdir, err)
+	}
+	return nil
+}
+
+func (s *shelf) Settle(
+	ctx context.Context,
+	workdir string,
+) error {
+	if err := s.Regain(ctx, workdir, nil); err != nil {
+		return err
+	}
+	if err := yielding.Forget(workdir); err != nil {
+		return fmt.Errorf("shelf: settle %s: %w", workdir, err)
 	}
 	return nil
 }

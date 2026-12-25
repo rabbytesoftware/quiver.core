@@ -16,5 +16,6 @@ func TestNoFolders(
 
 	require.NoError(t, err)
 	assert.Empty(t, claimed)
+	require.NoError(t, NoFolders{}.TakeDown(t.Context(), "/anywhere"))
 	assert.NoError(t, NoFolders{}.PutBack(t.Context(), "/anywhere"))
 }

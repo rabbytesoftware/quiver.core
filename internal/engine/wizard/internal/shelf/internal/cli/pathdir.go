@@ -81,6 +81,13 @@ func (p *pathDir) ClaimedFolders(
 	return claimed, nil
 }
 
+func (p *pathDir) TakeDown(
+	ctx context.Context,
+	folder string,
+) error {
+	return p.editor.Drop(ctx, func(entry string) bool { return userpath.Same(entry, folder, true) })
+}
+
 func (p *pathDir) PutBack(
 	ctx context.Context,
 	folder string,

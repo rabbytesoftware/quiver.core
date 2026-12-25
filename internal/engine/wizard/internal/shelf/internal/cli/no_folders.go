@@ -15,6 +15,13 @@ func (NoFolders) ClaimedFolders(
 	return nil, nil
 }
 
+func (NoFolders) TakeDown(
+	context.Context,
+	string,
+) error {
+	return nil
+}
+
 func (NoFolders) PutBack(
 	context.Context,
 	string,
