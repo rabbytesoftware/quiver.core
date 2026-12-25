@@ -1,13 +1,13 @@
-WORKING the round on level 3
-2026-12-25T23:18:01Z
+STOPPED 94a39b96 (level 5), e8fd3679 (4), 9e614983 (3), 84096541 (2, checked), ee20b205 (1, checked)
+2026-12-25T23:22:33Z
 
 | Level | Branch | Hash | State |
 |---|---|---|---|
 | 1 | claude/atlantis-misc | ee20b205 | **CHECKED**: `make fmt`, build, vet (three systems, each with the integration tag too), lint 0, gosec 0 in 831 files, docs: clean. Unit tests 237 packages, 0 failed, plain and with -race; integration with -race 19, 0 failed; coverage 97.2 %. Nobody left behind |
 | 2 | claude/atlantis-up-usage | 84096541 | **CHECKED**: `make fmt`, build, vet (three systems, each with the integration tag too), lint 0, gosec 0 in 855 files, docs: clean. Unit tests 246 packages, 0 failed, plain and with -race; integration with -race 19, 0 failed; coverage 97.2 %. Nobody left behind |
-| 3 | claude/atlantis-up-internet | 9e614983 | merged, not checked |
-| 4 | claude/atlantis-corejoin | e8fd3679 | merged with claude/atlantis-ends 847943a5, not checked |
-| 5 | claude/atlantis-corejoin-switch | 94a39b96 | merged with claude/atlantis-words c73dc341 (4a5e20d3 was in it), not checked |
+| 3 | claude/atlantis-up-internet | 9e614983 | merged, **not checked**, the round was ended: static checks clean (gosec 937 files), unit tests without -race 256 packages passed, engine/netbridge failed with TestIsListenedOn and TestIsAnswered (no IPv6 here); -race with coverage was ended half way, integration not begun |
+| 4 | claude/atlantis-corejoin | e8fd3679 | merged with claude/atlantis-ends 847943a5, **not checked**: only the packages I changed and vet ran before the last merges |
+| 5 | claude/atlantis-corejoin-switch | 94a39b96 | merged with claude/atlantis-words c73dc341 (4a5e20d3 was in it), **not checked**: as level 4; the integration tests with -race passed on 9e9537ba, before the merges |
 
 CHECKED claude/atlantis-misc ee20b205
 
@@ -16,6 +16,12 @@ CHECKED claude/atlantis-up-usage 84096541
 ## Open questions
 
 None.
+
+## Stopped
+
+On the note of 23:21. Everything is committed and pushed, no work tree holds a change, every test run is ended. Nothing is half written: points 1 to 4 and 49, 50 are done.
+
+Left to do: the full round on levels 3, 4 and 5. claude/atlantis-ends 847943a5 and claude/atlantis-words c73dc341 had only their own packages run; the rounds of levels 4 and 5 cover them. Nothing of this ran on macOS or Windows; the CI there has to show `awaitFirst` on macOS and the open handle on Windows.
 
 ## This round
 
