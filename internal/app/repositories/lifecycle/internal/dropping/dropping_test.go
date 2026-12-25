@@ -388,7 +388,22 @@ func TestRestore_OnlyWhatMadeWayForThisUpdateAndTheNewestFirst(
 	now.rows[asked], now.states[asked] = domain.Arrow{Namespace: asked, InstalledAt: installedAt, Dropped: true}, domain.ArrowStateReady
 	installed := manifest.Fetched{Needs: []domain.Namespace{library}, Aside: []domain.Namespace{library, newer}}
 
-	require.NoError(t, now.dropping().Restore(t.Context(), domain.Arrow{Namespace: app}, installed))
+	replaced := *naming(library.BareNamespace())
+	replaced.Namespace = app
+
+	require.NoError(t, now.dropping().Restore(t.Context(), replaced, installed))
 
 	assert.Equal(t, []string{"regain " + newer.String(), "regain " + library.String(), "needed " + library.String()}, now.calls)
+	assert.Equal(t, []domain.Namespace{app, app}, now.from)
+}
+
+func TestReturn_TheNewestVersionFirst(
+	t *testing.T,
+) {
+	now := newShelf()
+	now.rows[newer], now.states[newer] = domain.Arrow{Namespace: newer, InstalledAt: installedAt.Add(time.Hour)}, domain.ArrowStateReady
+
+	require.NoError(t, now.dropping().Return(t.Context(), *naming(library.BareNamespace())))
+
+	assert.Equal(t, []string{"regain " + newer.String(), "regain " + library.String()}, now.calls)
 }

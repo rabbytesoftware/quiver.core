@@ -12,6 +12,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	runtimerepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/core/turn"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -28,6 +29,7 @@ type rowRemoval struct {
 	graph     graph.Graph
 	runtime   runtimerepo.Runtime
 	lifecycle lifecycle.Lifecycle
+	turns     turn.Turn[domain.Namespace]
 }
 
 func New(
@@ -36,7 +38,7 @@ func New(
 	runtime runtimerepo.Runtime,
 	lifecycle lifecycle.Lifecycle,
 ) RowRemoval {
-	return &rowRemoval{arrow: arrow, graph: graph, runtime: runtime, lifecycle: lifecycle}
+	return &rowRemoval{arrow: arrow, graph: graph, runtime: runtime, lifecycle: lifecycle, turns: turn.New[domain.Namespace]()}
 }
 
 func (r *rowRemoval) Remove(
@@ -47,6 +49,18 @@ func (r *rowRemoval) Remove(
 	if err != nil {
 		return fmt.Errorf("remove: %w", err)
 	}
+	done, err := r.turns.Take(ctx, ns.BareNamespace())
+	if err != nil {
+		return fmt.Errorf("remove %s: %w", ns, err)
+	}
+	defer done()
+	return r.removeInTurn(ctx, ns)
+}
+
+func (r *rowRemoval) removeInTurn(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
 	extensions, err := r.relativesOf(ctx, ns)
 	if err != nil {
 		return fmt.Errorf("remove: %w", err)
@@ -58,10 +72,12 @@ func (r *rowRemoval) Remove(
 	if err := r.requireExtensionsGone(ctx, extensions.linked); err != nil {
 		return fmt.Errorf("remove: %w", err)
 	}
+	family := append(slices.Clone(extensions.going), ns)
+	needless := family
 	if gone != nil {
-		return r.removeRows(ctx, ns, extensions)
+		needless = extensions.going
 	}
-	if err := r.requireNoneNeeded(ctx, ns, extensions.going); err != nil {
+	if err := r.requireNoneNeeded(ctx, needless, family); err != nil {
 		return fmt.Errorf("remove: %w", err)
 	}
 	return r.removeRows(ctx, ns, extensions)
@@ -73,7 +89,7 @@ func (r *rowRemoval) relativesOf(
 ) (relatives, error) {
 	linked, err := r.graph.ExtensionsOf(ctx, parent)
 	if err != nil {
-		return relatives{}, err
+		return relatives{}, fmt.Errorf("what is linked to %s: %w", parent, err)
 	}
 	library, err := r.arrow.List(ctx, nil)
 	if err != nil {
@@ -84,11 +100,10 @@ func (r *rowRemoval) relativesOf(
 
 func (r *rowRemoval) requireNoneNeeded(
 	ctx context.Context,
-	ns domain.Namespace,
-	extensions []domain.Namespace,
+	rows []domain.Namespace,
+	family []domain.Namespace,
 ) error {
-	family := append(slices.Clone(extensions), ns)
-	for _, row := range family {
+	for _, row := range rows {
 		if err := r.requireUnneeded(ctx, row, family); err != nil {
 			return err
 		}

@@ -3,6 +3,7 @@ package rowremoval_test
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 
@@ -32,6 +33,7 @@ type library struct {
 	extensions []domain.Namespace
 	listed     []domain.Arrow
 	unlinked   []domain.Namespace
+	listing    chan struct{}
 	needing    map[domain.Namespace][]domain.Namespace
 	queue      ucmocks.MockDownloadQueue
 	removed    []domain.Namespace
@@ -61,6 +63,9 @@ func (l *library) removal() rowremoval.RowRemoval {
 		context.Context,
 		*bool,
 	) ([]models.ArrowView, error) {
+		if l.listing != nil {
+			<-l.listing
+		}
 		return l.views(), l.errorIf("list")
 	}}
 	runtime := &ucmocks.MockRuntime{
@@ -348,4 +353,64 @@ func TestRowRemoval_OneThatWasOnlyAddedGoesUnlessAnotherArrowNeedsIt(
 
 	assert.Empty(t, needed.removed)
 	assert.Equal(t, []domain.Namespace{mapsRow, serverRow}, free.removed)
+}
+
+func TestRowRemoval_WhoseStateCannotBeReadTakesOnlyExtensionsNobodyNeeds(
+	t *testing.T,
+) {
+	const siteRow = domain.Namespace("github.com/acme/site@stable")
+	testCases := []struct {
+		name    string
+		needing map[domain.Namespace][]domain.Namespace
+		err     error
+		removed []domain.Namespace
+	}{
+		{"the arrow itself is needed", map[domain.Namespace][]domain.Namespace{serverRow: {siteRow}}, nil, []domain.Namespace{mapsRow, serverRow}},
+		{"an extension is needed", map[domain.Namespace][]domain.Namespace{mapsRow: {siteRow}}, apperrors.ErrDependentsExist, nil},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			l := &library{
+				extensions: []domain.Namespace{mapsRow}, needing: tc.needing,
+				left: map[domain.Namespace]error{serverRow: apperrors.ErrStateUnreadable},
+			}
+
+			assert.ErrorIs(t, l.removal().Remove(t.Context(), serverRow), tc.err)
+
+			assert.Equal(t, tc.removed, l.removed)
+		})
+	}
+}
+
+func TestRowRemoval_OneVersionAfterTheOther(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &library{listing: make(chan struct{})}
+		removal := l.removal()
+		ended := make(chan error, 2)
+		go func() { ended <- removal.Remove(t.Context(), serverRow) }()
+		go func() { ended <- removal.Remove(t.Context(), serverRow.WithRef("v1.*")) }()
+		l.listing <- struct{}{}
+		synctest.Wait()
+		assert.Len(t, ended, 1)
+		assert.Len(t, l.removed, 1)
+
+		l.listing <- struct{}{}
+
+		assert.NoError(t, <-ended)
+		assert.NoError(t, <-ended)
+	})
+}
+
+func TestRowRemoval_WhoGivesUpWaitingRemovesNothing(
+	t *testing.T,
+) {
+	gone, giveUp := context.WithCancel(t.Context())
+	giveUp()
+	l := &library{}
+
+	assert.ErrorIs(t, l.removal().Remove(gone, serverRow), context.Canceled)
+
+	assert.Empty(t, l.removed)
 }

@@ -212,7 +212,7 @@ The call never replaces an uninstall, so it is refused while something would be 
 | `arrow_installed` | The arrow is installed, or an extension of it is or is being installed. `detail.namespaces` names what has to be uninstalled first |
 | `method_running` | A method of the arrow still runs beside it |
 | `program_left` | A program that the last run of the arrow, or of an extension of it, left behind is still there. `detail` has its arrow and a process of it |
-| `dependents_exist` | Other arrows depend on it |
+| `dependents_exist` | Other arrows depend on it, or on an extension that would go with it |
 | `download_already_installing` | §6.8 says when |
 
 An arrow whose last run is an uninstall that didn't end well can be removed although it is `ready` or `outdated`: that is the way out when its uninstall always fails.

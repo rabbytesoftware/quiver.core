@@ -180,3 +180,37 @@ func TestCarryOut_TheLookGoesOnAfterAFailure(
 		})
 	}
 }
+
+func TestKeepInstalled_KeepsWhatWasNeededAndWhatMakesWay(
+	t *testing.T,
+) {
+	f, kept := availableFixture(domain.ArrowStateReady), manifest.Fetched{}
+	f.arrow.InstalledManifestFn = func(
+		context.Context,
+		domain.Namespace,
+	) (manifest.Fetched, error) {
+		return manifest.Fetched{Raw: []byte("installed")}, nil
+	}
+	uc := f.usecase()
+	uc.kept.KeepInstalledFn = func(
+		_ domain.Namespace,
+		installed manifest.Fetched,
+	) error {
+		kept = installed
+		return nil
+	}
+	keeping := uc.updater.(*updater)
+	keeping.look = drops{log: &callLog{}}
+	keeping.graph = &mocks.MockGraph{DiffDepsFn: func(
+		*domain.Arrow,
+		*domain.Arrow,
+	) models.DepDiff {
+		return models.DepDiff{Added: []domain.DependencyEdge{{Namespace: droppedLibrary}}}
+	}}
+
+	require.NoError(t, keeping.keepInstalled(t.Context(), &domain.Arrow{Namespace: rollingRow}, manifest.Fetched{Arrow: &domain.Arrow{}}))
+
+	assert.Equal(t, manifest.Fetched{
+		Raw: []byte("installed"), Needs: []domain.Namespace{droppedLibrary}, Aside: []domain.Namespace{droppedLibrary},
+	}, kept)
+}

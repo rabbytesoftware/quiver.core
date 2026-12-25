@@ -225,7 +225,8 @@ func (d *Dropping) Restore(
 		return err
 	}
 	takers := append([]domain.Namespace{replaced.Namespace}, d.neededBy(replaced, rows)...)
-	takers = slices.DeleteFunc(takers, func(ns domain.Namespace) bool { return slices.Contains(installed.Needs, ns) })
+	madeWay := slices.Concat(installed.Needs, installed.Aside)
+	takers = slices.DeleteFunc(takers, func(ns domain.Namespace) bool { return slices.Contains(madeWay, ns) })
 	failures := []error{}
 	for _, row := range newestFirst(rows) {
 		failures = append(failures, d.restore(ctx, row, installed, takers))
