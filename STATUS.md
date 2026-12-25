@@ -1,5 +1,5 @@
-WORKING point 3, the links of an extension follow a switched name
-2026-12-25T23:14:17Z
+WORKING point 4, splitting by subject
+2026-12-25T23:22:44Z
 
 Report, code only. The merge of claude/atlantis-ext-lifecycle on claude/atlantis-corejoin-ext goes on from 86b5b249.
 
@@ -11,7 +11,13 @@ State
 - G104 is done: `bracket.Standing`; the log text is put right.
 - G105 is done: a row that was never installed gives up what it placed, with tests over the real shelf for a row without a work folder and with half of one. Not as in the steps given: an `expose` entry that is refused fails its step and never the run (`runner/run.go`, `docs/spec/wizard.md`), so lib@v2 does count as installed there, and the whole-Core test of exactly these steps passed before the change too. What reaches the hole is a run that is cancelled or cut off between the exposing and the end. Both whole-Core tests are in `tests/integration/extensions/half_exposed_test.go`.
 - G106 is done: the rows set aside may take their names from the replaced version too, with a test.
-- Next: point 3.
+- 256b77e1, 1: `RequireEnded` with `ErrProgramLeft` is asked in `rowremoval_test.go` (`TestRowRemoval_AProgramThatIsLeftKeepsTheWholeFamily`), for the arrow and for an extension. 2: done, beside `synced_test.go`. The other names that are gone were compared with both parents and the base: what the switch side or the extensions renamed or dropped themselves is left out; of the rest each has its successor, or tests code that is gone by Q1 to Q3.
+- Point 3 is done.
+  - The links follow: `graph.Links.RenameLinked` moves both ends in one transaction, after the new row is written and before the old one goes (`retarget/internal/moving`), also for a row nothing is installed from and for a rename that was cut off. Whole-Core tests: `tests/integration/extensions/switched_test.go`.
+  - The fit: `retarget/internal/admission` asks at the request and again at the job's turn whether the arrow an extension extends accepts the version (`arrow.RequireAccepted`, the check an update has), and whether an extension of the arrow would be stranded (`admission.Stranding`).
+  - The turn: a switch has the turn of its family and shares the one of a dropped name; it keeps it until it is recorded, while it waits for an open app and after a restart too. So extensions of an arrow whose switch waits for its app wait in the queue as well.
+  - What a switch retires is marked before anything is installed for it. A switch doesn't stage: the row gets the new manifest with `Retarget`.
+- Point 4 is under way: `bracket`, `lifecycle/internal/mocks`, `repositories/runtime`, `selector.go` and the tests over 500 lines.
 
 Not certain
 - A row that gets its names back may take them from the replaced version (G106, and what is needed before that). When the version before the update held such a name rightly already, from an earlier update, the failed update takes it from that one. Nothing records which names a version held before an update.
