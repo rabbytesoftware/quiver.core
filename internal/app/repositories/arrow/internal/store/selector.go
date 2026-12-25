@@ -72,13 +72,7 @@ func (r *storeService) ResolveInstall(
 	}
 	o.refless = ns.Ref() == ""
 
-	take := r.manifold.Snapshot
-	if o.refless {
-		// Which channel a refless namespace follows is decided here, and a
-		// cached ref list up to a TTL old can still name the previous release.
-		take = r.manifold.FreshSnapshot
-	}
-	identity, kind, snap, err := identify(ctx, ns, take)
+	identity, kind, snap, err := r.identified(ctx, ns)
 	if err != nil {
 		return identity, nil, fmt.Errorf("reader resolve install %w", err)
 	}
@@ -91,6 +85,24 @@ func (r *storeService) ResolveInstall(
 		return fallback, arrow, nil
 	}
 	return identity, nil, err
+}
+
+func (r *storeService) identified(
+	ctx context.Context,
+	ns domain.Namespace,
+) (identity domain.Namespace, kind domain.SelectorKind, snap domain.RefSnapshot, err error) {
+	if ns.Ref() == "" {
+		return identify(ctx, ns, r.manifold.FreshSnapshot)
+	}
+	identity, kind, snap, err = identify(ctx, ns, r.manifold.Snapshot)
+	missing := err
+	if err == nil {
+		_, missing = manifold.Target(kind, identity.Ref(), snap)
+	}
+	if errors.Is(missing, manifold.ErrUnknownSelector) {
+		return identify(ctx, ns, r.manifold.FreshSnapshot)
+	}
+	return identity, kind, snap, err
 }
 
 func (r *storeService) installAt(

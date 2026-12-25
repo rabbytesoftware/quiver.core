@@ -63,6 +63,49 @@ func selectorManifold(
 	}
 }
 
+func releasedSince(
+	tag string,
+	commit string,
+	asked *int,
+) *mocks.Manifold {
+	m := selectorManifold(selectorSnapshot(), &[]commitFetch{})
+	m.FreshSnapshotFn = func(
+		context.Context,
+		domain.Namespace,
+	) (domain.RefSnapshot, error) {
+		*asked++
+		return domain.RefSnapshot{Tags: map[string]string{tag: commit}}, nil
+	}
+	return m
+}
+
+func TestResolveInstall_AReleaseNewerThanTheCachedListIsFound(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name     string
+		selector string
+		fresh    int
+		want     domain.Resolved
+	}{
+		{"one that is listed", "v1.*", 0, domain.Resolved{Ref: "v1.3.0", Commit: "c130", Fingerprint: "c130"}},
+		{"a constraint", "v3.*", 1, domain.Resolved{Ref: "v3.0.0", Commit: "c300", Fingerprint: "c300"}},
+		{"a tag", "v3.0.0", 1, domain.Resolved{Ref: "v3.0.0", Commit: "c300", Fingerprint: "c300"}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			asked := 0
+			m := releasedSince("v3.0.0", "c300", &asked)
+
+			_, arrow, err := newTestReaderWithVaultManifold(t, nil, m).ResolveInstall(t.Context(), selectorBare.WithRef(tc.selector))
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, arrow.Resolved)
+			assert.Equal(t, tc.fresh, asked)
+		})
+	}
+}
+
 func TestResolveInstall_Selectors(t *testing.T) {
 	testCases := []struct {
 		name         string
