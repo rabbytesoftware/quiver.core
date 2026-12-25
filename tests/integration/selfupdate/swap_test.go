@@ -217,7 +217,9 @@ func startSupervisedFixture(
 	require.NoError(t, c.SeedArrowManifest(ctx, fixtureNS, kit.ReadFixture(t, "self-update-fixture/arrow.yaml")))
 	_, _, err := c.ExecuteMethod(ctx, fixtureNS, "install", nil)
 	require.NoError(t, err)
-	d.waitFor(60*time.Second, "the fixture to install", func(c *client.Client) bool {
+	d.waitFor(60*time.Second, "the fixture to install", func(
+		c *client.Client,
+	) bool {
 		rt, err := c.GetRuntime(ctx, fixtureNS)
 		return err == nil && rt.State == "ready"
 	})
@@ -225,7 +227,9 @@ func startSupervisedFixture(
 	require.NoError(t, err)
 
 	var pid int
-	d.waitFor(60*time.Second, "the fixture to run", func(c *client.Client) bool {
+	d.waitFor(60*time.Second, "the fixture to run", func(
+		c *client.Client,
+	) bool {
 		rt, err := c.GetRuntime(ctx, fixtureNS)
 		if err != nil || rt.State != "running" || rt.ActiveRun == nil {
 			return false
@@ -233,7 +237,7 @@ func startSupervisedFixture(
 		pid = rt.ActiveRun.PID
 		return pid > 0
 	})
-	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	t.Cleanup(func() { _ = syscall.Kill(-pid, syscall.SIGKILL) })
 	return pid
 }
 

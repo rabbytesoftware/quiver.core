@@ -146,7 +146,13 @@ func killSurvivingProcesses(
 	wiz wizard.Wizard,
 ) {
 	waitForPendingPIDs(states, pids, wiz, pidWaitTimeout)
+	killRecorded(pids, wiz)
+}
 
+func killRecorded(
+	pids *pidRegistry,
+	wiz wizard.Wizard,
+) {
 	for _, process := range pids.snapshot() {
 		if !wiz.IsSameProcess(process) {
 			continue
