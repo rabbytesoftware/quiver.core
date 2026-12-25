@@ -1,13 +1,15 @@
-WORKING the round on level 1; all five levels are carried up, the second reader is through
-2026-12-25T23:00:33Z
+WORKING the round on level 2
+2026-12-25T23:07:51Z
 
 | Level | Branch | Hash | State |
 |---|---|---|---|
-| 1 | claude/atlantis-misc | ee20b205 | round is running |
+| 1 | claude/atlantis-misc | ee20b205 | **CHECKED**: `make fmt`, build, vet (three systems, each with the integration tag too), lint 0, gosec 0 in 831 files, docs: clean. Unit tests 237 packages, 0 failed, plain and with -race; integration with -race 19, 0 failed; coverage 97.2 %. Nobody left behind |
 | 2 | claude/atlantis-up-usage | 84096541 | merged, not checked |
 | 3 | claude/atlantis-up-internet | 9e614983 | merged, not checked |
 | 4 | claude/atlantis-corejoin | e8fd3679 | merged with claude/atlantis-ends 847943a5, not checked |
 | 5 | claude/atlantis-corejoin-switch | 94a39b96 | merged with claude/atlantis-words c73dc341 (4a5e20d3 was in it), not checked |
+
+CHECKED claude/atlantis-misc ee20b205
 
 ## Open questions
 
