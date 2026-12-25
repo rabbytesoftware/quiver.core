@@ -18,6 +18,7 @@ func TestAwaitFirst_LeavesTheEndToWhoStartedIt(
 
 	require.NoError(t, awaitFirst(cmd.Process.Pid))
 
+	assert.True(t, hasEnded(cmd.Process.Pid), "the list shows it too")
 	require.Error(t, cmd.Wait())
 	assert.Equal(t, 3, cmd.ProcessState.ExitCode())
 	assert.NoError(t, awaitFirst(cmd.Process.Pid), "who is gone has ended")

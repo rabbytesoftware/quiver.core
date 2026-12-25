@@ -296,9 +296,13 @@ func TestLeaveFirst_ItsEndIsToldMeanwhile_IsCollectedAndNotLeft(
 	require.NoError(t, cmd.Start())
 	told := make(chan struct{})
 	close(told)
-	p := &baseProcess{cmd: cmd, await: cmd.Wait, open: openLagging, exitCode: stillGoing}
+	p := &baseProcess{cmd: cmd, await: cmd.Wait, exitCode: stillGoing}
+	p.open = func(
+		process domainRuntime.Process,
+	) program.Program {
+		return mocks.ToldMeanwhile{Program: openLagging(process), Tell: p.noteFirstOver}
+	}
 	p.started.ProcessID, p.current.ProcessID = first, first
-	p.noteFirstOver()
 
 	p.leaveFirst(told)
 
@@ -309,17 +313,21 @@ func TestLeaveFirst_ItsEndIsToldMeanwhile_IsCollectedAndNotLeft(
 func TestIsFirstGone_TheLookGivesUp_OnlyWhatWasToldCounts(
 	t *testing.T,
 ) {
-	for name, isToldOver := range map[string]bool{"its end was told": true, "its end wasn't told": false} {
+	tests := map[string]*baseProcess{
+		"its end was told":    {open: openUndying, isFirstOver: true},
+		"its end wasn't told": {open: openUndying},
+	}
+	for name, p := range tests {
 		t.Run(name, func(
 			t *testing.T,
 		) {
-			synctest.Test(t, givesUpWith(isToldOver))
+			synctest.Test(t, givesUp(p))
 		})
 	}
 }
 
-func givesUpWith(
-	isToldOver bool,
+func givesUp(
+	p *baseProcess,
 ) func(
 	t *testing.T,
 ) {
@@ -328,14 +336,13 @@ func givesUpWith(
 	) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		p := &baseProcess{open: openUndying, isFirstOver: isToldOver}
 		told, isGone := make(chan struct{}), make(chan bool, 1)
 		go func() { isGone <- p.isFirstGone(ctx, told) }()
 		synctest.Wait()
 
 		close(told)
 
-		assert.Equal(t, isToldOver, <-isGone)
+		assert.Equal(t, p.isFirstOver, <-isGone)
 	}
 }
 
