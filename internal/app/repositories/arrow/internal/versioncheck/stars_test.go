@@ -394,3 +394,21 @@ func claimed(
 ) (bool, error) {
 	return true, nil
 }
+
+func TestStopChecking_EndsACheckTheHostHoldsAndStartsNoOther(
+	t *testing.T,
+) {
+	b := newStarBench(t, arrowcmds.AddArrow{Namespace: stable})
+	asked := make(chan struct{})
+	b.host.unanswered = func() { close(asked) }
+	check := b.over(b.store())
+	check.CheckVersionNow(context.Background(), stable)
+	<-asked
+
+	check.StopChecking(context.Background())
+	check.CheckVersionNow(context.Background(), stable)
+	check.StopChecking(context.Background())
+
+	assert.Equal(t, []domain.Namespace{"github.com/u/r"}, b.requests())
+	assert.Equal(t, starred(stable, nil, time.Time{}), b.row(stable))
+}
