@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -192,12 +193,23 @@ func (d *Dropping) Return(
 		return err
 	}
 	for _, ns := range d.neededBy(target, newestFirst(rows)) {
-		err := d.keep(ctx, ns, nil)
-		if err != nil && !errors.Is(err, wizard.ErrNameTaken) {
+		if err := d.offer(ctx, ns); err != nil {
 			return fmt.Errorf("let %s take the place of what is dropped: %w", ns, err)
 		}
 	}
 	return nil
+}
+
+func (d *Dropping) offer(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	err := d.keep(ctx, ns, nil)
+	if errors.Is(err, wizard.ErrNameTaken) {
+		slog.InfoContext(ctx, "update: another arrow has a name this one had", "ns", ns, "err", err)
+		return nil
+	}
+	return err
 }
 
 func (d *Dropping) keep(

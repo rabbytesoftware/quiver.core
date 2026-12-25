@@ -15,9 +15,16 @@ func RemoveClaimed(
 		if keep[loc] {
 			continue
 		}
-		if err := os.RemoveAll(loc); err != nil {
-			failures = append(failures, fmt.Errorf("remove %s: %w", loc, err))
-		}
+		failures = append(failures, remove(loc))
 	}
 	return errors.Join(failures...)
+}
+
+func remove(
+	loc string,
+) error {
+	if err := os.RemoveAll(loc); err != nil {
+		return fmt.Errorf("remove %s: %w", loc, err)
+	}
+	return nil
 }

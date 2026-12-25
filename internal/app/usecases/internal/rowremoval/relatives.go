@@ -7,8 +7,8 @@ import (
 )
 
 type relatives struct {
-	linked []domain.Namespace
-	going  []domain.Namespace
+	concerned []domain.Namespace
+	going     []domain.Namespace
 }
 
 func relativesOf(
@@ -20,7 +20,7 @@ func relativesOf(
 		return row.Namespace != parent && row.Namespace.BareNamespace() == parent.BareNamespace()
 	}
 	if slices.ContainsFunc(library, isOther) {
-		return relatives{linked: linked}
+		return relatives{concerned: linked}
 	}
 	going := slices.Clone(linked)
 	for _, row := range library {
@@ -29,7 +29,7 @@ func relativesOf(
 		}
 		going = append(going, row.Namespace)
 	}
-	return relatives{linked: going, going: going}
+	return relatives{concerned: going, going: going}
 }
 
 func extends(
@@ -40,5 +40,5 @@ func extends(
 }
 
 func (r relatives) staying() []domain.Namespace {
-	return slices.DeleteFunc(slices.Clone(r.linked), func(ns domain.Namespace) bool { return slices.Contains(r.going, ns) })
+	return slices.DeleteFunc(slices.Clone(r.concerned), func(ns domain.Namespace) bool { return slices.Contains(r.going, ns) })
 }

@@ -69,7 +69,7 @@ func (r *rowRemoval) removeInTurn(
 	if gone != nil && !errors.Is(gone, apperrors.ErrStateUnreadable) {
 		return fmt.Errorf("remove: %w", gone)
 	}
-	if err := r.requireExtensionsGone(ctx, extensions.linked); err != nil {
+	if err := r.requireExtensionsGone(ctx, extensions.concerned); err != nil {
 		return fmt.Errorf("remove: %w", err)
 	}
 	family := append(slices.Clone(extensions.going), ns)

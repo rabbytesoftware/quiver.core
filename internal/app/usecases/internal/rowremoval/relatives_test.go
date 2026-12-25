@@ -41,7 +41,7 @@ func TestRelativesOf(
 
 			assert.ElementsMatch(t, tc.going, found.going)
 			assert.ElementsMatch(t, tc.staying, found.staying())
-			assert.Subset(t, found.linked, tc.linked)
+			assert.Subset(t, found.concerned, tc.linked)
 		})
 	}
 }
