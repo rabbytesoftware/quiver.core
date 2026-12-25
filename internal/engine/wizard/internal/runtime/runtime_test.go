@@ -132,6 +132,37 @@ func TestEnd_ShutdownIsUnderWay_EndsItAllTheSame(
 	<-proc.Done()
 }
 
+type endsBeforeTheKill struct {
+	Program
+	finish func()
+}
+
+func (e endsBeforeTheKill) Signal(
+	ctx context.Context,
+	kind domainstep.SignalKind,
+) error {
+	if kind != domainstep.SignalKindKill {
+		return nil
+	}
+	e.finish()
+	return e.Program.Signal(ctx, kind)
+}
+
+func TestEnd_ItEndsBetweenTheLookAndTheKill_IsWhatWasAskedFor(
+	t *testing.T,
+) {
+	rt := newRuntime(t)
+	proc, started := startWaiting(t, rt)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	running := endsBeforeTheKill{Program: rt.Program(started), finish: func() {
+		require.NoError(t, rt.Program(started).Signal(t.Context(), domainstep.SignalKindKill))
+		<-proc.Done()
+	}}
+
+	assert.NoError(t, end(ctx, running, time.Minute))
+}
+
 func TestSignalled_UnknownKind_SaysSo(
 	t *testing.T,
 ) {
