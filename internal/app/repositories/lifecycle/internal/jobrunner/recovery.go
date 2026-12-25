@@ -28,7 +28,6 @@ type recovery struct {
 	conclusion conclusion.Conclusion
 	carrier    *carrier
 	waiting    []domain.Namespace
-	left       []string
 	done       bool
 
 	mu        sync.Mutex
@@ -70,7 +69,6 @@ func (r *recovery) recover(
 	holdsNames := func(job downloadjob.Job) bool { return job.SwitchTo != "" }
 	unfinished := slices.DeleteFunc(slices.Clone(queue.Jobs), func(job downloadjob.Job) bool { return job.Stage.Finished() })
 	for _, job := range slices.DeleteFunc(slices.Clone(unfinished), holdsNames) {
-		r.left = append(r.left, job.ID)
 		r.recoverJob(ctx, job)
 	}
 	for _, job := range unfinished {
@@ -79,10 +77,6 @@ func (r *recovery) recover(
 		}
 		r.recoverJob(ctx, job)
 	}
-}
-
-func (r *recovery) isPutOff() bool {
-	return !r.done || slices.ContainsFunc(r.left, r.ledger.holds)
 }
 
 func (r *recovery) restoreLeft(

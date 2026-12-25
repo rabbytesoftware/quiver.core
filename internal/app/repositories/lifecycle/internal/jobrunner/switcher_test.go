@@ -97,9 +97,9 @@ func TestSwitch_AMoveThatFails_IsTriedAgain(
 	h.core.mu.Unlock()
 
 	steps.end <- apperrors.ErrStateViolation
-	h.reach("a", downloadjob.StageInstalling)
+	tryAgain := <-h.pauses
 	h.core.heal()
-	h.runner.Wake()
+	tryAgain()
 
 	h.reach("a", downloadjob.StageDone)
 }

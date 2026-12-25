@@ -272,9 +272,9 @@ func TestCarrier_ACancelledSwitch_IsRestoredUntilItWorks(
 	h.core.mu.Unlock()
 
 	steps.end <- downloadjob.ErrCancelled
-	h.reach("a", downloadjob.StageInstalling)
+	tryAgain := <-h.pauses
 	h.core.heal()
-	h.runner.Wake()
+	tryAgain()
 
 	h.reach("a", downloadjob.StageCancelled)
 }

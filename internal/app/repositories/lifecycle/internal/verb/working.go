@@ -8,9 +8,6 @@ type Working interface {
 	)
 	StartJobs(
 		ctx context.Context,
-		concludedLate func(
-			ctx context.Context,
-		),
 	)
 	GoOnWithJobs(
 		ctx context.Context,

@@ -3,16 +3,22 @@ package runtime
 import (
 	"cmp"
 	"context"
+	"errors"
+	"fmt"
+	"net/http"
 	"sync"
+	"time"
 
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
+	"github.com/rabbytesoftware/quiver.core/internal/cli/client"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/commands/runtime/internal/progress"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/commands/runtime/reconnection"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/lifecycle"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/output"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/component"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/tui/flow"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
 
 type following struct {
@@ -23,7 +29,15 @@ type following struct {
 	previous apidto.ArrowRuntimeDTO
 	job      followedJob
 	core     reconnection.Core
-	read     func(
+	arrow    func(
+		ctx context.Context,
+		ns string,
+	) (apidto.ArrowDetailDTO, error)
+	pause func(
+		ctx context.Context,
+		length time.Duration,
+	) bool
+	read func(
 		ctx context.Context,
 		ns string,
 	) (apidto.ArrowRuntimeDTO, error)
@@ -65,38 +79,114 @@ func (f following) result(
 	if f.job.id == "" {
 		return f.runResult(ctx, steps, show)
 	}
-	ended, err := f.followJob(ctx, steps, show)
-	if f.job.hasLost(err) {
-		return f.resultOfReturned(ctx, steps, show)
+	res, err := f.resultOfJob(ctx, steps, show)
+	if !f.hasLostCore(ctx, err) {
+		return res, err
 	}
-	if err != nil {
-		return lifecycle.Result{}, err
-	}
-	res, err := f.jobResult(ctx, ended)
-	steps.Report(res.Steps, show)
-	return res, err
-}
-
-func (f following) resultOfReturned(
-	ctx context.Context,
-	steps progress.StepChanges,
-	show progress.Show,
-) (lifecycle.Result, error) {
-	again := reconnection.New(f.core, f.job.subject, f.ns, f.job.following(show), f.job.hasLost, show)
+	again := reconnection.New(f.core, f.job.subject, f.followAgain(show), f.job.hasLost, f.pause, show)
 	ended, err := again.UntilItEnds(ctx)
 	if err != nil {
 		return lifecycle.Result{}, err
 	}
-	res, err := f.jobResult(ctx, ended)
-	steps.Report(res.Steps, show)
+	return f.conclusion(ctx, ended, steps, show)
+}
+
+func (f following) resultOfJob(
+	ctx context.Context,
+	steps progress.StepChanges,
+	show progress.Show,
+) (lifecycle.Result, error) {
+	ended, err := f.followJob(ctx, steps, show)
 	if err != nil {
 		return lifecycle.Result{}, err
 	}
-	res.Version, err = again.Version(ctx, f.nameAfter(ended))
+	return f.conclusion(ctx, ended, steps, show)
+}
+
+func (f following) hasLostCore(
+	ctx context.Context,
+	err error,
+) bool {
+	return ctx.Err() == nil && (f.job.hasLost(err) || isUnanswered(err))
+}
+
+func isUnanswered(
+	err error,
+) bool {
+	_, isUnreached := errors.AsType[*client.ConnError](err)
+	refused, isRefused := errors.AsType[*client.APIError](err)
+	return isUnreached || (isRefused && refused.Status == http.StatusServiceUnavailable)
+}
+
+func (f following) followAgain(
+	show progress.Show,
+) func(
+	ctx context.Context,
+	queues <-chan download.QueueEventDTO,
+) (download.JobDTO, error) {
+	return func(
+		ctx context.Context,
+		queues <-chan download.QueueEventDTO,
+	) (download.JobDTO, error) {
+		job := f.job
+		job.queues = queues
+		ended, err := job.untilItEnds(ctx, show)
+		if err == nil || ctx.Err() != nil || job.hasLost(err) {
+			return ended, err
+		}
+		return ended, f.withVersion(ctx, f.nameAfter(ended), err)
+	}
+}
+
+func (f following) withVersion(
+	ctx context.Context,
+	ns string,
+	failure error,
+) error {
+	version, err := f.version(ctx, ns)
+	if err != nil {
+		return errors.Join(failure, err)
+	}
+	return fmt.Errorf("%w; %s is at %s", failure, ns, version)
+}
+
+func (f following) conclusion(
+	ctx context.Context,
+	job download.JobDTO,
+	steps progress.StepChanges,
+	show progress.Show,
+) (lifecycle.Result, error) {
+	res, err := f.jobResult(ctx, job)
+	steps.Report(res.Steps, show)
+	if err != nil || res.Outcome != output.OutcomeSuccess {
+		return res, err
+	}
+	ns := f.nameAfter(job)
+	version, err := f.version(ctx, ns)
+	if isUnanswered(err) {
+		return lifecycle.Result{}, err
+	}
 	if err != nil {
 		show(err.Error(), component.StepFailed)
+		return res, nil
 	}
+	namesAnother := version != "" && version != job.TargetRef
+	if namesAnother {
+		return lifecycle.Result{}, jobError{subject: f.job.subject, message: "the job is done, but " + ns + " is at " + version + " and not at " + job.TargetRef}
+	}
+	res.Version = version
 	return res, nil
+}
+
+func (f following) version(
+	ctx context.Context,
+	ns string,
+) (string, error) {
+	arrow, err := f.arrow(ctx, ns)
+	if err != nil {
+		return "", fmt.Errorf("which version %s is at: %w", ns, err)
+	}
+	return arrow.ResolvedRef, nil
 }
 
 func (f following) runResult(
@@ -140,10 +230,10 @@ func (f following) showSteps(
 func (f following) nameAfter(
 	job download.JobDTO,
 ) string {
-	if job.Failure != nil {
-		return f.ns
+	if job.Stage != string(downloadjob.StageDone) {
+		return cmp.Or(job.Namespace, f.ns)
 	}
-	return cmp.Or(job.SwitchTo, f.ns)
+	return cmp.Or(job.SwitchTo, job.Namespace, f.ns)
 }
 
 func (f following) jobResult(

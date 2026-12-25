@@ -460,11 +460,8 @@ func (l *lifecycle) finishRenames(
 
 func (l *lifecycle) StartJobs(
 	ctx context.Context,
-	concludedLate func(
-		ctx context.Context,
-	),
 ) {
-	l.jobs.Start(ctx, concludedLate)
+	l.jobs.Start(ctx)
 }
 
 func (l *lifecycle) StopJobs(

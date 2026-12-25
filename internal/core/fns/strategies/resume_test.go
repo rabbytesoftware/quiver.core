@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -280,6 +279,7 @@ func TestResume_ConnectionCutShort_KeepsTheHalf(
 type trickle struct {
 	pause time.Duration
 	left  int
+	now   time.Time
 }
 
 func (b *trickle) RoundTrip(
@@ -294,7 +294,7 @@ func (b *trickle) Read(
 	if b.left == 0 {
 		return 0, io.EOF
 	}
-	<-time.After(b.pause)
+	b.now = b.now.Add(b.pause)
 	b.left--
 	return 1, nil
 }
@@ -306,47 +306,69 @@ func (b *trickle) Close() error {
 func fetchTrickle(
 	t *testing.T,
 	server *trickle,
-	cfg config.Config,
 ) error {
 	t.Helper()
+	cfg := config.Default()
 	cfg.HTTPClient = &http.Client{Transport: server}
+	cfg.Now = func() time.Time { return server.now }
 	return strategies.Resume(t.Context(), cfg, "http://slow", filepath.Join(t.TempDir(), "f"), ignoreReport)
 }
 
 func TestResume_ServerTooSlow_EndsAfterTheLimit(
 	t *testing.T,
 ) {
-	synctest.Test(t, func(t *testing.T) {
-		started := time.Now()
+	began := time.Now()
+	server := &trickle{pause: time.Second, left: 1000, now: began}
 
-		err := fetchTrickle(t, &trickle{pause: time.Second, left: 1000}, config.Default())
+	err := fetchTrickle(t, server)
 
-		require.ErrorIs(t, err, strategies.ErrTooSlow)
-		assert.Equal(t, config.DefaultSlowLimit, time.Since(started))
-	})
+	require.ErrorIs(t, err, strategies.ErrTooSlow)
+	assert.Equal(t, config.DefaultSlowLimit, server.now.Sub(began))
 }
 
 func TestResume_ServerSlowOnlyForAMoment_IsWaitedFor(
 	t *testing.T,
 ) {
-	synctest.Test(t, func(t *testing.T) {
-		err := fetchTrickle(t, &trickle{pause: time.Second, left: 59}, config.Default())
-
-		require.NoError(t, err)
-	})
+	require.NoError(t, fetchTrickle(t, &trickle{pause: time.Second, left: 59, now: time.Now()}))
 }
 
-func silentTransport(
+type idleTimer struct {
+	limits []time.Duration
+	then   func()
+}
+
+func (i *idleTimer) after(
+	limit time.Duration,
+	then func(),
+) config.Timer {
+	i.limits = append(i.limits, limit)
+	i.then = then
+	return i
+}
+
+func (i *idleTimer) Reset(
+	limit time.Duration,
+) bool {
+	i.limits = append(i.limits, limit)
+	return true
+}
+
+func (i *idleTimer) Stop() bool {
+	return true
+}
+
+func (i *idleTimer) client(
 	content []byte,
 ) *http.Client {
 	return &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		silent := silence{ended: r.Context().Done(), timer: i}
 		if len(content) == 0 {
-			<-r.Context().Done()
-			return nil, r.Context().Err()
+			_, err := silent.Read(nil)
+			return nil, err
 		}
 		return &http.Response{
 			StatusCode: http.StatusOK, Header: http.Header{}, ContentLength: -1,
-			Body: io.NopCloser(io.MultiReader(bytes.NewReader(content), endOf(r.Context()))),
+			Body: io.NopCloser(io.MultiReader(bytes.NewReader(content), silent)),
 		}, nil
 	})}
 }
@@ -363,17 +385,13 @@ func (f roundTrip) RoundTrip(
 
 type silence struct {
 	ended <-chan struct{}
-}
-
-func endOf(
-	ctx context.Context,
-) io.Reader {
-	return silence{ended: ctx.Done()}
+	timer *idleTimer
 }
 
 func (s silence) Read(
 	[]byte,
 ) (int, error) {
+	s.timer.then()
 	<-s.ended
 	return 0, context.Canceled
 }
@@ -389,22 +407,28 @@ func TestResume_ServerStopsSending_Stalls(
 		{"in the middle", contentOf('a')[:halfway]},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) { synctest.Test(t, stalling(tc.sent)) })
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			checkStall(t, tc.sent)
+		})
 	}
 }
 
-func stalling(
+func checkStall(
+	t *testing.T,
 	sent []byte,
-) func(t *testing.T) {
-	return func(t *testing.T) {
-		cfg := config.Default()
-		cfg.HTTPClient = silentTransport(sent)
-		started := time.Now()
+) {
+	t.Helper()
+	timer := &idleTimer{}
+	cfg := config.Default()
+	cfg.HTTPClient, cfg.After = timer.client(sent), timer.after
 
-		err := strategies.Resume(t.Context(), cfg, "http://silent", filepath.Join(t.TempDir(), "f"), ignoreReport)
+	err := strategies.Resume(t.Context(), cfg, "http://silent", filepath.Join(t.TempDir(), "f"), ignoreReport)
 
-		require.ErrorIs(t, err, strategies.ErrStalled)
-		assert.Equal(t, config.DefaultIdleTimeout, time.Since(started))
+	require.ErrorIs(t, err, strategies.ErrStalled)
+	for _, limit := range timer.limits {
+		assert.Equal(t, config.DefaultIdleTimeout, limit)
 	}
 }
 

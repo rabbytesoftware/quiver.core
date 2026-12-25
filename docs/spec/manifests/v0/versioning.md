@@ -745,9 +745,9 @@ quiver.core's own row is not special: its update run ends before the daemon is r
 rolls back, the old build's boot adopts its own state (§10.2), which moves the row back onto
 what is running, and the update is offered again. The job in the list stays done. A job
 that was still open when Core ended is concluded at the next start before the running build
-adopts itself (`Lifecycle.RecoverJobs`). One that has to be put off (a store that doesn't
-answer yet) is concluded later, and the running build then adopts itself once more. So what
-runs has the last word on the row.
+adopts itself (`Lifecycle.RecoverJobs`), so what runs has the last word on the row. When Core
+ended between the steps and the record of its own update, the swap was rolled back, and the
+store fails at that start as well, the row names the new version until the next start.
 
 ---
 
@@ -888,6 +888,7 @@ swap to clear. Steps are logged to `logs/self-update.log`.
 
 The CLI follows the job of an install or an update of any arrow across an end of Core. When the download list closes, it
 waits up to four minutes for Core to answer again, follows the job there to its end, and says which version the row is at.
+When the job is done and the row names another version than the job's target, it says so and exits with a failure.
 When Core doesn't answer, it says that the connection was lost, that the outcome is unknown and that it may have gone on,
 and exits with a failure.
 

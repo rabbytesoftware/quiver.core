@@ -1281,7 +1281,7 @@ func TestUpdate_ThatNeverBegins_PutsTheEdgesBackBeforeItRetires(
 	require.True(t, queued)
 	ended := endOf(t, c, job.ID)
 	jobs.RecoverJobs(ctx)
-	jobs.StartJobs(ctx, func(context.Context) {})
+	jobs.StartJobs(ctx)
 	require.Equal(t, downloadjob.StageFailed, <-ended)
 	require.NoError(t, jobs.StopJobs(ctx))
 

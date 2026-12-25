@@ -440,7 +440,6 @@ type harness struct {
 	changes  chan downloadjob.Queue
 	pauses   chan func()
 	lasting  chan time.Duration
-	late     chan struct{}
 }
 
 func newHarness(
@@ -456,7 +455,6 @@ func newHarness(
 		held:    holding.New(filepath.Join(folder, "downloads")),
 		changes: make(chan downloadjob.Queue, 1000),
 		pauses:  make(chan func(), 1000), lasting: make(chan time.Duration, 1000),
-		late: make(chan struct{}, 10),
 		core: &fakeCore{
 			runtimes: map[domain.Namespace]*domainRuntime.ArrowRuntime{},
 			sizes:    map[domain.Namespace]downloadjob.Size{},
@@ -522,30 +520,15 @@ func (h *harness) endEachPause() {
 	}
 }
 
-func (h *harness) tellConcluded(
-	context.Context,
-) {
-	h.late <- struct{}{}
-}
-
 func (h *harness) start() {
 	h.runner.Recover(context.Background())
-	h.runner.Start(context.Background(), h.tellConcluded)
+	h.runner.Start(context.Background())
 }
 
 func nsOf(
 	id string,
 ) domain.Namespace {
 	return domain.Namespace("github.com/acme/" + id + "@v1")
-}
-
-func (h *harness) leaveInstalling(
-	id string,
-) {
-	h.t.Helper()
-	h.core.runtimes[nsOf(id)] = succeeded(id)
-	require.NoError(h.t, h.queue.Enqueue(h.t.Context(), downloadjob.Job{ID: id, Namespace: nsOf(id), Verb: downloadjob.VerbUpdate}))
-	require.NoError(h.t, h.queue.Advance(h.t.Context(), id, downloadjob.StageInstalling))
 }
 
 func (h *harness) enqueue(
