@@ -172,8 +172,11 @@ func TestSetAside_WhatFails(
 	testCases := []struct {
 		name   string
 		change func(d *desk)
-		rename func(string, string) error
-		fails  bool
+		rename func(
+			from string,
+			to string,
+		) error
+		fails bool
 	}{
 		{"nothing is claimed", func(d *desk) { d.names.claimed, d.names.path = nil, nil }, refuse, false},
 		{"the names can't be read", func(d *desk) { d.names.unread = assert.AnError }, os.Rename, true},
@@ -182,16 +185,15 @@ func TestSetAside_WhatFails(
 		{"a folder can't be taken off the path", func(d *desk) { d.names.notDown = assert.AnError }, os.Rename, true},
 		{"what was noted can't be read", func(d *desk) { d.scribble() }, os.Rename, true},
 		{"a name can't be moved", func(d *desk) { d.link() }, refuse, true},
-		{"no folder can be made", func(d *desk) { d.owner.Workdir = filepath.Join(d.name, "in a file") }, os.Rename, true},
+		{"no folder can be made", func(d *desk) {
+			d.owner.Workdir = filepath.Join(d.name, "in a file")
+			d.names.claimed[d.owner] = []string{d.name}
+		}, os.Rename, true},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			d := newDesk(t)
-			claimed := d.names.claimed[d.owner]
 			tc.change(&d)
-			if d.names.claimed != nil {
-				d.names.claimed[d.owner] = claimed
-			}
 
 			err := d.names.yielding(tc.rename).SetAside(t.Context(), models.Layout{}, d.owner)
 
@@ -206,22 +208,22 @@ func TestGiveBack(
 ) {
 	testCases := []struct {
 		name    string
-		change  func(t *testing.T, d desk)
+		change  func(d desk)
 		content string
 		fails   bool
 	}{
-		{"the name is free", func(*testing.T, desk) {}, "owner", false},
-		{"one it may be taken from holds it", func(t *testing.T, d desk) {
+		{"the name is free", func(desk) {}, "owner", false},
+		{"one it may be taken from holds it", func(d desk) {
 			d.names.claimed[d.taker] = []string{d.name}
 			d.write(t, "taker")
 		}, "owner", false},
-		{"the one that holds it has no folder to keep it in", func(t *testing.T, d desk) {
+		{"the one that holds it has no folder to keep it in", func(d desk) {
 			d.names.claimed[d.taker] = []string{d.name}
 			d.write(t, "taker")
 			require.NoError(t, os.WriteFile(filepath.Join(d.taker.Workdir, aside), nil, 0o600))
 		}, "taker", true},
-		{"somebody else holds it", func(t *testing.T, d desk) { d.write(t, "stranger") }, "stranger", false},
-		{"who holds it can't be read", func(t *testing.T, d desk) {
+		{"somebody else holds it", func(d desk) { d.write(t, "stranger") }, "stranger", false},
+		{"who holds it can't be read", func(d desk) {
 			d.names.unread = assert.AnError
 			d.write(t, "stranger")
 		}, "stranger", true},
@@ -231,7 +233,7 @@ func TestGiveBack(
 			d := newDesk(t)
 			require.NoError(t, d.names.yielding(os.Rename).SetAside(t.Context(), models.Layout{}, d.owner))
 			require.NoFileExists(t, d.name)
-			tc.change(t, d)
+			tc.change(d)
 
 			err := d.giveBack(t, os.Rename, d.taker)
 

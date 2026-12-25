@@ -11,4 +11,6 @@ const (
 	StepTypeDependencies StepType = "dependencies"
 	StepTypeExpose       StepType = "expose"
 	StepTypeUnexpose     StepType = "unexpose"
+	StepTypeYield        StepType = "yield"
+	StepTypeRegain       StepType = "regain"
 )

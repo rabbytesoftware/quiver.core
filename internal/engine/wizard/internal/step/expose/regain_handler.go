@@ -3,7 +3,7 @@ package expose
 import (
 	"context"
 
-	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step/naming"
+	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf"
 	wizstep "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step"
 )
@@ -21,7 +21,7 @@ func NewRegainHandler(
 func (h *RegainHandler) Execute(
 	ctx context.Context,
 	req wizstep.Request,
-	s naming.Regain,
+	s domainstep.RegainStep,
 ) error {
 	return h.names.Regain(ctx, req.WorkDir, s.From)
 }

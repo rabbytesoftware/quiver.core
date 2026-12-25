@@ -3,7 +3,7 @@ package expose
 import (
 	"context"
 
-	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step/naming"
+	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf"
 	wizstep "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step"
 )
@@ -21,7 +21,7 @@ func NewYieldHandler(
 func (h *YieldHandler) Execute(
 	ctx context.Context,
 	req wizstep.Request,
-	_ naming.Yield,
+	_ domainstep.YieldStep,
 ) error {
 	return h.names.Yield(ctx, req.WorkDir)
 }

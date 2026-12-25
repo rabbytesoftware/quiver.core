@@ -8,11 +8,7 @@ import (
 	"sync"
 )
 
-// Editor serializes every read-modify-write of one UserPath, so concurrent
-// runs never lose each other's entries, and appends only: existing entries,
-// their order and their spelling are kept as they are.
 type Editor interface {
-	Entries() ([]string, error)
 	Location() string
 	Contains(
 		dir string,
@@ -34,7 +30,7 @@ type editor struct {
 
 func NewEditor(
 	path UserPath,
-) Editor {
+) *editor {
 	return &editor{path: path}
 }
 

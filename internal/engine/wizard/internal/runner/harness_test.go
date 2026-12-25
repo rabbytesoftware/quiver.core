@@ -97,7 +97,8 @@ func newRunner(
 	t.Helper()
 	rt, err := wizrt.New(wizrt.NewTicker)
 	require.NoError(t, err)
-	return New(rt, shelf.New(shelf.WithSandboxHome(home)), depExec, extractMaxBytes, time.Minute)
+	sh := shelf.New(shelf.WithSandboxHome(home))
+	return New(rt, sh, sh, depExec, extractMaxBytes, time.Minute)
 }
 
 func newTestReq(

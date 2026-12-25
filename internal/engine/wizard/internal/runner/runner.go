@@ -10,7 +10,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
-	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step/naming"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
 	wizrt "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf"
@@ -49,6 +48,7 @@ type runner struct {
 func New(
 	rt wizrt.Runtime,
 	sh shelf.Shelf,
+	names shelf.Names,
 	depExec stepdeps.Executor,
 	extractMaxBytes int64,
 	patience time.Duration,
@@ -67,9 +67,8 @@ func New(
 	adapt(r.dispatch, domainstep.StepTypeExtract, stepextract.NewHandler(extractMaxBytes))
 	adapt(r.dispatch, domainstep.StepTypePortable, stepportable.NewHandler(extractMaxBytes))
 	adapt(r.dispatch, domainstep.StepTypeUnexpose, wizstep.Handler[domainstep.UnexposeStep](r.exposer))
-	adapt(r.dispatch, naming.StepTypeYield, stepexpose.NewYieldHandler(sh))
-	adapt(r.dispatch, naming.StepTypeRegain, stepexpose.NewRegainHandler(sh))
-	adapt(r.dispatch, naming.StepTypeSettle, stepexpose.NewSettleHandler(sh))
+	adapt(r.dispatch, domainstep.StepTypeYield, stepexpose.NewYieldHandler(names))
+	adapt(r.dispatch, domainstep.StepTypeRegain, stepexpose.NewRegainHandler(names))
 
 	return r
 }

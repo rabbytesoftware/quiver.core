@@ -20,7 +20,7 @@ func windows(
 ) Platform {
 	scan := discover.Scan{Rule: discover.ExeSuffix()}
 	editor := userpath.NewEditor(seams.UserPath)
-	commands, apps := cli.NewPathDir(scan, editor), lnk.New(scan)
+	commands, apps := cli.NewPathDir(scan, editor, editor), lnk.New(scan)
 	return Platform{
 		CLI:      commands,
 		Desktop:  apps,

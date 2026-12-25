@@ -19,13 +19,15 @@ const pathDirReserved = `;"%`
 type pathDir struct {
 	scan   discover.Scan
 	editor userpath.Editor
+	listed PathEntries
 }
 
 func NewPathDir(
 	scan discover.Scan,
 	editor userpath.Editor,
+	listed PathEntries,
 ) *pathDir {
-	return &pathDir{scan: scan, editor: editor}
+	return &pathDir{scan: scan, editor: editor, listed: listed}
 }
 
 func (p *pathDir) Find(
@@ -68,7 +70,7 @@ func (p *pathDir) ClaimedFolders(
 	l models.Layout,
 	claim models.Claim,
 ) (claimed []string, err error) {
-	entries, err := p.editor.Entries()
+	entries, err := p.listed.Entries()
 	if err != nil {
 		return nil, err
 	}

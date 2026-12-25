@@ -28,9 +28,10 @@ func newPathDirFixture(
 ) *pathDirFixture {
 	t.Helper()
 	sb := mocks.NewSandbox(t, "windows")
+	editor := userpath.NewEditor(sb.UserPath)
 	return &pathDirFixture{
 		Sandbox: sb,
-		exposer: NewPathDir(discover.Scan{Rule: discover.ExeSuffix()}, userpath.NewEditor(sb.UserPath)),
+		exposer: NewPathDir(discover.Scan{Rule: discover.ExeSuffix()}, editor, editor),
 	}
 }
 

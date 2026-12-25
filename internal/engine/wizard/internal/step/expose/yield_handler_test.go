@@ -7,21 +7,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step/naming"
+	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
 type names struct {
 	workdir string
 	from    []string
-	settled string
-}
-
-func (n *names) Settle(
-	_ context.Context,
-	workdir string,
-) error {
-	n.settled = workdir
-	return assert.AnError
 }
 
 func (n *names) Yield(
@@ -46,7 +37,7 @@ func TestYieldHandler_SetsTheNamesOfItsFolderAside(
 ) {
 	yielded := &names{}
 
-	require.ErrorIs(t, NewYieldHandler(yielded).Execute(t.Context(), request(), naming.Yield{}), assert.AnError)
+	require.ErrorIs(t, NewYieldHandler(yielded).Execute(t.Context(), request(), domainstep.NewYieldStep()), assert.AnError)
 
 	assert.Equal(t, &names{workdir: request().WorkDir}, yielded)
 }

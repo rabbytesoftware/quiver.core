@@ -28,19 +28,19 @@ func TestMove_WhatStaysWhereItIs(
 ) {
 	testCases := []struct {
 		name string
-		make func(t *testing.T, from string)
+		make func(from string) error
 		to   string
 		err  error
 	}{
-		{"a folder", func(t *testing.T, from string) { require.NoError(t, os.Mkdir(from, 0o750)) }, "to", assert.AnError},
-		{"what isn't there", func(*testing.T, string) {}, "to", assert.AnError},
-		{"a file with nowhere to go", func(t *testing.T, from string) { require.NoError(t, os.WriteFile(from, nil, 0o600)) }, "gone/to", os.ErrNotExist},
+		{"a folder", func(from string) error { return os.Mkdir(from, 0o750) }, "to", assert.AnError},
+		{"what isn't there", func(string) error { return nil }, "to", assert.AnError},
+		{"a file with nowhere to go", func(from string) error { return os.WriteFile(from, nil, 0o600) }, "gone/to", os.ErrNotExist},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			folder := t.TempDir()
 			from, to := filepath.Join(folder, "from"), filepath.Join(folder, tc.to)
-			tc.make(t, from)
+			require.NoError(t, tc.make(from))
 
 			require.ErrorIs(t, (&names{}).yielding(refuse).move(from, to), tc.err)
 

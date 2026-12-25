@@ -65,16 +65,16 @@ func TestGiveBack_AFolderOnThePath(
 	testCases := []struct {
 		name    string
 		command string
-		change  func(d desk, theirs string)
+		change  func(d desk)
 		stays   bool
 		fails   bool
 		kept    []string
 	}{
-		{"holds the same command", "Tool.EXE", func(desk, string) {}, false, false, []string{"tool"}},
-		{"holds another command", "other.exe", func(desk, string) {}, true, false, nil},
-		{"is gone", "tool.exe", func(_ desk, theirs string) { mustRemove(theirs) }, true, false, nil},
-		{"can't be read", "tool.exe", func(_ desk, theirs string) { mustReplace(theirs) }, true, true, nil},
-		{"can't be asked for", "tool.exe", func(d desk, _ string) { d.names.noFolders = assert.AnError }, true, true, nil},
+		{"holds the same command", "Tool.EXE", func(desk) {}, false, false, []string{"tool"}},
+		{"holds another command", "other.exe", func(desk) {}, true, false, nil},
+		{"is gone", "tool.exe", func(d desk) { mustRemove(d.names.onPath[d.taker][0]) }, true, false, nil},
+		{"can't be read", "tool.exe", func(d desk) { mustReplace(d.names.onPath[d.taker][0]) }, true, true, nil},
+		{"can't be asked for", "tool.exe", func(d desk) { d.names.noFolders = assert.AnError }, true, true, nil},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -82,7 +82,7 @@ func TestGiveBack_AFolderOnThePath(
 			own := d.names.path[0]
 			require.NoError(t, d.names.yielding(os.Rename).SetAside(t.Context(), models.Layout{}, d.owner))
 			theirs := d.exposeFolder(t, d.taker, tc.command)
-			tc.change(d, theirs)
+			tc.change(d)
 
 			err := d.giveBack(t, os.Rename, d.taker)
 

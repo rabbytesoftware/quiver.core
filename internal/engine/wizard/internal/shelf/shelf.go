@@ -30,8 +30,6 @@ type (
 )
 
 type Shelf interface {
-	Names
-
 	Apply(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -83,7 +81,7 @@ type Option func(*config)
 
 func New(
 	opts ...Option,
-) Shelf {
+) *shelf {
 	cfg := config{
 		host:  host.New(),
 		seams: platform.Seams{Tagger: ownership.NewTagger(), UserPath: userpath.New()},

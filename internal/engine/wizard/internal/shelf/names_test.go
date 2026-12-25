@@ -3,7 +3,6 @@ package shelf
 import (
 	"os"
 	"path/filepath"
-	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -172,32 +171,6 @@ func TestShelf_AFolderOnTheWindowsPathMakesWayAndComesBack(
 	assert.NotContains(t, f.userPath(), filepath.Join(owner, "bin"))
 }
 
-func TestShelf_SettledNamesAreGivenBackOrForgotten(
-	t *testing.T,
-) {
-	mocks.RequireUnixHost(t)
-	for _, isTaken := range []bool{false, true} {
-		t.Run(strconv.FormatBool(isTaken), func(t *testing.T) {
-			tc := namesOfEachKind()[0]
-			f := newFixture(t, tc.goos)
-			owner, taker := f.installing(t, mocks.NsA, tc), f.installing(t, mocks.NsB, tc)
-			f.apply(t, mocks.NsA, tc)
-			require.NoError(t, f.shelf.Yield(t.Context(), owner))
-			want := mocks.NsA
-			if isTaken {
-				f.apply(t, mocks.NsB, tc)
-				want = mocks.NsB
-			}
-
-			require.NoError(t, f.shelf.Settle(t.Context(), owner))
-			require.NoError(t, f.shelf.Regain(t.Context(), owner, []string{taker}))
-
-			assert.Equal(t, want.String(), contentOf(t, tc, tc.location(f)))
-			assert.NoDirExists(t, filepath.Join(owner, ".quiver-yielded"))
-		})
-	}
-}
-
 func TestShelf_WhatWasSetAsideGoesWithItsOwner(
 	t *testing.T,
 ) {
@@ -224,7 +197,6 @@ func TestShelf_NamesOfAFolderThatIsNobodys(
 
 	require.ErrorIs(t, f.shelf.Yield(t.Context(), t.TempDir()), ErrNotAWorkdir)
 	require.ErrorIs(t, f.shelf.Regain(t.Context(), t.TempDir(), nil), ErrNotAWorkdir)
-	require.ErrorIs(t, f.shelf.Settle(t.Context(), t.TempDir()), ErrNotAWorkdir)
 	require.Error(t, broken.Yield(t.Context(), "/anywhere"))
 	require.Error(t, broken.Regain(t.Context(), "/anywhere", nil))
 }
