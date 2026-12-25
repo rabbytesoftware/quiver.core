@@ -392,6 +392,7 @@ func TestPreview_TakesNoPortAndMakesNoFolder(
 	root := t.TempDir()
 	v, err := vault.New(filepath.Join(root, "vault"), filepath.Join(root, "namespaces"), time.Hour)
 	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, v.Close()) })
 	ports := &mocks.Netbridge{HandOut: map[string]int{"PORT": 4000}}
 	arrow := servingArrow("echo ${PORT}")
 	asm := assembler.New(finding(arrow), finding(arrow), newTestAsynxRuntime(t), v, ports, nil, testOs())

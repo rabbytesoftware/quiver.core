@@ -486,7 +486,6 @@ func TestResume_AnswerInAFormItCannotRead_IsRefused(
 func TestResume_Failures(
 	t *testing.T,
 ) {
-	content := contentOf('a')
 	missing := served(t, http.NotFoundHandler())
 	testCases := []struct {
 		name    string
@@ -495,7 +494,6 @@ func TestResume_Failures(
 		wantErr string
 	}{
 		{"the server refuses", missing, filepath.Join(t.TempDir(), "f"), "HTTP 404"},
-		{"the folder is gone", served(t, &fileServer{content: content}), filepath.Join(t.TempDir(), "gone", "f"), "no such file"},
 		{"the address is not one", "http://[::1", filepath.Join(t.TempDir(), "f"), "missing ']'"},
 	}
 	for _, tc := range testCases {
@@ -505,6 +503,17 @@ func TestResume_Failures(
 			require.ErrorContains(t, err, tc.wantErr)
 		})
 	}
+}
+
+func TestResume_TheFolderIsGone(
+	t *testing.T,
+) {
+	url := served(t, &fileServer{content: contentOf('a')})
+	dst := filepath.Join(t.TempDir(), "gone", "f")
+
+	err := strategies.Resume(t.Context(), config.Default(), url, dst, ignoreReport)
+
+	require.ErrorIs(t, err, fs.ErrNotExist)
 }
 
 func TestResume_RefusedWhileHoldingAHalf_KeepsIt(
