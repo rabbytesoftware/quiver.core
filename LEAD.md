@@ -111,3 +111,8 @@ Two decisions that reach you:
 - Core's own update gets no special treatment: settle/handover.go, first_answer.go, `Answered`, `IsAdopted`/`IsDecided` go from the downloads (point 69 there). Take dcc9cbb0 only if you have it already; otherwise wait for the next FINISHED of the downloads.
 - repositories/arrow/internal/cataloguing and /starcheck go on the misc branch (points 33, 34 of the runaway session): one place that sends `AddArrow`, in `advance`; the stars come with the version check from the Manifold. When you merge up, what switching and extensions put into cataloguing (door.go, folders.go, renaming.go, retarget.go) and starcheck (rows.go) finds its owner in the same way: with the row's writing in `advance`, or in the arrow repository, not in a package of the old kind. `advance` has 10 source files in the switching state; 15 is the limit.
 Don't stop the checks of the switching for this. 42d87223 is still wanted as a checked Core for the end-to-end tests.
+
+## 00:52Z
+Seen at a37fccc7 (claude/atlantis-corejoin-switch), counted against 526aa11d:
+1. internal/app/repositories/lifecycle/internal/bracket/advancer_test.go:435: a comment above the changed TestRuntimeInstall_RowInstalledWhileWaiting_BeginsNothing; its signature (line 437) is also on one line.
+2. Depth over 3 in tests: deps/deps_test.go:418 (5), deps/leaving_test.go:255, deps/internal/installation/internal/order/listing_test.go:196 and catalogued_test.go:63 (all under lifecycle/internal), runtime/internal/supersession_test.go:230, runtime/internal/retry_test.go:315.
