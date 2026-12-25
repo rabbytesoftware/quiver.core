@@ -179,7 +179,7 @@
                 }
             },
             "delete": {
-                "description": "Deregisters an arrow, addressed by the namespace it was registered under (bare or versioned), and the rows of its extensions. An installed arrow has to be uninstalled first; one whose last run is a failed uninstall may be removed.",
+                "description": "Deregisters an arrow, addressed by the namespace it was registered under (bare or versioned), and with its last version in the library every row that extends it. An installed arrow has to be uninstalled first; one whose last run is a failed uninstall may be removed.",
                 "tags": [
                     "arrows"
                 ],

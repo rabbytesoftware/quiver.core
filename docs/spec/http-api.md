@@ -202,7 +202,7 @@ Returns **200 OK** with the mutation-result envelope (`UpdateResultDTO` under `d
 
 #### DELETE /arrow/{ns} — Remove
 
-Deregisters one catalog row, addressed by its identity (`namespace@selector`) or by the bare namespace, which reaches the preferred catalogued row. The rows of its extensions go with it, and a job of any of these rows that is still `queued` or `downloading` is cancelled. An arrow whose state can't be read (`state_unreadable`) can be removed, and added again, also when other arrows need it; they get it back with their next install. An extension whose state can't be read is removed by itself first. Returns **200 OK** on success.
+Deregisters one catalog row, addressed by its identity (`namespace@selector`) or by the bare namespace, which reaches the preferred catalogued row. With the last version of an arrow in the library, every row that extends it goes too (`extends.arrow`), whether it was ever installed or only added. While another version of the arrow stays in the library, no extension goes. A job of any row that goes and is still `queued` or `downloading` is cancelled. An arrow whose state can't be read (`state_unreadable`) can be removed, and added again, also when other arrows need it; they get it back with their next install. An extension whose state can't be read is removed by itself first. Returns **200 OK** on success.
 
 The call never replaces an uninstall, so it is refused while something would be left behind:
 

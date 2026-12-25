@@ -126,7 +126,7 @@ func (h *Handlers) Update(
 }
 
 // @Summary      Remove arrow
-// @Description  Deregisters an arrow, addressed by the namespace it was registered under (bare or versioned), and the rows of its extensions. An installed arrow has to be uninstalled first; one whose last run is a failed uninstall may be removed.
+// @Description  Deregisters an arrow, addressed by the namespace it was registered under (bare or versioned), and with its last version in the library every row that extends it. An installed arrow has to be uninstalled first; one whose last run is a failed uninstall may be removed.
 // @Tags         arrows
 // @Param        ns   path  string  true  "Arrow namespace (bare or versioned, e.g. github.com/user/repo@v1.0.0)"
 // @Success      200  {object}  libs.MutationResponse  "Arrow removed"

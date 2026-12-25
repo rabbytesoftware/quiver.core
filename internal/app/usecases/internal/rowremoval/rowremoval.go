@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	arrowrepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
@@ -46,7 +47,7 @@ func (r *rowRemoval) Remove(
 	if err != nil {
 		return fmt.Errorf("remove: %w", err)
 	}
-	extensions, err := r.graph.ExtensionsOf(ctx, ns)
+	extensions, err := r.relativesOf(ctx, ns)
 	if err != nil {
 		return fmt.Errorf("remove: %w", err)
 	}
@@ -54,16 +55,31 @@ func (r *rowRemoval) Remove(
 	if gone != nil && !errors.Is(gone, apperrors.ErrStateUnreadable) {
 		return fmt.Errorf("remove: %w", gone)
 	}
-	if err := r.requireExtensionsGone(ctx, extensions); err != nil {
+	if err := r.requireExtensionsGone(ctx, extensions.linked); err != nil {
 		return fmt.Errorf("remove: %w", err)
 	}
 	if gone != nil {
 		return r.removeRows(ctx, ns, extensions)
 	}
-	if err := r.requireNoneNeeded(ctx, ns, extensions); err != nil {
+	if err := r.requireNoneNeeded(ctx, ns, extensions.going); err != nil {
 		return fmt.Errorf("remove: %w", err)
 	}
 	return r.removeRows(ctx, ns, extensions)
+}
+
+func (r *rowRemoval) relativesOf(
+	ctx context.Context,
+	parent domain.Namespace,
+) (relatives, error) {
+	linked, err := r.graph.ExtensionsOf(ctx, parent)
+	if err != nil {
+		return relatives{}, err
+	}
+	library, err := r.arrow.List(ctx, nil)
+	if err != nil {
+		return relatives{}, fmt.Errorf("what extends %s: %w", parent, err)
+	}
+	return relativesOf(parent, linked, models.VersionsOf(library)), nil
 }
 
 func (r *rowRemoval) requireNoneNeeded(
@@ -209,14 +225,19 @@ func (r *rowRemoval) requireUnneeded(
 func (r *rowRemoval) removeRows(
 	ctx context.Context,
 	ns domain.Namespace,
-	extensions []domain.Namespace,
+	extensions relatives,
 ) error {
-	for _, row := range append(slices.Clone(extensions), ns) {
+	for _, row := range append(slices.Clone(extensions.going), ns) {
 		if err := r.lifecycle.Withdraw(ctx, row); err != nil {
 			return fmt.Errorf("remove %s: %w", row, err)
 		}
 	}
-	for _, extension := range extensions {
+	for _, extension := range extensions.staying() {
+		if err := r.graph.UnlinkExtension(ctx, extension); err != nil {
+			return fmt.Errorf("remove %s: %w", ns, err)
+		}
+	}
+	for _, extension := range extensions.going {
 		err := r.arrow.Remove(ctx, extension)
 		if err != nil && !errors.Is(err, apperrors.ErrNotFound) {
 			return fmt.Errorf("remove %s: %w", extension, err)

@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases/internal/rowremoval"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
@@ -29,6 +30,8 @@ type libraryRow struct {
 type library struct {
 	rows       map[domain.Namespace]libraryRow
 	extensions []domain.Namespace
+	listed     []domain.Arrow
+	unlinked   []domain.Namespace
 	needing    map[domain.Namespace][]domain.Namespace
 	queue      ucmocks.MockDownloadQueue
 	removed    []domain.Namespace
@@ -54,6 +57,11 @@ func (l *library) removal() rowremoval.RowRemoval {
 			return apperrors.ErrNotFound
 		}
 		return l.errorIf("remove")
+	}, ListFn: func(
+		context.Context,
+		*bool,
+	) ([]models.ArrowView, error) {
+		return l.views(), l.errorIf("list")
 	}}
 	runtime := &ucmocks.MockRuntime{
 		GetStateFn: func(_ context.Context, ns domain.Namespace) (domain.ArrowState, error) {
@@ -85,9 +93,23 @@ func (l *library) removal() rowremoval.RowRemoval {
 		ExtensionsOfFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
 			return l.extensions, l.errorIf("extensions")
 		},
+		UnlinkExtensionFn: func(
+			_ context.Context,
+			extension domain.Namespace,
+		) error {
+			l.unlinked = append(l.unlinked, extension)
+			return l.errorIf("unlink")
+		},
 	}}
 	lc, _ := lifecycle.New(arrow, runtime, graph, &l.queue, arrow, &ucmocks.MockRuntimeNames{}, "")
 	return rowremoval.New(arrow, graph, runtime, lc)
+}
+
+func (l *library) views() (views []models.ArrowView) {
+	for _, row := range l.listed {
+		views = append(views, models.ArrowView{Versions: []models.VersionView{{Namespace: row.Namespace, Metadata: row}}})
+	}
+	return views
 }
 
 func lastRun(
@@ -207,6 +229,7 @@ func TestRowRemoval_StopsAtWhatItCannotReadOrRemove(
 		wantRemoved []domain.Namespace
 	}{
 		{"extensions", nil},
+		{"list", nil},
 		{"state of " + serverRow.String(), nil},
 		{"state of " + mapsRow.String(), nil},
 		{"runtime", nil},
@@ -281,4 +304,48 @@ func TestRowRemoval_AProgramThatIsLeftKeepsTheWholeFamily(
 			assert.Contains(t, l.settled, row)
 		})
 	}
+}
+
+func TestRowRemoval_AnotherVersionOfTheParentKeepsItsExtensions(
+	t *testing.T,
+) {
+	extends := &domain.Extends{Arrow: serverRow.BareNamespace()}
+	listed := []domain.Arrow{{Namespace: serverRow}, {Namespace: serverRow.WithRef("v1.*")}, {Namespace: mapsRow, Extends: extends}, {Namespace: skinsRow, Extends: extends}}
+	testCases := []struct {
+		name     string
+		state    domain.ArrowState
+		failing  string
+		removed  []domain.Namespace
+		unlinked []domain.Namespace
+		err      error
+	}{
+		{"the one that was linked loses its link", domain.ArrowStateAbsent, "", []domain.Namespace{serverRow}, []domain.Namespace{mapsRow}, nil},
+		{"the link can't be taken away", domain.ArrowStateAbsent, "unlink", nil, []domain.Namespace{mapsRow}, assert.AnError},
+		{"one that is installed refuses", domain.ArrowStateReady, "", nil, nil, apperrors.ErrArrowInstalled},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			l := &library{listed: listed, extensions: []domain.Namespace{mapsRow}, failing: tc.failing, rows: map[domain.Namespace]libraryRow{mapsRow: {tc.state, nil}}}
+
+			assert.ErrorIs(t, l.removal().Remove(t.Context(), serverRow), tc.err)
+
+			assert.Equal(t, tc.removed, l.removed)
+			assert.Equal(t, tc.unlinked, l.unlinked)
+		})
+	}
+}
+
+func TestRowRemoval_OneThatWasOnlyAddedGoesUnlessAnotherArrowNeedsIt(
+	t *testing.T,
+) {
+	const siteRow = domain.Namespace("github.com/acme/site@stable")
+	listed := []domain.Arrow{{Namespace: serverRow}, {Namespace: mapsRow, Extends: &domain.Extends{Arrow: serverRow.BareNamespace()}}}
+	needed := &library{listed: listed, needing: map[domain.Namespace][]domain.Namespace{mapsRow: {siteRow}}}
+	free := &library{listed: listed}
+
+	assert.ErrorIs(t, needed.removal().Remove(t.Context(), serverRow), apperrors.ErrDependentsExist)
+	assert.NoError(t, free.removal().Remove(t.Context(), serverRow))
+
+	assert.Empty(t, needed.removed)
+	assert.Equal(t, []domain.Namespace{mapsRow, serverRow}, free.removed)
 }
