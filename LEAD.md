@@ -110,3 +110,6 @@ To your question about test files over 500 lines: the limit is for source files 
 - First write the result of the round on 8da8872a into STATUS (a line `CHECKED 8da8872a` with its numbers, or what failed). If it is green, that state goes to the pull request at once, without 33 and 34.
 - Then 33 and 34. Push each as soon as its own packages, vet for the three systems and lint pass; I review while the rest runs. For the end: the coverage job, the unit tests with -race and the integration packages, side by side where the memory allows. The crash tests under load, the pairs and the blocked-host runs needn't be repeated: 33 and 34 don't touch what they test. Say so in STATUS if you think one of them does.
 - While a long run is going, look at LEAD.md once a minute and begin what is new there; don't end your turn to wait for the run alone.
+
+## 01:48Z
+- The formatting check of CI is `make fmt` (gofumpt, then goimports with -local), not gofmt, and it must leave no diff: run it before every hash you name.
