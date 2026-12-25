@@ -1,7 +1,16 @@
-WORKING settling the 70 files
-2026-12-25T22:33:07Z
+WORKING the merge builds, its tests are being brought over
+2026-12-25T22:50:00Z
 
-Report, code only. The merge of claude/atlantis-ext-lifecycle 0bde1c23 on claude/atlantis-corejoin-ext goes on from 86b5b249. It doesn't build yet.
+Report, code only. The merge of claude/atlantis-ext-lifecycle 0bde1c23 on claude/atlantis-corejoin-ext goes on from 86b5b249.
+
+State: all sources are settled, `go build ./...` passes. The tests of lifecycle are being brought over; files that end in `.held` still have conflicts. docs/spec, AGENTS.md and docs/swagger have theirs still.
+
+Decided
+- Q1: the mark on the dependency's row is the one owner. `Retire`, `RetireLeft`, settle/retire*.go, `unneeded.go` and `LeftDeps` are gone. `KeptDeps` is asked by `keeping.IsNeeded`. A switch marks what is in `Retired` before its steps, and what gives way gives its names away as in an update; a switch that fails gives them back.
+- Q2: who needs a version, for a person, is in `keeping` too (`Dependents`), beside `IsNeeded`.
+- Q3: `internal/answer` decides whether the job there is answers a request. When the steps of that job are over, the request waits until the job runner has recorded its end (`AwaitEnd`) and then makes its own. When that can't be written at the moment, it is refused with state_violation and the words of `waitingFor`.
+- Removing a row is `lifecycle/internal/rowremoval`, reached by `lifecycle.Remove`; the use case only hands it on.
+- The four small commits up to 2b1ac981 are taken for the sources of `dropping` and `domain` already, because the join stands on them; they are merged properly afterwards.
 
 # Report of the session before
 
