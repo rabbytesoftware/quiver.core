@@ -164,6 +164,35 @@ func TestFollowing_AFailureOfTheJobOrOfTheRun(
 	}
 }
 
+type fakeReturningCore struct {
+	isSilent   bool
+	queue      <-chan download.QueueEventDTO
+	version    string
+	versionErr error
+}
+
+func (f *fakeReturningCore) Health(
+	context.Context,
+) error {
+	if f.isSilent {
+		return assert.AnError
+	}
+	return nil
+}
+
+func (f *fakeReturningCore) SubscribeDownloads(
+	context.Context,
+) (<-chan download.QueueEventDTO, error) {
+	return f.queue, nil
+}
+
+func (f *fakeReturningCore) GetArrow(
+	context.Context,
+	string,
+) (apidto.ArrowDetailDTO, error) {
+	return apidto.ArrowDetailDTO{ResolvedRef: f.version}, f.versionErr
+}
+
 func TestFollowing_TheListCloses_CoreIsAskedAgain(
 	t *testing.T,
 ) {
@@ -174,14 +203,14 @@ func TestFollowing_TheListCloses_CoreIsAskedAgain(
 		err  string
 	}{
 		"it answers with its version": {
-			&fakeReturningCore{queues: listed(queuesOf(ended("done", nil))), version: "v2"}, nil,
+			&fakeReturningCore{queue: queuesOf(ended("done", nil)), version: "v2"}, nil,
 			output.Run{Outcome: "success", Version: "v2"},
 			"",
 		},
-		"it doesn't answer":         {&fakeReturningCore{silentFor: 1000}, nil, output.Run{}, "install github.com/user/app: the connection to Core was lost: how it went is unknown, and it may have gone on"},
-		"the runtime can't be read": {&fakeReturningCore{queues: listed(queuesOf(ended("done", nil)))}, assert.AnError, output.Run{}, assert.AnError.Error()},
+		"it doesn't answer":         {&fakeReturningCore{isSilent: true}, nil, output.Run{}, "install github.com/user/app: the connection to Core was lost: how it went is unknown, and it may have gone on"},
+		"the runtime can't be read": {&fakeReturningCore{queue: queuesOf(ended("done", nil))}, assert.AnError, output.Run{}, assert.AnError.Error()},
 		"its version can't be read": {
-			&fakeReturningCore{queues: listed(queuesOf(ended("done", nil))), versionErr: assert.AnError}, nil,
+			&fakeReturningCore{queue: queuesOf(ended("done", nil)), versionErr: assert.AnError}, nil,
 			output.Run{Outcome: "success"},
 			"",
 		},
@@ -206,7 +235,7 @@ func TestFollowing_ItsVersionCannotBeRead_IsSaidBesideTheSuccess(
 	) {
 		run := followingOf(download.JobDTO{}, returned("success"))
 		run.job.queues = queuesOf()
-		run.core = &fakeReturningCore{queues: listed(queuesOf(ended("done", nil))), versionErr: assert.AnError}
+		run.core = &fakeReturningCore{queue: queuesOf(ended("done", nil)), versionErr: assert.AnError}
 		shown := []component.Step(nil)
 
 		_, err := run.result(t.Context(), recording(&shown))

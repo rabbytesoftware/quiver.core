@@ -8,10 +8,6 @@ import (
 const InstalledFilename = "installed"
 
 type Manifests struct {
-	InstalledFn func(
-		ns domain.Namespace,
-		release domain.Available,
-	) *manifest.Fetched
 	KeepInstalledFn func(
 		ns domain.Namespace,
 		installed manifest.Fetched,
@@ -43,9 +39,6 @@ func (m *Manifests) Installed(
 	ns domain.Namespace,
 	release domain.Available,
 ) *manifest.Fetched {
-	if m.InstalledFn != nil {
-		return m.InstalledFn(ns, release)
-	}
 	if release.Commit == "" {
 		return nil
 	}

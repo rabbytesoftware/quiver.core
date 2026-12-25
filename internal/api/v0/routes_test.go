@@ -14,12 +14,8 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/logring"
 )
 
-func TestContainer_Register_MountsHealthRoute(
-	t *testing.T,
-) {
-	downloads := &mocks.DownloadService{}
+func TestContainer_Register_MountsHealthRoute(t *testing.T) {
 	appContainer := &app.Container{
-		Download:   downloads,
 		Arrow:      &mocks.ArrowService{},
 		Runtime:    &mocks.RuntimeService{},
 		Collection: &mocks.CollectionService{},
@@ -32,19 +28,13 @@ func TestContainer_Register_MountsHealthRoute(
 	r.UnescapePathValues = true
 	c.Register(r.Group(""))
 
-	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/arrow", nil))
-	assert.Empty(t, downloads.Calls)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health", nil))
 	assert.Equal(t, http.StatusOK, w.Code)
-	assert.Equal(t, []string{"answered"}, downloads.Calls)
 }
 
-func TestContainer_Register_MountsArrowRoutes(
-	t *testing.T,
-) {
+func TestContainer_Register_MountsArrowRoutes(t *testing.T) {
 	appContainer := &app.Container{
-		Download:   &mocks.DownloadService{},
 		Arrow:      &mocks.ArrowService{},
 		Runtime:    &mocks.RuntimeService{},
 		Collection: &mocks.CollectionService{},
@@ -62,11 +52,8 @@ func TestContainer_Register_MountsArrowRoutes(
 	assert.NotEqual(t, http.StatusNotFound, w.Code)
 }
 
-func TestContainer_Register_MountsSearchRoute(
-	t *testing.T,
-) {
+func TestContainer_Register_MountsSearchRoute(t *testing.T) {
 	appContainer := &app.Container{
-		Download:   &mocks.DownloadService{},
 		Arrow:      &mocks.ArrowService{},
 		Runtime:    &mocks.RuntimeService{},
 		Collection: &mocks.CollectionService{},
@@ -85,11 +72,8 @@ func TestContainer_Register_MountsSearchRoute(
 	assert.Equal(t, http.StatusOK, w.Code)
 }
 
-func TestContainer_Register_MountsQuiverRoutes(
-	t *testing.T,
-) {
+func TestContainer_Register_MountsQuiverRoutes(t *testing.T) {
 	appContainer := &app.Container{
-		Download:   &mocks.DownloadService{},
 		Arrow:      &mocks.ArrowService{},
 		Runtime:    &mocks.RuntimeService{},
 		Collection: &mocks.CollectionService{},
@@ -107,12 +91,9 @@ func TestContainer_Register_MountsQuiverRoutes(
 	assert.NotEqual(t, http.StatusNotFound, w.Code)
 }
 
-func TestContainer_Register_MountsHomeRoutes(
-	t *testing.T,
-) {
+func TestContainer_Register_MountsHomeRoutes(t *testing.T) {
 	home := &mocks.HomeService{}
 	c, err := New(&app.Container{
-		Download:   &mocks.DownloadService{},
 		Arrow:      &mocks.ArrowService{},
 		Runtime:    &mocks.RuntimeService{},
 		Collection: &mocks.CollectionService{},
@@ -132,11 +113,8 @@ func TestContainer_Register_MountsHomeRoutes(
 	assert.Equal(t, http.StatusAccepted, refresh.Code)
 }
 
-func TestContainer_Register_WithoutHome_RoutesAnswer503(
-	t *testing.T,
-) {
+func TestContainer_Register_WithoutHome_RoutesAnswer503(t *testing.T) {
 	c, err := New(&app.Container{
-		Download:   &mocks.DownloadService{},
 		Arrow:      &mocks.ArrowService{},
 		Runtime:    &mocks.RuntimeService{},
 		Collection: &mocks.CollectionService{},
@@ -155,7 +133,7 @@ func TestContainer_Register_WithoutHome_RoutesAnswer503(
 func TestContainer_Register_WithConsole_MountsTheConsoleRoutes(
 	t *testing.T,
 ) {
-	c, err := New(&app.Container{Download: &mocks.DownloadService{}})
+	c, err := New(&app.Container{})
 	require.NoError(t, err)
 	c.ConsoleLogs = logring.New()
 	r := gin.New()
@@ -170,7 +148,7 @@ func TestContainer_Register_WithConsole_MountsTheConsoleRoutes(
 func TestContainer_Register_WithoutConsole_ServesNoConsoleRoutes(
 	t *testing.T,
 ) {
-	c, err := New(&app.Container{Download: &mocks.DownloadService{}})
+	c, err := New(&app.Container{})
 	require.NoError(t, err)
 	r := gin.New()
 	c.Register(r.Group(""))
