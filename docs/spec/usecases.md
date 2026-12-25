@@ -73,6 +73,23 @@ Commands sent (one file each in `internal/commands/`; see [commands.md](commands
 
 `ResolveManifest` answers a catalogued identity (or a refless namespace with a catalogued row) from the row itself: the manifest that row installed, never one refetched at wherever its selector points now. Only an uncatalogued namespace is resolved live, layered: Vault first, then Manifold on `ErrNotCached` / `ErrStale`. Stale entries return cached content if Manifold is unreachable. A selector identity no host serves as a ref (`pkg@stable`, `pkg@v1.*`) falls back to reading the manifest at the selector's current target commit. `ResolveFoundManifest` answers the same way for a namespace nobody named, a member of a collection: it reads raw files only and never clones. `ResolveCatalogued` maps a refless namespace onto the catalogued row it names, so every runtime verb accepts a bare namespace.
 
+**What the store answers about a host** (`internal/store`):
+
+- `CheckDrift` reads the refs live and not from the snapshot cache, since whoever calls it is already limited to one check per `arrows.version_check_ttl`. When the host can't answer it says so (`ok` is false), and nothing may be recorded then.
+- `NeedsVersionCheck` answers false, and no error, when the arrow has no row or was checked within that time.
+- `KnownAbsent` and `RecordAbsent` keep that a release has no manifest at a commit, so a version check stops offering it. `KnownAbsent` never asks the host.
+- `HeldChannels` and a view that answers from the vault ask the host behind the answer. `Stop` cancels those requests and waits for them, so none writes to the vault after a shutdown; `Wait` only waits.
+- `ResolveInstall` caches a manifest only when it is asked to (`CacheWhenAbsent`) and the identity has no row yet; `ResolveAdoption` caches nothing.
+
+Four methods watch the versions of installed rows:
+
+- **`CheckInstalledVersions`** checks every installed row, one at a time and under the same claim a detail read takes, so a row checked recently is skipped. It returns when all were checked or its context ends.
+- **`WatchVersions`** runs that soon after it is called and then every `arrows.version_check_interval`, until `StopWatchingVersions` or its context ends.
+- **`StopWatchingVersions`** waits for a check in progress, so none writes to a store a shutdown is about to close.
+- **`HoldBadgeWhile`** registers when a check must leave a row's runtime badge alone. While an update settles, the row still names the target it is about to stamp, and the update re-derives the badge itself once its commit landed.
+
+`CheckAvailable` answers nil when the row is current. `MarkUserInstalled` does nothing when the row already is user-installed; it is what keeps the orphan clean-up of a parent's uninstall away from an arrow somebody asked for. `OnArrowUpdated` hands over the whole arrow, so the dependency graph can be synced without reading it again.
+
 ### 2.2 Runtime repository
 
 Public methods: `BeginInstall`, `BeginExecution`, `BeginStop`, `BeginUninstall`, `BeginUpdate`, `RuntimeExists`, `GetState`, `GetRuntime`, `ListenEnded`, `MarkOutdated`, `Forget`, `Start`, `Shutdown`, plus eight `OnRuntime*` callbacks (`Begun`, `Ended`, `Recovered`, `Detached`, `PIDRecorded`, `Outdated`, `OutdatedCleared`, `StepAdvanced`).
