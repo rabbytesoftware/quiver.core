@@ -303,3 +303,8 @@ G100. An update that fails leaves the command with the wrong version (L/dropping
 G101. An update marks a new dependency Y, Y's install fails, Y stays marked and not installed (L/dropping/look.go:112 returns early). Later R installs Y, it becomes `Brought` (mark_installed.go:48), R's own install fails: Y is taken away, unlike every other dependency of a failed install. The mark of a row that isn't installed ends when the update is put back.
 About two jobs for one arrow (G39): the rule is one job for each arrow, asking again gives the same one. The join takes the second job out and keeps the window mended another way; change nothing there.
 Then G93 to G99, the round, and `CHECKED <hash>`.
+
+## 03:49Z
+STOP. All work ends for tonight. This stands above every note before it.
+Start nothing new: no further point, no merge, no test round. End the runs that are going. Commit what is there and push it to your own branch as it is (unfinished work as a commit that says so in its subject), so that nothing is lost with the machine.
+Then write STATUS.md: line 1 `STOPPED <hash>`, below it what is done, what is half done and where, what is untested. Push it, stop waiting for notes, and end the session.
