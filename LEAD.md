@@ -129,3 +129,9 @@ ea90e808 is accepted and on a pull request of its own now, so Windows and macOS 
 2. The misc branch, first half: 8da8872a of claude/atlantis-pr-misc-runaway (points 28 to 32: no legacy devices, no internal folder of a whole layer, `arrows.auto_retry` gone, crash tests on a pipe). Merge it up one part at a time, each as a branch of its own so each pull request gets it: claude/atlantis-up-usage from 9dec152c (there also: folder usage reads with os.Lstat, the simpler test of the footprint, keepusage into repositories/arrow), then claude/atlantis-up-internet from 62dbe360, then claude/atlantis-corejoin from eaf96e86, then claude/atlantis-corejoin-switch. Where a package of a part lies in an internal folder of a whole layer, the table in the plan says where it goes. Build, vet and the tests of what moved after each merge; the full checks only on the last two.
 3. The second half (cataloguing and starcheck go) follows as a merge on top, so don't mend those two packages while you merge.
 Push each branch when its merge builds and its touched tests pass, and name the hash in STATUS.
+
+## 01:46Z
+Where the packages in internal folders of a whole layer go in the parts after misc. The rule: a helper lives with the package it serves.
+- repositories/internal: keepusage into repositories/arrow; shelfconfig into repositories/recommendation; writerace into adapter/eventstore/sqlite (downloadqueue and runtime use it); lookup, manifestrefresh, preinstalled as misc has them now, take its places.
+- usecases/internal (extensions): extension, parentage, rowremoval, ranking become packages of their own beside the root, which already has 15 files.
+- After the last merge `git ls-tree -r -d` shows no internal/app/internal, internal/app/repositories/internal, internal/app/usecases/internal and internal/api/internal.
