@@ -10,7 +10,6 @@ type Drops interface {
 	Arm()
 	Restore(
 		ctx context.Context,
-		parent domain.Namespace,
 		installed *domain.Arrow,
 	) error
 }

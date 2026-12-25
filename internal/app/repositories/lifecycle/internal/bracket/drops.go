@@ -15,5 +15,7 @@ type Drops interface {
 	Yield(
 		ctx context.Context,
 		dropped []domain.Namespace,
+		target *domain.Arrow,
 	) error
+	HoldLook() (release func())
 }

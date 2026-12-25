@@ -13,4 +13,5 @@ type Dropping interface {
 		target *domain.Arrow,
 	) (dropped []domain.Namespace, err error)
 	Arm()
+	HoldLook() (release func())
 }

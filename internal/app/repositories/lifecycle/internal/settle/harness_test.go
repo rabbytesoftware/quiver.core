@@ -60,7 +60,7 @@ func newDetachedUC(
 	accepting := admission.New(a, rt, g, turns, domain.CurrentOS())
 	keeps := keeping.New(a, rt, g, noJob)
 	leaving := removal.New(rt, rt, rt, g, turns, withdrawNothing, withdrawNothing)
-	drops := dropping.New(dropping.Sources{Library: a, Rows: a, Runtime: rt, Needs: g, Keeping: keeps, Removal: leaving}, domain.CurrentOS())
+	drops := dropping.New(dropping.Sources{Library: a, Rows: a, Runtime: rt, Names: rt, Needs: g, Keeping: keeps, Removal: leaving}, domain.CurrentOS())
 	h.settler = New(a, rt, h.targets, h.commits, h.kept, drops)
 	h.deps = deps.New(a, rt, service.New(a, rt, g), deps.Family{
 		Brackets: h.targets,

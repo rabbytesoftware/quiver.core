@@ -55,12 +55,18 @@ func (s *ExtensionsSuite) replaced(
 	return r
 }
 
-func (s *ExtensionsSuite) toolSays(
+func (s *ExtensionsSuite) tool(
 	home string,
 ) string {
 	bin, err := paths.BinAt(home)
 	s.Require().NoError(err)
-	said, err := exec.Command(filepath.Join(bin, "tool")).Output()
+	return filepath.Join(bin, "tool")
+}
+
+func (s *ExtensionsSuite) toolSays(
+	home string,
+) string {
+	said, err := exec.Command(s.tool(home)).Output()
 	if err != nil {
 		return nothing
 	}
@@ -127,6 +133,24 @@ func (s *ExtensionsSuite) TestExtensions_AChangedSelectorReplacesTheLibrary() {
 	s.Equal("done", s.updateSaying(r, goOn))
 	s.checkReplaced(r, "newer")
 	s.Equal(string(domain.ArrowStateReady), s.detail(newer).State)
+}
+
+func (s *ExtensionsSuite) TestExtensions_WhatAnotherLibraryTookOverComesBackAfterAFailure() {
+	r := s.appWithLibrary()
+	added := s.publish("ext-added", toolManifest{says: "added"}.text())
+	s.release("ext-app", "v1.1.0", toolManifest{
+		needs: []string{added}, updateGate: r.gate,
+		updateCheck: `test "$(` + s.tool(r.home) + `)" = added && `,
+	}.text())
+
+	for range 2 {
+		s.Equal("failed", s.updateSaying(r, fail))
+		s.checkKept(r)
+		s.Equal(string(domain.ArrowStateReady), s.detail(added).State)
+	}
+
+	s.Equal("done", s.updateSaying(r, goOn))
+	s.checkReplaced(r, "added")
 }
 
 func (s *ExtensionsSuite) TestExtensions_ALibraryAnotherArrowStillMeansStays() {

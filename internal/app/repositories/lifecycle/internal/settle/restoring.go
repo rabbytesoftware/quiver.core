@@ -34,11 +34,11 @@ func (s *settler) stageInstalled(
 	if installed == nil {
 		return nil
 	}
+	if err := s.drops.Restore(ctx, installed.Arrow); err != nil {
+		slog.WarnContext(ctx, "update: give back what a dependency exposed", "ns", ns, "err", err)
+	}
 	if _, err := s.arrow.StageTarget(ctx, ns, *installed); err != nil {
 		return fmt.Errorf("restore the installed manifest of %s: %w", ns, err)
-	}
-	if err := s.drops.Restore(ctx, ns, installed.Arrow); err != nil {
-		return fmt.Errorf("restore what %s needs: %w", ns, err)
 	}
 	s.forgetInstalled(ctx, ns)
 	return nil

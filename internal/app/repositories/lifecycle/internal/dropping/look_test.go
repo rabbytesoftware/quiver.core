@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 )
@@ -14,6 +15,7 @@ const (
 	retired = "retire github.com/acme/library@v1.*"
 	kept    = "needed github.com/acme/library@v1.*"
 	named   = "regain github.com/acme/library@v1.*"
+	settled = "settle github.com/acme/library@v1.*"
 )
 
 func onlyLibrary() *shelf {
@@ -90,13 +92,13 @@ func TestLook_WhoGoesAndWhoStays(
 			now.rows[library], now.states[library] = domain.Arrow{}, domain.ArrowStateAbsent
 		}, nil},
 		{"it is marked and not installed", func(now *shelf) { now.states[library] = domain.ArrowStateAbsent }, nil},
-		{"it is wanted", func(now *shelf) { now.isWanted = true }, []string{named, kept}},
-		{"the table names an arrow that needs it", func(now *shelf) { now.edges = map[domain.Namespace][]domain.Namespace{library: {tools}} }, []string{named, kept}},
+		{"it is wanted", func(now *shelf) { now.isWanted = true }, []string{settled, kept}},
+		{"the table names an arrow that needs it", func(now *shelf) { now.edges = map[domain.Namespace][]domain.Namespace{library: {tools}} }, []string{settled, kept}},
 		{"the table names one that isn't installed", func(now *shelf) { now.edges = map[domain.Namespace][]domain.Namespace{library: {gone}} }, []string{retired}},
 		{"the state of who needs it can't be read", func(now *shelf) {
 			now.edges = map[domain.Namespace][]domain.Namespace{library: {gone}}
 			now.refused["state of "+gone.String()] = assert.AnError
-		}, []string{named, kept}},
+		}, []string{settled, kept}},
 		{"it can't go yet", func(now *shelf) { now.refused["retire"] = assert.AnError }, []string{retired}},
 		{"its row can't be read", func(now *shelf) { now.refused["get"] = assert.AnError }, nil},
 		{"who wants it can't be read", func(now *shelf) { now.refused["wanted"] = assert.AnError }, nil},
@@ -141,7 +143,7 @@ func TestLook_WhoseManifestCounts(
 
 			require.NoError(t, now.dropping().Look(t.Context()))
 
-			assert.Equal(t, tc.stays, assert.ObjectsAreEqual([]string{named, kept, "regain " + app.String()}, now.calls))
+			assert.Equal(t, tc.stays, assert.ObjectsAreEqual([]string{settled, kept, "regain " + app.String()}, now.calls))
 			assert.Equal(t, !tc.stays, now.calls[0] == retired)
 		})
 	}
@@ -150,10 +152,8 @@ func TestLook_WhoseManifestCounts(
 func TestLook_WhoNeedsItIsAskedAgainInItsTurn(
 	t *testing.T,
 ) {
-	now, armed := onlyLibrary(), 0
-	looking := now.dropping()
-	looking.OnArmed(func() { armed++ })
-	require.NoError(t, looking.Look(t.Context()))
+	now := onlyLibrary()
+	require.NoError(t, now.dropping().Look(t.Context()))
 
 	before, err := now.stillYes(t.Context())
 	require.NoError(t, err)
@@ -163,5 +163,35 @@ func TestLook_WhoNeedsItIsAskedAgainInItsTurn(
 	require.NoError(t, err)
 	assert.True(t, before)
 	assert.False(t, after)
-	assert.Equal(t, 1, armed)
+}
+
+func TestLook_StaysArmed(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name   string
+		first  []string
+		before func(now *shelf, looking *Dropping) (after func())
+	}{
+		{"while a job is carried out", nil, func(_ *shelf, looking *Dropping) func() { return looking.HoldLook() }},
+		{"while its family is busy", []string{retired}, func(now *shelf, _ *Dropping) func() {
+			now.refused["retire"] = &apperrors.FamilyBusyError{}
+			return func() { now.refused = nil }
+		}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			now := onlyLibrary()
+			looking := now.dropping()
+			after := tc.before(now, looking)
+			require.NoError(t, looking.Look(t.Context()))
+			assert.Equal(t, tc.first, now.calls)
+			after()
+
+			require.NoError(t, looking.Look(t.Context()))
+			require.NoError(t, looking.Look(t.Context()))
+
+			assert.Equal(t, append(tc.first, retired), now.calls)
+		})
+	}
 }

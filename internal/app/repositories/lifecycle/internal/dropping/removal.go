@@ -7,7 +7,7 @@ import (
 )
 
 type Removal interface {
-	Retire(
+	RetireAtOnce(
 		ctx context.Context,
 		ns domain.Namespace,
 		state domain.ArrowState,

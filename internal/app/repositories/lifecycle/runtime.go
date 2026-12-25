@@ -24,7 +24,7 @@ type Runtime interface {
 	service.Runtime
 	jobrunner.Runtime
 	leftover.Runtime
-	dropping.Runtime
+	dropping.Names
 	ResumeRecovery(
 		ctx context.Context,
 	) (hasSettled bool, err error)

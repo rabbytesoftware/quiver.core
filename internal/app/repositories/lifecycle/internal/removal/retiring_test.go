@@ -114,3 +114,22 @@ func TestRetireOnceFree_AShutdownComesFirst(
 
 	assert.Empty(t, family.recorded())
 }
+
+func TestRetireAtOnce_ABusyFamilyIsAnAnswer(
+	t *testing.T,
+) {
+	family := newFamily()
+	turns := parentturn.New(family, family)
+	removing := family.removalInTurn(turns)
+	done, _, err := turns.Enter(t.Context(), downloadjob.Job{ID: "u", Namespace: server, Verb: downloadjob.VerbUpdate})
+	require.NoError(t, err)
+
+	require.ErrorIs(t, removing.RetireAtOnce(t.Context(), server, domain.ArrowStateReady, always), apperrors.ErrStateViolation)
+	done()
+	require.NoError(t, removing.Drain(t.Context()))
+	assert.Empty(t, family.recorded())
+
+	again := family.removalInTurn(turns)
+	require.NoError(t, again.RetireAtOnce(t.Context(), server, domain.ArrowStateReady, always))
+	assert.Equal(t, []string{uninstallServer}, family.recorded())
+}

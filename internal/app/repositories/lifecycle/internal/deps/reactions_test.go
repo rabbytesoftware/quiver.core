@@ -334,6 +334,12 @@ func listing(
 
 type armedDropping struct {
 	armed int
+	held  []string
+}
+
+func (a *armedDropping) HoldLook() (release func()) {
+	a.held = append(a.held, "held")
+	return func() { a.held = append(a.held, "released") }
 }
 
 func (a *armedDropping) Arm() {

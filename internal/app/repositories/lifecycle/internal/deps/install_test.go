@@ -11,8 +11,10 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps/internal/kin"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -313,4 +315,101 @@ func TestCarryOut_AQueuedJobNeedsAnArrowWhoseLastRunStillLives_SaysWhichProgram(
 	assert.Equal(t, apperrors.CodeProgramLeft, code)
 	assert.Contains(t, sentence, "process 5000")
 	assert.Equal(t, map[string]any{"namespace": knownDep.String(), "pid": 5000}, detail)
+}
+
+func TestInstallOneDep_OneThatIsLeavingIsWaitedFor(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name     string
+		stateErr error
+		waitErr  error
+		begun    int
+		err      error
+	}{
+		{"it is gone and installed anew", nil, nil, 1, nil},
+		{"its state can't be read", assert.AnError, nil, 0, assert.AnError},
+		{"the wait is given up", nil, context.Canceled, 0, context.Canceled},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			begun := 0
+			rt := installEnding(&begun)
+			leaving(rt, tc.stateErr, tc.waitErr)
+
+			err := newUC(&mocks.MockArrow{}, rt, &mocks.MockGraph{}).installOneDep(t.Context(), neededNoMore)
+
+			require.ErrorIs(t, err, tc.err)
+			assert.Equal(t, tc.begun, begun)
+		})
+	}
+}
+
+func leaving(
+	rt *mocks.MockRuntime,
+	stateErr error,
+	waitErr error,
+) {
+	state := domain.ArrowStateUninstalling
+	rt.GetStateFn = func(
+		context.Context,
+		domain.Namespace,
+	) (domain.ArrowState, error) {
+		return state, stateErr
+	}
+	rt.AwaitUninstalledFn = func(
+		context.Context,
+		domain.Namespace,
+	) error {
+		state = domain.ArrowStateAbsent
+		return waitErr
+	}
+}
+
+func installEnding(
+	begun *int,
+) *mocks.MockRuntime {
+	return &mocks.MockRuntime{
+		ListenEndedFn: func(
+			context.Context,
+			domain.Namespace,
+		) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+			ended := make(chan domainRuntime.ArrowRuntime, 1)
+			ended <- domainRuntime.ArrowRuntime{}
+			return ended, func() {}, nil
+		},
+		BeginInstallFn: func(
+			context.Context,
+			domainRuntime.RunOrder,
+		) error {
+			*begun++
+			return nil
+		},
+	}
+}
+
+func TestCarryOut_TheLookWaitsMeanwhile(
+	t *testing.T,
+) {
+	begun, looking := 0, &armedDropping{}
+	uc := newUC(&mocks.MockArrow{}, installEnding(&begun), &mocks.MockGraph{})
+	uc.deps.family.Dropping = looking
+	uc.deps.family.Brackets = heldDuring{Brackets: uc.deps.family.Brackets, looking: looking}
+
+	require.NoError(t, uc.deps.CarryOut(t.Context(), downloadjob.Job{Namespace: rollingRow}))
+
+	assert.Equal(t, []string{"held", "opened", "released"}, looking.held)
+}
+
+type heldDuring struct {
+	kin.Brackets
+	looking *armedDropping
+}
+
+func (h heldDuring) Open(
+	ctx context.Context,
+	ns domain.Namespace,
+) (func(), error) {
+	h.looking.held = append(h.looking.held, "opened")
+	return h.Brackets.Open(ctx, ns)
 }

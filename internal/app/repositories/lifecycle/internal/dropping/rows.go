@@ -7,10 +7,6 @@ import (
 )
 
 type Rows interface {
-	ResolveCatalogued(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (domain.Namespace, error)
 	Get(
 		ctx context.Context,
 		ns domain.Namespace,

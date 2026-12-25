@@ -588,6 +588,7 @@ sequenceDiagram
     U->>A: StageTarget(ns, target manifest)
     A-->>U: target manifest staged (arrow.manifest_refreshed)
     U->>R: YieldNames(each of those that nothing else needs)
+    U->>R: RegainNames(each dependency of the target that is installed)
     U->>R: MarkOutdated + dep sync, if the target's deps differ
     U->>R: BeginUpdate (target's update: steps, ${REF} = target ref)
     R-->>U: runtime.ended (_update)
@@ -597,8 +598,9 @@ sequenceDiagram
         U->>A: Advance(ns, target) (arrow.advanced)
         U->>U: look at what is marked, once no job installs
     else target moved during the update
+        U->>R: RegainNames(each marked dependency the installed manifest names)
+        U->>A: MarkNeeded(each of those)
         U->>A: StageTarget(ns, installed manifest) (from the job's folder)
-        U->>R: RegainNames(each dependency it names)
     end
     U->>R: ReconcileVersionBadge (from the row as it stands)
 ```
@@ -642,7 +644,9 @@ sequenceDiagram
    (`Dropped`), before the target manifest is staged, and stays installed until step 7. So a
    failed update has lost nothing. A changed selector (`lib@v1.*` to `lib@v2.*`) is both: the
    row of the new one is installed and the old row is marked. When the same row answers to both
-   declarations, as for one without a selector, nothing changes. A marked dependency that nothing
+   declarations, as for one without a selector, nothing changes. A declaration without a selector
+   that is lost marks every row it means but the one the target names. A row the user asked for
+   isn't marked. A marked dependency that nothing
    else needs gives up its commands and app entries until the update is over
    ([wizard.md](../../wizard.md#exposure)), so the new version can take one over. A target that
    gains a dependency on the row itself, or whose dependencies form a cycle the graph sees, is
@@ -675,8 +679,9 @@ sequenceDiagram
    manifest of the installed release is staged on the row again (the one step 3 kept,
    replacing the target manifest step 4 staged), so an install or
    execution that follows runs the installed release's own steps for its own `${REF}`. The
-   same restore follows a commit that stamps nothing because the target moved (step 7). It ends
-   the marks of step 5 and gives the dependencies their names back. What the target gained stays
+   same restore follows a commit that stamps nothing because the target moved (step 7). It begins
+   by giving the marked dependencies their names back and ending the marks of step 5; a name that
+   can't be moved is logged and doesn't keep the manifest from being put back. What the target gained stays
    installed for the next try. The
    host has no part in it, so it also works when the host doesn't answer. When Core ends in
    the middle of an update, the next start does the same before the job ends with

@@ -21,5 +21,5 @@ func (u *updater) stage(
 	if err != nil {
 		return nil, err
 	}
-	return staged, u.drops.Yield(ctx, dropped)
+	return staged, u.drops.Yield(ctx, dropped, target.Arrow)
 }

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"slices"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
@@ -15,9 +16,10 @@ import (
 func (d *Dropping) Look(
 	ctx context.Context,
 ) error {
-	if !d.isArmed.Load() {
+	if !d.isArmed.Load() || !d.working.TryLock() {
 		return nil
 	}
+	defer d.working.Unlock()
 	isSettled, err := d.isSettled(ctx)
 	if err != nil || !isSettled {
 		return err
@@ -69,31 +71,27 @@ func (d *Dropping) lookAt(
 	if row.Metadata.Dropped {
 		settle = d.letGo
 	}
-	if err := settle(ctx, row.Namespace); err != nil {
-		slog.InfoContext(ctx, "let go of what an update dropped: looked at again at the next start", "ns", row.Namespace, "err", err)
+	err := settle(ctx, row.Namespace)
+	if _, isBusy := errors.AsType[*apperrors.FamilyBusyError](err); isBusy {
+		d.isArmed.Store(true)
+		return
 	}
-}
-
-func (d *Dropping) keep(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	if !d.isHere(ctx, ns) {
-		return nil
+	if err != nil {
+		slog.InfoContext(ctx, "let go of what an update dropped: looked at again later", "ns", row.Namespace, "err", err)
 	}
-	return d.Runtime.RegainNames(ctx, ns, nil)
 }
 
 func (d *Dropping) letGo(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	dropped, err := d.isDropped(ctx, ns)
+	isDropped := func(ctx context.Context) (bool, error) { return d.isDropped(ctx, ns) }
+	dropped, err := isDropped(ctx)
 	if err != nil {
 		return err
 	}
 	if !dropped {
-		return errors.Join(d.keep(ctx, ns), d.Library.MarkNeeded(ctx, ns))
+		return errors.Join(d.Names.SettleNames(ctx, ns), d.Library.MarkNeeded(ctx, ns))
 	}
 	state, err := d.Runtime.GetState(ctx, ns)
 	if err != nil {
@@ -102,17 +100,5 @@ func (d *Dropping) letGo(
 	if !state.IsInstalled() {
 		return nil
 	}
-	stillDropped := func(ctx context.Context) (bool, error) { return d.stillDropped(ctx, ns) }
-	return d.Removal.Retire(ctx, ns, state, stillDropped)
-}
-
-func (d *Dropping) stillDropped(
-	ctx context.Context,
-	ns domain.Namespace,
-) (bool, error) {
-	dropped, err := d.isDropped(ctx, ns)
-	if err == nil && !dropped {
-		d.Arm()
-	}
-	return dropped, err
+	return d.Removal.RetireAtOnce(ctx, ns, state, isDropped)
 }

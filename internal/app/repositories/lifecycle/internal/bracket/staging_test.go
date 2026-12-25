@@ -2,7 +2,7 @@ package bracket
 
 import (
 	"context"
-	"slices"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,6 +12,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 const droppedLibrary = domain.Namespace("github.com/acme/library@v1.*")
@@ -32,18 +33,24 @@ func (d drops) Mark(
 func (d drops) Yield(
 	_ context.Context,
 	dropped []domain.Namespace,
+	target *domain.Arrow,
 ) error {
+	if target.Namespace != rollingRow {
+		return assert.AnError
+	}
 	return d.note("yield", dropped)
+}
+
+func (d drops) HoldLook() (release func()) {
+	d.log.add("hold the look")
+	return func() { d.log.add("release the look") }
 }
 
 func (d drops) note(
 	call string,
 	rows []domain.Namespace,
 ) error {
-	if !slices.Equal(rows, []domain.Namespace{droppedLibrary}) {
-		return assert.AnError
-	}
-	d.log.add(call)
+	d.log.add(fmt.Sprint(call, rows))
 	if call == d.refused {
 		return assert.AnError
 	}
@@ -53,22 +60,26 @@ func (d drops) note(
 func TestStage_WhatIsDroppedIsMarkedBeforeAndMakesWayAfter(
 	t *testing.T,
 ) {
+	const (
+		marked  = "mark[" + string(droppedLibrary) + "]"
+		yielded = "yield[" + string(droppedLibrary) + "]"
+	)
 	testCases := []struct {
 		name    string
 		refused string
 		want    []string
 		err     error
 	}{
-		{"all goes well", "", []string{"mark", "stage c2", "yield"}, nil},
-		{"a mark can't be written", "mark", []string{"mark"}, assert.AnError},
-		{"the names can't be moved", "yield", []string{"mark", "stage c2", "yield"}, assert.AnError},
-		{"the manifest can't be written", "stage", []string{"mark", "stage c2"}, assert.AnError},
+		{"all goes well", "", []string{marked, "stage c2", yielded}, nil},
+		{"a mark can't be written", "mark", []string{marked}, assert.AnError},
+		{"the names can't be moved", "yield", []string{marked, "stage c2", yielded}, assert.AnError},
+		{"the manifest can't be written", "stage", []string{marked, "stage c2"}, assert.AnError},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			log := &callLog{}
 
-			_, err := stagingWith(log, tc.refused).stage(t.Context(), rollingRow, &domain.Arrow{}, manifest.Fetched{Arrow: &domain.Arrow{}})
+			_, err := stagingWith(log, tc.refused).stage(t.Context(), rollingRow, &domain.Arrow{}, manifest.Fetched{Arrow: &domain.Arrow{Namespace: rollingRow}})
 
 			require.ErrorIs(t, err, tc.err)
 			assert.Equal(t, tc.want, log.all())
@@ -100,4 +111,26 @@ func stagingWith(
 		}}}
 	}}
 	return &updater{updatePlanner: &updatePlanner{arrow: arrow, graph: graph}, drops: drops{log: log, refused: refused}}
+}
+
+func TestCarryOut_TheLookWaitsUntilTheUpdateHasEnded(
+	t *testing.T,
+) {
+	f, log := availableFixture(domain.ArrowStateReady), &callLog{}
+	uc := f.usecase()
+	carrying := uc.updater.(*updater)
+	carrying.drops = drops{log: log}
+	f.runtime.BeginUpdateFn = func(
+		ctx context.Context,
+		order domainRuntime.RunOrder,
+	) error {
+		log.add("begun")
+		uc.targets.Put(order.Namespace, rollingTarget())
+		uc.onUpdateEnded(ctx, updateEnded(order.Namespace, domainRuntime.ExecutionOutcomeSuccess))
+		return nil
+	}
+
+	require.NoError(t, carrying.CarryOut(t.Context(), updateJob(rollingRow, rollingTarget(), nil)))
+
+	assert.Equal(t, []string{"hold the look", "mark[]", "yield[]", "begun", "release the look"}, log.all())
 }

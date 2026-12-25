@@ -123,6 +123,7 @@ func (u *updater) CarryOut(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
+	defer u.drops.HoldLook()()
 	settled, stop := u.settler.Outcome(job.Namespace)
 	defer stop()
 	if err := u.begin(ctx, job); err != nil {

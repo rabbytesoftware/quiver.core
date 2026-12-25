@@ -24,6 +24,7 @@ const (
 func orphanFixture(parent domain.Namespace, pending *domainRuntime.DepSyncInfo) (*harness, *[]domain.Namespace) {
 	var uninstalled []domain.Namespace
 	a := &mocks.MockArrow{
+		MockLibrary: mocks.MockLibrary{ListFn: libraryOf(cataloguedCommitDep)},
 		ResolveCataloguedFn: func(_ context.Context, ns domain.Namespace) (domain.Namespace, error) {
 			if ns == declaredCommitDep {
 				return cataloguedCommitDep, nil
@@ -125,5 +126,23 @@ func TestRuntimeOrphanChecks_UncataloguedDep_RetireNothing(
 
 			assert.Empty(t, *uninstalled)
 		})
+	}
+}
+
+func libraryOf(
+	rows ...domain.Namespace,
+) func(
+	ctx context.Context,
+	userInstalled *bool,
+) ([]models.ArrowView, error) {
+	views := make([]models.ArrowView, len(rows))
+	for i, ns := range rows {
+		views[i] = models.ArrowView{Versions: []models.VersionView{{Namespace: ns}}}
+	}
+	return func(
+		context.Context,
+		*bool,
+	) ([]models.ArrowView, error) {
+		return views, nil
 	}
 }

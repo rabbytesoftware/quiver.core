@@ -86,7 +86,7 @@ func (h *harness) family(
 		Joining:  accepting,
 		Keeping:  keeps,
 		Removal:  h.removal,
-		Dropping: dropping.New(dropping.Sources{Library: a, Rows: a, Runtime: rt, Needs: g, Keeping: keeps, Removal: h.removal}, domain.CurrentOS()),
+		Dropping: dropping.New(dropping.Sources{Library: a, Rows: a, Runtime: rt, Names: rt, Needs: g, Keeping: keeps, Removal: h.removal}, domain.CurrentOS()),
 	}
 }
 

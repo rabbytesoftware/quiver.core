@@ -141,7 +141,7 @@ func New(
 	leaving := removal.New(runtime, runtime, runtime, graph, turns, withdrawing.Withdraw, withdrawing.requireNotInstalling)
 	keeps := keeping.New(arrow, runtime, graph, withdrawing.hasJob)
 	drops := dropping.New(dropping.Sources{
-		Library: library, Rows: arrow, Runtime: runtime, Needs: graph, Keeping: keeps, Removal: leaving, Queue: queue, Manifests: held,
+		Library: library, Rows: arrow, Runtime: runtime, Names: runtime, Needs: graph, Keeping: keeps, Removal: leaving, Queue: queue, Manifests: held,
 	}, domain.CurrentOS())
 	settler := settle.New(arrow, runtime, targets, inFlight, held, drops)
 	withdrawing.restore = settler.RestoreInterrupted

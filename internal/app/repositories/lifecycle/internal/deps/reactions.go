@@ -112,8 +112,12 @@ func (d *deps) retireWithout(
 	}
 	isUnneeded := func(ctx context.Context) (bool, error) { return d.isUnneeded(ctx, depNs, gone) }
 	unneeded, err := isUnneeded(ctx)
-	if err != nil || !unneeded {
+	if err != nil {
 		return err
+	}
+	if !unneeded {
+		d.lookAtDropped(ctx, depNs)
+		return nil
 	}
 	return d.family.Removal.Retire(ctx, depNs, state, isUnneeded)
 }

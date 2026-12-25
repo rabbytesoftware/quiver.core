@@ -16,6 +16,10 @@ type MockRuntimeNames struct {
 		ns domain.Namespace,
 		from []domain.Namespace,
 	) error
+	SettleNamesFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 }
 
 func (m *MockRuntimeNames) YieldNames(
@@ -37,4 +41,14 @@ func (m *MockRuntimeNames) RegainNames(
 		return nil
 	}
 	return m.RegainNamesFn(ctx, ns, from)
+}
+
+func (m *MockRuntimeNames) SettleNames(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if m.SettleNamesFn == nil {
+		return nil
+	}
+	return m.SettleNamesFn(ctx, ns)
 }

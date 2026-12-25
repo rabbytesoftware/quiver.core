@@ -24,10 +24,9 @@ func (d *drops) Arm() {
 
 func (d *drops) Restore(
 	_ context.Context,
-	parent domain.Namespace,
 	installed *domain.Arrow,
 ) error {
-	d.log.add("give names back to what " + parent.String() + " needs, installed as " + installed.Namespace.String())
+	d.log.add("give names back to what is needed by " + installed.Namespace.String())
 	return d.refused
 }
 
@@ -47,7 +46,7 @@ func settlerWith(
 func TestOnUpdateEnded_WhatWasDroppedGoesOnlyAfterASuccess(
 	t *testing.T,
 ) {
-	const givenBack = "give names back to what " + string(rollingRow) + " needs, installed as " + string(rollingRow)
+	const givenBack = "give names back to what is needed by " + string(rollingRow)
 	testCases := []struct {
 		name    string
 		outcome domainRuntime.ExecutionOutcome
@@ -75,7 +74,7 @@ func TestOnUpdateEnded_WhatWasDroppedGoesOnlyAfterASuccess(
 	}
 }
 
-func TestRestoreInterrupted_NamesThatCannotBeGivenBackAreTriedAgain(
+func TestRestoreInterrupted_NamesThatCannotBeGivenBackDoNotHoldUpTheManifest(
 	t *testing.T,
 ) {
 	arrow, runtime, log := commitFixture(true, nil)
@@ -85,15 +84,11 @@ func TestRestoreInterrupted_NamesThatCannotBeGivenBackAreTriedAgain(
 		forgotten++
 		return nil
 	}
-	dropped := &drops{refused: assert.AnError}
-	settler := settlerWith(log, arrow, runtime, dropped, kept)
 
-	require.ErrorIs(t, settler.RestoreInterrupted(t.Context(), rollingRow), assert.AnError)
-	require.Zero(t, forgotten)
-	dropped.refused = nil
-	require.NoError(t, settler.RestoreInterrupted(t.Context(), rollingRow))
+	require.NoError(t, settlerWith(log, arrow, runtime, &drops{refused: assert.AnError}, kept).RestoreInterrupted(t.Context(), rollingRow))
 
 	assert.Equal(t, 1, forgotten)
+	assert.Contains(t, log.all(), "give names back to what is needed by "+string(rollingRow))
 }
 
 func TestRecord_LooksAgain(

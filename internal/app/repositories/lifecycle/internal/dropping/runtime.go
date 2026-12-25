@@ -11,13 +11,4 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (domain.ArrowState, error)
-	YieldNames(
-		ctx context.Context,
-		ns domain.Namespace,
-	) error
-	RegainNames(
-		ctx context.Context,
-		ns domain.Namespace,
-		from []domain.Namespace,
-	) error
 }

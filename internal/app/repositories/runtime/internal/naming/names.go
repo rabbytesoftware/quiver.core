@@ -49,6 +49,16 @@ func (n *names) RegainNames(
 	return nil
 }
 
+func (n *names) SettleNames(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if err := n.run(ctx, ns, stepnaming.Settle{}); err != nil {
+		return fmt.Errorf("settle the names of %s: %w", ns, err)
+	}
+	return nil
+}
+
 func (n *names) foldersOf(
 	rows []domain.Namespace,
 ) ([]string, error) {
@@ -76,9 +86,10 @@ func (n *names) run(
 		Namespace: ns, Method: domain.MethodUpdate, Steps: []step.Step{only}, WorkDir: folder,
 	})
 	for event := range exec.Events() {
-		if event.Err != nil {
-			failure = event.Err
+		if event.Err == nil {
+			continue
 		}
+		failure = event.Err
 	}
 	if failure == nil && exec.Outcome() != domainRuntime.ExecutionOutcomeSuccess {
 		return apperrors.ErrInterrupted

@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"sync/atomic"
 
-	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
@@ -17,6 +17,7 @@ type Dropping struct {
 
 	platform domain.OS
 	isArmed  atomic.Bool
+	working  sync.RWMutex
 	onArmed  func()
 }
 
@@ -40,46 +41,59 @@ func (d *Dropping) Arm() {
 	d.onArmed()
 }
 
+func (d *Dropping) HoldLook() (release func()) {
+	d.working.RLock()
+	return d.working.RUnlock
+}
+
 func (d *Dropping) Mark(
 	ctx context.Context,
 	lost []domain.Namespace,
 	target *domain.Arrow,
 ) (dropped []domain.Namespace, err error) {
-	for _, declared := range lost {
-		ns, isLost, err := d.mark(ctx, declared, target)
-		if err != nil {
-			return dropped, fmt.Errorf("drop %s: %w", declared, err)
-		}
-		if !isLost {
+	rows, err := d.rows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if !isAnyOf(lost, row.Namespace) || row.Metadata.UserInstalled || target.Targets[d.platform].Needs(row.Namespace) {
 			continue
 		}
-		dropped = append(dropped, ns)
+		if err := d.Library.MarkDropped(ctx, row.Namespace); err != nil {
+			return dropped, fmt.Errorf("drop %s: %w", row.Namespace, err)
+		}
+		dropped = append(dropped, row.Namespace)
 	}
 	return dropped, nil
 }
 
-func (d *Dropping) mark(
-	ctx context.Context,
-	declared domain.Namespace,
-	target *domain.Arrow,
-) (ns domain.Namespace, isLost bool, err error) {
-	ns, err = d.Rows.ResolveCatalogued(ctx, declared)
-	if errors.Is(err, apperrors.ErrNotFound) {
-		return "", false, nil
-	}
-	if err != nil || target.Targets[d.platform].Needs(ns) {
-		return ns, false, err
-	}
-	return ns, true, d.Library.MarkDropped(ctx, ns)
+func isAnyOf(
+	declared []domain.Namespace,
+	ns domain.Namespace,
+) bool {
+	return slices.ContainsFunc(declared, func(one domain.Namespace) bool { return domain.DependencyEdge{Namespace: one}.Means(ns) })
 }
 
 func (d *Dropping) Yield(
 	ctx context.Context,
 	dropped []domain.Namespace,
+	target *domain.Arrow,
 ) error {
 	for _, ns := range dropped {
 		if err := d.yield(ctx, ns); err != nil {
 			return fmt.Errorf("make way for what replaces %s: %w", ns, err)
+		}
+	}
+	rows, err := d.rows(ctx)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if !target.Targets[d.platform].Needs(row.Namespace) {
+			continue
+		}
+		if err := d.keep(ctx, row.Namespace); err != nil {
+			return fmt.Errorf("let %s take the place of what is dropped: %w", row.Namespace, err)
 		}
 	}
 	return nil
@@ -93,12 +107,21 @@ func (d *Dropping) yield(
 	if err != nil || !isDropped {
 		return err
 	}
-	return d.Runtime.YieldNames(ctx, ns)
+	return d.Names.YieldNames(ctx, ns)
+}
+
+func (d *Dropping) keep(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if !d.isHere(ctx, ns) {
+		return nil
+	}
+	return d.Names.RegainNames(ctx, ns, nil)
 }
 
 func (d *Dropping) Restore(
 	ctx context.Context,
-	parent domain.Namespace,
 	installed *domain.Arrow,
 ) error {
 	rows, err := d.rows(ctx)
@@ -107,25 +130,26 @@ func (d *Dropping) Restore(
 	}
 	failures := []error{}
 	for _, row := range rows {
-		if !installed.Targets[d.platform].Needs(row.Namespace) {
+		if !row.Metadata.Dropped || !installed.Targets[d.platform].Needs(row.Namespace) {
 			continue
 		}
-		failures = append(failures, d.Runtime.RegainNames(ctx, row.Namespace, append(siblingsOf(rows, row.Namespace), parent)))
+		failures = append(failures, d.Names.RegainNames(ctx, row.Namespace, othersIn(rows, row.Namespace)), d.Library.MarkNeeded(ctx, row.Namespace))
 	}
 	return errors.Join(failures...)
 }
 
-func siblingsOf(
+func othersIn(
 	rows []models.VersionView,
 	ns domain.Namespace,
-) (siblings []domain.Namespace) {
+) []domain.Namespace {
+	others := make([]domain.Namespace, 0, len(rows))
 	for _, row := range rows {
-		if row.Namespace == ns || row.Namespace.BareNamespace() != ns.BareNamespace() {
+		if row.Namespace == ns {
 			continue
 		}
-		siblings = append(siblings, row.Namespace)
+		others = append(others, row.Namespace)
 	}
-	return siblings
+	return others
 }
 
 func (d *Dropping) isDropped(

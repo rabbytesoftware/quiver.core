@@ -17,6 +17,7 @@ func (d *deps) CarryOut(
 	ctx context.Context,
 	job downloadjob.Job,
 ) error {
+	defer d.family.Dropping.HoldLook()()
 	plan, err := d.plans.Resolve(ctx, job.Namespace)
 	if err != nil {
 		return fmt.Errorf("install: resolve deps: %w", err)
@@ -90,12 +91,29 @@ func (d *deps) installOneDep(
 	job downloadjob.Job,
 	depNs domain.Namespace,
 ) error {
+	if err := d.awaitLeaving(ctx, depNs); err != nil {
+		return err
+	}
 	err := d.installAwaited(ctx, orderFor(job, depNs, nil), d.openDependency)
 	if err == nil || ctx.Err() != nil || isRefusedByParent(err) {
 		return err
 	}
 	failed := apperrors.NewAffectedArrows(apperrors.ErrDependencyFailed, []domain.Namespace{depNs})
 	return fmt.Errorf("%w: %w", failed, err)
+}
+
+func (d *deps) awaitLeaving(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	state, err := d.runtime.GetState(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("get state: %w", err)
+	}
+	if state != domain.ArrowStateUninstalling {
+		return nil
+	}
+	return d.runtime.AwaitUninstalled(ctx, ns)
 }
 
 func isRefusedByParent(

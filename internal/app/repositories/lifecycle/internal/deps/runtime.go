@@ -36,6 +36,10 @@ type Runtime interface {
 		ns domain.Namespace,
 		vars map[string]string,
 	) error
+	AwaitUninstalled(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	ListenEnded(
 		ctx context.Context,
 		ns domain.Namespace,

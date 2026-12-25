@@ -15,6 +15,7 @@ type toolManifest struct {
 	needs       []string
 	installGate string
 	updateGate  string
+	updateCheck string
 }
 
 func (t toolManifest) text() []byte {
@@ -30,7 +31,7 @@ targets:
       install:
         - {type: run, title: install, command: ` + quoted(waitingAt(t.installGate)+t.written()) + `, timeout: 3600s}
       update:
-        - {type: run, title: update, command: ` + quoted(waitingAt(t.updateGate)+t.written()) + `, timeout: 3600s}
+        - {type: run, title: update, command: ` + quoted(waitingAt(t.updateGate)+t.updateCheck+t.written()) + `, timeout: 3600s}
       uninstall:
         - {type: run, title: uninstall, command: "echo gone"}
 `)
