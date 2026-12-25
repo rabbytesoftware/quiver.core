@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"fmt"
 	"net/http"
 	"sync"
 	"time"
@@ -67,6 +68,15 @@ func (c *client) queue(
 	}
 }
 
+func (c *client) isKicked() bool {
+	select {
+	case <-c.kick:
+		return true
+	default:
+		return false
+	}
+}
+
 func readPump(conn *websocket.Conn) {
 	_ = conn.SetReadDeadline(time.Now().Add(pongTimeout))
 	conn.SetPongHandler(func(string) error {
@@ -79,35 +89,57 @@ func readPump(conn *websocket.Conn) {
 	}
 }
 
-func writePump(conn *websocket.Conn, cl *client) {
+func writePump(
+	conn *websocket.Conn,
+	cl *client,
+) {
 	ticker := time.NewTicker(pingInterval)
 	defer func() {
 		ticker.Stop()
 		_ = conn.Close()
 		close(cl.dead)
 	}()
-	for {
-		select {
-		case msg := <-cl.send:
-			_ = conn.SetWriteDeadline(time.Now().Add(writeTimeout))
-			if err := conn.WriteMessage(websocket.TextMessage, msg); err != nil {
-				return
-			}
-		case <-ticker.C:
-			_ = conn.SetWriteDeadline(time.Now().Add(writeTimeout))
-			if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
-				return
-			}
-		case <-cl.finish:
-			flushAndClose(conn, cl, websocket.CloseNormalClosure, closeReasonCompleted)
-			return
-		case <-cl.kick:
-			writeClose(conn, websocket.CloseTryAgainLater, closeReasonSlow)
-			return
-		case <-cl.done:
-			return
-		}
+	for isOpen := true; isOpen; {
+		isOpen = writeNext(conn, cl, ticker.C)
 	}
+}
+
+func writeNext(
+	conn *websocket.Conn,
+	cl *client,
+	pings <-chan time.Time,
+) (isOpen bool) {
+	if cl.isKicked() {
+		writeClose(conn, websocket.CloseTryAgainLater, closeReasonSlow)
+		return false
+	}
+	select {
+	case msg := <-cl.send:
+		return writeInTime(conn, websocket.TextMessage, msg) == nil
+	case <-pings:
+		return writeInTime(conn, websocket.PingMessage, nil) == nil
+	case <-cl.finish:
+		flushAndClose(conn, cl, websocket.CloseNormalClosure, closeReasonCompleted)
+		return false
+	case <-cl.kick:
+		return true
+	case <-cl.done:
+		return false
+	}
+}
+
+func writeInTime(
+	conn *websocket.Conn,
+	kind int,
+	data []byte,
+) error {
+	if err := conn.SetWriteDeadline(time.Now().Add(writeTimeout)); err != nil {
+		return fmt.Errorf("ws: bound a write: %w", err)
+	}
+	if err := conn.WriteMessage(kind, data); err != nil {
+		return fmt.Errorf("ws: write: %w", err)
+	}
+	return nil
 }
 
 func flushAndClose(
