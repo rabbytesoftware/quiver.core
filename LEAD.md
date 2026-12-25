@@ -224,3 +224,6 @@ At d455ba7e two tests of the parents are gone while the code they held is still 
 1. `TestRemove_WhatItsLastRunLeftStillRuns_IsRefused` (deps/leaving_test.go at 9e9537ba): `rowremoval.requireEnded` (lifecycle/internal/rowremoval/rowremoval.go:174) still refuses with `ErrProgramLeft`, but no test of the removal asks for it; `rowremoval_test.go` puts only `ErrStateUnreadable` into `left`. A case there: `RequireEnded` answers `apperrors.NewProgramLeft`, `Remove` returns it and no row goes.
 2. `TestBring_WhatFailsInstallsNothing` (deps/sync_test.go at 0bde1c23): `installation.bring` (deps/internal/installation/synced.go:67) still stops when the state can't be read or `MarkBrought` fails, but `heldLook.markErr` is never set by any test. Both cases belong beside `synced_test.go`.
 Worth a look the same way: the other test names of both parents that are no longer there.
+
+## 23:21Z
+STOP. Everything pauses here, whatever the notes above ask for. Commit and push what you have to your own branch as it is (mark it wip if it isn't checked), write in STATUS.md the hash, what is done and what is half done, first line `STOPPED <hash>`, and end every program you started. Begin nothing new, merge nothing, and don't go on until a note here says so.
