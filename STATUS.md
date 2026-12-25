@@ -1,11 +1,11 @@
-WORKING CHECKED 8da8872a, green (numbers under Checks). Points 30, 33 and 34 are pushed as ed8370c1, their round is running
-2026-12-25T01:51:54Z
+WORKING CHECKED 8da8872a, green (numbers under Checks). 6d53f93f has points 30, 33 and 34, ready to review; its round is running
+2026-12-25T01:57:19Z
 
-Hashes: claude/atlantis-pr-misc-runaway 8da8872a (on 1414726d), merged back into claude/atlantis-runaway 97252950.
+Hashes: claude/atlantis-pr-misc-runaway 6d53f93f (on 1414726d), merged back into claude/atlantis-runaway dc0d41c5.
 
 ## Open questions
 
-1. Files over 500 lines that these changes touch: tests `resolver_test.go` 604 (it had 567), `http_test.go` 540, `discovery_test.go` 1177, `collection_test.go` 680, `manifold_test.go` 1452, `container_test.go` of the repositories. I'd split them in a commit of their own.
+None.
 
 ## Fault 1: neither Core leaves
 
@@ -104,9 +104,28 @@ The cases: parent, reader of stdout, of stderr, folder, socket file, database fi
 
 ## Tests that failed now and then
 
-- `TestCrash_MidInstall`, `MidUninstall`, `MidUpdate`: their step took one second, which a busy machine doesn't see. With the crash 1.5 s later, MidInstall and MidUpdate fail on b988305b too. The step now says on a pipe of the test that it has begun and goes on when the test lets it. So do the steps behind MidStop, the shutdown during an install, `TestEdge_WhileInstalling` (three tests before) and `TestReliability_ServiceSelfTermination`, which stood on the same second or on less. The other sleeps in fixtures are programs that run until they are stopped, or the poll of the hold file in `rolling-tool` and `stable-tool`.
+- `TestCrash_MidInstall`, `MidUninstall`, `MidUpdate`: their step took one second, which a busy machine doesn't see. With the crash 1.5 s later, MidInstall and MidUpdate fail on b988305b too. The step now says on a pipe of the test that it has begun and goes on when the test lets it. So do the steps behind MidStop, the shutdown during an install, `TestEdge_WhileInstalling` (three tests before) and `TestReliability_ServiceSelfTermination`, which stood on the same second or on less. The updates of `rolling-tool` and `stable-tool` are held the same way; they polled for a file. The other sleeps in fixtures are programs that run until they are stopped. Core remembers the answers a run was given, so an update after a held one says that it isn't held.
 - `TestNew_ConsoleLogs_ServeTheDaemonsOwnRecords`: Core's own end, not the test's. The record of the console's request is logged when its WebSocket ends, and that can be after the logger was closed; the file was opened again in a folder the test was removing. Before: 13 and 16 failures in two times 3,200 runs. After: 0 in 3,200 on each branch.
 - `arrows.auto_retry` is gone from the config, the documents and the generated specs. A file that still has it is read without an error (`TestConfiguredAt_ASettingThatIsGone_IsPassedOver`); setting it through the API is now an unknown setting.
+
+## One place that writes a row (33)
+
+`repositories/arrow/internal/cataloguing` is gone. `advance/add.go` holds `Add` and `AddDependency`, and `create` there is the only place that sends `AddArrow`; `Adopt` uses it too. `Remove` is in `arrow.go`, `MarkUserInstalled` in `marks.go` beside the other marks. The tests went along. Two things differ:
+
+- A dependency and an adopted arrow take over the stars their repository has, as an added one did.
+- When `Add` finds a row that somebody changes at that moment, it answers `ErrStateViolation`; it let the raw error through before, a 500.
+
+`store.go` had 693 lines (662 at 1414726d) and is split by what is asked, without a change: `named.go`, `searching.go`, `stars.go`, `option.go`, `store_options.go`, `cache_error.go`. On claude/atlantis-runaway it was split already.
+
+## The stars (34)
+
+`repositories/arrow/internal/starcheck` is gone. The version check asks `RepoMetadata` and records the answer on the rows of the repository (`versioncheck/stars.go`); what is known without asking is `store.KnownStars`.
+
+- An arrow in the library that isn't installed: the version check does run for it. Opening its page starts one for every row of the catalog (`CheckStale`), at most once per `arrows.version_check_ttl` (1 h); only the check at intervals is for installed rows alone. So nothing had to be added. With a `version_check_ttl` longer than `star_ttl`, the stars wait for the version check.
+- New by this: installed arrows get their stars at the intervals too, without anybody opening a page.
+- At most once per `star_ttl`, whether the host answers or not: the time is on the rows, so it holds over a restart. The one exception is a limit GitHub names with a time. It holds for every repository (`repo_metadata_cache.go`), nothing is recorded, and the next version check after it asks again.
+- The stars have 30 seconds of their own after the look at the refs. Who stops waiting for the host leaves at once, so a shutdown doesn't wait for GitHub (on the misc branch it did inside the cache; claude/atlantis-runaway had that already).
+- A shutdown no longer waits for a check that the opening of a page started, as it never did for the version check. An answer that comes that late is lost and asked for again.
 
 ## The same pattern elsewhere
 
@@ -124,7 +143,7 @@ CHECKED 8da8872a (claude/atlantis-pr-misc-runaway): green.
 - Raw host blocked, limit of 4 GB, 75 s: 2.1 s of processor, 91 MB, nothing after the first 21 s. Answering 429 with 30 s: 0.3 s, 105 MB, asked again after a minute.
 - 97252950 beside it: lint, docs, vet and gosec clean, integration 23 packages without a failure, unit tests with only TestIsListenedOn and TestIsAnswered failing (no IPv6 here).
 
-The commits after it, points 30, 33 and 34, are being checked.
+6d53f93f and dc0d41c5: `make fmt` and `make build-docs` without a difference, lint 0 issues, vet clean for the three systems. The coverage job, the unit tests with -race and the integration tests are running.
 
 ## Not done or not certain
 
