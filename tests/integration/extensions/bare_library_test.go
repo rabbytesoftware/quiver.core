@@ -114,3 +114,48 @@ func (s *ExtensionsSuite) TestExtensions_AFailedUpdateGivesACommandBackToTheVers
 	s.Equal("newer", s.toolSays(r.home))
 	s.NotContains(s.env.StateHistory(newer), string(domain.ArrowStateUninstalling))
 }
+
+func (s *ExtensionsSuite) appThatWentBackToAnOlderLibrary() (r replacement) {
+	r.home, r.gate = s.T().TempDir(), s.gate()
+	s.publish("ext-library", toolManifest{says: "library"}.text())
+	s.release("ext-library", "v2.0.0", toolManifest{says: "newer"}.text())
+	r.library = kit.NSFor("quiver-test/ext-library", "v1.*")
+	newer := kit.NSFor("quiver-test/ext-library", "v2.*")
+	r.app = s.publish("ext-app", toolManifest{}.text())
+	s.bootAt(r.home)
+	for _, ns := range []string{newer, r.app} {
+		s.add(ns)
+		s.finish(ns, "install")
+	}
+	s.Require().Equal("newer", s.toolSays(r.home))
+	s.release("ext-app", "v1.1.0", toolManifest{needs: []string{r.library}}.text())
+	s.finish(r.app, "update")
+	s.Require().Equal("library", s.toolSays(r.home))
+	s.release("ext-app", "v1.2.0", toolManifest{needs: []string{newer}, updateGate: r.gate}.text())
+	return r
+}
+
+func (s *ExtensionsSuite) TestExtensions_AFailedUpdateToAnInstalledLibraryLeavesTheCommandWhereItWas() {
+	r := s.appThatWentBackToAnOlderLibrary()
+
+	s.Equal("failed", s.updateSaying(r, fail))
+
+	s.Equal("library", s.toolSays(r.home))
+	s.Equal("v1.1.0", s.detail(r.app).ResolvedRef)
+	s.Equal("done", s.updateSaying(r, goOn))
+	s.env.WaitForState(s.T(), r.library, domain.ArrowStateAbsent, stateDeadline)
+	s.Equal("newer", s.toolSays(r.home))
+}
+
+func (s *ExtensionsSuite) TestExtensions_CoreStopsWhileAnAppMovesToAnInstalledLibrary() {
+	r := s.appThatWentBackToAnOlderLibrary()
+	kit.Begin(s.T(), s.quiver, r.app, "update")
+	s.env.WaitForState(s.T(), r.app, domain.ArrowStateUpdating, stateDeadline)
+	s.Equal("newer", s.toolSays(r.home))
+
+	s.crash(r.home)
+	s.finish(s.other(), "install")
+
+	s.Equal("library", s.toolSays(r.home))
+	s.Equal("v1.1.0", s.detail(r.app).ResolvedRef)
+}

@@ -355,65 +355,10 @@ func TestReturn_WhatTheTargetNeedsHasItsNames(
 	}
 }
 
-func TestRestore_NamesComeBackFromWhatTheUpdateBrought(
-	t *testing.T,
-) {
-	regained, needed := "regain "+library.String(), "needed "+library.String()
-	testCases := []struct {
-		name   string
-		change func(now *shelf)
-		want   []string
-		from   []domain.Namespace
-		err    error
-	}{
-		{"all goes well", func(*shelf) {}, []string{regained, needed}, []domain.Namespace{app, newer, tools}, nil},
-		{"it isn't marked any more", func(now *shelf) {
-			now.rows[library] = domain.Arrow{Namespace: library}
-		}, []string{regained}, []domain.Namespace{app, newer, tools}, nil},
-		{"its names can't be moved", func(now *shelf) { now.refused["regain"] = assert.AnError }, []string{regained}, []domain.Namespace{app, newer, tools}, assert.AnError},
-		{"its mark can't be taken away", func(now *shelf) { now.refused["needed"] = assert.AnError }, []string{regained, needed}, []domain.Namespace{app, newer, tools}, assert.AnError},
-		{"the library can't be read", func(now *shelf) { now.refused["list"] = assert.AnError }, nil, nil, assert.AnError},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			now := newShelf()
-			now.rows[newer], now.rows[asked] = domain.Arrow{Namespace: newer}, domain.Arrow{Namespace: asked}
-			now.name(newer, tools, domain.OSLinuxAMD64)
-			now.name(tools, library, domain.OSLinuxAMD64)
-			tc.change(now)
-			replaced := *naming(newer)
-			replaced.Namespace = app
-
-			require.ErrorIs(t, now.dropping().Restore(t.Context(), replaced, manifest.Fetched{Needs: []domain.Namespace{library}}), tc.err)
-
-			assert.Equal(t, tc.want, now.calls)
-			assert.Equal(t, tc.from, now.from)
-		})
-	}
-}
-
 func naming(
 	ns domain.Namespace,
 ) *domain.Arrow {
 	return &domain.Arrow{Targets: map[domain.OS]domain.Target{domain.OSLinuxAMD64: {Tools: []domain.DependencyEdge{{Namespace: ns}}}}}
-}
-
-func TestRestore_OnlyWhatMadeWayForThisUpdateAndTheNewestFirst(
-	t *testing.T,
-) {
-	now := newShelf()
-	now.rows[library] = domain.Arrow{Namespace: library, InstalledAt: installedAt, Dropped: true}
-	now.rows[newer], now.states[newer] = domain.Arrow{Namespace: newer, InstalledAt: installedAt.Add(time.Hour), Dropped: true}, domain.ArrowStateReady
-	now.rows[asked], now.states[asked] = domain.Arrow{Namespace: asked, InstalledAt: installedAt, Dropped: true}, domain.ArrowStateReady
-	installed := manifest.Fetched{Needs: []domain.Namespace{library}, Aside: []domain.Namespace{library, newer}}
-
-	replaced := *naming(library.BareNamespace())
-	replaced.Namespace = app
-
-	require.NoError(t, now.dropping().Restore(t.Context(), replaced, installed))
-
-	assert.Equal(t, []string{"regain " + newer.String(), "regain " + library.String(), "needed " + library.String()}, now.calls)
-	assert.Equal(t, []domain.Namespace{app, app}, now.from)
 }
 
 func TestReturn_TheNewestVersionFirst(

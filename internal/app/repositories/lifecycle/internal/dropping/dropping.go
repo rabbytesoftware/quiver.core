@@ -11,7 +11,6 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
-	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/downloadjob"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
@@ -242,40 +241,6 @@ func (d *Dropping) keep(
 		return nil
 	}
 	return d.Names.RegainNames(ctx, ns, from)
-}
-
-func (d *Dropping) Restore(
-	ctx context.Context,
-	replaced domain.Arrow,
-	installed manifest.Fetched,
-) error {
-	rows, err := d.rows(ctx)
-	if err != nil {
-		return err
-	}
-	takers := append([]domain.Namespace{replaced.Namespace}, d.neededBy(replaced, rows)...)
-	madeWay := slices.Concat(installed.Needs, installed.Aside)
-	takers = slices.DeleteFunc(takers, func(ns domain.Namespace) bool { return slices.Contains(madeWay, ns) })
-	failures := []error{}
-	for _, row := range newestFirst(rows) {
-		failures = append(failures, d.restore(ctx, row, installed, takers))
-	}
-	return errors.Join(failures...)
-}
-
-func (d *Dropping) restore(
-	ctx context.Context,
-	row domain.Arrow,
-	installed manifest.Fetched,
-	takers []domain.Namespace,
-) error {
-	if slices.Contains(installed.Needs, row.Namespace) {
-		return d.takeBack(ctx, row, takers)
-	}
-	if !slices.Contains(installed.Aside, row.Namespace) {
-		return nil
-	}
-	return d.keep(ctx, row.Namespace, takers)
 }
 
 func newestFirst(
