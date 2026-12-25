@@ -27,7 +27,7 @@ internal/api/        ← HTTP + WebSocket delivery (Gin)
 internal/app/        ← Orchestration: usecases, repositories, hub
 internal/engine/     ← Stateless business engines
 internal/adapter/    ← Storage backends (SQLite via Asynx + GORM)
-internal/core/       ← Process singletons: config, paths, logger, logring, fns
+internal/core/       ← Process singletons: config, paths, logger, logring, fns, filelock, shutdown, throttle, tick
 internal/domain/     ← Pure types and state machines (no I/O, no internal imports)
 ```
 
@@ -36,7 +36,7 @@ internal/domain/     ← Pure types and state machines (no I/O, no internal impo
 | Layer | Key rule |
 |-------|----------|
 | `domain/` | No I/O. No imports from other internal packages. Pure types + state machines. |
-| `core/` | Config, embedded metadata, path resolution, logger, `logring` (the log ring the logger tees into), FetchNShare I/O. |
+| `core/` | Config, embedded metadata, path resolution, logger, `logring` (the log ring the logger tees into), FetchNShare I/O, `filelock` (a lock on a file that one process holds at a time), `throttle` (how long a host asks to be left alone), `tick` (waiting for the next tick or the end of a context). |
 | `adapter/` | Asynx event store (SQLite) + generic `Store[T,K]` (sqlite/memory). |
 | `engine/` | Manifold, Vault, Wizard, DepTree, Netbridge, Surface. Each is independent — no engine imports another; manifold (and its Fletcher subengine) reaches `engine/provider` only through the `hosts.Host` interface wired in `engine/container.go`. |
 | `app/` | Owns Asynx aggregates, composes engines + adapters into usecases, owns `WebSocketHub`. |
@@ -177,7 +177,7 @@ The reader's own auto-snapshot only fires `if result.DidUpcast` (on warm and col
 
 asynx v1 needs its store to commit the event, receipt and delivery entry in one transaction, so the events database (`events.db`, `internal/adapter/eventstore/sqlite`) holds three tables: `events` (unchanged since v0.8 — stream ids are still `events:<aggregate>`), `receipts` and `deliveries`. The last two are created by `AutoMigrate` next to `events`; opening a database written by v0.8 only adds them, so an upgrade needs no data migration and a v0.8 binary still reads the file afterwards. `legacy_upgrade_test.go` builds the exact v0.8.1 layout (events and snapshots tables with real v0.8.1 event JSON, no receipts or deliveries) from SQL and boots v1 over it; no binary fixtures are committed. The package root exposes only the stores' interfaces, `Hosted`, `TxSession` and the sentinels; the GORM entries, the stores and their transaction live under `sqlite/internal/{entries,events,snapshots,conn}`. A change to the store must keep `storetest.Run` and `storetest.RunSnapshots` green (`conformance_test.go`).
 
-Behaviours to know: a snapshot write failure no longer fails `Send` (it reaches the `WithSnapshotErrorHandler` hook only); same-aggregate commands no longer race into `ErrPipelineFailed` inside one process, so the retry layers (`sendRetryingConflicts`, `advance` write attempts, `BeginStop`) only cover a second process on the same store; `Forget` on an aggregate already being forgotten fails with `ErrForgetInProgress`, which `apperrors.FromForget` maps to `ErrStateViolation`.
+Behaviours to know: a snapshot write failure no longer fails `Send` (it reaches the `WithSnapshotErrorHandler` hook only); same-aggregate commands no longer race into `ErrPipelineFailed` inside one process, so the only conflict comes from a second process on the same store. The runtime repository's `sendRetryingConflicts` retries that conflict alone; the `advance` write attempts and `BeginStop` retry any other `ErrPipelineFailed` (store, projection, enqueue) too; `Forget` on an aggregate already being forgotten fails with `ErrForgetInProgress`, which `apperrors.FromForget` maps to `ErrStateViolation`.
 
 ### 4.3.2 Read models: sync projections and durable subscribers
 
@@ -186,7 +186,7 @@ asynx v1 lets a read model commit **in the event's own transaction** (`WithSyncP
 - `bind.OnEvent(ax, pattern, handler)` — a durable route on an app-container instance, a logged plain `Subscribe` on any other `asynx.Asynx` (tests). `pattern` is what `Subscribe` takes (wrap globs in `asynx.Topic`). A handler must be idempotent on `(AggregateID, Version)` and returns an error to be retried; the aggregate's later events wait behind it. Never use it for a reaction that must not run twice (`runtime.begun`, the update bracket's `runtime.ended`, which keep plain `Subscribe`).
 - `bind.Projection(ax, pattern, fn)` — a sync route; `fn` writes through `eventstore.TxSession(ctx, db, tx)`, never through the pinned single connection directly (that deadlocks). It reports false on an instance that cannot host one, and the repository keeps a durable path.
 - Hosted read models: **collections** (`collection.db`), **devices** (`device.db`) and **netbridge ports** (`netbridge.db`) keep their table in the aggregate's own events database (`bind.Host(ax)`, `eventstore.Hosted`). The row is readable the moment `Send` returns and a failed write drops the event. Rows an earlier release kept in `store/collections.db`, `store/device_store.db` and `store/netbridge_ports.db` are copied in on first boot (existing rows win) and the old file is kept as `<name>.migrated`; a downgrade to a release without hosted read models therefore starts with empty versions of them until that file is renamed back.
-- The **arrow catalog** stays in `store/arrows.db` and is fed by a durable (not sync) route: its projection runs the dependency-graph reaction first, which reads the catalog and the manifest (network), so it cannot run inside a transaction holding the events database's one connection, and the row must not become readable before its edges exist (`arrowService.project`). A failed read-model write is now retried instead of dropped.
+- The **arrow catalog** stays in `store/arrows.db` and is fed by a durable (not sync) route: its projection runs the dependency-graph reaction first, which reads the catalog and the manifest (network), so it cannot run inside a transaction holding the events database's one connection, and the row must not become readable before its edges exist (`reactions.project` in `repositories/arrow/internal/reactions.go`). A failed read-model write is now retried instead of dropped.
 - Hub broadcasts and cross-repository callbacks (`OnRuntimeXxx` except `OnRuntimeEnded`, `OnCollectionFollowed`) are durable. `OnRuntimeEndedDurable` is the hub's; `OnRuntimeEnded` stays plain for the update bracket.
 - Delivery failures reach `WithDeliveryErrorHandler` (logged with the attempt); an aggregate that exhausts its attempts is parked and redelivered by the next boot.
 - A `SendWait` from a context derived from a handler's, to the aggregate that handler is handling, fails with `ErrSendWaitFromHandler`. `runtime.SetVersionOutdated` sends from `outsideHandler(ctx)` for that reason; only the integration suite catches the class (`make test-integration`).
@@ -205,7 +205,7 @@ Arrow and Runtime commands both return `Namespace.String()` from `AggregateID()`
 
 ### 4.7 WorkersPerShard must stay above 1
 
-`internal/app/container.go: newAsynx` sets `Shards: 8` and leaves `WorkersPerShard` at the asynx default. Do not drop it to 1: `DELETE /v0/arrow/:ns` → `axArrow.Forget` → the synchronous `OnArrowRemoved` cascade wired in `internal/app/repositories/container.go`, which calls `Graph.RemoveDependencies` and then `Runtime.Forget` — the latter a blocking call into `axRuntime`, which contends with the wizard drain goroutine already running inside `axRuntime` for that same aggregate. Each aggregate gets its own asynx instance and shard pool, so this is a cross-instance circular wait, not two aggregates sharing a shard — restoring more workers only widens the window instead of closing it. The real fix (making the forget-cascade non-blocking, with a boot-time reconcile for cascades that never complete) is not yet implemented. Read the full comment on `newAsynx` before touching this.
+`internal/app/container.go: newAsynx` sets `Shards: 8` and leaves `WorkersPerShard` at the asynx default. Do not drop it to 1: `DELETE /v0/arrow/:ns` → `axArrow.Forget` → the synchronous `OnArrowRemoved` cascade wired in `internal/app/repositories/container.go`, which calls `Graph.RemoveDependencies` and then `Runtime.Forget` — the latter a blocking call into `axRuntime`, which contends with the wizard drain goroutine already running inside `axRuntime` for that same aggregate. Each aggregate gets its own asynx instance and shard pool, so this is a cross-instance circular wait, not two aggregates sharing a shard — restoring more workers only widens the window instead of closing it. The real fix (making the forget-cascade non-blocking, with a boot-time reconcile for cascades that never complete) is not yet implemented. Read the `WorkersPerShard` decision in `docs/spec/usecases.md` before touching this.
 
 `.github/workflows/ci.yml` never runs the `integration` build tag, so this class of bug passes CI silently. Only `make pr-checks` (which runs `test-integration`) catches it — run it before any change to sharding or the forget cascade.
 
@@ -217,7 +217,9 @@ Read `internal/app/` for current code.
 
 ### 5.1 Sentinel errors
 
-All app-layer sentinel errors live in `internal/app/errors/errors.go`. The available sentinels are: `ErrNotFound`, `ErrAlreadyExists`, `ErrStateViolation`, `ErrMethodNotFound`, `ErrFetchFailed`, `ErrInvalidNamespace`, `ErrDependentsExist`, `ErrInvalidManifest`, `ErrPlatformNotSupported`, `ErrMissingVariable`.
+All app-layer sentinel errors live in `internal/app/errors/errors.go`. The available sentinels are: `ErrNotFound`, `ErrAlreadyExists`, `ErrStateViolation`, `ErrMethodNotFound`, `ErrFetchFailed`, `ErrInvalidNamespace`, `ErrDependentsExist`, `ErrInvalidManifest`, `ErrPlatformNotSupported`, `ErrMissingVariable`, `ErrReservedVariable`, `ErrExecutionSuperseded`, `ErrInvalidConfig`, `ErrInvalidPairingCode`, `ErrUnauthorized`, `ErrChannelNotFound`, `ErrNoSurface`; for downloads `ErrDownloadNotFound`, `ErrDownloadAlreadyInstalling`, `ErrDownloadFinished`, `ErrDownloadNotFront`, `ErrDownloadFailed`, `ErrChecksumMismatch`, `ErrReleaseMoved`, `ErrStepFailed`, `ErrDependencyFailed`, `ErrInterrupted`; for extensions `ErrExtensionParentMissing`, `ErrExtensionNotAccepted`, `ErrExtensionRemovalFailed`; for running arrows `ErrVersionNeeded`, `ErrArrowRunning`, `ErrMethodRunning`, `ErrServiceFailed`, `ErrOutputNotFound`; and `ErrSearchWordsRequired`.
+
+Every sentinel has exactly one row, with a code of its own, in the table in `describe.go` beside it; the codes are the constants in `codes.go`, which the table and `apierr` both use; a test reads this package and fails for one without a row. `apperrors.Describe(err)` gives the code, the sentence and the detail, to the API and to whatever the app layer writes down about a failure. The table's order is the only order: the first row that matches wins. An error about particular arrows is `apperrors.NewAffectedArrows(sentinel, namespaces)`. Any error with a `Detail() map[string]any` method puts that map in the answer's `detail`.
 
 Always wrap with context: `fmt.Errorf("operation name: %w", apperrors.ErrXxx)`. Never create new sentinel errors in usecases or handlers — add to `errors.go` if a new one is truly needed.
 
@@ -262,10 +264,12 @@ Each endpoint group has a `Handlers` struct that holds the usecase interface and
 ### 6.2 Response helpers
 
 All response writing goes through `internal/api/libs/`:
-- `libs.WriteErr(c, status, msg, subject)` — error response
+- `libs.WriteFailure(c, err, subject)` — an error, answered with its status, code, sentence and detail; a 5xx is logged with its whole chain, except `no_surface`, which is an expected state
+- `libs.WriteUnauthorized(c, msg)` — a request without a usable token, with the code `unauthorized`
+- `libs.WriteErr(c, status, msg, subject)` — a request refused by the handler itself, without a code
 - `libs.WriteMutationOK(c, status, subject)` — write success (201/204)
 - `libs.WriteQueryOK(c, data)` — read success (200)
-- `apierr.StatusAndMessage(err)` — maps sentinel errors to HTTP codes
+- `apierr.FailureOf(err)` — what `apperrors.Describe` says, with the HTTP status of its code
 
 ### 6.3 HTTP/WebSocket dispatch
 
@@ -298,7 +302,7 @@ repositories/<name>/
     commands/            ← one file per Asynx command
     store/               ← read-model store (GORM)
       internal/
-        storage/         ← GORM models + view structs
+        storage/         ← GORM models + view structs (arrow: one file per concern: loading, writing, parent row, search, deleting)
         projections/     ← Asynx projections → update read model
     upcasters/           ← Asynx event upcasters (schema migration)
     reactions.go         ← internal Asynx subscriptions
@@ -307,7 +311,13 @@ repositories/<name>/
     mocks/               ← test doubles for this repository
 ```
 
-`repositories/lifecycle/` owns no aggregate: it orchestrates the runtime verbs over the arrow, runtime and graph repositories. `lifecycle.go` holds the interface, the consumer-side `Arrow`/`Runtime`/`Graph` interfaces it is handed and the constructor; `internal/bracket/` the per-row bracket (remembered targets, the update bracket, the catalog advance), `internal/commits/` the detached update commits a shutdown drains, `internal/settle/` the settling of an ended update (commit or restore, badge holds), `internal/deps/` installs with their dependencies, dependency sync and the stop/uninstall cascades. In the arrow repository, `internal/advance/` holds advancing, adoption and `Available` records, and `internal/watch/` the periodic version check.
+`repositories/lifecycle/` owns no aggregate: it orchestrates the runtime verbs over the arrow, runtime and graph repositories. `lifecycle.go` holds the interface, the consumer-side `Arrow`/`Runtime`/`Graph` interfaces it is handed and the constructor; `internal/bracket/` the per-row bracket (remembered targets, the update bracket, the catalog advance), `internal/commits/` the detached update commits a shutdown drains, `internal/settle/` the settling of an ended update (commit or restore, badge holds), `internal/deps/` installs with their dependencies, dependency sync and the stop/uninstall cascades. In the arrow repository, `internal/advance/` holds adding a row, advancing, adoption and `Available` records, `internal/validation/` the answer about a manifest, `internal/versioncheck/` one version check with the outdated badge it leaves and the stars it asks for (`stars.go`), `internal/measuring/` the walks that count an arrow's folder, and `internal/watch/` the periodic version check. Its `internal/store/` answers through one folder per question under `store/internal/`: `listing/` the catalog's list, `catalogued/` the row a namespace names, `detail/` the detail view and the preview of what has no row, `uncatalogued/` the manifest of a namespace with no row, resolved once for everyone who asks at the same time, `search/` the catalog's search, and `versionclaim/` who may run the passive version check. `store/` itself keeps the interface, the vault and manifold resolution (`resolver.go`, `held.go`) and the selectors (`selector.go`).
+
+In the runtime repository, `internal/launch/` holds the Begin* commands and the errors they answer with, `internal/draining/` the count of one-shot drains a shutdown waits for, and `internal/assembler/` what a run is made of (`planned.go` adds the exposed entries to it).
+
+What serves one repository lies with it: `arrow/keep_usage.go` measures an arrow's folder after a run that changed it, `arrow/preinstalled_probe.go` asks the wizard whether an arrow is already installed, `runtime/manifest_refresh.go` refreshes a row's manifest before a run (with `update_targets.go`), and `recommendation/config_from.go` turns the shelf settings into what that repository takes. Beside the container, `repositories/lookup.go` holds the catalog questions other repositories ask and `arrow_options.go` what the arrow repository gets of the wizard and the runtime.
+
+Outside the repositories, in `engine/manifold`, `internal/parser/` turns manifest bytes into arrows and collections, `internal/draft/` tells whether a draft was built from another release than the ref asked, and gives the error for it, and `internal/published/` answers what a repository has released; `translator/arrow/v0/internal/` splits target selection into `basechain/`, `osmatch/` and `steplist/`. In `engine/wizard`, `internal/runner/` runs the steps of an execution and `internal/probe/` those of a probe.
 
 ---
 
@@ -431,7 +441,7 @@ RuntimeUsecase.Install → lifecycle.Install: dependency graph resolves topologi
 
 ### Runtime reaction flow
 
-The runtime repository subscribes to `runtime.begun.*`. On receipt: starts wizard, drains WizardEvent channel in a goroutine, translates events to Asynx commands (StepAdvanced, RecordPID, EndExecution). On successful install: calls arrow.MarkInstalled. An `_install` or `_update` run that fails on a checksum mismatch (`wizard.ErrChecksumMismatch` on its `step.failed` event) gets exactly one retry from the same drain goroutine: the manifest of the release the run builds (the row's `Resolved` for an install, the target the update began toward, `Lifecycle.UpdateTarget`, remembered for every row including quiver.core's own, for an update) is fetched again at its commit and staged on the row (`manifestRefresher` in `repositories/container.go` → `arrow.RefreshToTarget`), the steps are re-assembled with the answers the run was given, and `RestartExecution` swaps them into the running execution before `wizard.Start` runs them again. An identical re-assembled run, a failed refresh or any other failure is not retried.
+The runtime repository subscribes to `runtime.begun.*`. On receipt: starts wizard, drains WizardEvent channel in a goroutine, translates events to Asynx commands (StepAdvanced, RecordPID, EndExecution). On successful install: calls arrow.MarkInstalled. An `_install` or `_update` run that fails on a checksum mismatch (`wizard.ErrChecksumMismatch` on its `step.failed` event) gets exactly one retry from the same drain goroutine: the manifest of the release the run builds (the row's `Resolved` for an install, the target the update began toward, `Lifecycle.UpdateTarget`, remembered for every row including quiver.core's own, for an update) is fetched again at its commit and staged on the row (`runtime.ManifestRefresh` → `arrow.RefreshToTarget`), the steps are re-assembled with the answers the run was given, and `RestartExecution` swaps them into the running execution before `wizard.Start` runs them again. An identical re-assembled run, a failed refresh or any other failure is not retried.
 
 ### WebSocket broadcast
 
@@ -444,7 +454,8 @@ Any Asynx projection fires a hub broadcast → Hub fans out to all Subscribers (
 - One Asynx command per file in `commands/` (e.g., `add.go`, `begin_install.go`)
 - Subdirectory `internal/` inside each repository hides implementation details
 - Mock interfaces in `mocks/mocks.go` (single file, multiple stubs)
-- API DTOs in `api/v0/dto/<name>.go`
+- API DTOs in packages by subject, `api/v0/dto/<subject>/<name>.go`: `disk`, `download`, `extension`, `method`, `output`, `platform`, `switching`. A type doesn't repeat its package's name (`method.DTO`, `platform.InferenceDTO`). The older ones are in `api/v0/dto/<name>.go`, and that folder doesn't grow
+- An example of each body and live message of the Atlantis contract in `api/v0/dto/testdata/contract/`; each DTO's test compares with its example through `tests/contractexample`, and `UPDATE_CONTRACT_EXAMPLES=1 go test ./internal/api/...` writes them again
 - Handler files: `endpoints/<resource>/handlers/handlers.go`
 - Routes file: `endpoints/<resource>/routes.go`
 
@@ -501,15 +512,15 @@ in §2).
 
 ### 15.5 File + HTTP I/O — `internal/core/fns`
 
-Single API for local files and HTTP/HTTPS. `fns.Read`, `fns.Write`, `fns.Fetch`, `fns.Download`, `fns.DownloadStream`, `fns.MkdirAll`, `fns.Remove`, `fns.Copy`, `fns.Rename`, `fns.List`. Strategy dispatches automatically — file path → local strategy, `http://`/`https://` → remote strategy.
+Single API for local files and HTTP/HTTPS. `fns.Read`, `fns.Write`, `fns.Fetch`, `fns.Download`, `fns.DownloadStream`, `fns.MkdirAll`, `fns.Remove`, `fns.Copy`, `fns.Rename`, `fns.List`, `fns.Footprint` (what a folder takes). Strategy dispatches automatically — file path → local strategy, `http://`/`https://` → remote strategy.
 
 **Do NOT:** use `os.ReadFile`, `os.WriteFile`, or `http.Get` directly.
 
 ### 15.6 Manifest resolution — `engine/manifold`
 
-Injected via DI. Use `manifold.ResolveArrow(ctx, ns)` for the full fetch+parse+compile+validate pipeline (`ResolveArrowAtCommit` to read it at a commit). Use `manifold.ResolveCollection(ctx, ns)` for collections. Use `manifold.ParseArrow(data)` for raw bytes. Use `Snapshot` / `FreshSnapshot` for a repository's refs, and the package's pure functions over a snapshot (`ClassifySelector`, `Target`, `Drift`, `ChannelsOf`, `DefaultChannel`) for version decisions. Read the interface in `internal/engine/manifold/` for current method signatures.
+Injected via DI. Use `manifold.ResolveArrow(ctx, ns)` for the full fetch+parse+compile+validate pipeline (`ResolveArrowAtCommit` to read it at a commit), for what a person named; what nobody named goes through `ResolveFoundArrow`, which never clones. Use `manifold.ResolveCollection(ctx, ns)` for collections. Use `manifold.ParseArrow(data)` for raw bytes. Use `Snapshot` / `FreshSnapshot` for a repository's refs, and the package's pure functions over a snapshot (`ClassifySelector`, `Target`, `Drift`, `ChannelsOf`, `DefaultChannel`) for version decisions. Read the interface in `internal/engine/manifold/` for current method signatures.
 
-**Fletcher** (`engine/manifold/fletcher`) is manifold's subengine that synthesizes an `arrow@v0` manifest from a repository's release assets when it ships no `ARROW.md`/`arrow.yaml`. Its root is only the public API — `fletcher.go` (`Fletcher.Recover`, `Releases` — the struct of release-question functions manifold fills with its own methods, `New`) and `errors.go` (`NotFletchableError`, reasons, `ErrNotFletchable`); the implementation lives in `fletcher/internal/{fallback,gather,confidence,picker,readme,forge,media,models}` (`fallback` holds the trigger, ref/tag policy and error mapping). Manifold builds it itself with `manifold.WithFletcher(enabled)` from its own host lookup and fetch timeout; `engine/container.go` passes only `config.manifold.fletcher.enabled` (default `false`). It runs only inside `ResolveArrow`, only on `resolver.ErrManifestNotFound` (every fetcher definitively reported absence — never on a transport or rate-limit error). Its output is manifest bytes that go through the normal pipeline; origin and confidence travel as `metadata.generator`, as data exposed for debugging — no code outside Fletcher branches on them. Fletcher refuses a low-confidence build itself (not fletchable, reason `low_confidence`), and every not-fletchable outcome leaves `ResolveArrow` as `resolver.ErrManifestNotFound` — to the app layer, exactly a repository without a manifest. There is one Fletcher build: search results, details and adds all come from it and are cached by Vault like any other manifest — the arrow store's resolver reads the vault first, else calls `ResolveArrow` and `PutArrow`s the result; discovery calls `ResolveArrow` at the default branch the search response named, then `PutArrow`s it. `Recover` also returns the ref it drafted from and `ResolveArrow` stamps it on the arrow's `Namespace` when it differs from the ref asked; discovery files an arrow under that ref (a release tag, not the default branch it asked for), which is the ref details, add and install resolve to, so none of them builds a discovered arrow again. See `docs/spec/manifold.md` §4.1.
+**Fletcher** (`engine/manifold/fletcher`) is manifold's subengine that synthesizes an `arrow@v0` manifest from a repository's release assets when it ships no `ARROW.md`/`arrow.yaml`. Its root is only the public API — `fletcher.go` (`Fletcher.Recover`, `Releases` — the struct of release-question functions manifold fills: `Channels` with its own `ListChannels`, `LatestStable` and `DefaultBranch` from `manifold/internal/published`, `New`) and `errors.go` (`NotFletchableError`, reasons, `ErrNotFletchable`); the implementation lives in `fletcher/internal/{fallback,gather,confidence,picker,readme,forge,media,models}` (`fallback` holds the trigger, ref/tag policy and error mapping). Manifold builds it itself with `manifold.WithFletcher(enabled)` from its own host lookup and fetch timeout; `engine/container.go` passes only `config.manifold.fletcher.enabled` (default `false`). It runs only inside `ResolveArrow`, only on `resolver.ErrManifestNotFound` (every fetcher definitively reported absence — never on a transport or rate-limit error). Its output is manifest bytes that go through the normal pipeline; origin and confidence travel as `metadata.generator`, as data exposed for debugging — no code outside Fletcher branches on them. Fletcher refuses a low-confidence build itself (not fletchable, reason `low_confidence`), and every not-fletchable outcome leaves `ResolveArrow` as `resolver.ErrManifestNotFound` — to the app layer, exactly a repository without a manifest. There is one Fletcher build: search results, details and adds all come from it and are cached by Vault like any other manifest — the arrow store's resolver reads the vault first, else calls `ResolveArrow` and `PutArrow`s the result; discovery calls `ResolveFoundArrow` at the default branch the search response named, then `PutArrow`s it. `Recover` also returns the ref it drafted from and `ResolveArrow` stamps it on the arrow's `Namespace` when it differs from the ref asked; discovery files an arrow under that ref (a release tag, not the default branch it asked for), which is the ref details, add and install resolve to, so none of them builds a discovered arrow again. See `docs/spec/manifold.md` §4.1.
 
 **Versioning** (`engine/manifold/versioning`) is manifold's subengine for ref snapshots, selectors, drift and admission, with the same thin root as Fletcher — `versioning.go` + `errors.go` over `versioning/internal/{snapshot,selector,drift,admit}` — built by manifold, which only delegates to it (`manifold.Drift`, `ClassifySelector`, `Snapshot`, … are re-exports), and importing neither the manifold root nor Fletcher. See `docs/spec/manifold.md` §2.1.
 
@@ -539,7 +550,7 @@ Called internally by the variable assembler when resolving port variables. You w
 
 ### 15.11 OS exposure + PATH — inside `engine/wizard`
 
-Exposing an arrow's `expose` entries is a side effect of running its lifecycle, so it lives in the wizard (`engine/wizard/internal/shelf`, bridged by `internal/step/expose`). `wizard.Plan` (applied by the runtime repository's `plannedAssembler` to every assembled run, so the steps are recorded like any other) appends one synthetic, never-fatal `expose` step per entry to `_install`/`_update` and prepends one `unexpose` step to `_uninstall`; the wizard applies a run's `expose` steps in one pass after the lifecycle steps and reports each entry as its own step result (a refusal fails its step, never the run; an `auto` entry that resolves to nothing completes its step with an additive optional `note` — `nothing exposed: <reason>` — and an info log, since one of a `cli`/`desktop` pair being absent is normal), and `unexpose` removes only the entries pointing into that run's workdir (plus same-namespace entries whose workdir is gone). Non-fatal step failures (an `expose` refusal, an `unexpose` failure) are logged with `slog` and never fail the run; an uninstall stays non-fatal. `auto` discovery (`shelf/internal/discover`) scans the workdir skipping helper files (`chrome-sandbox`, crashpad handlers, shared libraries) and helper directories (`node_modules`, `resources`, `lib`, `lib64`, `locales`); a desktop `auto` entry on Windows/Linux falls back to the sole executable when none matches by name (named from the entry's `name`; several unmatched keep the skip), and a `.app` is also found one wrapper directory deep (bundles stay opaque).
+Exposing an arrow's `expose` entries is a side effect of running its lifecycle, so it lives in the wizard (`engine/wizard/internal/shelf`, bridged by `internal/step/expose`). `wizard.Plan` (applied by the runtime repository's `plannedAssembler`, in `runtime/internal/assembler/planned.go`, to every assembled run, so the steps are recorded like any other) appends one synthetic, never-fatal `expose` step per entry to `_install`/`_update` and prepends one `unexpose` step to `_uninstall`; the wizard applies a run's `expose` steps in one pass after the lifecycle steps and reports each entry as its own step result (a refusal fails its step, never the run; an `auto` entry that resolves to nothing completes its step with an additive optional `note` — `nothing exposed: <reason>` — and an info log, since one of a `cli`/`desktop` pair being absent is normal), and `unexpose` removes only the entries pointing into that run's workdir (plus same-namespace entries whose workdir is gone). Non-fatal step failures (an `expose` refusal, an `unexpose` failure) are logged with `slog` and never fail the run; an uninstall stays non-fatal. `auto` discovery (`shelf/internal/discover`) scans the workdir skipping helper files (`chrome-sandbox`, crashpad handlers, shared libraries) and helper directories (`node_modules`, `resources`, `lib`, `lib64`, `locales`); a desktop `auto` entry on Windows/Linux falls back to the sole executable when none matches by name (named from the entry's `name`; several unmatched keep the skip), and a `.app` is also found one wrapper directory deep (bundles stay opaque).
 
 The shelf root (`shelf.go`) only orchestrates; each OS is a strategy composed once in `shelf/internal/platform` (`ForOS`, the shelf's only GOOS switch; `darwin.go`/`linux.go`/`windows.go` are plain, untagged compositions, so every OS is unit-tested everywhere): a CLI and a desktop `models.Exposer` (`Find` for `auto`, `Place`, `Remove`), a `models.PathManager` and a name rule. macOS/Linux: CLI = symlink in `~/.quiver/bin` (`cli/symlink.go`, ad-hoc `codesign` on darwin/arm64 only); desktop = `.app` moved to Applications (`desktop/bundle`) / `.desktop` file (`desktop/xdg`); `PATH` = shell rc block (`pathenv/rc.go`). Windows: CLI = the folder of the entry's `.exe` appended to the user `Path` (`HKCU\Environment\Path`, winget-style; `cli/pathdir.go`), so the command is the executable's own name; desktop = Start Menu `.lnk` written and read by a pure-Go [MS-SHLLINK] codec (`desktop/lnk/shelllink.go`); `PATH` = the same user `Path`; names Windows cannot hold (reserved device names, trailing `.`/space) are refused. Every user-`Path` edit goes through one `userpath.Editor` (serialized, append-only, broadcasts `WM_SETTINGCHANGE`); only the registry and `user32` calls sit behind build tags (`userpath_windows.go`, like the darwin xattr in `ownership/xattr_darwin.go`). Ownership lives on each entry itself (symlink target, `.desktop` marker lines with namespace + workdir, `.lnk` description, bundle xattr, a user-`Path` entry lying inside the namespaces dir), so there is no store. `wizard.PathStatus`/`SetupPath` back `PathUsecase` (`/v0/system/path`). The app, usecase and API layers never see the shelf: no exposure types cross the wizard boundary. Tests build the wizard with `wizard.WithSandboxHome(t.TempDir())` (the engine container does this for `WithHomeDir`), which also swaps the user `Path` for a file in that home; the bin dir comes from `paths.Bin()` / `paths.BinAt(home)`.
 
@@ -547,7 +558,7 @@ The shelf root (`shelf.go`) only orchestrates; each OS is a strategy composed on
 
 ### 15.12 Arrow catalog — `app/repositories/arrow`
 
-Injected into usecases. Methods include: `Get`, `Exists`, `List`, `GetDetail`, `ResolveManifest`, `ResolveCatalogued`, `Add` (resolves the selector via manifold), `AddDependency`, `Adopt`, `AdoptInstalled` (declared installed state, admitted against the selector), `Remove`, `CheckAvailable`, `TargetUnmoved`, `RefreshToTarget`, `Advance`, `MarkInstalled` / `MarkUninstalled` / `MarkLastUsed`, `HoldBadgeWhile`, `CheckInstalledVersions`, `WatchVersions` / `StopWatchingVersions` (the periodic version check, `arrows.version_check_interval`, started by `app.Container.Start` and stopped first on shutdown), and event hooks (`OnArrowAdded`, `OnArrowUpdated`, `OnArrowRemoved`). Read the interface in `internal/app/repositories/arrow/arrow.go`.
+Injected into usecases. Methods include: `Get`, `Exists`, `List`, `GetDetail`, `ResolveManifest`, `ResolveFoundManifest` (for a member of a collection, never clones), `ResolveCatalogued`, `Add` (resolves the selector via manifold), `AddDependency`, `Adopt`, `AdoptInstalled` (declared installed state, admitted against the selector), `Remove`, `CheckAvailable`, `TargetUnmoved`, `RefreshToTarget`, `Advance`, `MarkInstalled` / `MarkUninstalled` / `MarkLastUsed`, `MeasureUsage` (counts the arrow's folder, stores nothing) / `RecordUsage` (counts and stores), `HoldBadgeWhile`, `CheckInstalledVersions`, `WatchVersions` / `StopWatchingVersions` (the periodic version check, `arrows.version_check_interval`, started by `app.Container.Start` and stopped first on shutdown), and event hooks (`OnArrowAdded`, `OnArrowUpdated`, `OnArrowRemoved`). Read the interface in `internal/app/repositories/arrow/arrow.go`.
 
 **Do NOT:** call `asynx.Send` directly from usecases, read `domain.Arrow` from Asynx directly.
 
@@ -569,9 +580,9 @@ Injected into repositories. Fire-and-forget. Three broadcast methods, each accep
 
 **Do NOT:** write to WS connections directly from repositories or usecases, call broadcasts from usecases.
 
-### 15.16 Error type → HTTP status — `api/libs/apierr`
+### 15.16 Error type → HTTP status and code — `api/libs/apierr`
 
-`apierr.StatusAndMessage(err)` maps app-layer sentinel errors to HTTP status codes. Always use this — don't hard-code status codes in handlers. Read `internal/api/libs/apierr/` for the current mapping.
+`apperrors.Describe(err)` gives an app-layer error its stable code, sentence and detail, and `apierr.FailureOf(err)` adds the HTTP status. A code without a status in `apierr` is 500. Handlers reach it through `libs.WriteFailure` — don't hard-code status codes for an error that came from a usecase. Clients read the code, so a code never changes once released; the sentence may. Read `internal/app/errors/codes.go` for the codes and `internal/api/libs/apierr/mapper.go` for the statuses.
 
 ### 15.17 Summary table
 
@@ -593,7 +604,8 @@ Injected into repositories. Fire-and-forget. Three broadcast methods, each accep
 | Read/write runtime state | `internal/app/repositories/runtime` |
 | Install/update/stop orchestration, update bracket | `internal/app/repositories/lifecycle` |
 | Broadcast to WS clients | `internal/app/hub` |
-| Error type → HTTP status | `internal/api/libs/apierr` |
+| Error type → code and sentence | `internal/app/errors` |
+| Error code → HTTP status | `internal/api/libs/apierr` |
 
 ---
 
@@ -622,7 +634,7 @@ Two formatters run via `make fmt`:
 | `unused` | No unexported unused symbols |
 | `whitespace` | No unnecessary blank lines |
 
-Test files are exempt from `funlen`, `gocyclo`, `errcheck`, `gosec`. Suppression: `//nolint:lintername` on the specific line with a comment explaining why.
+Test files are exempt from `funlen`, `gocyclo`, `errcheck`, `gosec`. A finding that is wrong for one file is excluded for that file and that check in `.golangci.yml`, never with `//nolint` or `#nosec`. `make security` runs gosec by itself, which doesn't read `.golangci.yml`, so a gosec finding is excluded in each of the two that report it: `.golangci.yml` for golangci-lint, and `GOSEC_EXCLUSIONS` in the Makefile for `make security`.
 
 ### 16.3 No `init()` functions
 
@@ -638,18 +650,19 @@ Used to make constructors testable without coupling to the process environment. 
 
 ### 16.6 Comment style
 
-- Doc comments on exported symbols: single sentence starting with the symbol name, period at end.
-- Inline comments: only when WHY is non-obvious. Never explain what the code does.
-- No TODO/FIXME in new code. No commented-out code. No "added for X"/"used by Y" annotations.
+- No comments in new or moved code: no doc comments, no inline comments, no TODO/FIXME, no commented-out code. This holds for Go, YAML and SQL. If something needs an explanation, it gets a better name or a function of its own.
+- Reasons and contracts are written in `docs/spec`.
+- Lines a machine reads stay: `//go:build`, `//go:embed`, `//go:generate`, `// Output:` in an example test, the C lines above `import "C"`, and every `// @…` line the API docs are generated from. The sentence above those `// @…` lines isn't written. Generated files stay as the tool writes them.
+- Code that moves, and a function that changes, loses its comments. What one of them explains and the code can't say goes to the document about it in the same pull request. Comments on code a change doesn't touch stay.
 - English only. No Spanish in source files.
 
 ### 16.7 Function length
 
-Hard limits: 100 lines / 50 statements. When over the limit, extract a private helper — do not just add `//nolint:funlen`.
+Hard limits: 100 lines / 50 statements. When over the limit, extract a private helper.
 
 ### 16.8 Switch exhaustiveness
 
-`default-signifies-exhaustive: false` — a `default` case does NOT satisfy the `exhaustive` linter. Either cover all cases explicitly, or add `//nolint:exhaustive` with justification.
+`default-signifies-exhaustive: false` — a `default` case does NOT satisfy the `exhaustive` linter. Cover all cases explicitly.
 
 ### 16.9 Error message format
 
@@ -688,7 +701,7 @@ Run from `quiver.core/` root.
 | `make fmt` | Run gofumpt then goimports. Run before every commit. |
 | `make vet` | `go vet ./...` |
 | `make lint` | `golangci-lint run ./...` |
-| `make security` | Install + run gosec |
+| `make security` | Install + run gosec with the exclusions in `GOSEC_EXCLUSIONS`; CI runs it too |
 
 ### Testing
 
@@ -774,4 +787,5 @@ This only affects the current Go version's packages directory. Re-run when switc
 12. No mutable package-level variables.
 13. Map Asynx errors to app sentinels before returning.
 14. Run `make fmt` before every commit. Run `make build-docs` before pushing if any handler or swagger annotation changed.
-15. Don't suppress linter warnings without a justification comment.
+15. Never suppress a linter with `//nolint` or `#nosec`. Exclude the finding as §16.2 says.
+16. Don't write comments, doc comments included (§16.6).

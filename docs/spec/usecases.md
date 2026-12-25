@@ -22,7 +22,8 @@ The full package is `internal/app/`:
 | `hub/` | `WebSocketHub` interface plus a default `Hub` fan-out implementation. Defined in the app layer so app builders can broadcast without importing `internal/api/`. |
 | `errors/` | Shared sentinel errors (`ErrNotFound`, `ErrAlreadyExists`, `ErrStateViolation`, `ErrDependentsExist`, `ErrInvalidNamespace`, `ErrInvalidManifest`, `ErrPlatformNotSupported`, `ErrMissingVariable`, `ErrMethodNotFound`, `ErrFetchFailed`). The HTTP layer maps these to status codes. |
 | `mocks/` | Cross-cutting test doubles (Asynx aggregates, hub). |
-| `container.go` | Top-level dependency-injection wiring (engines + adapters → repositories → use cases). |
+| `container.go` | Top-level dependency-injection wiring (engines + adapters → repositories → use cases). It closes the `arrows.db` handle it opened on shutdown, and when `New` fails after opening it, so a half-built container leaves no file open. |
+| `option.go` | The `With*` options `New` takes. |
 
 Inside each repository the layout is:
 
@@ -50,7 +51,7 @@ Each repository owns exactly one Asynx aggregate (or in `Graph`'s case, a derive
 
 ### 2.1 Arrow repository
 
-Public methods (selected): `Add`, `AddDependency`, `Adopt`, `AdoptInstalled`, `Remove`, `Forget`, `Get`, `Exists`, `List`, `GetDetail`, `GetManifest`, `ResolveManifest`, `ResolveCatalogued`, `Search`, `CheckAvailable`, `CheckVersionNow`, `TargetUnmoved`, `RefreshToTarget`, `Advance`, `ValidateManifest`, `MarkInstalled`, `MarkUninstalled`, `MarkLastUsed`, `ListChannels`, `Shutdown`, plus the `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks.
+Public methods (selected): `Add`, `AddDependency`, `Adopt`, `AdoptInstalled`, `Remove`, `Forget`, `Get`, `Exists`, `List`, `GetDetail`, `GetManifest`, `ResolveManifest`, `ResolveFoundManifest`, `ResolveCatalogued`, `Search`, `CheckAvailable`, `CheckVersionNow`, `TargetUnmoved`, `RefreshToTarget`, `Advance`, `ValidateManifest`, `MarkInstalled`, `MarkUninstalled`, `MarkLastUsed`, `MeasureUsage`, `RecordUsage`, `ListChannels`, `Shutdown`, plus the `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks.
 
 Commands sent (one file each in `internal/commands/`; see [commands.md](commands.md)):
 
@@ -61,6 +62,8 @@ Commands sent (one file each in `internal/commands/`; see [commands.md](commands
 | `MarkInstalled` / `MarkUninstalled` | `arrow.installed.<ns>` / `arrow.uninstalled.<ns>` | Stamp / clear `InstalledAt`, sent from the runtime projection after `_install` / `_uninstall` succeeds. |
 | `MarkLastUsed` | `arrow.last_used.<ns>` | Stamps `LastUsedAt` after a successful `_execute`. |
 | `RecordAvailable` | `arrow.available_checked.<ns>` | Records what a version check found ahead (`Available`), guarded by the `Resolved` it was judged against. |
+| `RecordStars` | `arrow.stars_checked.<ns>` | Records what a star check learned, for every row of the repository. |
+| `RecordUsage` | `arrow.measured.<ns>` | Records what the arrow's folder takes, when the number changed. |
 | `RefreshManifest` | `arrow.manifest_refreshed.<ns>` | Replaces the manifest fields, leaving `Resolved` / `Available` alone. Stages the target manifest for an update. |
 | `AdvanceArrow` | `arrow.advanced.<ns>` | Moves `Resolved` to the target, replaces the manifest with the target's, clears `Available`. The only way a row changes version. |
 
@@ -70,7 +73,30 @@ Commands sent (one file each in `internal/commands/`; see [commands.md](commands
 
 `CheckAvailable` re-resolves a row against a fresh snapshot (`manifold.Drift`), records the answer with `RecordAvailable` and reconciles the runtime's version badge from the row. `Advance` and `RefreshToTarget` both fetch the manifest at the target commit (`manifold.ResolveArrowAtCommit`) and replace the vault cache before sending `AdvanceArrow` / `RefreshManifest`. `TargetUnmoved` reports whether a target ref still stands at its commit on the remote. `Adopt` registers manifest bytes the caller holds as already-installed state, offline (see [manifests/v0/versioning.md §10](manifests/v0/versioning.md)). `AdoptInstalled` is its networked front: the store's `ResolveAdoption` settles the identity (sharing `ResolveInstall`'s classification), admits the declared ref against a fresh snapshot (`manifold.Admit`) and fetches the manifest at its commit, then `Adopt` writes it.
 
-`ResolveManifest` answers a catalogued identity (or a refless namespace with a catalogued row) from the row itself: the manifest that row installed, never one refetched at wherever its selector points now. Only an uncatalogued namespace is resolved live, layered: Vault first, then Manifold on `ErrNotCached` / `ErrStale`. Stale entries return cached content if Manifold is unreachable. A selector identity no host serves as a ref (`pkg@stable`, `pkg@v1.*`) falls back to reading the manifest at the selector's current target commit. `ResolveCatalogued` maps a refless namespace onto the catalogued row it names, so every runtime verb accepts a bare namespace.
+`ResolveManifest` answers a catalogued identity (or a refless namespace with a catalogued row) from the row itself: the manifest that row installed, never one refetched at wherever its selector points now. Only an uncatalogued namespace is resolved live, layered: Vault first, then Manifold on `ErrNotCached` / `ErrStale`. Stale entries return cached content if Manifold is unreachable. A selector identity no host serves as a ref (`pkg@stable`, `pkg@v1.*`) falls back to reading the manifest at the selector's current target commit. `ResolveFoundManifest` answers the same way for a namespace nobody named, a member of a collection: it reads raw files only and never clones. `ResolveCatalogued` maps a refless namespace onto the catalogued row it names, so every runtime verb accepts a bare namespace.
+
+Callers that ask for the same uncatalogued namespace at once share one resolution: a page opens its detail, manifest, readme and dependencies together. It keeps running when the caller that started it leaves, and each caller gets its own copy. `GetDetail` previews an uncatalogued namespace the same way and names the selector kind an add would record; when the remote's refs cannot be listed, the preview keeps the kind it was resolved with.
+
+**The catalog's read model** (`internal/store/internal/storage`). Each row of a repository is one version row, and the repository's own row (name, tags, provenance, search entry) is derived from its preferred version: user-installed first, then the most recently installed, then the highest ref, so a tie is stable. What a caller sets in those derived fields before a save is ignored. Writing one version rebuilds that row from SQL in the same transaction, so writers of two refs cannot lose each other's update. Its provenance is `installed` or `dependency`; `collection` needs the collection read model and is not written here. `last_version_check_at` is the throttle of the passive version check. Writing one version (`SaveVersion`, what every projected add, advance and stamp goes through) leaves it alone, since resetting it there would defeat it. Removing one of several versions does not: the projection saves the remaining ones again through `Save`, which clears the version rows and writes them without that column, so their check time starts over and each may be checked again at its next read. The TTL is checked against the row the caller just read before the database is asked, and the claim itself is one conditional update, so of two readers only one checks. The catalog's search takes the text as one literal phrase, whatever FTS5 would read into its punctuation.
+
+Four methods watch the versions of installed rows:
+
+- **`CheckInstalledVersions`** checks every installed row, one at a time and under the same claim a detail read takes, so a row checked recently is skipped. It returns when all were checked or its context ends.
+- **`WatchVersions`** runs that soon after it is called and then every `arrows.version_check_interval`, until `StopWatchingVersions` or its context ends.
+- **`StopWatchingVersions`** waits for a check in progress, so none writes to a store a shutdown is about to close.
+- **`HoldBadgeWhile`** registers when a check must leave a row's runtime badge alone. While an update settles, the row still names the target it is about to stamp, and the update re-derives the badge itself once its commit landed.
+
+`CheckAvailable` answers nil when the row is current. `MarkUserInstalled` does nothing when the row already is user-installed; it is what keeps the orphan clean-up of a parent's uninstall away from an arrow somebody asked for. `OnArrowUpdated` hands over the whole arrow, so the dependency graph can be synced without reading it again.
+
+`MeasureUsage` counts an installed arrow's folder and stores nothing, and clients that ask at the same time share one count. `RecordUsage` counts by itself and stores the number when it changed. The container has it called after an `_install` or `_update` that succeeded (`arrow.KeepUsage`).
+
+**What the store answers about a host** (`internal/store`):
+
+- `CheckDrift` reads the refs live and not from the snapshot cache, since whoever calls it is already limited to one check per `arrows.version_check_ttl`. When the host can't answer it says so (`ok` is false), and nothing may be recorded then.
+- `NeedsVersionCheck` answers false, and no error, when the arrow has no row or was checked within that time.
+- `KnownAbsent` and `RecordAbsent` keep that a release has no manifest at a commit, so a version check stops offering it. `KnownAbsent` never asks the host.
+- `HeldChannels` and a view that answers from the vault ask the host behind the answer. `Stop` cancels those requests and waits for them, so none writes to the vault after a shutdown; `Wait` only waits.
+- `ResolveInstall` caches a manifest only when it is asked to (`CacheWhenAbsent`) and the identity has no row yet; `ResolveAdoption` caches nothing.
 
 ### 2.2 Runtime repository
 
@@ -82,7 +108,7 @@ Commands (one file each in `internal/commands/`):
 |---------|-------|-------------|----------------|
 | `BeginInstall` | `runtime.begun.<ns>` | `installing` | Only from `absent`/`removed` (or no aggregate) when `Execution == nil`. |
 | `BeginExecution` | `runtime.begun.<ns>` | `running` | Honours `AvailableIn` from manifest; defaults to requiring `ready`. Rejects if execution already active. |
-| `BeginStop` | `runtime.begun.<ns>` | `stopping` | Allowed from `running` or `detached`. Retried up to 5× on `ErrPipelineFailed` (drain goroutine OCC contention). |
+| `BeginStop` | `runtime.begun.<ns>` | `stopping` | Allowed from `running` or `detached`. Tried up to 5× on `ErrPipelineFailed`. The only conflict comes from a second process writing to the same store; any other pipeline failure is retried too. |
 | `BeginUninstall` | `runtime.begun.<ns>` | `uninstalling` | Only from `ready` with no active execution. |
 | `BeginUpdate` | `runtime.begun.<ns>` | `updating` | Allowed from `ready` or `outdated`; clears `PendingDepSync`. |
 | `MarkOutdated` | `runtime.outdated.<ns>` | `outdated` | Only from `ready`; sets `PendingDepSync` for the deferred sync flow. |
@@ -92,21 +118,29 @@ Commands (one file each in `internal/commands/`):
 | `RecordDetached` | `runtime.detached.<ns>` | `detached` | Sent during recovery when the running PID is still alive. |
 | `RecoverInterrupted` | `runtime.recovered.<ns>` | `absent` or `ready` (per `stableStateFor`) | Resets transient states after a crash. |
 
-Every Begin* method follows the same pattern: call `assembler.Assemble(ctx, ns, method, vars)` to produce `ResolvedExecution` (steps, vars, AvailableIn, work dir), then `axRuntime.Send` the corresponding command. Validation errors are mapped to `apperrors.ErrStateViolation`.
+Every Begin* method follows the same pattern: call `assembler.Assemble(ctx, ns, method, vars)` to produce `ResolvedExecution` (steps, vars, AvailableIn, work dir), then `axRuntime.Send` the corresponding command. They live in `internal/launch`. The assembler they use is wrapped by `internal/assembler/planned.go`, which adds the steps the wizard plans. Validation errors are mapped to `apperrors.ErrStateViolation`, naming the operation and the state the arrow is in.
+
+#### Runtimes that need no install
+
+`MarkPreinstalled` and `ForgetPreinstalled` (`preinstalled.go`) are functions over the aggregate and not methods of `Runtime`, because the arrow repository needs them before `runtime.New` can be called.
+
+- **`MarkPreinstalled`** lands the runtime at `ready` for an arrow already present on the machine. It can be repeated. It waits for the write, because `Add` must not write the catalog row until the runtime reads `ready`. Waiting is safe: `Add` runs on its caller's goroutine and not on an Asynx worker.
+- **`ForgetPreinstalled`** clears the runtime when a probe finds nothing for an arrow that is not catalogued. An `Add` that died between the two writes leaves a `ready` runtime with no row, and nothing else would ever look at it again.
+- **`MarkReady`** sends the same command from a built `Runtime`.
 
 #### Drain goroutine — Wizard ⇄ Asynx bridge
 
 Registered in `internal/reactions.go`:
 
 1. On every `runtime.begun.*` event, the runtime repository calls `wizard.Start(ctx, RunRequest{...})` which returns an `Execution` value with an event channel.
-2. `tryAddDrain` registers one goroutine with the shutdown WaitGroup. If shutdown has already started the goroutine never runs.
+2. `internal/draining` counts the goroutine when the method is a one-shot one. If shutdown has already started the goroutine never runs.
 3. The goroutine in `internal/hooks.go::drainExecution` ranges over `exec.Events()` and translates each wizard event:
    - `EventKindStepStarted/Completed/Failed` → `AdvanceStep`
    - `EventKindPID` → `RecordPID`
    - `EventKindEnded` → loop exits
 4. After the loop, `onEnd` reads `exec.Outcome()`. For `MethodInstall + Success` it calls the injected `markInstalledFn` (which sends `MarkInstalled` to `Asynx[Arrow]`). Then it sends `EndExecution{ns, outcome}` regardless of method.
 
-5. **Checksum retry.** `superviseExecution` (`internal/retry.go`) wraps the drain. A run of `_install` or `_update` whose outcome is `failed` and one of whose `step.failed` events carried `wizard.ErrChecksumMismatch` (checked with `errors.Is`, never on the message) is retried once, under the same execution, before `EndExecution` is sent: the injected `RefreshManifest` hook re-reads, from the host, the manifest of the release the run is building — the row's `Resolved` for `_install`; for `_update` the target the update began toward, the same ref and commit its `${REF}` names, which the lifecycle remembers (`Lifecycle.UpdateTarget`) — never the row's `Available`, which a check may have moved to a newer release during the run — and stages it with `arrow.RefreshToTarget`, which replaces the vault copy, the `Reassemble` hook re-runs the assembler and `wizard.Plan`, and `RestartExecution` swaps the new steps in. The retry only starts when the re-assembled steps differ from the ones that failed: a manifest identical to the failing one describes an asset that is genuinely corrupt, so the run fails with its real error. A failed refresh or reassembly, a cancelled context or outcome, a superseded execution and every failure that is not a checksum mismatch also fail normally, and a second mismatch is never retried. The rolling-tag case this exists for: a host re-publishes an asset after the manifest pinning its digest was cached.
+5. **Checksum retry.** `superviseExecution` (`internal/retry.go`) wraps the drain. A run of `_install` or `_update` whose outcome is `failed` and one of whose `step.failed` events carried `wizard.ErrChecksumMismatch` (checked with `errors.Is`, never on the message) is retried once, under the same execution, before `EndExecution` is sent: the injected `RefreshManifest` hook re-reads, from the host, the manifest of the release the run is building — the row's `Resolved` for `_install`; for `_update` the target the update began toward, the same ref and commit its `${REF}` names, which the lifecycle remembers (`Lifecycle.UpdateTarget`) — never the row's `Available`, which a check may have moved to a newer release during the run — and stages it with `arrow.RefreshToTarget`, which replaces the vault copy, the `Reassemble` hook re-runs the assembler and `wizard.Plan` with the values the run was given (the ones Quiver computed are left out, so that they are computed again), and `RestartExecution` swaps the new steps in. The retry only starts when the re-assembled steps differ from the ones that failed: a manifest identical to the failing one describes an asset that is genuinely corrupt, so the run fails with its real error. A failed refresh or reassembly, a cancelled context or outcome, a superseded execution and every failure that is not a checksum mismatch also fail normally, and a second mismatch is never retried. The rolling-tag case this exists for: a host re-publishes an asset after the manifest pinning its digest was cached.
 
 This decouples Wizard from event sourcing: the wizard only emits events; the runtime repository converts them into commands.
 
@@ -124,7 +158,7 @@ Invoked from `Start(ctx)` (called by the container's `Start` hook). Walks every 
 
 #### Shutdown
 
-`runtime.Shutdown(ctx)` (1) calls `wizard.Shutdown` which cascades to a graceful SIGTERM/SIGKILL on tracked processes, (2) closes the drain gate so no new drain goroutines start, (3) `Wait()`s for outstanding drain goroutines so all in-flight `EndExecution` / `AdvanceStep` events flush, (4) shuts down the Asynx instance.
+`runtime.Shutdown(ctx)` (1) calls `wizard.Shutdown` which cascades to a graceful SIGTERM/SIGKILL on tracked processes, (2) closes the drain gate so no new drain goroutines start, (3) waits for the outstanding drain goroutines of one-shot methods, within its share of the context, so all in-flight `EndExecution` / `AdvanceStep` events flush, (4) shuts down the Asynx instance.
 
 ### 2.3 Collection repository
 
@@ -168,9 +202,13 @@ The result is a `Plan = []PlanEntry{Namespace, Type}` in topological order with 
 
 **Refresh, per shelf.** One `discovery.Browse` call carries the shelf's sources (each asking its host for a full page of 100 candidates, whatever the shelf limit), `candidate_budget` and a `Want` equal to the shelf `limit`. Browse searches every source in parallel, merges and dedupes by bare namespace, drops candidates the vault records as confirmed-absent, answers vault-fresh candidates from the cached manifest without a host request, resolves the rest in search order, at most `candidate_budget` of them (default 30, a hard cap) and none once vault-fresh hits plus newly verified arrows reach `Want` (resolves already in flight finish, so the count can overshoot slightly; a `Want` of 0 resolves up to the budget), and reports the surviving candidates in search order in `Outcome.Order`. The refresher keeps those that verified or were vault-fresh, truncates to the shelf `limit`, pads from the shelf's previous snapshot up to `min_entries`, and replaces the shelf in one transaction. A pass that fails, is cancelled, or in which no provider answered leaves the previous snapshot in place; a pass that finds nothing for a shelf that already has a snapshot leaves it untouched.
 
-**Negative cache.** Discovery's `verifyOne` records a definitive not-found (`resolver.ErrNotFound`, which is also what a repository Fletcher refuses to build leaves `ResolveArrow` as) through `vault.PutArrowNotFound`, the same confirmed-absent marker the arrow store's resolver already writes. The marker lives for the vault TTL (24h by default), shorter than the 30-day index TTL, so a repository that later ships a release is retried. Nothing new is stored. Transient failures are never recorded.
+**A host that asks to wait.** A 429, or a 403 with a time or a used-up budget (`core/throttle` reads both), from the search, the refs or the raw files means that host isn't asked for the remaining candidates of the pass; `Outcome.Waits` names it with its time. The refresher keeps the shelf as it was, or shows what it found where the shelf was empty, skips every later shelf that names the same host, and ends with `HostsBusyError`. The scheduler refreshes again once that time is over, after a minute at least, and at the next interval when the host named none. A 403 to git carries no time here, because go-git drops the answer's headers.
 
-**Scheduler.** `Start(ctx)` is called from `internal.Container.Start` through `app.Container.StartRecommendation`, and only when the container was built with `internal.WithRecommendations()`, which `cmd/quiver`'s daemon command passes. It is deliberately neither part of `app.Container.Start` nor on by default, so a container built for a test or a command never reaches a git host on its own. It refreshes once at start when any shelf is missing or older than `refresh_interval`, then every interval, until `ctx` is cancelled. One refresh runs at a time; a manual `Refresh` during a running one joins it. `Shutdown` cancels a refresh in flight and is the first phase of `repositories.Container.Shutdown`, since the refresh reads through discovery and the vault.
+**Verifying one candidate.** `verifyOne` reads the ref snapshot before the manifest, so the commit it files is never newer than what was built; a tag's commit is what lets an add reuse the build. The manifest is read from the branch the search named, through `ResolveFoundArrow`, which never clones ([manifold.md §4](manifold.md#4-resolver)). A draft made from a release tag names that tag, and is filed there. The catalog and the vault are asked before the arrow is indexed, since indexing writes it to the vault.
+
+**Negative cache.** Discovery's `verifyOne` records a definitive not-found (`resolver.ErrNotFound`, which is also what a repository Fletcher refuses to build leaves `ResolveFoundArrow` as) through `vault.PutArrowNotFound`, the same confirmed-absent marker the arrow store's resolver already writes. The marker lives for the vault TTL (24h by default), shorter than the 30-day index TTL, so a repository that later ships a release is retried. Nothing new is stored. Transient failures are never recorded.
+
+**Scheduler.** `Start(ctx)` is called from `internal.Container.Start` through `app.Container.StartRecommendation`, and only when the container was built with `internal.WithRecommendations()`, which `cmd/quiver`'s daemon command passes. It is deliberately neither part of `app.Container.Start` nor on by default, so a container built for a test or a command never reaches a git host on its own. It refreshes once at start when any shelf is missing, empty or older than `refresh_interval`, then every interval, until `ctx` is cancelled. One refresh runs at a time; a manual `Refresh` during a running one joins it. `Shutdown` cancels a refresh in flight and is the first phase of `repositories.Container.Shutdown`, since the refresh reads through discovery and the vault.
 
 **Reads.** `Home` reads the snapshot and the vault index, never a host. Arrow metadata comes from the index (30-day sliding TTL, re-saved on every refresh), not from manifest bytes, which the vault sweep deletes after 24h; an entry whose index row is gone is skipped. The catalog flag is computed at read time.
 
@@ -188,9 +226,10 @@ Read/write surface over the catalog. Composes `arrow` + `graph` + `runtime` repo
 | `AdoptInstalled(ctx, ns, resolvedRef)` | `arrow.AdoptInstalled` | Settles `ns`'s identity as `Add` does, admits `resolvedRef` against a fresh snapshot as a ref the selector could resolve to, fetches the manifest at its commit and hands it to `arrow.Adopt`: a new user-installed row, an in-place advance, or nothing. The runtime is not touched. | `ErrInvalidNamespace`, `ErrNotFound`, `ErrInvalidManifest`, `ErrFetchFailed`, `ErrStateViolation`. |
 | `Remove(ctx, ns)` | `runtime.GetState` → `graph.HasDependents` → `arrow.Remove` | Refuses if state is active (`ArrowState.IsActive()`) or any other arrow depends on this one. | `ErrStateViolation`, `ErrDependentsExist`, `ErrNotFound`. |
 | `Update(ctx, ns)` | `lifecycle.Recheck` → `arrow.ResolveCatalogued`, `arrow.Get`, `arrow.CheckAvailable`, `runtime.GetState`, `arrow.Advance`, `graph.DiffDeps` | Re-resolves the selector and records `Available`. Nothing ahead: empty result. An installed row stays where it is and the result carries `Available` — only the runtime update runs update steps. A row nothing is installed from is advanced at once and the result is the dep diff `UpdateResult{AddedDeps, RemovedFromManifest, ConstrainedDeps}`. | `ErrNotFound`, `ErrFetchFailed`, `ErrStateViolation`. |
-| `List(ctx, userInstalled)` | `arrow.List` → `runtime.GetState` per version | Hydrates each version's `State` from the runtime aggregate. | — |
+| `List(ctx, userInstalled)` | `arrow.List` → `runtime.GetState` per version | Hydrates each version's `State` from the runtime aggregate. Each entry also says which platforms its targets cover, sorted, and the stars its row holds. | — |
 | `Get(ctx, ns)` | `arrow.Get` | Bare metadata fetch of the row `ns` names: exactly that identity when it carries a ref (another row of the same repository is never substituted), the preferred row when it has none. | `ErrNotFound`. |
 | `GetDetail(ctx, ns)` | `arrow.GetDetail` → `runtime.GetRuntime` | Merges runtime state, active execution, last return into the detail view. | `ErrNotFound`. |
+| `MeasureUsage(ctx, ns)` | `arrow.MeasureUsage` | Counts the arrow's folder now. Stores nothing. | `ErrNotFound`, `ErrStateViolation` when nothing is installed. |
 | `GetManifest(ctx, ns)` | `arrow.ResolveManifest` | Returns the manifest as its author wrote it; a refless namespace resolves to the catalogued row, or the way an add would when uncatalogued. | `ErrNotFound`, `ErrFetchFailed`. |
 | `HasDependents(ctx, ns, excludeNs)` | `graph.HasDependents` | Direct passthrough. | — |
 | `Seed(ctx, ns, data)` | `arrow.Adopt` | Adopts the posted manifest as a pin of `ns`'s own ref (`Resolved{Ref: ns.Ref()}`, no commit). Seeding the same identity again replaces its manifest. | `ErrInvalidNamespace`, `ErrInvalidManifest`. |
@@ -226,9 +265,9 @@ Lightweight catalog of curated arrow lists. Composes `collection` repository, `a
 
 | Method | Behaviour | Errors |
 |--------|-----------|--------|
-| `Follow(ctx, ns)` | Resolves the collection manifest, then for each member arrow pre-warms the vault cache with `arrow.ResolveManifest`, which never writes the catalog. Caching uses `withRetry` driven by `config.GetArrows().AutoRetry`. Failed members are recorded in `coll.FailedArrows`. Finally sends `FollowCollection`. | `ErrNotFound`, `ErrAlreadyExists`. |
+| `Follow(ctx, ns)` | Resolves the collection manifest, then reads each member once, which warms the vault cache and never writes the catalog: a local member with `arrow.ResolveManifest`, since it lives in the repository the person named, any other with `arrow.ResolveFoundManifest`. A member that fails is recorded in `coll.FailedArrows` and leaves the rest. Finally sends `FollowCollection`. | `ErrNotFound`, `ErrAlreadyExists`. |
 | `Unfollow(ctx, ns)` | `collection.Unfollow` (Forget + Vault delete). | `ErrNotFound`. |
-| `Get(ctx, ns)` | Resolves via `collection.Get` (Asynx → Vault → Manifold). For each non-failed member, calls `arrow.ResolveManifest` to populate name/description in the DTO; the member's ref rides on its namespace and needs no lookup. | `ErrNotFound`. |
+| `Get(ctx, ns)` | Resolves via `collection.Get` (Asynx → Vault → Manifold). Reads every member as `Follow` does, those in `FailedArrows` too, to populate name/description in the DTO; the member's ref rides on its namespace and needs no lookup. | `ErrNotFound`. |
 | `List(ctx, followed)` | Returns followed collections from the Bolt store; when `followed == nil` or `false`, also lists unfollowed-but-cached collections via `vault.ListCachedCollections`. | — |
 | `Seed(ctx, ns, data)` | Parses the collection manifest with `manifold.ParseCollection` and writes to Vault. | `ErrInvalidManifest`. |
 | `GetManifest(ctx, ns)` | Returns a JSON-serialised view of namespace + meta + arrow namespaces. | `ErrNotFound`. |
@@ -242,6 +281,13 @@ Composes the `recommendation` repository. Present only when discovery is (`useca
 |--------|-----------|
 | `Home(ctx)` | Returns every configured shelf from the snapshot as `models.Home{Shelves, Refreshing}`. Each arrow is a `models.SearchResult` built the way a vault-sourced search result is, with the snapshot's stars and source; an arrow the catalog holds is `Installed` with no provenance. Offline; never reaches a host. |
 | `Refresh(ctx)` | Asks the repository to refresh in the background and returns at once, joining a refresh already running. |
+
+### 3.5 SystemUsecase — `usecases/system.go`
+
+| Method | Behaviour | Errors |
+|--------|-----------|--------|
+| `Shutdown(ctx)` | Asks the daemon to stop and returns the process to wait for. | `ErrStateViolation` when the daemon was built without a way to stop itself. |
+| `Platform(ctx)` | Returns `domain.CurrentOS()`, the machine the daemon runs on. | — |
 
 ---
 
@@ -295,7 +341,7 @@ Recovery emits regular events on `Asynx[ArrowRuntime]` (`runtime.recovered.*` or
 | `collection.followed` | `OnCollectionFollowed` | `BroadcastCollection(coll)` |
 | Collection `OnForget` | `OnCollectionUnfollowed` | `BroadcastCollection({Namespace})` (empty body except namespace) |
 
-Arrow broadcasts are wired separately: the arrow repository registers one subscriber per arrow topic when `arrow.New(... hub)` is constructed (`registerProjections` in `repositories/arrow/arrow.go`), which runs the `OnArrow*` callbacks, writes the read model, and then broadcasts. After persisting each `arrow.added.*`, `arrow.advanced.*`, `arrow.manifest_refreshed.*`, `arrow.installed.*`, `arrow.uninstalled.*`, `arrow.available_checked.*`, `arrow.user_installed.*`, `arrow.last_used.*` event — and after the `OnForget` cleanup — it calls `hub.BroadcastArrow`.
+Arrow broadcasts are wired separately: the arrow repository registers one subscriber per arrow topic when `arrow.New(... hub)` is constructed (`RegisterReactions` in `repositories/arrow/internal/reactions.go`), which runs the `OnArrow*` callbacks, writes the read model, and then broadcasts. After persisting each `arrow.added.*`, `arrow.advanced.*`, `arrow.manifest_refreshed.*`, `arrow.installed.*`, `arrow.uninstalled.*`, `arrow.available_checked.*`, `arrow.user_installed.*`, `arrow.last_used.*` event — and after the `OnForget` cleanup — it calls `hub.BroadcastArrow`.
 
 See [subscriptions.md](subscriptions.md) for the broader coordinator/subscription picture and [websocket.md](websocket.md) for DTO shapes.
 
@@ -307,9 +353,15 @@ See [subscriptions.md](subscriptions.md) for the broader coordinator/subscriptio
 
 1. Resolves the home dir (default or via `WithHomeDir`) and computes the store path under it.
 2. Builds three Asynx instances (`Arrow`, `ArrowRuntime`, `Collection`), each with `8` shards and a `1000`-deep queue, backed by the adapter event stores.
-3. Opens the shared GORM DB at `<store>/arrows.db` and prepares the Bolt path at `<store>/collections.db`.
+3. Opens the shared GORM DB at `<store>/arrows.db` and names the files an earlier release kept collections and devices in (`<store>/collections.db`, `<store>/device_store.db`). Each repository copies its own over and sets the file aside.
 4. Creates an in-process `Hub`.
 5. Builds `repositories.Container` (`Arrow`, `Runtime`, `Collection`, `Graph`) and wires their cross-callbacks (`OnArrowAdded` / `OnArrowUpdated` → `Graph.SyncDependencies`; `OnArrowRemoved` → `Graph.RemoveDependencies` + `Runtime.Forget`).
+   - The graph gets `Arrow.ResolveManifest`, the vault-aware resolver every other read goes through, so a manifest fetched once also serves the dependency walk.
+   - `repositories/lookup.go` holds the questions other repositories are handed instead of the repository or aggregate that answers them: read one arrow, list the catalog, whether it has an arrow, whether anything still depends on one. A catalog that can't be read answers with its error, never with "not known".
+   - The arrow and runtime repositories each need something of the other, so each gets functions. `repositories/arrow_options.go` gives the arrow repository its probe (`arrow.ProbeWith`) and the two runtime marks. It is a call on `Add`'s own goroutine and not a reaction to `arrow.added`, which would have to probe inside an asynx worker and could wait on the other instance in a circle.
+   - `arrow.KeepUsage` is the reaction that measures an arrow's folder after a run that changed it. It works in the background, because a walk may take long and stores its result on the arrow aggregate, and it is stopped before the arrow store closes.
+   - `runtime.ManifestRefresh` is the runtime's `RefreshManifest` hook, made from the arrow catalog. The lifecycle that remembers an update's target is built after the runtime, so `runtime.UpdateTargets` answers "none" until it is set.
+   - Discovery needs a manifold to parse with and a vault to write to, and recommendation needs discovery. Without them the field is `nil`, never a half-built one. `recommendation.ConfigFrom` turns the settings into what recommendation takes. Both read their settings once.
 6. Calls `repos.RegisterHubProjections(hub)`.
    It also builds `lifecycle` over the arrow, runtime and graph repositories and wires it (`wireLifecycle`): the arrow repository's version check asks it whether to hold a settling row's badge, and its `OnRuntimeEnded` reaction is subscribed.
 7. Builds `usecases.Container` (`Arrow`, `Runtime`, `Collection`, …) over the repositories, `Lifecycle` included. It wires nothing.
@@ -347,6 +399,16 @@ flowchart TB
     Repos --> DepTree
     Repos --> Netbridge
 ```
+
+`Container.Shutdown(ctx)` goes in one order, and before the event and snapshot stores close, since a write in flight would land on a closed database. Update commits drain first: they write to both aggregates, off either one's queue. Then the repositories shut down. `arrows.db` closes last, here and not in a repository, because the arrow and the graph read models share it and the arrow aggregate's projections feed both. A `New` that fails half way releases what it had opened: the repositories, with the collections database, and the arrows and device handles.
+
+`repositories.Container.Shutdown(ctx)` runs its phases in this order, each with an equal share of the time left, and every one runs even when an earlier one fails:
+
+- **Recommendation**, then **cascade**. The cascade's background work calls `Runtime.Forget`, so it ends before the runtime does.
+- **Runtime** before **arrow**. When an install ends, `MarkInstalled` is written first and `EndExecution` after it. With the arrow store closed first, the runtime would become `ready` for an arrow that carries no installed ref, and nothing repairs that. This way it is `EndExecution` that can fail, and the runtime stays in `installing`, which the next start recovers.
+- **Usage** (`arrow.KeepUsage`) between them: no run ends any more, and what is still being measured is ended and waited for before the arrow store closes.
+- **Collection** after usage and before arrow. It writes to neither of them.
+- **Pairing codes** and **devices** last.
 
 The lifecycle hooks `Container.Start(ctx)` and `Container.Shutdown(ctx)` delegate to the runtime use case so the host process only owns one start / shutdown path.
 
@@ -465,7 +527,7 @@ sequenceDiagram
             UC->>M: ResolveArrowAt(arrow.NS, path)
             UC->>AR: Adopt(arrow.NS, pin, bytes)
         else
-            UC->>AR: ResolveManifest(arrow.NS)
+            UC->>AR: ResolveFoundManifest(arrow.NS)
         end
     end
     UC->>CR: Follow(ns, coll, failedArrows)
@@ -479,20 +541,7 @@ sequenceDiagram
 
 ## 11. Error → HTTP mapping
 
-The HTTP layer (not the app layer) maps app-layer errors to status codes. The set of sentinels in `internal/app/errors/errors.go` is:
-
-| Sentinel | Typical HTTP |
-|----------|--------------|
-| `ErrInvalidNamespace` | 400 |
-| `ErrInvalidManifest` | 400 |
-| `ErrNotFound` | 404 |
-| `ErrAlreadyExists` | 409 |
-| `ErrStateViolation` | 422 |
-| `ErrDependentsExist` | 422 |
-| `ErrPlatformNotSupported` | 422 |
-| `ErrMissingVariable` | 422 |
-| `ErrMethodNotFound` | 404 |
-| `ErrFetchFailed` | 502 |
+`apperrors.Describe` gives each sentinel of `internal/app/errors/errors.go` a code, a sentence and a detail. The HTTP layer (not the app layer) adds the status. The table is in [http-api.md](http-api.md) §4.
 
 ---
 
@@ -508,6 +557,7 @@ The HTTP layer (not the app layer) maps app-layer errors to status codes. The se
 | **Hub interface in app layer** | API-version handlers depend on `hub.Subscriber`, not the other way around; the app builder can broadcast without importing the API. |
 | **One sentinel error file** | The HTTP layer has a single import for status mapping. |
 | **Single Asynx config** | Sharding (8) and queue depth (1000) chosen in `container.go::newAsynx` apply uniformly across all three aggregates. |
+| **`WorkersPerShard` stays at the asynx default** | One worker per shard deadlocks arrow deletion: a worker of the arrow instance waits in the synchronous `OnArrowRemoved` cascade on a send into the runtime instance, whose only worker waits on a send of its own. More workers make the circular wait rarer, since every worker of the shard has to be blocked, but don't remove it; a forget cascade that doesn't block would. |
 
 ### Version drift
 

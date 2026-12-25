@@ -1,0 +1,19 @@
+{
+  "required": true,
+  "permissions": [
+    {
+      "type": "internet",
+      "arrow": "github.com/acme/shop@stable",
+      "ports": [
+        "SHOP_PORT"
+      ]
+    },
+    {
+      "type": "internet",
+      "arrow": "github.com/acme/database@stable",
+      "ports": [
+        "DATABASE_PORT"
+      ]
+    }
+  ]
+}

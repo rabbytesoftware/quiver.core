@@ -11,14 +11,12 @@ import (
 
 type githubRepoMetadata struct {
 	Description string `json:"description"`
+	Stars       *int   `json:"stargazers_count"`
 	Owner       struct {
 		AvatarURL string `json:"avatar_url"`
 	} `json:"owner"`
 }
 
-// RepoMetadata asks GitHub's repository API once per repository and remembers
-// the answer, so no number of tags, platforms or probes spends a second
-// request of the unauthenticated quota.
 func (p *githubProvider) RepoMetadata(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -57,5 +55,6 @@ func (p *githubProvider) fetchRepoMetadata(
 	return domain.RepoMetadata{
 		Description: strings.TrimSpace(decoded.Description),
 		AvatarURL:   strings.TrimSpace(decoded.Owner.AvatarURL),
+		Stars:       decoded.Stars,
 	}, nil
 }

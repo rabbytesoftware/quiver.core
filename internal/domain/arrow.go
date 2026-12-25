@@ -1,8 +1,10 @@
 package domain
 
 import (
+	"slices"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 )
 
@@ -17,32 +19,22 @@ const (
 	MethodStop           = "_stop"
 )
 
-// Arrow is the single canonical aggregate for an installed namespace@selector.
-// When used as a parsed manifest (vault/manifold contexts) the installation
-// fields (InstalledAt, UserInstalled, SelectorKind, Resolved, Available) are
-// zero.
 type Arrow struct {
-	Namespace Namespace           `json:"namespace"`
-	ArrowMeta                     // Name, Description, License, etc.
-	Variables []Variable          `yaml:"variables"  json:"variables"`
-	Netbridge []netbridge.PortDef `yaml:"netbridge"  json:"netbridge"`
-	Targets   map[OS]Target       `json:"targets"`
-	// Readme is the prose surrounding the fenced manifest block when the arrow
-	// is delivered as ARROW.md; it is empty for the plain arrow.yaml form. It
-	// lives here rather than on ArrowMeta so it never rides into the lightweight
-	// catalog/search row, which embeds ArrowMeta directly.
-	Readme        string    `yaml:"readme,omitempty" json:"readme,omitempty"`
-	InstalledAt   time.Time `json:"installed_at"`
-	UserInstalled bool      `json:"user_installed"`
-	// LastUsedAt is stamped when an _execute run completes successfully; zero
-	// means the arrow has never been run.
-	LastUsedAt time.Time `json:"last_used_at"`
-	// SelectorKind names the type of selector this row tracks.
-	SelectorKind SelectorKind `json:"selector_kind,omitempty" yaml:"selector_kind,omitempty"`
-	// Resolved carries the installed ref and its resolved commit.
-	Resolved Resolved `json:"resolved" yaml:"resolved"`
-	// Available carries a newly available ref and its commit, or nil when no newer version is available.
-	Available *Available `json:"available,omitempty" yaml:"available,omitempty"`
+	Namespace Namespace `json:"namespace"`
+	ArrowMeta
+	Variables      []Variable          `yaml:"variables"  json:"variables"`
+	Netbridge      []netbridge.PortDef `yaml:"netbridge"  json:"netbridge"`
+	Targets        map[OS]Target       `json:"targets"`
+	Readme         string              `yaml:"readme,omitempty" json:"readme,omitempty"`
+	InstalledAt    time.Time           `json:"installed_at"`
+	UserInstalled  bool                `json:"user_installed"`
+	LastUsedAt     time.Time           `json:"last_used_at"`
+	SelectorKind   SelectorKind        `json:"selector_kind,omitempty" yaml:"selector_kind,omitempty"`
+	Resolved       Resolved            `json:"resolved" yaml:"resolved"`
+	Available      *Available          `json:"available,omitempty" yaml:"available,omitempty"`
+	Stars          *int                `json:"stars,omitempty" yaml:"-"`
+	StarsCheckedAt time.Time           `json:"stars_checked_at" yaml:"-"`
+	Usage          *diskusage.Usage    `json:"usage,omitempty" yaml:"-"`
 }
 
 // ArrowMeta carries gorm tags so read models can embed it instead of restating
@@ -65,6 +57,15 @@ type ArrowMeta struct {
 	Generator   *ArrowGenerator `yaml:"generator,omitempty" json:"generator,omitempty" gorm:"-"`
 }
 
+func (a Arrow) CompatibleOS() []OS {
+	oses := make([]OS, 0, len(a.Targets))
+	for os := range a.Targets {
+		oses = append(oses, os)
+	}
+	slices.Sort(oses)
+	return oses
+}
+
 func (a Arrow) Origin() string {
 	if a.Generator == nil || a.Generator.Name == "" {
 		return ArrowOriginDeclared
@@ -77,6 +78,15 @@ func (a Arrow) Confidence() string {
 		return ""
 	}
 	return a.Generator.Confidence
+}
+
+func (a Arrow) HostConfidence(
+	host OS,
+) string {
+	if a.Origin() == ArrowOriginDeclared {
+		return ""
+	}
+	return a.Generator.Platforms[host].Confidence
 }
 
 type ArrowMedia struct {

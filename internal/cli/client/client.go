@@ -140,10 +140,10 @@ func encodeNS(ns string) string {
 	return url.PathEscape(ns)
 }
 
-// envelope is the shared v0 response wrapper.
 type envelope struct {
 	Success   bool            `json:"success"`
 	Error     string          `json:"error"`
+	Code      string          `json:"code"`
 	Namespace string          `json:"namespace"`
 	Data      json.RawMessage `json:"data"`
 }
@@ -246,21 +246,20 @@ func (c *Client) doMutation(
 	return status == http.StatusAccepted, nil
 }
 
-// decode unwraps the envelope, mapping failures to APIError.
-func (c *Client) decode(status int, raw []byte, out any) error {
+func (c *Client) decode(
+	status int,
+	raw []byte,
+	out any,
+) error {
 	var env envelope
 	envErr := json.Unmarshal(raw, &env)
 
 	if status >= http.StatusBadRequest {
-		msg := strings.TrimSpace(string(raw))
-		if envErr == nil && env.Error != "" {
-			msg = env.Error
-		}
-		return &APIError{Status: status, Message: msg, Namespace: env.Namespace}
+		return refusal(status, raw, env, envErr)
 	}
 
 	if envErr == nil && !env.Success && env.Error != "" {
-		return &APIError{Status: status, Message: env.Error, Namespace: env.Namespace}
+		return &APIError{Status: status, Code: env.Code, Message: env.Error, Namespace: env.Namespace}
 	}
 
 	if out == nil {
@@ -270,6 +269,18 @@ func (c *Client) decode(status int, raw []byte, out any) error {
 		return fmt.Errorf("client: decode response data: %w", err)
 	}
 	return nil
+}
+
+func refusal(
+	status int,
+	raw []byte,
+	env envelope,
+	envErr error,
+) error {
+	if envErr != nil || env.Error == "" {
+		return &APIError{Status: status, Code: env.Code, Message: strings.TrimSpace(string(raw)), Namespace: env.Namespace}
+	}
+	return &APIError{Status: status, Code: env.Code, Message: env.Error, Namespace: env.Namespace}
 }
 
 // doRaw performs a request whose response is not enveloped (e.g. /v0/health).

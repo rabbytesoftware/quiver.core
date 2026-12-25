@@ -71,7 +71,7 @@ func (s *SearchSuite) TestHome_EmptyThenRefreshThenPopulated_ReadsNeverCallAHost
 	home := s.homeFilled(tc)
 	for _, shelf := range home.Shelves {
 		s.Equal([]string{fixtureNS("search-lumen"), fixtureNS("search-widget-alpha")}, shelfNamespaces(shelf), shelf.ID)
-		s.Equal(7, shelf.Arrows[0].Stars)
+		s.Equal(new(7), shelf.Arrows[0].Stars)
 		s.True(shelf.Arrows[0].Known)
 		s.False(shelf.Arrows[0].Installed)
 		s.Equal([]string{fixtureBranch}, shelf.Arrows[0].Versions)

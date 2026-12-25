@@ -143,7 +143,6 @@ func TestRegisterReactions_ShutdownAsynx_Error(t *testing.T) {
 	require.Error(t, err)
 }
 
-// noopDrain returns a tryAddDrain stub that always succeeds with a no-op done.
 func noopDrain() func(method string) (func(), bool) {
 	return func(_ string) (func(), bool) {
 		return func() {}, true

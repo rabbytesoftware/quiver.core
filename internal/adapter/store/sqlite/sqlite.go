@@ -63,9 +63,12 @@ func OpenDB(path string) (*gorm.DB, error) {
 	return db, nil
 }
 
-// CloseDB releases a database opened by OpenDB, flushing its journal and freeing
-// the file handle. It is the counterpart every OpenDB caller owes its handle.
-func CloseDB(db *gorm.DB) error {
+func CloseDB(
+	db *gorm.DB,
+) error {
+	if db == nil {
+		return nil
+	}
 	sqlDB, err := db.DB()
 	if err != nil {
 		return fmt.Errorf("sqlite: close: %w", err)

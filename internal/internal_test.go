@@ -190,16 +190,13 @@ func TestContainer_Start_TCPHost_RequiresAuth(t *testing.T) {
 	assert.True(t, c.authGate.Required())
 }
 
-func TestContainer_Start_UnixHost_DoesNotRequireAuth(t *testing.T) {
+func TestContainer_Start_UnixHost_DoesNotRequireAuth(
+	t *testing.T,
+) {
 	c := newTestContainer(t)
 	t.Cleanup(func() { _ = c.Shutdown() })
 
-	f, err := os.CreateTemp("", "qv-internal-*.sock")
-	require.NoError(t, err)
-	sockPath := f.Name()
-	require.NoError(t, f.Close())
-	require.NoError(t, os.Remove(sockPath))
-	t.Cleanup(func() { _ = os.Remove(sockPath) })
+	sockPath := shortSocketPath(t)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -220,13 +217,10 @@ func TestWithGateway_SetsOption(t *testing.T) {
 	assert.Equal(t, "tcp", cfg.scheme)
 }
 
-func TestPrepareGateway_Unix_BindsAndReturnsScheme(t *testing.T) {
-	f, err := os.CreateTemp("", "qv-internal-prepare-*.sock")
-	require.NoError(t, err)
-	sockPath := f.Name()
-	require.NoError(t, f.Close())
-	require.NoError(t, os.Remove(sockPath))
-	t.Cleanup(func() { _ = os.Remove(sockPath) })
+func TestPrepareGateway_Unix_BindsAndReturnsScheme(
+	t *testing.T,
+) {
+	sockPath := shortSocketPath(t)
 
 	ln, scheme, err := PrepareGateway("unix://" + sockPath)
 	require.NoError(t, err)
@@ -257,18 +251,10 @@ func TestPrepareGateway_MalformedHost_ReturnsGatewayError(t *testing.T) {
 	assert.Contains(t, err.Error(), "internal: gateway")
 }
 
-// The regression this whole option exists for: a daemon that loses the race
-// for its socket path must fail via PrepareGateway alone, before New -- and
-// so before adapter.New's sqlite migration -- is ever reached. See
-// cmd/quiver's daemon race test for the full end-to-end reproduction; this
-// pins the seam PrepareGateway itself is responsible for.
-func TestPrepareGateway_DaemonAlreadyRunning_ReturnsErrorWithoutBindingASecondListener(t *testing.T) {
-	f, err := os.CreateTemp("", "qv-internal-prepare-*.sock")
-	require.NoError(t, err)
-	sockPath := f.Name()
-	require.NoError(t, f.Close())
-	require.NoError(t, os.Remove(sockPath))
-	t.Cleanup(func() { _ = os.Remove(sockPath) })
+func TestPrepareGateway_DaemonAlreadyRunning_ReturnsErrorWithoutBindingASecondListener(
+	t *testing.T,
+) {
+	sockPath := shortSocketPath(t)
 
 	winner, _, err := PrepareGateway("unix://" + sockPath)
 	require.NoError(t, err)
@@ -392,4 +378,14 @@ func TestNew_ConsoleLogs_ServeTheDaemonsOwnRecords(
 		require.NotEqual(t, "ready", frame["type"], "the probe must be replayed before ready")
 	}
 	assert.Equal(t, "internal-test", frame["component"])
+}
+
+func shortSocketPath(
+	t *testing.T,
+) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "qv-")
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(dir)) })
+	return filepath.Join(dir, "s")
 }

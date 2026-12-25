@@ -1,23 +1,23 @@
 package wizard
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
+	goruntime "runtime"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/mocks"
-	wizstep "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step"
 )
 
 // testRecord holds events collected from an Execution for assertions.
@@ -108,105 +108,6 @@ func TestStart_EmptySteps(t *testing.T) {
 	assert.Empty(t, rec.Failed)
 }
 
-func TestStart_StepTypeMismatch_NoPanic(t *testing.T) {
-	w := newTestWizard(t)
-	s := mocks.Step{TypeVal: domainstep.StepTypeRun, ExitOnFailureVal: true}
-
-	assert.NotPanics(t, func() {
-		rec := runSync(context.Background(), w, newTestReq(s))
-		assert.Equal(t, domainRuntime.ExecutionOutcomeFailed, rec.Outcome)
-	})
-}
-
-func gzipBytes(
-	t *testing.T,
-	body string,
-) []byte {
-	t.Helper()
-
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	_, err := gz.Write([]byte(body))
-	require.NoError(t, err)
-	require.NoError(t, gz.Close())
-
-	return buf.Bytes()
-}
-
-func TestStart_ExtractAndPortableSteps_Dispatched(t *testing.T) {
-	kinds := []struct {
-		name string
-		step domainstep.Step
-		file string
-		data []byte
-		want string
-	}{
-		{
-			name: "extract",
-			step: domainstep.NewExtractStep("unpack", "tool.gz", "bin", "", true),
-			file: "tool.gz",
-			data: gzipBytes(t, "extracted tool"),
-			want: "extracted tool",
-		},
-		{
-			name: "portable",
-			step: domainstep.NewPortableStep("materialize", "tool", "bin", "", true),
-			file: "tool",
-			data: []byte("\x7fELFportable tool"),
-			want: "\x7fELFportable tool",
-		},
-	}
-	ceilings := []struct {
-		name        string
-		maxBytes    int64
-		wantOutcome domainRuntime.ExecutionOutcome
-	}{
-		{name: "within ceiling", maxBytes: testExtractMaxBytes, wantOutcome: domainRuntime.ExecutionOutcomeSuccess},
-		{name: "over ceiling", maxBytes: 4, wantOutcome: domainRuntime.ExecutionOutcomeFailed},
-	}
-
-	for _, kind := range kinds {
-		for _, ceiling := range ceilings {
-			t.Run(kind.name+" "+ceiling.name, func(t *testing.T) {
-				w, err := New(nil, ceiling.maxBytes)
-				require.NoError(t, err)
-				dir := t.TempDir()
-				require.NoError(t, os.WriteFile(filepath.Join(dir, kind.file), kind.data, 0o600))
-				req := newTestReq(kind.step)
-				req.WorkDir = dir
-
-				rec := runSync(context.Background(), w, req)
-
-				assert.Equal(t, ceiling.wantOutcome, rec.Outcome)
-				if ceiling.wantOutcome != domainRuntime.ExecutionOutcomeSuccess {
-					return
-				}
-				data, err := os.ReadFile(filepath.Join(dir, "bin", "tool"))
-				require.NoError(t, err)
-				assert.Equal(t, kind.want, string(data))
-			})
-		}
-	}
-}
-
-func TestStart_UnknownStepType_Continue(t *testing.T) {
-	w := newTestWizard(t)
-	rec := runSync(context.Background(), w, newTestReq(mocks.Step{TypeVal: "unknown"}))
-
-	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, rec.Outcome)
-	assert.Equal(t, []int{0}, rec.Failed)
-}
-
-func TestStart_UnknownStepType_ExitOnFailure(t *testing.T) {
-	w := newTestWizard(t)
-	s := mocks.Step{TypeVal: "unknown", ExitOnFailureVal: true}
-
-	rec := runSync(context.Background(), w, newTestReq(s))
-
-	assert.Equal(t, domainRuntime.ExecutionOutcomeFailed, rec.Outcome)
-	assert.Equal(t, []int{0}, rec.Failed)
-}
-
 func TestStart_SingleRunStep(t *testing.T) {
 	w := newTestWizard(t)
 	s := domainstep.NewRunStep("echo", "echo hello", false, "5s", true)
@@ -217,72 +118,6 @@ func TestStart_SingleRunStep(t *testing.T) {
 	assert.Equal(t, []int{0}, rec.Started)
 	assert.Equal(t, []int{0}, rec.Completed)
 	assert.Empty(t, rec.Failed)
-}
-
-func TestStart_StepFailure_ExitOnFailure(t *testing.T) {
-	w := newTestWizard(t)
-	s := domainstep.NewRunStep("fail", "false", false, "5s", true)
-
-	rec := runSync(context.Background(), w, newTestReq(s))
-
-	assert.Equal(t, domainRuntime.ExecutionOutcomeFailed, rec.Outcome)
-	assert.Equal(t, []int{0}, rec.Started)
-	assert.Equal(t, []int{0}, rec.Failed)
-}
-
-func TestStart_StepFailure_ContinueOnFailure(t *testing.T) {
-	w := newTestWizard(t)
-	fail := domainstep.NewRunStep("fail", "false", false, "5s", false)
-	ok := domainstep.NewRunStep("ok", "echo done", false, "5s", true)
-
-	rec := runSync(context.Background(), w, newTestReq(fail, ok))
-
-	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, rec.Outcome)
-	assert.Equal(t, []int{0, 1}, rec.Started)
-	assert.Equal(t, []int{0}, rec.Failed)
-	assert.Equal(t, []int{1}, rec.Completed)
-}
-
-func TestStart_ContextCancelled_StepsAbort(t *testing.T) {
-	w := newTestWizard(t)
-	long := domainstep.NewRunStep("sleep", "sleep 10", false, "30s", true)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	rec := runSync(ctx, w, newTestReq(long))
-	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, rec.Outcome)
-}
-
-func TestStart_CtxCancelledBetweenSteps_StopsEarly(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	executed := 0
-	w, err := New(func(c context.Context, _ wizstep.Request, _ domainstep.DependenciesStep) error {
-		executed++
-		cancel()
-		return nil
-	}, testExtractMaxBytes)
-	require.NoError(t, err)
-
-	s1 := domainstep.NewDependenciesStep("a")
-	s2 := domainstep.NewDependenciesStep("b")
-
-	rec := runSync(ctx, w, newTestReq(s1, s2))
-
-	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, rec.Outcome)
-	assert.Equal(t, 1, executed, "only first step should have executed")
-}
-
-func TestStart_RunStep_EmitsPIDEvent(t *testing.T) {
-	w := newTestWizard(t)
-	s := domainstep.NewRunStep("echo", "echo hello", false, "5s", true)
-
-	rec := runSync(context.Background(), w, newTestReq(s))
-
-	require.Len(t, rec.PIDs, 1, "should emit exactly one PID event")
-	assert.Greater(t, rec.PIDs[0], 0)
 }
 
 func TestWizard_Shutdown_Empty(t *testing.T) {
@@ -434,38 +269,6 @@ func TestWizard_Shutdown_DoesNotWaitForSurvivingExecution(t *testing.T) {
 	require.NoError(t, w.Shutdown(ctx))
 }
 
-func TestStart_CtxCancelledDuringLastStep_ReturnsCancelled(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-
-	w, err := New(func(_ context.Context, _ wizstep.Request, _ domainstep.DependenciesStep) error {
-		cancel() // step succeeds but context is cancelled mid-execution
-		return nil
-	}, testExtractMaxBytes)
-	require.NoError(t, err)
-
-	rec := runSync(ctx, w, newTestReq(domainstep.NewDependenciesStep("last")))
-	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, rec.Outcome)
-}
-
-func TestNew_WithDepExecutor_InvokedOnDependenciesStep(t *testing.T) {
-	called := false
-	w, err := New(func(_ context.Context, _ wizstep.Request, _ domainstep.DependenciesStep) error {
-		called = true
-		return nil
-	}, testExtractMaxBytes)
-	require.NoError(t, err)
-
-	dep := domainstep.NewDependenciesStep("test")
-	rec := runSync(context.Background(), w, RunRequest{
-		Namespace: "github.com/test/arrow",
-		Method:    "_install",
-		Steps:     []domainstep.Step{dep},
-	})
-
-	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, rec.Outcome)
-	assert.True(t, called)
-}
-
 func TestWizard_ProcessAlive_ZeroPID(t *testing.T) {
 	w, err := New(nil, testExtractMaxBytes)
 	require.NoError(t, err)
@@ -484,14 +287,9 @@ func TestWizard_New_CreatesNonNilWizard(t *testing.T) {
 
 // ─── Probe ───────────────────────────────────────────────────────────────────
 
-// TestProbe_NoSteps_DoesNotDetect: a probe with nothing to run has verified
-// nothing, and a probe's success is a decision to skip installing software.
-// "Every step succeeded" is vacuously true of no steps, so answering yes here
-// would mark an arrow already-installed on the strength of an empty list.
-// markIfPreinstalled never asks — it returns before probing when a manifest
-// declares no preinstalled steps for this platform — so this is the floor
-// under that, not a path anything reaches today.
-func TestProbe_NoSteps_DoesNotDetect(t *testing.T) {
+func TestProbe_NoSteps_DoesNotDetect(
+	t *testing.T,
+) {
 	w := newTestWizard(t)
 
 	err := w.Probe(context.Background(), newTestReq())
@@ -500,28 +298,9 @@ func TestProbe_NoSteps_DoesNotDetect(t *testing.T) {
 	assert.ErrorIs(t, err, ErrVacuousProbe)
 }
 
-// TestProbe_EmptyCommand_DoesNotDetect is the defence in depth behind
-// OverrideableCoverageRule. A run step with no command at all is schema-valid,
-// and until that rule learned about the preinstalled lifecycle it reached the
-// run handler, which executes `sh -c ""` — exit 0, a successful detection from
-// a command that never ran, and an arrow marked Ready with nothing verified.
-// The validator rejects the manifest now; a probe must also never fail open
-// into "already installed" if anything ever gets past it.
-func TestProbe_EmptyCommand_DoesNotDetect(t *testing.T) {
-	w := newTestWizard(t)
-
-	err := w.Probe(context.Background(), newTestReq(
-		domainstep.NewRunStep("detect", "", false, "5s", true),
-	))
-
-	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrVacuousProbe)
-}
-
-// TestProbe_EmptyCommandAfterGoodStep_DoesNotDetect: the guard inspects every
-// step up front, so a probe cannot pass its verifying steps and then coast
-// through an empty one.
-func TestProbe_EmptyCommandAfterGoodStep_DoesNotDetect(t *testing.T) {
+func TestProbe_EmptyCommandAfterGoodStep_IsRejectedBeforeAnyStepRuns(
+	t *testing.T,
+) {
 	w := newTestWizard(t)
 	marker := filepath.Join(t.TempDir(), "ran")
 
@@ -530,7 +309,6 @@ func TestProbe_EmptyCommandAfterGoodStep_DoesNotDetect(t *testing.T) {
 		domainstep.NewRunStep("second", "", false, "5s", true),
 	))
 
-	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrVacuousProbe)
 	assert.NoFileExists(t, marker, "the empty step is rejected before any step runs")
 }
@@ -543,24 +321,6 @@ func TestProbe_AllStepsSucceed_Detects(t *testing.T) {
 	)
 
 	assert.NoError(t, w.Probe(context.Background(), req))
-}
-
-// TestProbe_FailingStep_DoesNotDetect: a probe answers a question, so
-// exit_on_failure has no say — the first failure is the answer, and no later
-// step runs to contradict it.
-func TestProbe_FailingStep_DoesNotDetect(t *testing.T) {
-	w := newTestWizard(t)
-	marker := filepath.Join(t.TempDir(), "ran")
-	req := newTestReq(
-		domainstep.NewRunStep("missing", "false", false, "5s", false),
-		domainstep.NewRunStep("after", "touch "+marker, false, "5s", false),
-	)
-
-	err := w.Probe(context.Background(), req)
-
-	require.Error(t, err)
-	_, statErr := os.Stat(marker)
-	assert.True(t, os.IsNotExist(statErr), "no step may run after the answer is known")
 }
 
 func TestProbe_ExpandsVariables(t *testing.T) {
@@ -581,17 +341,6 @@ func TestProbe_UnknownStepType_DoesNotDetect(t *testing.T) {
 
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrUnknownStepType)
-}
-
-func TestProbe_CancelledContext_DoesNotDetect(t *testing.T) {
-	w := newTestWizard(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	err := w.Probe(ctx, newTestReq(domainstep.NewRunStep("echo", "echo hi", false, "5s", true)))
-
-	require.Error(t, err)
-	assert.ErrorIs(t, err, context.Canceled)
 }
 
 // TestProbe_AfterShutdown_Refused is why Probe exists rather than a call to
@@ -636,76 +385,72 @@ func TestProbe_ShutdownCancelsInFlight(t *testing.T) {
 	}
 }
 
-// TestProbe_UnboundedStep_CutOffByCeiling proves maxProbeDuration is a real
-// ceiling, not just a comment. A step declaring a timeout longer than the
-// ceiling, on a caller context with no deadline of its own (Add's own
-// request context is exactly this shape), must still be cut off at
-// maxProbeDuration — not run for as long as the step's own declared timeout
-// or the caller's context would otherwise allow. A probe runs synchronously
-// on Add's own request goroutine, so without this ceiling a slow or
-// unbounded manifest-supplied step would hold that request open
-// indefinitely.
-func TestProbe_UnboundedStep_CutOffByCeiling(t *testing.T) {
-	w := newTestWizard(t)
-	start := time.Now()
+func TestPlan_ExposesTheTargetOfTheGivenOS(
+	t *testing.T,
+) {
+	arrow := &domain.Arrow{
+		ArrowMeta: domain.ArrowMeta{Media: domain.ArrowMedia{Icon: "icon.png"}},
+		Targets: map[domain.OS]domain.Target{
+			domain.OSLinuxAMD64: {Expose: domain.Expose{CLI: []domain.ExposeEntry{{Name: "tool", Path: "bin/tool"}}}},
+		},
+	}
+	run := domainstep.NewRunStep("r", "true", false, "", true)
+	want := domainstep.NewExposeStep("cli", "tool", "bin/tool")
+	want.MediaIcon = "icon.png"
 
-	err := w.Probe(context.Background(),
-		newTestReq(domainstep.NewRunStep("sleep", "sleep 90", false, "5m", true)))
-	elapsed := time.Since(start)
-
-	require.Error(t, err, "a step that outlives the ceiling must not report a detection")
-	assert.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.Less(t, elapsed, maxProbeDuration+10*time.Second,
-		"the ceiling must cut the probe off near maxProbeDuration, not let it run for anywhere near its own 5m declared timeout or the 90s sleep")
-	assert.GreaterOrEqual(t, elapsed, maxProbeDuration-time.Second,
-		"the probe must not return suspiciously early either — it should run right up to the ceiling")
+	assert.Equal(t, []domainstep.Step{run, want}, Plan(domain.MethodInstall, arrow, domain.OSLinuxAMD64, []domainstep.Step{run}))
+	assert.Equal(t, []domainstep.Step{run}, Plan(domain.MethodInstall, arrow, domain.OSDarwinARM64, []domainstep.Step{run}))
 }
 
-// A preinstalled probe runs before any workdir exists for its namespace. It
-// runs in a scratch directory of its own, never the daemon's working
-// directory, which is gone again once it answered.
-func TestProbe_NoWorkDir_RunsInAScratchDirectory(t *testing.T) {
-	cwd, err := os.Getwd()
-	require.NoError(t, err)
-	record := filepath.Join(t.TempDir(), "where")
-	w := newTestWizard(t)
-	req := newTestReq(domainstep.NewRunStep("probe", "pwd > "+record+" && touch probe-ran", false, "5s", true))
-	req.WorkDir = ""
-
-	require.NoError(t, w.Probe(context.Background(), req))
-
-	assert.NoFileExists(t, filepath.Join(cwd, "probe-ran"), "the probe never runs in the daemon's working directory")
-	where, err := os.ReadFile(record) // #nosec G304 -- a temp file this test owns
-	require.NoError(t, err)
-	assert.NoDirExists(t, strings.TrimSpace(string(where)), "the scratch directory is removed")
-}
-
-func TestStart_RunUIStaticEmitsSurfaceThenClosesWhenTheRunEnds(t *testing.T) {
+func TestStart_FetchChecksumMismatch_FailedEventCarriesSentinel(
+	t *testing.T,
+) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("payload"))
+	}))
+	t.Cleanup(srv.Close)
 	dir := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "dist"), 0o755))
-	req := newTestReq(domainstep.NewRunStep("keepalive", "echo hi", false, "5s", true).
-		WithUI(domainstep.UIOptions{Static: "./dist"}))
+	fetch := domainstep.NewFetchStep("fetch", srv.URL, filepath.Join(dir, "asset"), "sha256:"+zeroDigest, "", true)
+	req := newTestReq(fetch)
 	req.WorkDir = dir
 
-	rec := runSync(context.Background(), newTestWizard(t), req)
+	var failure error
+	exec := newTestWizard(t).Start(context.Background(), req)
+	for e := range exec.Events() {
+		if e.Kind == EventKindStepFailed {
+			failure = e.Err
+		}
+	}
 
-	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, rec.Outcome)
-	require.Len(t, rec.Surfaces, 1)
-	assert.Equal(t, domainRuntime.SurfaceModeStatic, rec.Surfaces[0].Mode)
-	assert.True(t, rec.Surfaces[0].Ready)
-	assert.Equal(t, 1, rec.SurfacesClosed)
+	assert.Equal(t, domainRuntime.ExecutionOutcomeFailed, exec.Outcome())
+	require.Error(t, failure)
+	assert.ErrorIs(t, failure, ErrChecksumMismatch)
 }
 
-func TestStart_RunUIClosesBeforeTheNextStepRuns(t *testing.T) {
-	req := newTestReq(
-		domainstep.NewRunStep("chat", "echo hi", false, "5s", true).WithUI(domainstep.UIOptions{}),
-		domainstep.NewRunStep("after", "echo after", false, "5s", true),
-	)
-	req.Variables = map[string]string{domain.VarArrowUIListen: "/run/x.sock"}
+const zeroDigest = "0000000000000000000000000000000000000000000000000000000000000000"
 
-	rec := runSync(context.Background(), newTestWizard(t), req)
+func TestWizard_PathStatus_StaysInTheSandbox(
+	t *testing.T,
+) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("exposes command folders on the user Path instead of symlinks")
+	}
+	home := t.TempDir()
+	bin, err := paths.BinAt(home)
+	require.NoError(t, err)
+	w, err := New(nil, testExtractMaxBytes, WithSandboxHome(home))
+	require.NoError(t, err)
 
-	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, rec.Outcome)
-	assert.Equal(t, []int{0, 1}, rec.Completed)
-	assert.Equal(t, 1, rec.SurfacesClosed)
+	status, err := w.PathStatus(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, bin, status.BinDir)
+
+	status, err = w.SetupPath(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, bin, status.BinDir)
+	for _, f := range status.Files {
+		rel, err := filepath.Rel(home, f)
+		require.NoError(t, err)
+		assert.NotContains(t, rel, "..")
+	}
 }

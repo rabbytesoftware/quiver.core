@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/compiler"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/fletcher"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/hosts"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/internal/parser"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
 	resolvers "github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver/resolvers"
@@ -19,106 +19,64 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/versioning"
 )
 
-// Manifold resolves arrow and quiver manifests from remote git repositories.
-// Given a namespace it fetches the YAML manifest, validates and parses it,
-// then validates the result with business rules.
 type Manifold interface {
-	// ResolveArrow fetches and validates an ArrowManifest for the given namespace.
-	// The returned aggregate includes compiled OS-specific targets in manifest.Targets.
-	// Also returns the raw manifest bytes and the filename it was resolved from.
-	// The returned arrow carries no Namespace, except when Fletcher drafted it
-	// from a ref other than the one namespace named (a branch whose release
-	// assets live under a tag): then Namespace is the bare namespace at the
-	// ref actually drafted, which is the revision the arrow really is.
 	ResolveArrow(
 		ctx context.Context,
 		namespace domain.Namespace,
 	) (*domain.Arrow, []byte, string, error)
 
-	// ResolveArrowAt fetches and validates an ArrowManifest at an explicit path
-	// within its repository, skipping the owning-collection lookup ResolveArrow
-	// performs for a quiver-hosted namespace. Use this when the caller already
-	// knows the arrow's location — e.g. Follow, which just derived it from the
-	// collection's own arrow list — to avoid re-resolving that same collection
-	// once per local arrow.
+	ResolveFoundArrow(
+		ctx context.Context,
+		namespace domain.Namespace,
+	) (*domain.Arrow, []byte, string, error)
+
 	ResolveArrowAt(
 		ctx context.Context,
 		namespace domain.Namespace,
 		path string,
 	) (*domain.Arrow, []byte, string, error)
 
-	// ResolveCollection fetches and validates a Quiver for the given namespace.
 	ResolveCollection(
 		ctx context.Context,
 		namespace domain.Namespace,
 	) (*domain.Collection, error)
 
-	// ParseCollection translates and validates a raw quiver manifest (YAML or QUIVER.md bytes)
-	// without fetching from a remote source. Derives local arrow namespaces from ns.
 	ParseCollection(
 		data []byte,
 		ns domain.Namespace,
 	) (*domain.Collection, error)
 
-	// ParseArrow translates and validates a raw YAML arrow manifest without
-	// fetching from a remote source. Returns RuleErrors if validation fails.
 	ParseArrow(
 		data []byte,
 	) (*domain.Arrow, error)
 
-	// ListChannels buckets every tag a namespace's repository publishes
-	// into its channel. The repository's default branch is included as one
-	// more pointer channel only when the repository has no tags at all —
-	// not merely no ordered channels, genuinely zero tags of any kind,
-	// ordered or pointer: a repository that has cut even a single
-	// non-version tag already has a real channel to offer, so the moving
-	// default branch is never listed alongside it. It never fails just
-	// because the repository has no default branch — that only shrinks the
-	// result.
 	ListChannels(
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]ChannelInfo, error)
 
-	// Snapshot reads every tag, branch and the HEAD branch of ns's
-	// repository in one round trip, cached for the manifold's cache TTL.
 	Snapshot(
 		ctx context.Context,
 		ns domain.Namespace,
 	) (domain.RefSnapshot, error)
 
-	// FreshSnapshot is Snapshot read live from the remote, refreshing the
-	// cache: for a decision that must not act on a view up to a TTL old.
 	FreshSnapshot(
 		ctx context.Context,
 		ns domain.Namespace,
 	) (domain.RefSnapshot, error)
 
-	// ResolveArrowAtCommit fetches ns's manifest at commit, the commit ref
-	// resolved to, and returns it stamped with ns itself. Raw-file hosts serve
-	// a commit SHA as a ref; the clone path only checks out tags and branches,
-	// so when the fetch at the commit fails it falls back to ref — never to
-	// ns's own selector, which need not name a git ref at all — and the caller
-	// verifies the commit afterwards. A manifest that fetched but is invalid
-	// never falls back.
 	ResolveArrowAtCommit(
 		ctx context.Context,
 		ns domain.Namespace,
 		ref string,
 		commit string,
 	) (*domain.Arrow, []byte, string, error)
+
+	RepoMetadata(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (domain.RepoMetadata, error)
 }
-
-// ErrInvalidManifest reports that manifest content — fetched or handed in
-// directly — failed to become a valid domain.Arrow: bad YAML, a ruleset
-// violation, or a compile/post-compile validation failure. It wraps every
-// error ParseArrow returns, so a caller can tell "the content is bad" apart
-// from a resolver-layer fetch failure without inspecting error text.
-var ErrInvalidManifest = errors.New("manifold: invalid manifest")
-
-// ErrArrowNotInCollection reports that a quiver-hosted namespace's AUID has
-// no matching entry in its owning collection's current arrow list.
-var ErrArrowNotInCollection = errors.New("manifold: arrow not found in its collection")
 
 // StableChannel is the channel a tag belongs to when it carries no channel
 // suffix at all.
@@ -144,9 +102,7 @@ const defaultManifoldCacheTTL = time.Hour
 
 type manifold struct {
 	rsv       resolver.Resolver
-	trs       translator.Translator
-	cmp       compiler.Compiler
-	rls       ruleset.Ruleset
+	parser    parser.Parser
 	hosts     HostLookup
 	timeout   time.Duration
 	fl        fletcher.Fletcher
@@ -196,10 +152,8 @@ func newManifold(
 	}
 
 	return withOptions(&manifold{
-		rsv:       resolver.New(fetchTimeout, lookup),
-		trs:       translator.NewTranslator(),
-		cmp:       compiler.New(),
-		rls:       ruleset.New(),
+		rsv:       resolver.New(fetchTimeout, lookup, ""),
+		parser:    parser.New(translator.NewTranslator(), compiler.New(), ruleset.New()),
 		hosts:     lookup,
 		timeout:   fetchTimeout,
 		snapshots: versioning.New(crs, clock, cacheTTL),
@@ -221,10 +175,6 @@ func NewWithResolvers(
 	return NewWithResolversAndClock(rsv, crs, lookup, time.Now, opts...)
 }
 
-// NewWithResolversAndClock is NewWithResolvers with an injectable clock, so
-// the integration test harness (tests/kit) can advance time deterministically
-// past cacheTTL — including the real, config-derived production default —
-// without a real sleep, the same way NewWithClock does for New.
 func NewWithResolversAndClock(
 	rsv resolver.Resolver,
 	crs resolvers.ConstraintResolver,
@@ -234,9 +184,7 @@ func NewWithResolversAndClock(
 ) Manifold {
 	return withOptions(&manifold{
 		rsv:       rsv,
-		trs:       translator.NewTranslator(),
-		cmp:       compiler.New(),
-		rls:       ruleset.New(),
+		parser:    parser.New(translator.NewTranslator(), compiler.New(), ruleset.New()),
 		hosts:     hosts.Or(lookup),
 		snapshots: versioning.New(crs, clock, defaultManifoldCacheTTL),
 	}, opts)
@@ -257,6 +205,25 @@ func (m *manifold) ResolveArrow(
 	namespace domain.Namespace,
 ) (*domain.Arrow, []byte, string, error) {
 	raw, filename, err := m.resolveArrowBytes(ctx, namespace)
+	return m.arrowFrom(ctx, namespace, raw, filename, err)
+}
+
+func (m *manifold) ResolveFoundArrow(
+	ctx context.Context,
+	namespace domain.Namespace,
+) (*domain.Arrow, []byte, string, error) {
+	rawFilesOnly := &manifold{rsv: m.rsv.RawFilesOnly(), parser: m.parser}
+	raw, filename, err := rawFilesOnly.resolveArrowBytes(ctx, namespace)
+	return m.arrowFrom(ctx, namespace, raw, filename, err)
+}
+
+func (m *manifold) arrowFrom(
+	ctx context.Context,
+	namespace domain.Namespace,
+	raw []byte,
+	filename string,
+	err error,
+) (*domain.Arrow, []byte, string, error) {
 	draftedFrom := ""
 	if err != nil && m.fl != nil {
 		raw, filename, draftedFrom, err = m.fl.Recover(ctx, namespace, err)
@@ -338,28 +305,14 @@ func (m *manifold) resolveLocalArrowPath(
 func (m *manifold) ParseArrow(
 	data []byte,
 ) (*domain.Arrow, error) {
-	module, err := m.trs.Arrow(data)
-	if err != nil {
-		return nil, fmt.Errorf("manifold: parse arrow: %w: %w", ErrInvalidManifest, err)
-	}
+	return m.parser.Arrow(data)
+}
 
-	if readme, ok := m.trs.ExtractReadme(data); ok {
-		module.Manifest.Readme = readme
-	}
-
-	if err := m.rls.ValidatePrecompile(module.Manifest, module.Precompiled); err != nil {
-		return nil, fmt.Errorf("manifold: parse arrow: %w: %w", ErrInvalidManifest, err)
-	}
-
-	if err := m.cmp.Compile(module.Manifest, module.Precompiled, module.Selector); err != nil {
-		return nil, fmt.Errorf("manifold: parse arrow: %w: %w", ErrInvalidManifest, err)
-	}
-
-	if err := m.rls.ValidateCompiled(module.Manifest); err != nil {
-		return nil, fmt.Errorf("manifold: parse arrow: %w: %w", ErrInvalidManifest, err)
-	}
-
-	return module.Manifest, nil
+func (m *manifold) ParseCollection(
+	data []byte,
+	ns domain.Namespace,
+) (*domain.Collection, error) {
+	return m.parser.Collection(data, ns)
 }
 
 func (m *manifold) ListChannels(
@@ -387,34 +340,12 @@ func (m *manifold) FreshSnapshot(
 	return m.snapshots.FreshSnapshot(ctx, ns)
 }
 
-func (m *manifold) ResolveLatestStable(
-	ctx context.Context,
-	ns domain.Namespace,
-) (string, error) {
-	snap, err := m.Snapshot(ctx, ns)
-	if err != nil {
-		return "", fmt.Errorf("manifold: latest stable: %w", err)
-	}
-	latest, ok := versioning.LatestStable(snap)
-	if !ok {
-		return "", fmt.Errorf("manifold: latest stable %s: %w", ns, models.ErrNoLatestStable)
-	}
-	return latest, nil
-}
-
-func (m *manifold) ResolveDefaultBranch(
-	ctx context.Context,
-	ns domain.Namespace,
-) (branch, hash string, err error) {
-	snap, err := m.Snapshot(ctx, ns)
-	if err != nil {
-		return "", "", fmt.Errorf("manifold: default branch: %w", err)
-	}
-	branch, hash, ok := versioning.DefaultBranch(snap)
-	if !ok {
-		return "", "", fmt.Errorf("manifold: default branch %s: %w", ns, versioning.ErrUnknownSelector)
-	}
-	return branch, hash, nil
+func isFinal(
+	err error,
+) bool {
+	var busy *resolver.HostBusyError
+	tooLarge := errors.Is(err, resolver.ErrRepositoryTooLarge) || errors.Is(err, resolver.ErrManifestTooLarge)
+	return tooLarge || errors.Is(err, ErrInvalidManifest) || errors.As(err, &busy)
 }
 
 func (m *manifold) ResolveArrowAtCommit(
@@ -423,10 +354,22 @@ func (m *manifold) ResolveArrowAtCommit(
 	ref string,
 	commit string,
 ) (*domain.Arrow, []byte, string, error) {
-	arrow, raw, filename, err := m.ResolveArrow(ctx, ns.WithRef(commit))
-	fallBack := ref != "" && ref != commit && !errors.Is(err, ErrInvalidManifest)
-	if err != nil && fallBack {
-		arrow, raw, filename, err = m.ResolveArrow(ctx, ns.WithRef(ref))
+	return arrowAtCommit(ctx, ns, ref, commit, m.ResolveArrow)
+}
+
+func arrowAtCommit(
+	ctx context.Context,
+	ns domain.Namespace,
+	ref string,
+	commit string,
+	resolve func(
+		ctx context.Context,
+		namespace domain.Namespace,
+	) (*domain.Arrow, []byte, string, error),
+) (*domain.Arrow, []byte, string, error) {
+	arrow, raw, filename, err := resolve(ctx, ns.WithRef(commit))
+	if err != nil && ref != "" && ref != commit && !isFinal(err) {
+		arrow, raw, filename, err = resolve(ctx, ns.WithRef(ref))
 	}
 	if err != nil {
 		return nil, nil, "", fmt.Errorf("manifold: resolve arrow %s at %s (commit %s): %w", ns, ref, commit, err)
@@ -437,29 +380,6 @@ func (m *manifold) ResolveArrowAtCommit(
 
 	arrow.Namespace = ns
 	return arrow, raw, filename, nil
-}
-
-// NotARelease is the error for a draft DraftedElsewhere reports: to every
-// caller, the ref holds no manifest.
-func NotARelease(
-	arrow *domain.Arrow,
-) error {
-	return fmt.Errorf("drafted from %s: %w: %w",
-		arrow.Namespace.Ref(), resolver.ErrManifestNotFound, fletcher.NotFletchableError{Reason: fletcher.ReasonNotARelease})
-}
-
-// DraftedElsewhere reports whether arrow is a draft Fletcher built from a
-// release other than the one at ref — what it does for a branch of a
-// repository with no manifest, which publishes no release of its own. Such
-// a draft is not what ref holds, so no row following ref is built from it.
-func DraftedElsewhere(
-	arrow *domain.Arrow,
-	ref string,
-) bool {
-	if arrow.Namespace == "" || ref == "" || arrow.Origin() != domain.ArrowOriginInferred {
-		return false
-	}
-	return arrow.Namespace.Ref() != ref && !strings.EqualFold(arrow.Namespace.Ref(), ref)
 }
 
 func (m *manifold) ResolveCollection(
@@ -473,84 +393,13 @@ func (m *manifold) ResolveCollection(
 	return m.ParseCollection(data, namespace)
 }
 
-func (m *manifold) ParseCollection(
-	data []byte,
+func (m *manifold) RepoMetadata(
+	ctx context.Context,
 	ns domain.Namespace,
-) (*domain.Collection, error) {
-	mod, err := m.trs.Collection(data)
-	if err != nil {
-		return nil, err
+) (domain.RepoMetadata, error) {
+	host, ok := m.hosts(ns)
+	if !ok {
+		return domain.RepoMetadata{}, fmt.Errorf("manifold: repo metadata %s: %w", ns, ErrNoHost)
 	}
-
-	if err := m.rls.ValidateCollectionEntries(mod.Entries); err != nil {
-		return nil, err
-	}
-
-	arrows, err := deriveArrows(mod.Entries, ns)
-	if err != nil {
-		return nil, err
-	}
-
-	coll := mod.Manifest
-	coll.Namespace = ns
-	coll.Arrows = arrows
-
-	if err := m.rls.ValidateCollection(&coll); err != nil {
-		return nil, err
-	}
-	return &coll, nil
-}
-
-func deriveArrows(
-	entries []domain.CollectionArrowEntry,
-	collNS domain.Namespace,
-) ([]domain.CollectionArrow, error) {
-	bare := collNS.BareNamespace()
-	ref := collNS.Ref()
-	arrows := make([]domain.CollectionArrow, 0, len(entries))
-	for _, e := range entries {
-		arrow, err := deriveArrow(e, bare, ref)
-		if err != nil {
-			return nil, err
-		}
-		arrows = append(arrows, arrow)
-	}
-	return arrows, nil
-}
-
-// deriveArrow settles a local member's namespace and on-disk location. The
-// member lives inside the collection's own repository, at the collection's
-// own commit, so its ref is the collection's — there is no other revision it
-// could be at. Its identity (AUID) is the entry's explicit auid if given,
-// else the last segment of its path — the path itself, in full, is kept as
-// SourcePath so the file can live anywhere in the repository, not only at
-// its root.
-func deriveArrow(
-	e domain.CollectionArrowEntry,
-	bare domain.Namespace,
-	ref string,
-) (domain.CollectionArrow, error) {
-	if e.Namespace != "" {
-		return domain.CollectionArrow{Namespace: domain.Namespace(e.Namespace), IsLocal: false}, nil
-	}
-
-	// A ref authored on the path is the collection's ref restated; strip it
-	// the same way Namespace itself would, rather than believe it.
-	sourcePath := domain.Namespace(strings.Trim(e.Path, "/")).BareNamespace().String()
-
-	auid := e.AUID
-	if auid == "" {
-		segments := strings.Split(sourcePath, "/")
-		auid = segments[len(segments)-1]
-	}
-	if auid == "" {
-		return domain.CollectionArrow{}, fmt.Errorf("manifold: arrow path %q produces an empty namespace segment", e.Path)
-	}
-
-	local := domain.Namespace(string(bare) + "/" + auid)
-	return domain.CollectionArrow{
-		Namespace:  local.WithRef(ref),
-		IsLocal:    true,
-		SourcePath: sourcePath,
-	}, nil
+	return host.RepoMetadata(ctx, ns)
 }

@@ -642,3 +642,70 @@ func TestDrainExecution_ExecuteSuccess_MarkLastUsedError_NoopAndLogged(t *testin
 	require.NoError(t, err)
 	assert.Equal(t, domain.ArrowStateReady, got.State)
 }
+
+type emitNamedCmd struct {
+	ns        domain.Namespace
+	eventName string
+}
+
+func (c emitNamedCmd) AggregateID() string { return c.ns.String() }
+
+func (c emitNamedCmd) EventName() string { return c.eventName }
+
+func (c emitNamedCmd) ShouldSnapshot() bool { return false }
+
+func (c emitNamedCmd) Validate(
+	_ *domainRuntime.ArrowRuntime,
+) error {
+	return nil
+}
+
+func (c emitNamedCmd) EmitEvent(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
+	if current != nil {
+		return *current
+	}
+	return domainRuntime.ArrowRuntime{Ref: c.ns}
+}
+
+func TestHooks_CallBackWithTheRuntimeOfTheirEvent(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name     string
+		topic    string
+		register func(h runtimeinternal.Hooks, fn func(ctx context.Context, rt domainRuntime.ArrowRuntime)) error
+	}{
+		{name: "OnRuntimeEnded", topic: "runtime.ended.", register: runtimeinternal.Hooks.OnRuntimeEnded},
+		{name: "OnRuntimeEndedDurable", topic: "runtime.ended.", register: runtimeinternal.Hooks.OnRuntimeEndedDurable},
+		{name: "OnRuntimeBegun", topic: "runtime.begun.", register: runtimeinternal.Hooks.OnRuntimeBegun},
+		{name: "OnRuntimeRecovered", topic: "runtime.recovered.", register: runtimeinternal.Hooks.OnRuntimeRecovered},
+		{name: "OnRuntimeDetached", topic: "runtime.detached.", register: runtimeinternal.Hooks.OnRuntimeDetached},
+		{name: "OnRuntimePIDRecorded", topic: "runtime.pid_recorded.", register: runtimeinternal.Hooks.OnRuntimePIDRecorded},
+		{name: "OnRuntimeSurfaceSet", topic: "runtime.surface_set.", register: runtimeinternal.Hooks.OnRuntimeSurfaceSet},
+		{name: "OnRuntimeOutdated", topic: "runtime.outdated.", register: runtimeinternal.Hooks.OnRuntimeOutdated},
+		{name: "OnRuntimeOutdatedCleared", topic: "runtime.outdated_cleared.", register: runtimeinternal.Hooks.OnRuntimeOutdatedCleared},
+		{name: "OnRuntimeStepAdvanced", topic: "runtime.step_advanced.", register: runtimeinternal.Hooks.OnRuntimeStepAdvanced},
+		{name: "OnRuntimePreinstalled", topic: "runtime.preinstalled.", register: runtimeinternal.Hooks.OnRuntimePreinstalled},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			axRuntime := newTestAsynxRuntimeForHooks(t)
+			ns := domain.Namespace("github.com/user/repo@v1.0.0")
+			called := make(chan domainRuntime.ArrowRuntime, 1)
+			require.NoError(t, tc.register(runtimeinternal.NewHooks(axRuntime), sendTo(called)))
+
+			_, err := axRuntime.Send(context.Background(), emitNamedCmd{ns: ns, eventName: tc.topic + ns.String()})
+			require.NoError(t, err)
+
+			assert.Equal(t, ns, (<-called).Ref)
+		})
+	}
+}
+
+func sendTo(
+	called chan<- domainRuntime.ArrowRuntime,
+) func(context.Context, domainRuntime.ArrowRuntime) {
+	return func(_ context.Context, rt domainRuntime.ArrowRuntime) { called <- rt }
+}

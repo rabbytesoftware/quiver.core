@@ -7,8 +7,8 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/libs"
-	"github.com/rabbytesoftware/quiver.core/internal/api/libs/apierr"
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/platform"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 )
 
@@ -28,8 +28,6 @@ func New(
 	return &Handlers{svc: svc, pathSvc: pathSvc, sysSvc: sysSvc}
 }
 
-// Config returns the daemon configuration.
-//
 // @Summary      Read the daemon configuration
 // @Description  Returns the configuration three ways at once: running is what this process is using, configured is what the next start will use, and defaults is what ships in the binary.
 // @Description
@@ -41,19 +39,18 @@ func New(
 // @Success      200  {object}  libs.QueryResponse{data=apidto.ConfigDTO}
 // @Failure      500  {object}  libs.ErrResponse  "The configuration file could not be read"
 // @Router       /config [get]
-func (h *Handlers) Config(c *gin.Context) {
+func (h *Handlers) Config(
+	c *gin.Context,
+) {
 	view, err := h.svc.Get(c.Request.Context())
 	if err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, "", err)
+		libs.WriteFailure(c, err, "")
 		return
 	}
 
 	libs.WriteQueryOK(c, apidto.ConfigDTOFrom(view))
 }
 
-// PatchConfig changes the daemon configuration.
-//
 // @Summary      Change the daemon configuration
 // @Description  Applies a sparse configuration change. A field left out of the body is untouched, a field set to null is restored to its default, and a field carrying a value is set to it.
 // @Description
@@ -68,7 +65,9 @@ func (h *Handlers) Config(c *gin.Context) {
 // @Failure      400   {object}  libs.ErrResponse  "Body could not be read"
 // @Failure      422   {object}  libs.QueryResponse{data=apidto.ConfigPatchResultDTO}  "Every setting in the body was refused; rejected names each one and why"
 // @Router       /config [patch]
-func (h *Handlers) PatchConfig(c *gin.Context) {
+func (h *Handlers) PatchConfig(
+	c *gin.Context,
+) {
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
 		libs.WriteErr(c, http.StatusBadRequest, "body could not be read", "")
@@ -77,13 +76,10 @@ func (h *Handlers) PatchConfig(c *gin.Context) {
 
 	result, err := h.svc.Patch(c.Request.Context(), body)
 	if err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, "", err)
+		libs.WriteFailure(c, err, "")
 		return
 	}
 
-	// A body whose settings were all refused reports every reason rather than
-	// collapsing them into one message, so a client can mark each field.
 	if len(result.Applied) == 0 && len(result.Rejected) > 0 {
 		libs.WriteQueryWithStatus(
 			c, http.StatusUnprocessableEntity, apidto.ConfigPatchResultDTOFrom(result),
@@ -106,8 +102,7 @@ func (h *Handlers) PathStatus(
 ) {
 	st, err := h.pathSvc.Status(c.Request.Context())
 	if err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, "", err)
+		libs.WriteFailure(c, err, "")
 		return
 	}
 
@@ -126,8 +121,7 @@ func (h *Handlers) SetupPath(
 ) {
 	st, err := h.pathSvc.Setup(c.Request.Context())
 	if err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, "", err)
+		libs.WriteFailure(c, err, "")
 		return
 	}
 
@@ -149,10 +143,22 @@ func (h *Handlers) Shutdown(
 ) {
 	info, err := h.sysSvc.Shutdown(c.Request.Context())
 	if err != nil {
-		status, msg := apierr.StatusAndMessage(err)
-		libs.WriteErr(c, status, msg, "", err)
+		libs.WriteFailure(c, err, "")
 		return
 	}
 
 	libs.WriteQueryOK(c, apidto.ShutdownDTOFrom(info))
+}
+
+// @Summary      Read the daemon's platform
+// @Description  Names the machine this daemon runs on as os/architecture, the same names a manifest's targets and compatible_os use.
+// @Tags         system
+// @Produce      json
+// @Success      200  {object}  libs.QueryResponse{data=platform.DTO}
+// @Failure      401  {object}  libs.ErrResponse
+// @Router       /system/platform [get]
+func (h *Handlers) Platform(
+	c *gin.Context,
+) {
+	libs.WriteQueryOK(c, platform.DTO{Platform: string(h.sysSvc.Platform(c.Request.Context()))})
 }

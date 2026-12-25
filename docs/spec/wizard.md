@@ -11,6 +11,8 @@ The package layout under `internal/engine/wizard/`:
 | Path | Role |
 |------|------|
 | `wizard.go` | Public `Wizard` interface, `New` + `WithSandboxHome`, `Start`, `Probe`, `Shutdown`, `ProcessAlive`, `PathStatus`, `SetupPath`, and the `Plan` function |
+| `internal/runner/` | The run itself: the dispatch table, running a request's steps in order, one step by itself, and a run's `expose` steps in one pass |
+| `internal/probe/` | Steps run as a yes or no question: what a probe must have to be answerable, its scratch directory and its time limit |
 | `internal/models/` | `RunRequest`, `Event`, `EventKind`, `Execution`, `ExecutionImpl` |
 | `internal/step/` | `Handler[S]` generic interface, `Request` carrier |
 | `internal/step/run/` | `RunStep` handler — spawns OS processes |
@@ -21,7 +23,7 @@ The package layout under `internal/engine/wizard/`:
 | `internal/step/portable/` | `PortableStep` handler — materializes an AppImage, `.dmg`, archive or bare executable as a Quiver-owned app; its `internal/install` places the files, writes `${WORKDIR}/.quiver-apps.json` and anchors paths to the workdir |
 | `internal/step/expose/` | `Plan` (the synthetic `expose`/`unexpose` steps of a run) and the `ExposeStep`/`UnexposeStep` bridge to `internal/shelf`: applies a run's expose steps in one shelf pass and reports each entry's outcome; removes the entries owned by the run's workdir |
 | `internal/shelf/` | Places and removes an arrow's `expose` entries on the host (CLI commands, desktop entries) and reports/sets up `PATH`. `shelf.go` only orchestrates; `internal/platform.ForOS` composes, once, the OS's strategies from `internal/{cli,desktop/bundle,desktop/xdg,desktop/lnk,pathenv}` over `internal/{host,discover,ownership,fsguard,userpath,models}` (host layout, `auto` resolution, entry ownership, path guards, the Windows user `Path`, shared types); `mocks/` holds the test doubles |
-| `internal/unpack/` | Archive, AppImage and DMG extraction behind a safety `Guard` (path-escape, symlink, size and entry-count limits); shared by `extract` and `portable`. Its `internal/{archive,appimage,dmg,guard,models}` hold the formats and the guard, `mocks/` the fixture builders |
+| `internal/unpack/` | Archive, AppImage and DMG extraction behind a safety `Guard` (path-escape, symlink, size and entry-count limits); shared by `extract` and `portable`. Its `internal/{archive,appimage,dmg,guard,models}` hold the formats and the guard, `mocks/` the fixture builders. Unpacked folders and AppImage launchers are 0755, because the user's programs enter and run them; the Makefile excludes gosec's permission checks for those two files |
 | `internal/workfs/` | Path containment (`Inside`), relocation and the rename-aside `Swap` shared by `portable`, `unpack` and the shelf |
 | `internal/runtime/` | Process spawn/signal sub-engine (see `runtime.md`) |
 | `internal/mocks/` | Test doubles |
@@ -36,10 +38,10 @@ The Wizard holds no per-namespace state. Concretely, the `wizard` struct contain
 
 | Field | Purpose |
 |-------|---------|
-| `dispatch` | Read-only `StepType → DispatchFn` table populated in `New` |
+| `runner` | Runs the steps of a request. Holds a read-only `StepType → handler` table, filled when it is built |
 | `runtime` | The shared process sub-engine |
 | `shutdownCtx` / `cancel` | A single root context cancelled by `Shutdown` to abort every active run |
-| `wg` | Tracks active `Start` goroutines so `Shutdown` can wait for them |
+| `wg` | Tracks the one-shot runs, the runs that hold a surface and the probes, so `Shutdown` can wait for them |
 | `done` | Closed once `wg` drains, signaling `Shutdown` completion |
 | `mu` / `shutting` / `shutdownOnce` | Guards re-entrant or post-shutdown `Start` calls |
 
@@ -80,7 +82,16 @@ To stop a running `_execute`, the app layer cancels the per-execution context (o
 
 `New(depExec stepdeps.Executor, extractMaxBytes int64, opts ...Option) (Wizard, error)`
 
-The first argument is the dependency-step executor function. Passing `nil` makes every `DependenciesStep` a no-op (used in tests and in lifecycles where dependency resolution is delegated outside the wizard). The second is the uncompressed-size cap the `extract` and `portable` handlers enforce (the engine container passes `arrows.extract_max_bytes`). `WithSandboxHome(home)` keeps every exposed entry and the `PATH` the wizard reports inside `home` instead of the user's real home; the engine container passes it whenever it runs under `WithHomeDir`, so tests never touch the real `~/.quiver/bin`, desktop entries or `/Applications`. The constructor builds the runtime sub-engine via `runtime.New()` (which fails with `ErrUnsupportedOS` outside `darwin`/`linux`/`windows`) and the shelf, then registers the built-in handlers in the dispatch table.
+The first argument is the dependency-step executor function. Passing `nil` makes every `DependenciesStep` a no-op (used in tests and in lifecycles where dependency resolution is delegated outside the wizard). The second is the uncompressed-size cap the `extract` and `portable` handlers enforce (the engine container passes `arrows.extract_max_bytes`). `WithSandboxHome(home)` keeps every exposed entry and the `PATH` the wizard reports inside `home` instead of the user's real home; the engine container passes it whenever it runs under `WithHomeDir`, so tests never touch the real `~/.quiver/bin`, desktop entries or `/Applications`. The constructor builds the runtime sub-engine via `runtime.New()` (which fails with `ErrUnsupportedOS` outside `darwin`/`linux`/`windows`) and the shelf, and hands both to `internal/runner`, which registers the built-in handlers in its dispatch table.
+
+### Probe
+
+`Probe(ctx, req)` runs `req.Steps` on the calling goroutine and answers with its error: `nil` only when every step succeeded, and the first step that fails is the answer, whatever its `ExitOnFailure`. There is no `Execution` and nobody to hear events, so the steps run with a nil `Emit`.
+
+- **It can't say yes to nothing.** Success means the software is already installed and its install is skipped. A request with no steps, or with a `run` step whose command is empty on this OS (`sh -c ""` exits 0), is refused with `ErrVacuousProbe` before anything runs. A fetch without a URL and a signal without a PID fail by themselves.
+- **It ends.** A probe runs inside the request that adds an arrow (`POST /v0/arrow/:ns`), so `probe.MaxDuration` (30 seconds) bounds the whole of it, whatever timeouts the manifest declares.
+- **It has its own directory.** Before an arrow is added it has no workdir, so a request without one gets a temporary directory, removed afterwards. It never runs in the daemon's working directory.
+- **It ends with the daemon.** `Shutdown` cancels it and waits for it like a one-shot method; one that arrives later is refused with `ErrShuttingDown`.
 
 ### RunRequest
 
@@ -158,10 +169,11 @@ The dispatch table is fixed at construction time. Eight step types map to eight 
 
 ### Exposure
 
-Placing an arrow's `expose` entries on the host is a side effect of running its lifecycle, so it happens inside the wizard run. The wizard plans the steps itself: `wizard.Plan(method, arrow, os, steps)`, which the runtime repository's `plannedAssembler` applies to every assembled run before the run is recorded, so the added steps are recorded like any other. For a target that declares `expose` entries, `_install` and `_update` end with one `expose` step per entry (desktop entries first, then CLI, in declaration order; title `Expose <kind> <name>`), and `_uninstall` starts with one `unexpose` step (`Remove exposed entries`). Neither is ever fatal (`ExitOnFailure` is false).
+Placing an arrow's `expose` entries on the host is a side effect of running its lifecycle, so it happens inside the wizard run. The wizard plans the steps itself: `wizard.Plan(method, arrow, os, steps)`, which the runtime repository's planned assembler (`runtime/internal/assembler/planned.go`) applies to every assembled run before the run is recorded, so the added steps are recorded like any other. For a target that declares `expose` entries, `_install` and `_update` end with one `expose` step per entry (desktop entries first, then CLI, in declaration order; title `Expose <kind> <name>`), and `_uninstall` starts with one `unexpose` step (`Remove exposed entries`). Neither is ever fatal (`ExitOnFailure` is false).
 
 - **Expose.** When the loop reaches the run's contiguous `expose` steps it applies them in one shelf pass — a macOS `.app` bundle moved out of the workdir relocates CLI entries pointing into it, and the pass prunes the entries of the same bare namespace it did not place — then reports every step on its own: `step.completed` when the entry was placed, or when an `auto` entry resolved to nothing (the event then carries a `Note` such as `nothing exposed: no executable found`, and the skip is logged at info), `step.failed` with an error wrapping `ErrRefused` when the shelf declined it (a name owned by another namespace or by the user, a target outside the workdir, …). A refusal fails its step, never the run. Every non-fatal step failure, an `expose` refusal included, is also logged as a warning (`slog`) with the namespace and step index, so it is visible outside the step progress. Because the steps come last, a fatal failure earlier in the run leaves nothing exposed.
 - **Unexpose.** Removes only the entries that point into this run's workdir, plus entries of the same bare namespace whose workdir no longer exists. Ownership lives on each entry — the symlink target, the `X-Quiver-Namespace`/`X-Quiver-Workdir` lines of a `.desktop` file, a Windows user `Path` entry lying inside the namespaces dir, the `quiver:<bare>|<workdir>` description of a Start Menu shortcut, the `net.quiver.namespace` xattr on a macOS bundle — so uninstalling `bat@v1` never removes an entry that `bat@v2` took over. Taking over is by bare namespace: applying `bat@v2` replaces `bat@v1`'s entry of the same name.
+- **`${ARROW_APP}`.** A `run` step whose command names it gets the executable of the app the arrow exposed. When there is none the step fails and says why, instead of starting a command with an empty path.
 
 `unexpose` is non-fatal like `expose`: a failure in it is logged and the uninstall carries on.
 
@@ -196,11 +208,11 @@ Every handler receives a `step.Request` derived from the `RunRequest` plus per-e
 
 ```mermaid
 flowchart LR
-  A["Start(ctx, req)"] --> B["runSteps loop"]
+  A["Start(ctx, req)"] --> B["runner.Run loop"]
   B --> C{ctx cancelled?}
   C -->|yes| Z[ExecutionOutcomeCancelled]
   C -->|no| D[emit step.started]
-  D --> E[executeStep]
+  D --> E[runner.Execute]
   E --> F{dispatch table}
   F -->|run| RUN[runtime.Start + Wait + ExitCode]
   F -->|fetch| FET[fns.Download]
@@ -320,7 +332,7 @@ sequenceDiagram
   Note over Wiz,Exec: no step.failed emitted when ctx already cancelled
 ```
 
-The `runSteps` loop checks `ctx.Err()` both before each iteration (skipping unstarted steps) and after each handler returns (suppressing a stale `step.failed` event in favor of the cancel outcome). The final `runSteps` return also re-checks `ctx.Err()` to convert a "success" path into `Cancelled` if the cancel landed mid-final-step.
+The `runner.Run` loop checks `ctx.Err()` both before each iteration (skipping unstarted steps) and after each handler returns (suppressing a stale `step.failed` event in favor of the cancel outcome). The final `runner.Run` return also re-checks `ctx.Err()` to convert a "success" path into `Cancelled` if the cancel landed mid-final-step.
 
 ### Graceful stop of a running arrow
 
@@ -427,6 +439,8 @@ sequenceDiagram
     Note over Wiz: cleanup continues in background
   end
 ```
+
+Not every run ends with it. The four one-shot methods (`_install`, `_uninstall`, `_update`, `_stop`) are cancelled and waited for. Every other method, `_execute` and the custom ones, runs a supervised process that must outlive the daemon: crash recovery (`RecoverTransients`, `RecordDetached`) only makes sense when such a process can already be alive when the daemon comes back. Those runs are in neither `wg` nor the reach of `shutdownCtx`. The exception is a run that holds a ui surface. Its interface is reached only through this daemon's proxy, and recovery can't hand the surface to the next daemon, so it ends like a one-shot method.
 
 After the first `Shutdown`, the `shutting` flag short-circuits new `Start` calls — they receive an `Execution` already finished with `Cancelled`, no goroutine is spawned, and no handler runs.
 

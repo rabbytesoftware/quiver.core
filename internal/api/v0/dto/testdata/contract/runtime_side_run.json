@@ -1,0 +1,28 @@
+{
+  "namespace": "github.com/acme/game@stable",
+  "state": "running",
+  "active_run": {
+    "method": "_execute",
+    "pid": 4821,
+    "steps": [
+      {
+        "index": 0,
+        "status": "running",
+        "title": "Starting the server",
+        "type": "run"
+      }
+    ]
+  },
+  "side_run": {
+    "method": "backup",
+    "pid": 4907,
+    "steps": [
+      {
+        "index": 0,
+        "status": "running",
+        "title": "Saving the world",
+        "type": "run"
+      }
+    ]
+  }
+}

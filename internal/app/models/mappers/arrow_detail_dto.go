@@ -30,5 +30,7 @@ func ArrowDetailDTOFrom(
 		LastReturn:    view.LastReturn,
 		Origin:        view.Metadata.Origin(),
 		Generator:     view.Metadata.Generator,
+		Stars:         view.Metadata.Stars,
+		Usage:         view.Metadata.Usage,
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -723,4 +724,73 @@ func TestArrowUsecase_Update_RechecksThroughTheLifecycle(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
+}
+
+func TestArrowRemove_NamesTheDependents(
+	t *testing.T,
+) {
+	dependents := []domain.Namespace{"github.com/acme/site@stable", "github.com/acme/shop@stable"}
+	g := &ucmocks.MockGraph{
+		HasDependentsFn: func(context.Context, domain.Namespace, domain.Namespace) (bool, error) {
+			return true, nil
+		},
+		GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
+			return dependents, nil
+		},
+	}
+
+	err := newArrowUC(&ucmocks.MockArrow{}, g, &ucmocks.MockRuntime{}).Remove(t.Context(), "test/arrow@v1")
+
+	require.ErrorIs(t, err, apperrors.ErrDependentsExist)
+	var affected *apperrors.AffectedArrowsError
+	require.ErrorAs(t, err, &affected)
+	assert.Equal(t, map[string]any{
+		"namespaces": []string{"github.com/acme/site@stable", "github.com/acme/shop@stable"},
+	}, affected.Detail())
+}
+
+func TestArrowRemove_DependentsUnreadable(
+	t *testing.T,
+) {
+	broken := errors.New("store error")
+	g := &ucmocks.MockGraph{
+		HasDependentsFn: func(context.Context, domain.Namespace, domain.Namespace) (bool, error) {
+			return true, nil
+		},
+		GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
+			return nil, broken
+		},
+	}
+
+	err := newArrowUC(&ucmocks.MockArrow{}, g, &ucmocks.MockRuntime{}).Remove(t.Context(), "test/arrow@v1")
+
+	assert.ErrorIs(t, err, broken)
+	assert.NotErrorIs(t, err, apperrors.ErrDependentsExist)
+}
+
+type measuredArrow struct {
+	ucmocks.MockArrow
+}
+
+func (m *measuredArrow) MeasureUsage(
+	_ context.Context,
+	ns domain.Namespace,
+) (diskusage.Usage, error) {
+	if ns != "github.com/user/repo@stable" {
+		return diskusage.Usage{}, apperrors.ErrStateViolation
+	}
+	return diskusage.Usage{Bytes: 10, Files: 1}, nil
+}
+
+func TestArrowUsecase_MeasureUsage(
+	t *testing.T,
+) {
+	uc := NewArrowUsecase(&measuredArrow{}, nil, nil, nil)
+
+	got, err := uc.MeasureUsage(context.Background(), "github.com/user/repo@stable")
+	_, refused := uc.MeasureUsage(context.Background(), "github.com/user/other@stable")
+
+	require.NoError(t, err)
+	assert.Equal(t, diskusage.Usage{Bytes: 10, Files: 1}, got)
+	assert.ErrorIs(t, refused, apperrors.ErrStateViolation)
 }

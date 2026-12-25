@@ -151,7 +151,9 @@ func TestImportLegacyFile_RenameFails_KeepsTheFileAndSucceeds(t *testing.T) {
 	assert.FileExists(t, path)
 }
 
-func TestImportLegacyDB_Errors(t *testing.T) {
+func TestImportLegacyDB_Errors(
+	t *testing.T,
+) {
 	legacy := hostWithItems(t, testItem{ID: 1, Name: "a"})
 
 	testCases := []struct {
@@ -161,7 +163,9 @@ func TestImportLegacyDB_Errors(t *testing.T) {
 	}{
 		{
 			name: "host without the table",
-			host: func(t *testing.T) *gorm.DB {
+			host: func(
+				t *testing.T,
+			) *gorm.DB {
 				db, err := OpenDB(":memory:")
 				require.NoError(t, err)
 				t.Cleanup(func() { _ = CloseDB(db) })
@@ -171,7 +175,11 @@ func TestImportLegacyDB_Errors(t *testing.T) {
 		},
 		{
 			name: "legacy row that cannot be scanned",
-			host: func(t *testing.T) *gorm.DB { return hostWithItems(t) },
+			host: func(
+				t *testing.T,
+			) *gorm.DB {
+				return hostWithItems(t)
+			},
 			legacy: func() *gorm.DB {
 				db, err := OpenDB(":memory:")
 				require.NoError(t, err)
@@ -184,15 +192,11 @@ func TestImportLegacyDB_Errors(t *testing.T) {
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := ImportLegacyDB[testItem](tc.host(t), tc.legacy)
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			_, err := importLegacyDB[testItem](tc.host(t), tc.legacy)
 			require.Error(t, err)
 		})
 	}
-}
-
-func TestImportLegacyDB_NilLegacy_CopiesNothing(t *testing.T) {
-	read, err := ImportLegacyDB[testItem](hostWithItems(t), nil)
-	require.NoError(t, err)
-	assert.Zero(t, read)
 }

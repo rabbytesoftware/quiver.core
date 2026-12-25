@@ -20,6 +20,8 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/disk"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/platform"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -45,8 +47,6 @@ func TestFletcherIntegration(t *testing.T) {
 	suite.Run(t, new(FletcherSuite))
 }
 
-// A stable-channel row of a repository with no ARROW.md installs the drafted
-// manifest, follows a new release in place, and uninstalls cleanly.
 func (s *FletcherSuite) TestFletcher_InferredArrowLifecycle() {
 	storer := s.releasedFixture(releasingFixture, "v1.0.0")
 	host := s.newHost()
@@ -63,12 +63,14 @@ func (s *FletcherSuite) TestFletcher_InferredArrowLifecycle() {
 	s.Require().Equal(string(domain.ArrowOriginInferred), detail.Origin)
 	s.Require().NotNil(detail.Inference)
 	s.Require().Equal("high", detail.Inference.Confidence)
+	s.Equal(platform.InferenceDTO{Confidence: "high", Warnings: []string{}}, detail.Inference.Platforms[string(domain.CurrentOS())])
 	s.Equal("v1.0.0", detail.ResolvedRef)
 	arrows, listStatus := tc.List()
 	s.Require().Equal(http.StatusOK, listStatus)
 	s.Require().Len(arrows, 1)
 	s.Require().Equal(string(domain.ArrowOriginInferred), arrows[0].Origin)
 	s.Require().Equal("high", arrows[0].Confidence)
+	s.Equal("high", arrows[0].HostConfidence)
 	workdir := s.exposedDir(env, "tool", "tool v1.0.0")
 
 	var released string
@@ -93,6 +95,49 @@ func (s *FletcherSuite) TestFletcher_InferredArrowLifecycle() {
 	env.WaitForState(s.T(), ns, domain.ArrowStateAbsent, waitTimeout)
 	_, err := os.Lstat(s.binLink(env, "tool"))
 	s.ErrorIs(err, fs.ErrNotExist)
+}
+
+func (s *FletcherSuite) TestFletcher_AnInstalledArrowSaysHowMuchSpaceItTakes() {
+	env := s.NewEnv(kit.WithFletcher(s.newHost().Lookup))
+	tc := env.TypedClient(s.T())
+	ns := kit.NSFor(toolFixture, "v1.0.0")
+	s.Require().Equal(http.StatusCreated, tc.Add(ns))
+	refused, _ := tc.GetSub(ns, "usage")
+	s.Equal(http.StatusUnprocessableEntity, refused, "nothing is installed yet")
+
+	s.Require().Equal(http.StatusAccepted, tc.Install(ns, nil))
+	stored := kit.WaitForDetail(s.T(), tc, ns, "the usage after an install", waitTimeout,
+		func(d dto.ArrowDetailDTO, _ int) bool { return d.Usage != nil }).Usage
+	measured := s.measuredUsage(tc, ns)
+	s.Positive(stored.Bytes)
+	s.Positive(stored.Files)
+	s.Equal(disk.UsageDTO{Bytes: stored.Bytes, Files: stored.Files, MeasuredAt: measured.MeasuredAt}, measured)
+
+	save := filepath.Join(s.exposedDir(env, "tool", "tool v1.0.0"), "save.dat")
+	s.Require().NoError(os.WriteFile(save, make([]byte, 1000), 0o600))
+	grown := s.measuredUsage(tc, ns)
+	s.Equal(disk.UsageDTO{Bytes: stored.Bytes + 1000, Files: stored.Files + 1, MeasuredAt: grown.MeasuredAt}, grown)
+	detail, _ := tc.GetDetail(ns)
+	s.Equal(stored, detail.Usage, "asking stores nothing")
+
+	s.Require().Equal(http.StatusAccepted, tc.Uninstall(ns, nil))
+	kit.WaitForDetail(s.T(), tc, ns, "no usage after an uninstall", waitTimeout,
+		func(d dto.ArrowDetailDTO, _ int) bool { return d.Usage == nil })
+	refused, _ = tc.GetSub(ns, "usage")
+	s.Equal(http.StatusUnprocessableEntity, refused)
+}
+
+func (s *FletcherSuite) measuredUsage(
+	tc *kit.TypedClient,
+	ns string,
+) disk.UsageDTO {
+	status, body := tc.GetSub(ns, "usage")
+	s.Require().Equal(http.StatusOK, status)
+	var answer struct {
+		Data disk.UsageDTO `json:"data"`
+	}
+	s.Require().NoError(json.Unmarshal(body, &answer))
+	return answer.Data
 }
 
 // Every release of the fixture shares one commit, so only the ref the pin

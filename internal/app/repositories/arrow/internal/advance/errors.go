@@ -3,6 +3,7 @@ package advance
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	manifoldresolver "github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
@@ -27,18 +28,9 @@ var appSentinels = []error{
 	apperrors.ErrInvalidConfig,
 }
 
-// MapResolveErr classifies a manifest-resolution failure.
-//
-// manifold attaches no app sentinel to its own errors, so without this every
-// rejected manifest and every unreachable remote arrives at the API carrying
-// nothing errors.Is can match — and apierr.StatusAndMessage answers every one
-// of them with 500 "internal error", discarding the chain that said what was
-// actually wrong.
-//
-// The remaining default is deliberate: reaching a manifest is I/O against a
-// remote, so an unclassified failure there is a gateway problem rather than a
-// server fault.
-func MapResolveErr(err error) error {
+func MapResolveErr(
+	err error,
+) error {
 	if err == nil {
 		return nil
 	}
@@ -52,11 +44,16 @@ func MapResolveErr(err error) error {
 		return fmt.Errorf("%w: %w", apperrors.ErrNotFound, err)
 	}
 
-	for _, sentinel := range appSentinels {
-		if errors.Is(err, sentinel) {
-			return err
-		}
+	if isClassified(err) {
+		return err
 	}
-
 	return fmt.Errorf("%w: %w", apperrors.ErrFetchFailed, err)
+}
+
+func isClassified(
+	err error,
+) bool {
+	return slices.ContainsFunc(appSentinels, func(sentinel error) bool {
+		return errors.Is(err, sentinel)
+	})
 }

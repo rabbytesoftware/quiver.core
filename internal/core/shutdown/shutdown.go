@@ -54,6 +54,17 @@ func Split(
 	return run(prefix, phases, func(Phase) time.Duration { return share })
 }
 
+func Share(
+	ctx context.Context,
+	parts int,
+) (context.Context, context.CancelFunc) {
+	share := shareOf(ctx, parts)
+	if share == unbounded {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, share)
+}
+
 // CloseAll closes every closer, best effort. Used to release handles already
 // opened when a later step of the same constructor fails.
 func CloseAll(closers ...io.Closer) {
