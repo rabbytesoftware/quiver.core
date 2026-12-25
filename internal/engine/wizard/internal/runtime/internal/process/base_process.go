@@ -27,6 +27,9 @@ const (
 type baseProcess struct {
 	cmd      *exec.Cmd
 	await    func() error
+	endAlone func(
+		first *os.Process,
+	) error
 	config   *models.Config
 	held     *leash
 	open     Open
@@ -86,6 +89,7 @@ func newBaseProcess(
 	return &baseProcess{
 		cmd:      cmd,
 		await:    cmd.Wait,
+		endAlone: endAlone,
 		config:   config,
 		open:     open,
 		patience: config.Patience,
@@ -234,12 +238,13 @@ func (p *baseProcess) noteKilled(
 func (p *baseProcess) endFirstAlone(
 	ctx context.Context,
 ) {
-	first := p.started.PID
-	if err := endAlone(p.cmd.Process); err != nil && !hasEnded(first) {
-		slog.WarnContext(ctx, "wizard: the first process of a program can't be ended alone", "pid", first, "err", err)
+	refusal := p.endAlone(p.cmd.Process)
+	isByItself := endsByItself(p.started.PID, p.grace)
+	p.isKilled.Store(!isByItself)
+	if refusal == nil || isByItself {
 		return
 	}
-	p.isKilled.Store(!endsByItself(first, p.grace))
+	slog.WarnContext(ctx, "wizard: the first process of a program can't be ended alone", "pid", p.started.PID, "err", refusal)
 }
 
 func (p *baseProcess) noteFirstOver() {
@@ -254,11 +259,18 @@ func (p *baseProcess) end(
 ) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), p.grace)
 	defer cancel()
-	err := p.open(process).Signal(ctx, domainstep.SignalKindKill)
-	if err == nil || errors.Is(err, program.ErrNotRunning) {
+	running := p.open(process)
+	err := running.Signal(ctx, domainstep.SignalKindKill)
+	if errors.Is(err, program.ErrNotRunning) {
 		return nil
 	}
-	return fmt.Errorf("process: end %d: %w", process.PID, err)
+	if err == nil {
+		err = running.AwaitEnd(ctx, p.grace)
+	}
+	if err != nil {
+		return fmt.Errorf("process: end %d: %w", process.PID, err)
+	}
+	return nil
 }
 
 func (p *baseProcess) endFirst() error {

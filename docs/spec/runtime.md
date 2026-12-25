@@ -99,7 +99,7 @@ One goroutine waits for all of it, sets the exit code and closes `Done`. It wait
 
 - What still runs after that is left alone. It isn't ended, it doesn't count, the log names its number and its name, and the method goes on with the exit code of the first process. That is so too when the `timeout` runs out during this wait. A `timeout` that runs out while the first process still runs is a failure and ends the program, as before.
 - A person who cancels the run during this wait ends all of the program. Core that ends or updates itself leaves it alone, as the 30 seconds would have, and a step whose first process ended with 0 is recorded as completed. No further step begins, and the run itself is recorded as cancelled, also when that process ended with another code. The two are told apart by the cause of the context: `shutdown.Group` cancels with `shutdown.ErrEnding`.
-- Whether the first process still runs is asked and then acted on, and it may end in between. So where the program may go on without Core, the first process is ended alone, and how it ended decides: by `SIGKILL`, and the whole program is ended; in any other way, and the rest is left alone. On macOS and Linux its status says so, which stays readable until it is collected. On Windows it is an exit code only Core ends programs with.
+- Whether the first process still runs is asked and then acted on, and it may end in between. So where the program may go on without Core, the first process is ended alone, and how it ended decides: by `SIGKILL`, and the whole program is ended; in any other way, and the rest is left alone. On macOS and Linux its status says so, which stays readable until it is collected. On Windows it is an exit code only Core ends programs with. Windows refuses to end one that is ending by itself, so after a refusal too it is waited for before anything is decided.
 - An app the arrow has on the machine, and what that app started, doesn't hold the step at all (`Config.IsApart`). The shelf names it (`Expected`): the app it placed before, and each declared desktop entry whose program is there by then. An entry with `path: auto` is known only after it was placed, so the first install of such an arrow waits the 30 seconds when its installer opens the app. The app is found as a running one afterwards ([wizard.md](wizard.md)).
 
 **A program does nothing before Core knows it.** `Start` identifies it, holds it and hands its number to `Config.Record`, and only when that has answered without an error the program may run. The run handler sends the number as an event and waits for `Event.Answer`, which the runtime repository gives once the row has it (`drain.go`, and `siderun` for a method beside the arrow). When the number can't be saved, or Core is gone before, the program ends without having run. A step's `timeout` begins when the program may run (`Config.Within`), so a Core that is busy saving takes nothing from it.
@@ -115,9 +115,9 @@ When the context a program runs within ends, the process's own `kill` is called,
 
 A program is a process and what it started. `Program` answers for all of it.
 
-- `Look()` reads the family anew. It is the only one that changes what is known: who belongs to the program, who is spared, whether it is the browser. Everything below only answers from the last look.
+- `Look()` reads the family anew, and once more when it found nobody: a process that starts another one and ends while the system's list is read leaves neither of them in it. A program that hands over again and again, faster than Core looks, can still be missed. So can one whose earlier process was collected before the second look, as happens to those Core found after a restart: nothing then says that the one in the group belongs to it. It is the only one that changes what is known: who belongs to the program, who is spared, whether it is the browser. Everything below only answers from the last look.
 - `Signal(ctx, kind)` signals what is left of the program, and says `ErrNotRunning` when nothing is. The context bounds it.
-- `AwaitEnd(ctx, patience)` waits until nothing is left. It says `ErrStillRunning` when the patience is over and the error of the context when that ended first.
+- `AwaitEnd(ctx, patience)` waits until nothing is left. After a `kill`, whoever a look still finds is killed again, because a process that was just being started may have missed the first one. That was seen on macOS. It says `ErrStillRunning` when the patience is over and the error of the context when that ended first.
 - `Left()` is what is left: the process itself, or one of those that belong to it, and nil when the program is gone.
 - `Linger(ctx, every, patience, moved)` follows the program like `Follow`, for `patience` at most.
 - `Present()` is everybody who still runs, those that don't count too.
@@ -173,7 +173,7 @@ Windows has no groups. The program is the process, its descendants, and whoever 
 
 Three kinds aren't seen. A program that leaves the job (`CREATE_BREAKAWAY_FROM_JOB`) and whose parent has ended; one that a service, the task scheduler or Explorer starts on request, because it was never below the arrow; and, after any restart of Core, a crash or an ordinary one, the siblings of the process on the row, because the job's name goes with the last handle on it, and Core held that. The process on the row itself, and what is below it, is followed as before.
 
-Each one is verified: a process counts as a child only if it is younger than its parent, because Windows leaves the parent's number on a process after the parent has ended. Core opens a handle on each one, verifies it again through the list, ends it and waits for it. While a handle is held its number can't be used again. It then looks for what was started in the meantime, until there is nothing new.
+Each one is verified: a process counts as a child only if it is younger than its parent, because Windows leaves the parent's number on a process after the parent has ended. Core opens a handle on each one, verifies it again through the list, ends it and waits for it. Windows refuses to end a program that is ending by itself, so one that refuses is waited for as well, and only one that is still there after that is a failure, with the refusal as its reason. While a handle is held its number can't be used again. It then looks for what was started in the meantime, until there is nothing new.
 
 Windows has no way to ask a program to quit from outside, so all three kinds end it.
 
@@ -189,7 +189,7 @@ Another kind is `ErrInvalidSignal`.
 
 ### Ending a program
 
-`End(ctx, process, patience)` is for a program that must go: one left behind that nothing can take back, or one that started after it was stopped. It asks with `graceful`, waits for `patience`, and then ends what is left with `kill`. It reports a program that is still there after that.
+`End(ctx, process, patience)` is for a program that must go: one left behind that nothing can take back, or one that started after it was stopped. It asks with `graceful`, waits for `patience`, and then ends what is left with `kill`. It reports a program that is still there after that. One that ended by itself before the `kill` reached it is what was asked for and no error.
 
 Stopping an arrow doesn't use it. Core never ends an arrow by force on its own. See [wizard.md § Stopping an arrow](wizard.md#stopping-an-arrow).
 

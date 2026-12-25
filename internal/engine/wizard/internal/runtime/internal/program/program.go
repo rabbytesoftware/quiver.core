@@ -2,6 +2,7 @@ package program
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -68,6 +69,9 @@ type program struct {
 	apart   []domainRuntime.ProcessID
 	seen    map[domainRuntime.ProcessID]sight
 	isNews  bool
+
+	isToDie bool
+	refused error
 }
 
 func New(
@@ -116,6 +120,7 @@ func (p *program) Signal(
 	if p.isOver() {
 		return ErrNotRunning
 	}
+	p.isToDie = p.isToDie || kind == domainstep.SignalKindKill
 	return p.send(ctx, kind)
 }
 
@@ -131,9 +136,9 @@ func (p *program) AwaitEnd(
 		return nil
 	}
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return errors.Join(ctx.Err(), p.refused)
 	}
-	return fmt.Errorf("%w after %s", ErrStillRunning, patience)
+	return errors.Join(fmt.Errorf("%w after %s", ErrStillRunning, patience), p.refused)
 }
 
 func (p *program) Follow(
@@ -174,7 +179,7 @@ func (p *program) await(
 
 	rounds := max(1, int(lookEvery/every))
 	for round := 0; ; round++ {
-		p.keepUp(round%rounds == 0)
+		p.keepUp(ctx, round%rounds == 0)
 		if p.isOver() {
 			return
 		}
@@ -187,11 +192,25 @@ func (p *program) await(
 }
 
 func (p *program) keepUp(
+	ctx context.Context,
 	isDue bool,
 ) {
-	if isDue || p.isGone(p.process.ProcessID) {
-		p.Look()
+	if !isDue && !p.isGone(p.process.ProcessID) {
+		return
 	}
+	p.Look()
+	p.killAgain(ctx)
+}
+
+func (p *program) killAgain(
+	ctx context.Context,
+) {
+	if !p.isToDie || p.isOver() {
+		return
+	}
+	bound, cancel := context.WithTimeout(ctx, lookEvery)
+	defer cancel()
+	p.refused = p.send(bound, domainstep.SignalKindKill)
 }
 
 func (p *program) tell(

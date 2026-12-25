@@ -35,9 +35,6 @@ type Recommendation interface {
 	// Refreshing reports whether a refresh is running.
 	Refreshing() bool
 
-	// Start launches the scheduler, which refreshes once now if any shelf is
-	// missing or older than the interval and then every interval, until ctx is
-	// cancelled. It returns at once. Disabled, it does nothing.
 	Start(
 		ctx context.Context,
 	)
@@ -214,15 +211,12 @@ func (r *recommendation) OnHomeRefreshed(
 	return r.hooks.OnRefreshed(fn)
 }
 
-// due reports whether any shelf has never been filled or has aged past the
-// interval. A store that cannot be read counts as due: the refresh will report
-// the same failure where it can be logged.
 func (r *recommendation) due(
 	ctx context.Context,
 ) bool {
 	for _, shelf := range r.shelves {
 		snap, err := r.store.Snapshot(ctx, shelf.ID)
-		if err != nil || snap.RefreshedAt.IsZero() || r.now().Sub(snap.RefreshedAt) >= r.interval {
+		if err != nil || len(snap.Entries) == 0 || r.now().Sub(snap.RefreshedAt) >= r.interval {
 			return true
 		}
 	}

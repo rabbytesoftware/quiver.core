@@ -29,6 +29,11 @@ type tree struct {
 	)
 	family func() []domainRuntime.ProcessID
 	held   map[domainRuntime.ProcessID]windows.Handle
+
+	terminate func(
+		process windows.Handle,
+		code uint32,
+	) error
 }
 
 func newTree(
@@ -38,7 +43,10 @@ func newTree(
 	),
 	family func() []domainRuntime.ProcessID,
 ) *tree {
-	return &tree{list: list, lookFrom: lookFrom, family: family, held: make(map[domainRuntime.ProcessID]windows.Handle)}
+	return &tree{
+		list: list, lookFrom: lookFrom, family: family, held: make(map[domainRuntime.ProcessID]windows.Handle),
+		terminate: windows.TerminateProcess,
+	}
 }
 
 func (t *tree) end(
@@ -81,11 +89,13 @@ func (t *tree) endOne(
 		return fmt.Errorf("program: open %d: %w", process.PID, err)
 	}
 
-	if err := windows.TerminateProcess(held, endedByQuiver); err != nil && t.list.IsRunning(process) {
-		return fmt.Errorf("program: end %d: %w", process.PID, err)
-	}
-	if _, err := windows.WaitForSingleObject(held, uint32(patienceIn(ctx).Milliseconds())); err != nil {
+	refusal := t.terminate(held, endedByQuiver)
+	told, err := windows.WaitForSingleObject(held, uint32(patienceIn(ctx).Milliseconds()))
+	if err != nil {
 		return fmt.Errorf("program: wait for %d: %w", process.PID, err)
+	}
+	if refusal != nil && told != windows.WAIT_OBJECT_0 {
+		return fmt.Errorf("program: end %d: %w", process.PID, refusal)
 	}
 	return nil
 }

@@ -147,6 +147,24 @@ func startWith(
 	return f
 }
 
+func startAlone(
+	t *testing.T,
+) (domainRuntime.ProcessID, func() error) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = append(os.Environ(), roleEnv+"="+roleParent, countEnv+"=0")
+	stdin, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	process, err := proclist.New().Identify(cmd.Process.Pid)
+	require.NoError(t, err)
+	return process, func() error {
+		_, _ = io.WriteString(stdin, "start")
+		_ = stdin.Close()
+		return cmd.Wait()
+	}
+}
+
 func (f family) nextPrinted(
 	t *testing.T,
 ) domainRuntime.ProcessID {

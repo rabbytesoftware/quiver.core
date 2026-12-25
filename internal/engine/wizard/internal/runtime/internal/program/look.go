@@ -30,6 +30,9 @@ func (p *program) isOver() bool {
 
 func (p *program) Look() {
 	p.lookFrom(nil)
+	if p.isOver() {
+		p.lookFrom(nil)
+	}
 }
 
 func (p *program) lookFrom(
