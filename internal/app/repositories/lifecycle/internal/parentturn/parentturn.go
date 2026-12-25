@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"sync"
 
@@ -351,7 +350,20 @@ func (p *ParentTurn) droppingToo(
 	by Holder,
 	own *hold,
 ) *hold {
-	for _, held := range slices.Concat(slices.Collect(maps.Values(p.holds))...) {
+	for _, holds := range p.holds {
+		if held := dropsWithOneOf(holds, by, own); held != nil {
+			return held
+		}
+	}
+	return nil
+}
+
+func dropsWithOneOf(
+	holds []*hold,
+	by Holder,
+	own *hold,
+) *hold {
+	for _, held := range holds {
 		if held != own && by.dropsWith(held.by) {
 			return held
 		}
