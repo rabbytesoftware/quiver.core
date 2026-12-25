@@ -491,3 +491,26 @@ func TestGuard_EntryLimitAppliesToEveryEntryKind(t *testing.T) {
 		})
 	}
 }
+
+func TestGuard_File_WhatIsThereCannotGo_TellsThatReason(
+	t *testing.T,
+) {
+	g, dest := openGuardWithFile(t)
+	require.NoError(t, os.MkdirAll(filepath.Join(dest, "full", "child"), 0o755))
+
+	err := g.File(t.Context(), "full", 0o644, strings.NewReader("x"))
+
+	require.ErrorContains(t, err, "unpack: replace full: ")
+	assert.NotContains(t, err.Error(), "file exists")
+}
+
+func TestGuard_File_AnotherProgramHasItOpen_SaysSoWhereThatRefusesIt(
+	t *testing.T,
+) {
+	g, dest := openGuardWithFile(t)
+	want := holdOpen(t, filepath.Join(dest, "plain"))
+
+	err := g.File(t.Context(), "plain", 0o644, strings.NewReader("new"))
+
+	assert.ErrorIs(t, err, want)
+}

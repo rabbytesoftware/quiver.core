@@ -29,7 +29,7 @@ The package layout under `internal/engine/wizard/`:
 | `internal/sighting/` | Finds the running program of each arrow in one list of what runs |
 | `internal/attachment/` | Follows a process this wizard didn't start, on a ticker |
 | `internal/unpack/` | Archive, AppImage and DMG extraction behind a safety `Guard` (path-escape, symlink, size and entry-count limits); shared by `extract` and `portable`. Its `internal/{archive,appimage,dmg,guard,models}` hold the formats and the guard, `mocks/` the fixture builders. Unpacked folders and AppImage launchers are 0755, because the user's programs enter and run them; the Makefile excludes gosec's permission checks for those two files |
-| `internal/workfs/` | Path containment (`Inside`), relocation and the rename-aside `Swap` shared by `portable`, `unpack` and the shelf |
+| `internal/workfs/` | Path containment (`Inside`), relocation, the rename-aside `Swap` shared by `portable`, `unpack` and the shelf, and the reason a file can't be replaced (`ErrInUse`, and `ErrMayBeInUse` where the system doesn't say) |
 | `internal/runtime/` | Process spawn/signal sub-engine (see `runtime.md`) |
 | `internal/mocks/` | Test doubles |
 
@@ -180,6 +180,8 @@ The app layer subscribes to these via `drain` in `internal/app/repositories/runt
 | `ended` | (loop exits; `EndExecution{Outcome, Left}` follows, or `stop.EndRun` when a `_stop` has taken the row over by then) |
 
 The Wizard does not call asynx, never knows about step indexing offsets, and never edits aggregate state — the hook layer owns that translation.
+
+A step that can't replace a file of the arrow fails with the first reason the system gave, and names the file. Windows refuses to replace a file another program has open, also one that runs. When it answers with a sharing or a lock violation, the step says that another program has it open. When it answers that the access is denied, which it also does for a matter of rights and for a folder with an open file in it, the step says that access was denied and that another program may have it open. `Swap` only renames the previous folder aside, so a failed move puts it back, and a fetched file takes the place of a running one the same way.
 
 A `fetch` step whose download does not match its declared `sha256` fails with `download.ErrChecksumMismatch`, re-exported as `wizard.ErrChecksumMismatch`; the `step.failed` event's `Err` keeps that chain, so the runtime repository detects it with `errors.Is` and retries the run once against a refreshed manifest (see [usecases.md](./usecases.md#drain-goroutine--wizard--asynx-bridge)). The wizard itself neither retries nor refreshes anything.
 

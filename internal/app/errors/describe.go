@@ -62,7 +62,7 @@ func namedErrors() []namedError {
 		{ErrInvalidNamespace, CodeInvalidNamespace, nil},
 		{ErrDependentsExist, CodeDependentsExist, nil},
 		{ErrPlatformNotSupported, CodePlatformNotSupported, constantSentence("no target for the current platform")},
-		{ErrMissingVariable, CodeMissingVariable, nil},
+		{ErrMissingVariable, CodeMissingVariable, error.Error},
 		{ErrReservedVariable, CodeReservedVariable, error.Error},
 		{ErrPortTaken, CodePortTaken, portTakenSentence},
 		{ErrInvalidConfig, CodeInvalidConfig, error.Error},
