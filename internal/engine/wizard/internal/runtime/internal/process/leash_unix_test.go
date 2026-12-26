@@ -104,7 +104,7 @@ func TestLeash_ItIsGoneAlready_IsNoFailure(
 ) {
 	cmd, held := leashed(t, "true")
 	defer held.release()
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	begin(t, cmd, held)
 	require.NoError(t, syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL))
 	require.Error(t, cmd.Wait())

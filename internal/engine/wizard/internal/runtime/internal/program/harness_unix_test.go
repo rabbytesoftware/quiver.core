@@ -10,7 +10,7 @@ import (
 )
 
 func ofItsOwn() *syscall.SysProcAttr {
-	return &syscall.SysProcAttr{Setpgid: true}
+	return &syscall.SysProcAttr{Setsid: true}
 }
 
 func hold(

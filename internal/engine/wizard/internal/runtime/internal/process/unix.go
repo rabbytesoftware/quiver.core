@@ -35,7 +35,7 @@ func argsOf(
 func attributesOf(
 	_ *models.Config,
 ) *syscall.SysProcAttr {
-	return &syscall.SysProcAttr{Setpgid: true}
+	return &syscall.SysProcAttr{Setsid: true}
 }
 
 func endAlone(

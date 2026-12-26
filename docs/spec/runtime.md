@@ -128,7 +128,7 @@ The row keeps who the program is, not only which process runs (`domain/runtime.F
 
 ### macOS and Linux
 
-A process Core starts leads a group of its own, and what it starts is in that group. Its first process can be gone while others of the group still run, so the group is what counts as the program.
+A process Core starts leads a session of its own, and with it a group of its own, and what it starts is in both. The terminal Core was started from isn't theirs, so reading from it or writing to it can't stop them (`SIGTTIN`, `SIGTTOU`). Its first process can be gone while others of the group still run, so the group is what counts as the program.
 
 A group's number can be used again as well, so it is signalled only under one rule: **a process of the group that Core has verified still runs and is still in it.** While one member lives, the system gives the group's number to nobody else. The list of verified members is read again before each signal and with every look while waiting, so a program that hands over from one process to the next stays known. When no verified member is left, nothing is signalled, also when a group with that number exists. Each process is known once, by number and birth, however often Core looks and also when the group isn't known, so each is signalled once.
 
