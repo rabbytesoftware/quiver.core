@@ -1,5 +1,5 @@
-WORKING the round on level 5, MERGED c0d71893
-2026-12-26T00:07:54Z
+CHECKED claude/atlantis-corejoin-switch c0d71893, waiting for notes; MERGED c0d71893
+2026-12-26T00:23:00Z
 
 | Level | Branch | Hash | State |
 |---|---|---|---|
@@ -7,11 +7,13 @@ WORKING the round on level 5, MERGED c0d71893
 | 2 | claude/atlantis-up-usage | 84096541 | **CHECKED**: `make fmt`, build, vet (three systems, each with the integration tag too), lint 0, gosec 0 in 855 files, docs: clean. Unit tests 246 packages, 0 failed, plain and with -race; integration with -race 19, 0 failed; coverage 97.2 %. Nobody left behind |
 | 3 | claude/atlantis-up-internet | 9e614983 | merged, **not checked** (no round of its own any more), the round was ended: static checks clean (gosec 937 files), unit tests without -race 256 packages passed, engine/netbridge failed with TestIsListenedOn and TestIsAnswered (no IPv6 here); -race with coverage was ended half way, integration not begun |
 | 4 | claude/atlantis-corejoin | e8fd3679 | merged with claude/atlantis-ends 847943a5, **not checked** (no round of its own any more): only the packages I changed and vet ran before the last merges |
-| 5 | claude/atlantis-corejoin-switch | c0d71893 | origin/develop 746c35c8 merged; builds, vet for the three systems, wizard, runtime and lifecycle with -race passed (103 packages); the full round is running |
+| 5 | claude/atlantis-corejoin-switch | c0d71893 | **CHECKED**, with origin/develop 746c35c8 in it: `make fmt`, build, vet (three systems, each with the integration tag too), lint 0, gosec 0 in 1530 files, docs: clean. Unit tests plain and with -race: 333 packages passed, engine/netbridge failed with TestIsListenedOn and TestIsAnswered, no IPv6 here; integration with -race 25, 0 failed; coverage 97.3 % (97.1 % before). Nobody left behind. Not run on macOS or Windows |
 
 CHECKED claude/atlantis-misc ee20b205
 
 CHECKED claude/atlantis-up-usage 84096541
+
+CHECKED claude/atlantis-corejoin-switch c0d71893
 
 ## Open questions
 
