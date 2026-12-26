@@ -233,3 +233,6 @@ This lifts the STOP. Go on from `claude/atlantis-corejoin-read` b35b83b0; everyt
 4. Speed. In tests/integration/stress on one macOS machine, plain, second and third run: ours 13.3 s and 13.4 s, develop (746c35c8) 6.7 s and 7.7 s. 50ConcurrentInstalls 3.9 to 4.2 against 1.6 to 2.0; EventStoreGrowth 2.4 to 2.8 against 1.1. Measure `make bench` and those two tests on 746c35c8 and on yours, on the same quiet machine, one after the other, several times. Find where the time of an install and an uninstall goes (profile, not guesses). A write or a look that is done twice, or waits for nothing: mend it. What is the price of something asked for (the queue's record, the output kept on disk): leave it and write how much each costs. No guarantee is given up for speed.
 
 `TEST <hash>` after 1 to 3, so that a Mac can start. Then 4, then the full round, `CHECKED <hash>`, and wait for notes.
+
+## 12:13Z
+For a new session: every point of the brief you start with is done, and so is every note above the last STOP. Only the section right above this one is left. The branches and hashes it names win over those of the brief; push to the branches it names.
