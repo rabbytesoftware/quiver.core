@@ -196,3 +196,12 @@ Mend what is wrong, each with a test that fails without it; STATUS lists each in
 One more, small and in a test only: `resolvers/internal/repofile/repofile_test.go` fails now and then on macOS (2 of about 700 cases in 40 rounds with -race on a machine of 3 cores, git 2.56.1; 0 in 40 rounds without -race). It isn't about the limit: "no ref is the head" and "a link on a server that sends all" failed too. What the test's server says, when its stderr is kept: `git upload-pack: git-pack-objects died with error.` and nothing from pack-objects itself. So the git program the test starts dies, the client reports that rightly, and the product isn't wrong.
 
 Make the test not depend on it: at least keep what the server says and fail the case with it, and take away what can make pack-objects die there (it starts one process with threads for each parallel case; `pack.threads=1` and `pack.windowMemory` in the config of the served repository, or fewer cases side by side). Don't repeat a failed request in the test and don't skip on macOS. If you find the real cause, say it in STATUS. Tell me the hash; I run it 40 times on macOS from here.
+
+## 01:07Z
+1004327a ran 40 times on macOS and still failed, once while the test made its repository: `invalid checksum`, before the git program was started. So it was never the git program. The cause is known: github.com/pjbgf/sha1cd v0.6.0 on arm64 (its issue 214, mended by its pull request 215, in v0.7.0 and later). `blockARM64` takes a loop bound from a register nobody set and may skip a block, which gives a wrong SHA-1. It was seen under -race with hashing side by side; go-git writes and reads with it.
+
+Do, on `claude/atlantis-corejoin-read`, as commits of their own:
+1. `github.com/pjbgf/sha1cd` v0.8.0 in go.mod and go.sum (it is there already as an indirect one; nothing else moves up unless it must, say so if it does), `go mod tidy`, `go mod verify`.
+2. Take 1004327a back: the git server was never at fault, so the test stands as it was.
+
+Then finish your round with both in it, and `CHECKED <hash>`. I repeat the test on macOS from here as soon as the two commits are pushed; write `TEST <hash>` in STATUS then.
