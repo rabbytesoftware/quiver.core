@@ -1,3 +1,16 @@
+WORKING full round and review on 41b122e7
+2026-12-26T00:13:22Z
+
+Report, code only.
+
+Open questions: none.
+
+- claude/atlantis-corejoin-switch c0d71893 is merged into claude/atlantis-corejoin-ext as 41b122e7, without a conflict. Six files were changed on both sides (http-api.md, wizard.md, describe.go and its test, tests/kit/env.go and pid_capture.go); both changes are in each. `go build ./...` and `go vet` with the integration tag pass.
+- The full round and the separate review of 86b5b249..41b122e7 are running.
+- Point 4 (long files, full folders) waits, as noted.
+
+# Report of the session before, second
+
 STOPPED 0b20e8b5e7b2051f7736b245ac65c0981613bc5a
 2026-12-25T23:23:21Z
 
