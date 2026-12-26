@@ -308,7 +308,7 @@ func New(
 	}
 	planned := assembler.NewPlanned(
 		assembler.New(
-			assembler.GetArrowFn(getArrow), assembler.GetArrowFn(getDepArrow), axRuntime, v, nb, surfaces, os,
+			assembler.GetArrowFn(getArrow), assembler.GetArrowFn(getDepArrow), readfault.Reading(axRuntime), v, nb, surfaces, os,
 			assembler.ParentOfFn(parentOf),
 		),
 		assembler.GetArrowFn(getArrow),
