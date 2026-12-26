@@ -1,5 +1,5 @@
-WORKING reading c0d71893..e7c16644; TEST claude/atlantis-corejoin-read 1004327a for macOS
-2026-12-26T00:54:54Z
+WORKING the round on claude/atlantis-corejoin-read
+2026-12-26T01:03:25Z
 
 | Level | Branch | Hash | State |
 |---|---|---|---|
@@ -21,12 +21,16 @@ None.
 
 ## The reading of c0d71893..e7c16644, claude/atlantis-corejoin-read
 
-Two fresh readers: the engines are read, the repositories, the API and the CLI are being read.
+Two fresh readers. One read every changed line of the engines (manifold, vault, wizard with its shelf) and of the domain, the other every changed line of the repositories runtime, arrow, downloadqueue, graph and discovery, the containers, the API, the usecases and the CLI. Both read code that isn't a test only; on Windows and macOS nothing ran. The mocks and the generated swagger files weren't read.
 
 Mended, each with a test that fails without it (macOS layout, run on Linux):
 - An app that was set aside was deleted when its arrow exposed its entries again and its steps had brought no new one, or was swapped for the app of another version. It is moved back to where the steps had put it first and is placed or refused like any other.
 - A command that points into an app came back while the app was still aside: it ran the program of the other version and went for good when that one was uninstalled. Commands go aside and come back with their app now, also those of the one an app is taken from.
 - An entry that stood in its place already was reported as held by another arrow, at every look, and the row stayed marked as dropped. It counts as given back.
+- One row of the catalogue that nobody can decode stopped the events of every installed arrow that names it: "last used" was never written, and the next change waited four minutes and failed. Such a row is left out where the versions of an arrow are read, as in the list. The same was so for extensions of an arrow with such a row.
+- An extension whose step names a value of its library was refused with `value_not_plain` until somebody had added that library, at an install and at an update that brings it. Before a job is taken, a value of a library without a row isn't judged; when the run begins it is.
+- A link of an extension that was left without its row, when Core ended while the row was forgotten, made every switch to that name fail. It makes way for the one that moves.
+- Starting an extension whose parent's state can't be decoded answered `internal`; it is `state_unreadable` now and names the parent. The test is of the part that reads (`readfault.Reading`), not of a whole request.
 
 Found and left: names of two arrows that differ only in case aren't recognised as one name when an entry is taken from the new version; it stays aside, and the run says so. An old app aside and a newer one of the same arrow in place (Core ended between the two) is still told as held by another until the arrow exposes its entries again; no file is lost.
 
