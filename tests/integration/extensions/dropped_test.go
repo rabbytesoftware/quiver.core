@@ -5,8 +5,6 @@ package extensions_test
 import (
 	"bytes"
 	"net/http"
-	"path/filepath"
-	"syscall"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/tests/kit"
@@ -25,8 +23,7 @@ func (s *ExtensionsSuite) holdUpdateOf(
 	key string,
 	ns string,
 ) {
-	gate := filepath.Join(s.T().TempDir(), key)
-	s.Require().NoError(syscall.Mkfifo(gate, 0o600))
+	gate := s.gate()
 	s.release(key, "v1.1.0", updatingWhile(libraryOffering("v1.1.0", "mark"), gate))
 	kit.Begin(s.T(), s.quiver, ns, "update")
 	s.env.WaitForState(s.T(), ns, domain.ArrowStateUpdating, stateDeadline)

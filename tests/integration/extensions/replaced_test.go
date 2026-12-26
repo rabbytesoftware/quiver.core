@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -22,9 +21,7 @@ type replacement struct {
 }
 
 func (s *ExtensionsSuite) gate() string {
-	gate := filepath.Join(s.T().TempDir(), "gate")
-	s.Require().NoError(syscall.Mkfifo(gate, 0o600))
-	return gate
+	return filepath.Join(kit.Pipes(s.T(), "gate"), "gate")
 }
 
 func (s *ExtensionsSuite) answer(

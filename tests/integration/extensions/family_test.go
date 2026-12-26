@@ -5,8 +5,6 @@ package extensions_test
 import (
 	"net/http"
 	"os"
-	"path/filepath"
-	"syscall"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/tests/kit"
@@ -24,8 +22,7 @@ type heldUpdate struct {
 func (s *ExtensionsSuite) holdUpdateOfParent(
 	home string,
 ) (held heldUpdate) {
-	held.gate = filepath.Join(s.T().TempDir(), "gate")
-	s.Require().NoError(syscall.Mkfifo(held.gate, 0o600))
+	held.gate = s.gate()
 	held.server = s.publish("ext-server", parent("v1.0.0", takingAddOns))
 	held.maps = s.publish("ext-maps", addOn("v1.0.0", "maps"))
 	held.skins = s.publish("ext-skins", addOn("v1.0.0", "skins"))
