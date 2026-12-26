@@ -227,3 +227,13 @@ Worth a look the same way: the other test names of both parents that are no long
 
 ## 23:21Z
 STOP. Everything pauses here, whatever the notes above ask for. Commit and push what you have to your own branch as it is (mark it wip if it isn't checked), write in STATUS.md the hash, what is done and what is half done, first line `STOPPED <hash>`, and end every program you started. Begin nothing new, merge nothing, and don't go on until a note here says so.
+
+## 00:04Z
+The stop of 23:21Z is over: go on. The order changes, so that there is one joined state soon:
+
+1. Your report on G102 to G106 and point 3 is taken, also that `RemovedDeps` stays.
+2. Leave point 4 (folders over 15 files, files over 500 lines) for later: the joined state is tried and trimmed first, and moving files now would be done twice.
+3. `claude/atlantis-corejoin-switch` gets a new state in a moment: 94a39b96 and `develop` with #264. Its hash is in `claude/atlantis-runaway-status`, STATUS.md, as `MERGED <hash>`; look for it once a minute and merge it when it is there. Until then do the separate review after point 3.
+4. Full round on the result: fmt, build, vet for three systems, lint, gosec, documents, all unit tests with -race, all of tests/integration with -race (also startable, stopping, stress, switching, versioning). Then `CHECKED <hash>`.
+
+No new features, no refactoring. Mend what fails and what the review finds wrong in behaviour.
