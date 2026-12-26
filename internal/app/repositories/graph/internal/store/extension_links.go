@@ -74,6 +74,13 @@ func renameExtension(
 	from string,
 	to string,
 ) error {
+	var moving int64
+	if err := tx.Model(&ExtensionLinkRow{}).Where("extension = ?", from).Count(&moving).Error; err != nil || moving == 0 {
+		return err
+	}
+	if err := tx.Where("extension = ? AND extension <> ?", to, from).Delete(&ExtensionLinkRow{}).Error; err != nil {
+		return err
+	}
 	return tx.Model(&ExtensionLinkRow{}).Where("extension = ?", from).Update("extension", to).Error
 }
 

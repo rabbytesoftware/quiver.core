@@ -88,6 +88,37 @@ func TestExtensionLinks_DeleteTakesOneAndMayFindNone(
 	assert.Equal(t, linkOf(secondMod, parentRow), kept)
 }
 
+func TestExtensionLinks_Rename(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		saved []store.ExtensionLinkRow
+		want  store.ExtensionLinkRow
+	}{
+		"the new name is free":              {[]store.ExtensionLinkRow{linkOf(firstMod, parentRow)}, linkOf(secondMod, parentRow)},
+		"a link was left to the new name":   {[]store.ExtensionLinkRow{linkOf(secondMod, otherParentRow), linkOf(firstMod, parentRow)}, linkOf(secondMod, parentRow)},
+		"it was renamed before":             {[]store.ExtensionLinkRow{linkOf(secondMod, parentRow)}, linkOf(secondMod, parentRow)},
+		"its parent has the name that goes": {[]store.ExtensionLinkRow{linkOf(otherParentRow, firstMod)}, linkOf(otherParentRow, secondMod)},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			links := newExtensionLinks(t, tc.saved...)
+
+			require.NoError(t, links.Rename(t.Context(), firstMod, secondMod))
+			require.NoError(t, links.Rename(t.Context(), secondMod, secondMod))
+
+			_, isOldThere, err := links.Of(t.Context(), firstMod)
+			require.NoError(t, err)
+			got, _, err := links.Of(t.Context(), tc.want.Extension)
+			require.NoError(t, err)
+			assert.False(t, isOldThere)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
 func TestNewExtensionLinks_NeedsADatabase(
 	t *testing.T,
 ) {
@@ -107,6 +138,7 @@ func TestExtensionLinks_SayWhyTheyCannotBeRead(
 	_, _, ofErr := links.Of(over, firstMod)
 
 	assert.ErrorIs(t, links.Save(over, linkOf(firstMod, parentRow)), context.Canceled)
+	assert.ErrorIs(t, links.Rename(over, firstMod, secondMod), context.Canceled)
 	assert.ErrorIs(t, links.Delete(over, firstMod), context.Canceled)
 	assert.ErrorIs(t, toErr, context.Canceled)
 	assert.ErrorIs(t, ofErr, context.Canceled)
