@@ -11,11 +11,13 @@ import (
 )
 
 type look struct {
-	held int
+	held   int
+	onHeld func()
 }
 
 func (l *look) HoldLook() (release func()) {
 	l.held++
+	l.onHeld()
 	return func() { l.held-- }
 }
 
@@ -23,7 +25,7 @@ func TestStepping_AJobCanBeCancelledOnlyWhileItsStepsRun(
 	t *testing.T,
 ) {
 	job := downloadjob.Job{ID: "a", Namespace: "h/u/r@stable"}
-	held := &look{}
+	held := &look{onHeld: func() {}}
 	jobs := stepping.New(held)
 	ctx, stop := context.WithCancelCause(t.Context())
 
@@ -41,4 +43,19 @@ func TestStepping_AJobCanBeCancelledOnlyWhileItsStepsRun(
 	assert.Zero(t, held.held)
 
 	assert.False(t, jobs.Cancel("a"))
+}
+
+func TestStepping_AJobThatWaitsForTheLookCanBeCancelled(
+	t *testing.T,
+) {
+	ctx, stop := context.WithCancelCause(t.Context())
+	held, isCancelled := &look{}, false
+	jobs := stepping.New(held)
+	held.onHeld = func() { isCancelled = jobs.Cancel("a") }
+
+	jobs.Enter(downloadjob.Job{ID: "a", Namespace: "h/u/r@stable"}, stop)()
+
+	assert.True(t, isCancelled)
+	assert.ErrorIs(t, context.Cause(ctx), downloadjob.ErrCancelled)
+	assert.Zero(t, held.held)
 }

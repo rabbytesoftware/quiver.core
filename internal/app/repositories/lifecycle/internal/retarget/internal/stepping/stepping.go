@@ -38,11 +38,17 @@ func (s *stepping) Enter(
 	job downloadjob.Job,
 	stop context.CancelCauseFunc,
 ) (leave func()) {
+	s.register(running{job: job, stop: stop})
 	letLook := s.look.HoldLook()
+	return func() { s.leave(job.ID, letLook) }
+}
+
+func (s *stepping) register(
+	begun running,
+) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.jobs[job.ID] = running{job: job, stop: stop}
-	return func() { s.leave(job.ID, letLook) }
+	s.jobs[begun.job.ID] = begun
 }
 
 func (s *stepping) leave(
