@@ -10,4 +10,8 @@ type Listing interface {
 	FindRows(
 		ctx context.Context,
 	) ([]domain.Namespace, error)
+	FindVersions(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]VersionRef, error)
 }

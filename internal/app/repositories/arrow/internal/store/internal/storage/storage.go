@@ -157,6 +157,18 @@ func (s *storageService) FindRows(
 	return loadRowNames(s.db.WithContext(ctx))
 }
 
+func (s *storageService) FindVersions(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]VersionRef, error) {
+	bare := ns.BareNamespace().String()
+	rows, err := loadVersionRows(s.db.WithContext(ctx), []string{bare})
+	if err != nil {
+		return nil, err
+	}
+	return readableVersions(ctx, rows)[bare], nil
+}
+
 func (s *storageService) FindRepository(
 	ctx context.Context,
 	repository string,

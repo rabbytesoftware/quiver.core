@@ -73,6 +73,30 @@ func TestFindAll_RowThatCannotBeDecoded_IsLeftOut(
 	assert.ElementsMatch(t, []domain.Namespace{whole, damaged, halfReadable, halfDamaged}, rows)
 }
 
+func TestFindVersions_OnlyThoseThatCanBeDecoded(
+	t *testing.T,
+) {
+	const (
+		readable = domain.Namespace("github.com/user/half@v1.0.0")
+		damaged  = domain.Namespace("github.com/user/half@v2.0.0")
+	)
+	db, s := newTestStoreWithDB(t)
+	for _, ns := range []domain.Namespace{readable, damaged} {
+		require.NoError(t, s.SaveVersion(t.Context(), ns, domain.Arrow{Namespace: ns}))
+	}
+	require.NoError(t, db.Exec(`UPDATE catalog_arrow_versions SET manifest = '{' WHERE ref = ?`, damaged.Ref()).Error)
+	over, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	found, err := s.FindVersions(t.Context(), damaged)
+	_, overErr := s.FindVersions(over, damaged)
+
+	require.NoError(t, err)
+	require.Len(t, found, 1)
+	assert.Equal(t, readable, found[0].Namespace)
+	assert.ErrorIs(t, overErr, context.Canceled)
+}
+
 func TestFindRows(
 	t *testing.T,
 ) {

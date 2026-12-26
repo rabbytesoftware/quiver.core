@@ -132,6 +132,9 @@ func TestCatalogued_StorageFails_ReturnsTheError(
 
 	_, err = catalogued.Identity(context.Background(), db, bare)
 	require.ErrorContains(t, err, "reader resolve catalogued: storage:")
+
+	_, err = catalogued.Versions(context.Background(), db, bare)
+	require.ErrorContains(t, err, "reader versions of github.com/user/crowbar: storage:")
 }
 
 func openStorage(

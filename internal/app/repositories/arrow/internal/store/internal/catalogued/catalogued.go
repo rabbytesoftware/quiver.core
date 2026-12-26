@@ -100,16 +100,13 @@ func Versions(
 	db storage.Store,
 	ns domain.Namespace,
 ) ([]domain.Arrow, error) {
-	vm, err := db.FindByKey(ctx, ns.BareNamespace().String())
+	found, err := db.FindVersions(ctx, ns)
 	if err != nil {
 		return nil, fmt.Errorf("reader versions of %s: %w", ns, err)
 	}
-	if vm == nil {
-		return nil, nil
-	}
-	versions := make([]domain.Arrow, len(vm.Versions))
-	for i, version := range vm.Versions {
-		versions[i] = version.Metadata
+	var versions []domain.Arrow
+	for _, version := range found {
+		versions = append(versions, version.Metadata)
 	}
 	return versions, nil
 }

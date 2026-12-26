@@ -113,6 +113,13 @@ func (s *stubStore) FindRows(
 	return nil, nil
 }
 
+func (s *stubStore) FindVersions(
+	_ context.Context,
+	_ domain.Namespace,
+) ([]storage.VersionRef, error) {
+	return nil, nil
+}
+
 func (s *stubStore) FindRepository(
 	_ context.Context,
 	_ string,
