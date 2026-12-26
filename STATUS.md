@@ -1,5 +1,5 @@
-WORKING coverage job on e7c16644
-2026-12-26T00:43:16Z
+CHECKED e7c16644aae2b76e57abd11db9974a7f48e636c8
+2026-12-26T00:57:47Z
 
 Report, code only.
 
@@ -18,8 +18,12 @@ Checks on e7c16644
 - `go test -race ./...`, Go 1.26.2, as a normal user: 359 packages passed, engine/netbridge failed with TestIsListenedOn and TestIsAnswered: no IPv6 here. 344 of the results came from the test cache: they ran with -race on 41b122e7 minutes before, and nothing they are built from has changed since.
 - tests/integration with -race, all 26 packages, none from the cache: passed. startable, stopping, stress, switching and versioning are among them, and `extensions` with its new tests.
 
+Coverage on e7c16644: 97.1 % in all, the limit is 90. No test had to be added
+- In the image itself, `golang:1.26-alpine` (go1.26.12), as root, with the packages and flags of ci.yml: `-race -p 1 -parallel 1 -buildvcs=false -covermode=atomic`, without `/mocks/`. The packages were split over two containers and the two profiles joined; each package only counts its own code, so the number is the same as of one run.
+- 359 packages passed, engine/netbridge failed with TestIsListenedOn and TestIsAnswered: no IPv6 here. Its lines count with what its other tests reach.
+
 Not run, not certain
-- No coverage run in the alpine image as ci.yml has it; the last note doesn't ask for it. Nothing ran on Windows or macOS, there is only vet for them.
+- Nothing ran on Windows or macOS, there is only vet for them.
 - The integration packages ran two at a time, where the Makefile runs them one by one.
 - The reader didn't read everything: not the runtime, arrow and downloadqueue repositories beyond what the lifecycle calls, nor the API, the CLI and the engines.
 - While a switch waits for its app, a row it doesn't concern gets its commands back only after the switch is recorded, if they were held by something that went meanwhile. usecases.md says so.
