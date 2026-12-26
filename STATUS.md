@@ -1,5 +1,5 @@
-WORKING reading c0d71893..e7c16644
-2026-12-26T00:43:24Z
+WORKING reading c0d71893..e7c16644; TEST claude/atlantis-corejoin-read 1004327a for macOS
+2026-12-26T00:54:54Z
 
 | Level | Branch | Hash | State |
 |---|---|---|---|
@@ -18,6 +18,19 @@ CHECKED claude/atlantis-corejoin-switch c0d71893
 ## Open questions
 
 None.
+
+## The reading of c0d71893..e7c16644, claude/atlantis-corejoin-read
+
+Two fresh readers: the engines are read, the repositories, the API and the CLI are being read.
+
+Mended, each with a test that fails without it (macOS layout, run on Linux):
+- An app that was set aside was deleted when its arrow exposed its entries again and its steps had brought no new one, or was swapped for the app of another version. It is moved back to where the steps had put it first and is placed or refused like any other.
+- A command that points into an app came back while the app was still aside: it ran the program of the other version and went for good when that one was uninstalled. Commands go aside and come back with their app now, also those of the one an app is taken from.
+- An entry that stood in its place already was reported as held by another arrow, at every look, and the row stayed marked as dropped. It counts as given back.
+
+Found and left: names of two arrows that differ only in case aren't recognised as one name when an entry is taken from the new version; it stays aside, and the run says so. An old app aside and a newer one of the same arrow in place (Core ended between the two) is still told as held by another until the arrow exposes its entries again; no file is lost.
+
+Your note of 00:50, the test of repofile, 1004327a. `git-pack-objects` does say why it dies, but `upload-pack` sends that to the client, not to its own stderr (with a wrong `pack.threads`: `invalid number of threads specified` in the answer, only the two lines you saw on stderr). The test keeps both and fails the case with them. The served repositories pack with one thread and at most 8 MB of window. The real cause on macOS I don't know: I can't bring it about here, 15 rounds with -race passed. If it fails again, "it sent last" has the reason.
 
 ## develop merged into level 5
 
