@@ -1,5 +1,5 @@
-WORKING the round on claude/atlantis-corejoin-read
-2026-12-26T01:03:25Z
+TEST b2233c69 (claude/atlantis-corejoin-read), WORKING its round
+2026-12-26T01:10:15Z
 
 | Level | Branch | Hash | State |
 |---|---|---|---|
@@ -34,7 +34,7 @@ Mended, each with a test that fails without it (macOS layout, run on Linux):
 
 Found and left: names of two arrows that differ only in case aren't recognised as one name when an entry is taken from the new version; it stays aside, and the run says so. An old app aside and a newer one of the same arrow in place (Core ended between the two) is still told as held by another until the arrow exposes its entries again; no file is lost.
 
-Your note of 00:50, the test of repofile, 1004327a. `git-pack-objects` does say why it dies, but `upload-pack` sends that to the client, not to its own stderr (with a wrong `pack.threads`: `invalid number of threads specified` in the answer, only the two lines you saw on stderr). The test keeps both and fails the case with them. The served repositories pack with one thread and at most 8 MB of window. The real cause on macOS I don't know: I can't bring it about here, 15 rounds with -race passed. If it fails again, "it sent last" has the reason.
+Your note of 01:07. `github.com/pjbgf/sha1cd` is at v0.8.0; nothing else moved, `go mod tidy` and `go mod verify` are clean, and it builds for arm64 on macOS and Windows. 1004327a is taken back, so the test of repofile is as it was at e7c16644. The machine here is amd64, so the fault itself can't be seen here.
 
 ## develop merged into level 5
 
