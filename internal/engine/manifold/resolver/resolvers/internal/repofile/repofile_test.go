@@ -38,7 +38,6 @@ const (
 	servesAny  = "[uploadpack]\n\tallowFilter = true\n\tallowAnySHA1InWant = true\n"
 	refusesOne = servesAny + "# and refuses a file by its hash\n"
 	servesAll  = ""
-	packsAlone = "[pack]\n\tthreads = 1\n\twindowMemory = 8m\n"
 )
 
 var signature = &object.Signature{Name: "test", Email: "test@example.org"}
@@ -51,7 +50,7 @@ func repository(
 	dir := t.TempDir()
 	repo, err := gogit.PlainInit(dir, false)
 	require.NoError(t, err)
-	appendTo(t, filepath.Join(dir, ".git", "config"), packsAlone+config)
+	appendTo(t, filepath.Join(dir, ".git", "config"), config)
 
 	released := commit(t, repo, dir, map[string]string{
 		"arrow.yaml":      "released",
@@ -120,14 +119,13 @@ func serve(
 	if err != nil {
 		t.Skip("git CLI not installed")
 	}
-	says := newServerLog(t)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /info/refs", func(
 		w http.ResponseWriter,
 		r *http.Request,
 	) {
 		_, _ = io.WriteString(w, "001e# service=git-upload-pack\n0000")
-		says.uploadPack(w, r.Body, exec.Command(git, "upload-pack", "--stateless-rpc", "--advertise-refs", dir))
+		uploadPack(w, r.Body, exec.Command(git, "upload-pack", "--stateless-rpc", "--advertise-refs", dir))
 	})
 	mux.HandleFunc("POST /git-upload-pack", func(
 		w http.ResponseWriter,
@@ -138,11 +136,21 @@ func serve(
 			_, _ = io.WriteString(w, "0020ERR upload-pack: not our ref")
 			return
 		}
-		says.uploadPack(w, bytes.NewReader(wanted), exec.Command(git, "upload-pack", "--stateless-rpc", dir))
+		uploadPack(w, bytes.NewReader(wanted), exec.Command(git, "upload-pack", "--stateless-rpc", dir))
 	})
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	return server.URL
+}
+
+func uploadPack(
+	w io.Writer,
+	wanted io.Reader,
+	serving *exec.Cmd,
+) {
+	serving.Stdin = wanted
+	serving.Stdout = w
+	_ = serving.Run()
 }
 
 func commit(
