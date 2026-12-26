@@ -124,6 +124,10 @@ func (s *shelf) Apply(
 		return Applied{}, fmt.Errorf("shelf: apply %s: %w", ns, err)
 	}
 
+	if err := s.bringAppsHome(req, expose.Desktop); err != nil {
+		return Applied{}, fmt.Errorf("shelf: apply %s: bring its app home: %w", ns, err)
+	}
+
 	out := Applied{}
 	if err := s.applyAll(ctx, req, domain.ExposeKindDesktop, expose.Desktop, &out); err != nil {
 		return out, err

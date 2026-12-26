@@ -200,3 +200,48 @@ func TestShelf_NamesOfAFolderThatIsNobodys(
 	require.Error(t, broken.Yield(t.Context(), "/anywhere"))
 	require.Error(t, broken.Regain(t.Context(), "/anywhere", nil))
 }
+
+func TestShelf_ACommandIntoItsAppComesAndGoesWithTheApp(
+	t *testing.T,
+) {
+	mocks.RequireUnixHost(t)
+	f := newFixture(t, "darwin")
+	inside := filepath.Join("Tool.app", "Contents", "MacOS", "tool")
+	both := func(command string) domain.Expose {
+		expose := desktopTool("Tool.app")
+		expose.CLI = []domain.ExposeEntry{{Name: command, Path: filepath.ToSlash(inside)}}
+		return expose
+	}
+	v1, v2 := f.Workdir(t, mocks.NsA), f.Workdir(t, mocks.NsA2)
+	mocks.WriteFile(t, filepath.Join(v1, inside), mocks.NsA.String(), 0o755)
+	mocks.WriteFile(t, filepath.Join(v2, inside), mocks.NsA2.String(), 0o755)
+	applied(t, f, mocks.NsA, both("one"))
+	require.NoError(t, f.shelf.Yield(t.Context(), v1))
+	applied(t, f, mocks.NsA2, both("two"))
+
+	require.ErrorIs(t, f.shelf.Regain(t.Context(), v1, nil), ErrNameTaken)
+	assert.Equal(t, map[string]string{"two": mocks.NsA2.String()}, commandsOf(t, f))
+
+	require.NoError(t, f.shelf.Regain(t.Context(), v1, []string{v2}))
+	assert.Equal(t, map[string]string{"one": mocks.NsA.String()}, commandsOf(t, f))
+
+	require.NoError(t, f.shelf.Yield(t.Context(), v1))
+	require.NoError(t, f.shelf.Regain(t.Context(), v2, nil))
+	assert.Equal(t, map[string]string{"two": mocks.NsA2.String()}, commandsOf(t, f))
+}
+
+func commandsOf(
+	t *testing.T,
+	f *fixture,
+) map[string]string {
+	t.Helper()
+	entries, err := os.ReadDir(f.Bin)
+	require.NoError(t, err)
+	found := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		content, err := os.ReadFile(filepath.Join(f.Bin, entry.Name()))
+		require.NoError(t, err)
+		found[entry.Name()] = string(content)
+	}
+	return found
+}

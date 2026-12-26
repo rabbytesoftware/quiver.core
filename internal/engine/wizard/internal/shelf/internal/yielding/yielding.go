@@ -117,8 +117,8 @@ func (y *Yielding) GiveBack(
 		return err
 	}
 	failures := []error{y.putBack(ctx, l, workdir, from)}
-	for i, place := range y.places(l) {
-		failures = append(failures, y.giveBackTo(l, place, filepath.Join(workdir, aside, strconv.Itoa(i)), takers)...)
+	for i, place := range slices.Backward(y.places(l)) {
+		failures = append(failures, y.giveBackTo(l, workdir, place, filepath.Join(workdir, aside, strconv.Itoa(i)), takers)...)
 	}
 	return worstOf(failures)
 }
@@ -161,6 +161,7 @@ func heldBy(
 
 func (y *Yielding) giveBackTo(
 	l models.Layout,
+	workdir string,
 	place string,
 	kept string,
 	takers map[string]string,
@@ -170,7 +171,7 @@ func (y *Yielding) giveBackTo(
 		return []error{err}
 	}
 	for _, entry := range entries {
-		failures = append(failures, y.giveBack(l, entry, filepath.Join(place, filepath.Base(entry)), takers))
+		failures = append(failures, y.giveBack(l, workdir, entry, filepath.Join(place, filepath.Base(entry)), takers))
 	}
 	return failures
 }
@@ -207,10 +208,25 @@ func pathsIn(
 
 func (y *Yielding) giveBack(
 	l models.Layout,
+	workdir string,
 	entry string,
 	loc string,
 	takers map[string]string,
 ) error {
+	isAppAside, err := y.isAppAside(l, workdir, entry)
+	if err != nil {
+		return fmt.Errorf("give %s back: %w", loc, err)
+	}
+	if isAppAside {
+		return fmt.Errorf("give %s back before its app: %w", loc, ErrTaken)
+	}
+	isBack, err := isSame(entry, loc)
+	if err != nil {
+		return fmt.Errorf("give %s back: %w", loc, err)
+	}
+	if isBack {
+		return os.RemoveAll(filepath.Dir(entry))
+	}
 	if err := y.makeFree(l, loc, takers); err != nil {
 		return fmt.Errorf("give %s back: %w", loc, err)
 	}
@@ -232,6 +248,9 @@ func (y *Yielding) makeFree(
 	taker, isTaken := takers[loc]
 	if !isTaken {
 		return ErrTaken
+	}
+	if err := y.setLinksAside(l, loc, taker, takers); err != nil {
+		return err
 	}
 	return y.setAside(l, taker, loc)
 }
