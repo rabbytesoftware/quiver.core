@@ -334,7 +334,7 @@ func livingIn(
 ) (pid int) {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), "sh", "-c", "read go")
-	cmd.Dir, cmd.SysProcAttr = folder, &syscall.SysProcAttr{Setpgid: true}
+	cmd.Dir, cmd.SysProcAttr = folder, &syscall.SysProcAttr{Setsid: true}
 	stdin, err := cmd.StdinPipe()
 	require.NoError(t, err)
 	require.NoError(t, cmd.Start())
@@ -361,7 +361,7 @@ func launchedFrom(
 ) (launcher domainRuntime.Process, left int) {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), "sh", "-c", "read go; "+line)
-	cmd.Dir, cmd.SysProcAttr = folder, &syscall.SysProcAttr{Setpgid: true}
+	cmd.Dir, cmd.SysProcAttr = folder, &syscall.SysProcAttr{Setsid: true}
 	stdin, err := cmd.StdinPipe()
 	require.NoError(t, err)
 	stdout, err := cmd.StdoutPipe()

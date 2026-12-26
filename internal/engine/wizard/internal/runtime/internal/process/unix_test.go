@@ -94,10 +94,10 @@ func TestArgsOf_OnlyAWrappedCommandGoesThroughTheShell(
 	assert.Equal(t, []string{"sh", "-c", "echo one && echo two"}, argsOf(config))
 }
 
-func TestAttributesOf_EveryProgramLeadsAGroupOfItsOwn(
+func TestAttributesOf_EveryProgramLeadsASessionOfItsOwn(
 	t *testing.T,
 ) {
-	assert.Equal(t, &syscall.SysProcAttr{Setpgid: true}, attributesOf(models.NewConfig(nil)))
+	assert.Equal(t, &syscall.SysProcAttr{Setsid: true}, attributesOf(models.NewConfig(nil)))
 }
 
 const relativesEnv = "QUIVER_PROCESS_RELATIVES"

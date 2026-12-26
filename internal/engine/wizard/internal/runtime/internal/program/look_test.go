@@ -114,3 +114,18 @@ func TestLook_ItHandsOverWhileItIsRead_IsNotOver(
 	require.NotNil(t, found)
 	assert.Equal(t, f.parent, found.ProcessID)
 }
+
+func TestNoteFirstOver_TheListStillShowsIt_TheProgramIsTheOther(
+	t *testing.T,
+) {
+	f := startFamily(t)
+	want := &domainRuntime.Process{Family: domainRuntime.Family{ProcessID: f.child, Group: f.parent.PID, First: f.parent}}
+	running := program.New(f.list, nobodys{}, patiently, f.started())
+
+	running.NoteFirstOver()
+
+	for _, going := range []program.Program{running, running.Without(nil)} {
+		assert.Equal(t, want, left(going))
+		assert.Equal(t, []domainRuntime.ProcessID{f.child}, going.Present())
+	}
+}

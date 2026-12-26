@@ -92,7 +92,7 @@ Clients read `code`. It never changes once released. `error` is for people and m
 | `ErrInvalidNamespace` | 400 | `invalid_namespace` | `"invalid namespace"` |
 | `ErrDependentsExist` | 422 | `dependents_exist` | `"other arrows depend on this arrow"` |
 | `ErrPlatformNotSupported` | 422 | `platform_not_supported` | `"no target for the current platform"` |
-| `ErrMissingVariable` | 422 | `missing_variable` | `"required variable not provided"` |
+| `ErrMissingVariable` | 422 | `missing_variable` | the whole error text, which names the variable |
 | `ErrReservedVariable` | 400 | `reserved_variable` | the whole error text, which names the variable, setting or channel |
 | `ErrInvalidConfig` | 422 | `invalid_config` | the whole error text, which names the variable, setting or channel |
 | `ErrInvalidManifest` | 422 | `invalid_manifest` | `"invalid manifest"` |

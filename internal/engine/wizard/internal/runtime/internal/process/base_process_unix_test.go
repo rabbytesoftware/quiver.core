@@ -130,6 +130,20 @@ func TestWait_AStepsPatienceRunsOut_GoesOnAndLeavesTheOther(
 	answers()
 }
 
+func TestWait_TheListStillShowsTheFirstWhoseEndWasTold_OnlyTheOtherIsLeft(
+	t *testing.T,
+) {
+	config, answers := leavesOneThatAnswers(t)
+	proc := startStep(t, t.Context(), config, openLagging)
+
+	require.NoError(t, proc.Wait(t.Context(), tellNobody))
+
+	assert.Equal(t, 7, proc.ExitCode())
+	require.Len(t, proc.Left(), 1)
+	assert.NotEqual(t, startedOf(proc).ProcessID, proc.Left()[0])
+	answers()
+}
+
 func TestWait_TheOtherEndsWithinTheStepsPatience_IsWaitedFor(
 	t *testing.T,
 ) {

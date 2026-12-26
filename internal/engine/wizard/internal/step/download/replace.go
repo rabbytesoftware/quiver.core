@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/workfs"
 )
 
 const (
@@ -33,11 +35,6 @@ func stagingPath(dst string) (string, error) {
 	return filepath.Join(dir, "."+base+stagingMarker+randomSuffix()), nil
 }
 
-// replaceFile moves staged onto dst in one rename, which leaves a process
-// executing the old dst running its own image: writing into that file
-// instead fails on Linux with "text file busy". Where the OS refuses to
-// replace a file in use (a running executable on Windows), the old dst is
-// renamed aside first, which it does allow.
 func replaceFile(
 	staged string,
 	dst string,
@@ -49,11 +46,11 @@ func replaceFile(
 	}
 	aside := dst + asideMarker + randomSuffix()
 	if asideErr := rename(dst, aside); asideErr != nil {
-		return fmt.Errorf("download: replace %s: %w", dst, err)
+		return fmt.Errorf("download: replace %s: %w", dst, workfs.Explained(err))
 	}
 	if err := rename(staged, dst); err != nil {
 		_ = rename(aside, dst)
-		return fmt.Errorf("download: replace %s: %w", dst, err)
+		return fmt.Errorf("download: replace %s: %w", dst, workfs.Explained(err))
 	}
 	return nil
 }

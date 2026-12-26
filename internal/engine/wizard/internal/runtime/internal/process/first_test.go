@@ -1,6 +1,7 @@
 package process
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -14,6 +15,10 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/browser"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/process/mocks"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/program"
 )
 
 func numbered(
@@ -190,7 +195,7 @@ func TestWait_ItIsStillBeingKilled_IsNotThrough(
 			_ *testing.T,
 			p *baseProcess,
 		) {
-			over := make(chan error)
+			over := make(chan struct{})
 			close(over)
 			p.leaveFirst(over)
 		},
@@ -261,6 +266,102 @@ func TestCollectFirst_ItIsStillThere_IsCollectedLaterAndHoldsNobodyUp(
 	require.NoError(t, writer.Close())
 	require.NoError(t, <-collected)
 	assert.True(t, cmd.ProcessState.Exited())
+}
+
+func openLagging(
+	process domainRuntime.Process,
+) program.Program {
+	return program.New(mocks.Lagging{Proclist: proclist.New(), Shown: process.FirstOne()}, browser.New(), ticked, process)
+}
+
+func TestWait_TheListStillShowsTheFirstWhoseEndWasTold_ItIsOver(
+	t *testing.T,
+) {
+	config := shell("exit 7")
+	config.Patience = time.Minute
+	proc, err := New(t.Context(), config, domainRuntime.Family{}, proclist.New().Identify, openLagging, testGrace)
+	require.NoError(t, err)
+
+	require.NoError(t, proc.Wait(t.Context(), unmoved(t)))
+
+	assert.Equal(t, 7, proc.ExitCode())
+	assert.Empty(t, proc.Left())
+}
+
+func TestLeaveFirst_ItsEndIsToldMeanwhile_IsCollectedAndNotLeft(
+	t *testing.T,
+) {
+	first := domainRuntime.ProcessID{PID: startOver(t), Birth: "born"}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$")
+	require.NoError(t, cmd.Start())
+	told := make(chan struct{})
+	close(told)
+	p := &baseProcess{cmd: cmd, await: cmd.Wait, exitCode: stillGoing}
+	p.open = func(
+		process domainRuntime.Process,
+	) program.Program {
+		return mocks.ToldMeanwhile{Program: openLagging(process), Tell: p.noteFirstOver}
+	}
+	p.started.ProcessID, p.current.ProcessID = first, first
+
+	p.leaveFirst(told)
+
+	assert.Equal(t, 0, p.ExitCode())
+	assert.Empty(t, p.left)
+}
+
+func TestIsFirstGone_TheLookGivesUp_OnlyWhatWasToldCounts(
+	t *testing.T,
+) {
+	tests := map[string]*baseProcess{
+		"its end was told":    {open: openUndying, isFirstOver: true},
+		"its end wasn't told": {open: openUndying},
+	}
+	for name, p := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			synctest.Test(t, givesUp(p))
+		})
+	}
+}
+
+func givesUp(
+	p *baseProcess,
+) func(
+	t *testing.T,
+) {
+	return func(
+		t *testing.T,
+	) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		told, isGone := make(chan struct{}), make(chan bool, 1)
+		go func() { isGone <- p.isFirstGone(ctx, told) }()
+		synctest.Wait()
+
+		close(told)
+
+		assert.Equal(t, p.isFirstOver, <-isGone)
+	}
+}
+
+func TestWait_ItsEndCannotBeWaitedFor_IsLookedFor(
+	t *testing.T,
+) {
+	p := newBaseProcess(t.Context(), shell("exit 7"), open, testGrace)
+	p.awaitFirst = func(
+		int,
+	) error {
+		return os.ErrPermission
+	}
+	require.NoError(t, p.start(t.Context(), proclist.New().Identify))
+
+	require.NoError(t, p.Wait(t.Context(), unmoved(t)))
+
+	assert.Equal(t, 7, p.ExitCode())
+	assert.Empty(t, p.Left())
+	assert.False(t, p.isToldOver(), "nobody told it")
 }
 
 func isUnderWay() bool {

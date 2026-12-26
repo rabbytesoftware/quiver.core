@@ -41,13 +41,26 @@ func awaitFirst(
 		var told int
 		told, err = unix.Kevent(queue, nil, end, nil)
 		if told > 0 {
-			return nil
+			return awaitShown(pid)
 		}
 	}
 	if errors.Is(err, unix.ESRCH) {
-		return nil
+		return awaitShown(pid)
 	}
 	return fmt.Errorf("process: wait for %d: %w", pid, err)
+}
+
+func awaitShown(
+	pid int,
+) error {
+	_, failed := howItEnds(pid)
+	for failed == unix.EINTR {
+		_, failed = howItEnds(pid)
+	}
+	if failed != 0 && failed != unix.ECHILD {
+		return fmt.Errorf("process: wait until %d is shown as ended: %w", pid, failed)
+	}
+	return nil
 }
 
 func hasEnded(
