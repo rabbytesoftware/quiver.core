@@ -1,5 +1,5 @@
-CHECKED claude/atlantis-corejoin-read b2233c69, waiting for notes; TEST b2233c69
-2026-12-26T01:28:43Z
+WORKING an open app on macOS, claude/atlantis-corejoin-read on b2233c69
+2026-12-26T01:57:17Z
 
 | Level | Branch | Hash | State |
 |---|---|---|---|
