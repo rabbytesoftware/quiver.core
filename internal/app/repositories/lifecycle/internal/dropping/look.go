@@ -17,7 +17,7 @@ func (d *Dropping) Look(
 		return nil
 	}
 	defer d.working.Unlock()
-	isSettled, err := d.isSettled(ctx)
+	waiting, isSettled, err := d.waitingAlone(ctx)
 	if err != nil || !isSettled {
 		return err
 	}
@@ -27,27 +27,32 @@ func (d *Dropping) Look(
 		d.isArmed.Store(true)
 		return err
 	}
+	if len(waiting) > 0 {
+		d.letGoBeside(ctx, waiting, rows)
+		return nil
+	}
 	for _, row := range newestFirst(rows) {
 		d.lookAt(ctx, row, rows)
 	}
 	return nil
 }
 
-func (d *Dropping) isSettled(
+func (d *Dropping) waitingAlone(
 	ctx context.Context,
-) (bool, error) {
+) (waiting []downloadjob.Job, isSettled bool, err error) {
 	queue, err := d.Queue.Queue(ctx)
 	if err != nil {
-		return false, fmt.Errorf("look for what an update dropped: %w", err)
+		return nil, false, fmt.Errorf("look for what an update dropped: %w", err)
 	}
-	isHalfDone := slices.ContainsFunc(queue.Jobs, func(job downloadjob.Job) bool {
-		return job.Stage == downloadjob.StageInstalling
+	waiting = slices.DeleteFunc(slices.Clone(queue.Jobs), func(job downloadjob.Job) bool {
+		return job.Stage != downloadjob.StageInstalling
 	})
+	isHalfDone := slices.ContainsFunc(waiting, func(job downloadjob.Job) bool { return job.WaitingFor == "" })
 	if isHalfDone {
-		return false, nil
+		return nil, false, nil
 	}
 	rows, err := d.rows(ctx)
-	return err == nil && d.isEveryManifestBack(rows), err
+	return waiting, err == nil && d.isEveryManifestBack(rows), err
 }
 
 func (d *Dropping) isEveryManifestBack(
@@ -64,9 +69,18 @@ func (d *Dropping) lookAt(
 	row domain.Arrow,
 	rows []domain.Arrow,
 ) {
-	if err := d.settle(ctx, row, rows); err != nil {
-		slog.InfoContext(ctx, "let go of what an update dropped: looked at again later", "ns", row.Namespace, "err", err)
+	noteLeft(ctx, row.Namespace, d.settle(ctx, row, rows))
+}
+
+func noteLeft(
+	ctx context.Context,
+	ns domain.Namespace,
+	reason error,
+) {
+	if reason == nil {
+		return
 	}
+	slog.InfoContext(ctx, "let go of what an update dropped: looked at again later", "ns", ns, "err", reason)
 }
 
 func (d *Dropping) settle(
@@ -74,15 +88,23 @@ func (d *Dropping) settle(
 	row domain.Arrow,
 	rows []domain.Arrow,
 ) error {
-	isDropped := func(ctx context.Context) (bool, error) { return d.isDropped(ctx, row.Namespace, "") }
-	goes, err := isDropped(ctx)
-	if err != nil {
+	goes, err := d.letGoIfDropped(ctx, row.Namespace)
+	if err != nil || goes {
 		return err
 	}
-	if goes {
-		return d.letGo(ctx, row.Namespace, isDropped)
-	}
 	return d.takeBack(ctx, row, d.takersFrom(rows, row.Namespace))
+}
+
+func (d *Dropping) letGoIfDropped(
+	ctx context.Context,
+	ns domain.Namespace,
+) (goes bool, err error) {
+	isDropped := func(ctx context.Context) (bool, error) { return d.isDropped(ctx, ns, "") }
+	goes, err = isDropped(ctx)
+	if err != nil || !goes {
+		return false, err
+	}
+	return true, d.letGo(ctx, ns, isDropped)
 }
 
 func (d *Dropping) takersFrom(

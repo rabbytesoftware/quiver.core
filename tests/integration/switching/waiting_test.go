@@ -93,6 +93,29 @@ func (s *SwitchingSuite) TestSwitch_WhileTheAppIsOpen_NothingComesInItsWay() {
 	s.Equal(http.StatusCreated, o.env.TypedClient(s.T()).Add(kit.NSFor(namingKey, "v1.0.0")), "the name is free again")
 }
 
+func (s *SwitchingSuite) TestSwitch_WhileTheAppIsOpen_WhatAnUpdateOfAnotherArrowDroppedGoes() {
+	s.publishTools()
+	run := []string{method("install", "echo installed"), method("update", "echo updated")}
+	s.publish(grownKey, manifestOf("grown", []string{toolOf(oldTool), toolOf(newTool)}, run...))
+	gate := filepath.Join(kit.Pipes(s.T(), "leave"), "leave")
+	grown := kit.NSFor(grownKey, "stable")
+	o := s.openedOver(gate, needingTool(editor("nightly", "cat "+gate+" && echo nightly > version")))
+	s.install(o.env, o.quiver, grown)
+	storer, _ := s.Repos.Get(grownKey)
+	kit.AddTaggedCommitToRepo(s.T(), storer, "v1.1.0", []byte(manifestOf("grown up", nil, run...)))
+
+	s.wait(o.quiver, kit.Begin(s.T(), o.quiver, grown, "update"), "done")
+
+	s.requireStates(o.env, map[string]domain.ArrowState{
+		toolOf(oldTool): domain.ArrowStateAbsent, toolOf(newTool): domain.ArrowStateReady, o.stable: domain.ArrowStateRunning,
+	})
+	s.waitsForTheApp(o)
+	s.Require().Equal(http.StatusAccepted, o.env.TypedClient(s.T()).Stop(o.stable))
+	s.ErrorContains(o.app.Wait(), "terminated")
+	s.isSwitched(o)
+	s.requireStates(o.env, map[string]domain.ArrowState{toolOf(newTool): domain.ArrowStateReady})
+}
+
 func (s *SwitchingSuite) TestSwitch_WhileTheAppIsOpenAfterARestart_NothingComesInItsWay() {
 	o := s.openedAmongOthers()
 	o.env.CloseWithoutKilling()

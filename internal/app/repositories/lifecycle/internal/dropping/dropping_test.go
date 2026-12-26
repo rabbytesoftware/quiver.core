@@ -38,6 +38,7 @@ type shelf struct {
 	from       []domain.Namespace
 	stillYes   func(ctx context.Context) (bool, error)
 	stage      downloadjob.Stage
+	switches   []downloadjob.Job
 	unrestored []domain.Namespace
 	kept       domain.Available
 	needs      []domain.Namespace
@@ -170,7 +171,8 @@ func (s *shelf) RetireAtOnce(
 func (s *shelf) Queue(
 	context.Context,
 ) (downloadjob.Queue, error) {
-	return downloadjob.Queue{Jobs: []downloadjob.Job{{ID: "a", Namespace: app, Stage: s.stage}}}, s.refused["queue"]
+	jobs := append([]downloadjob.Job{{ID: "a", Namespace: app, Stage: s.stage}}, s.switches...)
+	return downloadjob.Queue{Jobs: jobs}, s.refused["queue"]
 }
 
 func (s *shelf) Unrestored() []domain.Namespace {

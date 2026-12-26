@@ -337,7 +337,7 @@ When the job is done the arrow is `{ns}` with the new selector, and the old name
 | 422 | `arrow_running`, `method_running` | It runs, or a method runs beside it |
 | 422 | `state_violation` | It is busy, or another job of it waits, also one that was put in the queue at the same moment |
 | 422 | `version_needed` | Another arrow names this version, or keeps it for its files. `detail.namespaces` says who |
-| 422 | what an update is refused for | A missing value, a port that is taken, no target for this platform |
+| 422 | what an update is refused for | A missing value, a port that is taken, no target for this platform, a version that the arrow it extends doesn't accept, or one that doesn't accept an installed extension |
 | 502 | `fetch_failed` | The repository can't be read |
 | 409 | `work_dir_taken` | The new version already has a folder with files of its own. Usually found by the job |
 
