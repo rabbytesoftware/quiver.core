@@ -4,7 +4,6 @@ package stopping_test
 
 import (
 	"encoding/json"
-	"io/fs"
 	"net/http"
 	"os/exec"
 	"path/filepath"
@@ -141,7 +140,7 @@ func (s *StoppingSuite) TestProgramGoesOn_AnUpdateFails() {
 
 func (s *StoppingSuite) TestAppOpenedByHand_IsTakenOverAndStopped() {
 	sc := s.installed(kit.NSFor("quiver-test/opened-app", "v1"), kit.WithAppWatch(time.Hour))
-	app := exec.Command(s.programIn(sc.env.Home), "3600")
+	app := exec.Command(kit.PlacedProgram(s.T(), sc.env.Home, "sleep"), "3600")
 	s.Require().NoError(app.Start())
 	s.T().Cleanup(func() { _ = app.Process.Kill() })
 
@@ -151,24 +150,4 @@ func (s *StoppingSuite) TestAppOpenedByHand_IsTakenOverAndStopped() {
 
 	s.ErrorContains(app.Wait(), "terminated")
 	sc.env.WaitForState(s.T(), sc.ns, domain.ArrowStateReady, patience)
-}
-
-func (s *StoppingSuite) programIn(
-	home string,
-) string {
-	var program string
-	err := filepath.WalkDir(home, func(
-		path string,
-		entry fs.DirEntry,
-		err error,
-	) error {
-		if err != nil || entry.IsDir() || entry.Name() != "sleep" {
-			return err
-		}
-		program = path
-		return fs.SkipAll
-	})
-	s.Require().NoError(err)
-	s.Require().NotEmpty(program)
-	return program
 }

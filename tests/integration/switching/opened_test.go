@@ -41,7 +41,7 @@ targets:
       execute:
         - type: run
           title: Open
-          command: '%PROGRAM% 3600'
+          command: '%OPENED% 3600'
     expose:
       desktop:
         - name: Editor
@@ -49,20 +49,20 @@ targets:
 `
 )
 
-func programOfEditor() (program, app string) {
+func programOfEditor() (program, app, opened string) {
 	if goruntime.GOOS == "darwin" {
-		return "Editor.app/Contents/MacOS/sleep", "Editor.app"
+		return "Editor.app/Contents/MacOS/sleep", "Editor.app", `"${ARROW_APP}"`
 	}
-	return "app/sleep", "app/sleep"
+	return "app/sleep", "app/sleep", "app/sleep"
 }
 
 func editor(
 	name string,
 	update string,
 ) string {
-	program, app := programOfEditor()
+	program, app, opened := programOfEditor()
 	filled := strings.NewReplacer("%OS%", goruntime.GOOS, "%NAME%", name, "%UPDATE%", update).Replace(editorManifest)
-	return strings.NewReplacer("%PROGRAM%", program, "%APP%", app).Replace(filled)
+	return strings.NewReplacer("%PROGRAM%", program, "%APP%", app, "%OPENED%", opened).Replace(filled)
 }
 
 type openedApp struct {
@@ -90,8 +90,7 @@ func (s *SwitchingSuite) openedOver(
 	o.folder = s.folderOf(o.env, o.stable)
 	o.jobID = s.begin(o.quiver, o.stable, "nightly")
 	kit.WaitForRuntime(s.T(), o.env.TypedClient(s.T()), o.stable, "the process of its step", patience, hasProcess)
-	program, _ := programOfEditor()
-	o.app = s.open(filepath.Join(o.folder, program))
+	o.app = s.open(kit.PlacedProgram(s.T(), o.env.Home, "sleep"))
 	s.letOn(gate)
 	s.waitsForTheApp(o)
 	return o
@@ -161,8 +160,7 @@ func (s *SwitchingSuite) TestSwitch_CoreIsKilledBeforeTheMoves_TheAppIsStillWait
 	jobID, _, err := quiver.SwitchArrow(s.T().Context(), first, "v2", map[string]string{"GATES": gates})
 	s.Require().NoError(err)
 	kit.WaitForRuntime(s.T(), typed, first, "the process of its step", patience, hasProcess)
-	program, _ := programOfEditor()
-	app := s.open(s.programUnder(home, program))
+	app := s.open(kit.PlacedProgram(s.T(), home, "sleep"))
 	s.letOn(filepath.Join(gates, "leave"))
 	kit.WaitForRuntime(s.T(), typed, first, "the app", patience, isRunning(app.Process.Pid))
 
@@ -177,16 +175,6 @@ func (s *SwitchingSuite) TestSwitch_CoreIsKilledBeforeTheMoves_TheAppIsStillWait
 	s.Equal("2\n", s.contentOf(s.folderOf(env, second), "version"))
 }
 
-func (s *SwitchingSuite) programUnder(
-	home string,
-	program string,
-) string {
-	found, err := filepath.Glob(filepath.Join(home, "namespaces", "*", "*", "*", program))
-	s.Require().NoError(err)
-	s.Require().Len(found, 1)
-	return found[0]
-}
-
 func (s *SwitchingSuite) open(
 	program string,
 ) *exec.Cmd {
@@ -197,8 +185,8 @@ func (s *SwitchingSuite) open(
 }
 
 func (s *SwitchingSuite) TestSwitch_ItsStepsLeaveTheAppOpen_WaitsForItToo() {
-	program, _ := programOfEditor()
-	s.publish(editorKey, editor("stable", "echo stable"), editor("nightly", "echo nightly > version && { "+program+" 3600 & }"))
+	_, _, opened := programOfEditor()
+	s.publish(editorKey, editor("stable", "echo stable"), editor("nightly", "echo nightly > version && { "+opened+" 3600 & }"))
 	o := &openedApp{env: s.NewEnv(kit.WithAppWatch(time.Hour)), stable: kit.NSFor(editorKey, "stable")}
 	o.quiver = o.env.CLIClient(s.T())
 	s.install(o.env, o.quiver, o.stable)

@@ -45,7 +45,7 @@ targets:
       execute:
         - type: run
           title: Open
-          command: Opened.app/Contents/MacOS/sleep 3600
+          command: '"${ARROW_APP}" 3600'
     expose:
       desktop:
         - name: Opened
