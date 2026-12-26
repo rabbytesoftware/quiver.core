@@ -184,3 +184,10 @@ The stop of 23:21Z is over: go on, by a shorter way. The five levels are no long
 2. Then the full round on that hash; mend only what fails. `CHECKED <branch> <hash>`.
 
 No new features, no refactoring, nothing beyond these two points.
+
+## 00:42Z
+c0d71893 is taken; it is part of `claude/atlantis-corejoin-ext` e7c16644 now, which is the whole Core (full round there: passed). Go on from there on a branch of your own, `claude/atlantis-corejoin-read`.
+
+The reader of that merge skipped some of it. Read `git diff c0d71893 e7c16644` with a fresh reader for exactly these: the repositories `runtime`, `arrow` and `downloadqueue` beyond what the lifecycle calls, the API, the CLI, the engines (manifold, wizard with its shelf). Look for wrong behaviour only: a refusal that is lost, an answer with the wrong code or a field that is missing, a row left busy or half written after a stop or a crash, a deadlock or a race, a file or a name of somebody else's touched, something Windows or macOS does differently. No new feature, no splitting, no renaming, nothing rewritten that works.
+
+Mend what is wrong, each with a test that fails without it; STATUS lists each in one line, and what the reader looked at. Then the checks of the packages you touched, and `CHECKED claude/atlantis-corejoin-read <hash>`; if nothing is wrong, say so with e7c16644.
