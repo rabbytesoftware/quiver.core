@@ -1,5 +1,5 @@
-CHECKED claude/atlantis-corejoin-switch c0d71893, waiting for notes; MERGED c0d71893
-2026-12-26T00:23:00Z
+WORKING reading c0d71893..e7c16644
+2026-12-26T00:43:24Z
 
 | Level | Branch | Hash | State |
 |---|---|---|---|
