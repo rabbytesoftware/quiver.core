@@ -1,5 +1,5 @@
-TEST b2233c69 (claude/atlantis-corejoin-read), WORKING its round
-2026-12-26T01:10:15Z
+CHECKED claude/atlantis-corejoin-read b2233c69, waiting for notes; TEST b2233c69
+2026-12-26T01:28:43Z
 
 | Level | Branch | Hash | State |
 |---|---|---|---|
@@ -20,6 +20,10 @@ CHECKED claude/atlantis-corejoin-switch c0d71893
 None.
 
 ## The reading of c0d71893..e7c16644, claude/atlantis-corejoin-read
+
+CHECKED claude/atlantis-corejoin-read b2233c69
+
+The full round, not only the touched packages: `make fmt`, build, vet (three systems, each with the integration tag too), lint 0, gosec 0 in 1733 files, docs: clean. Unit tests plain and with -race: 359 packages passed, engine/netbridge failed with TestIsListenedOn and TestIsAnswered, no IPv6 here; integration with -race 26, 0 failed, nobody left behind; coverage 97.3 %. The mends themselves were read by nobody but me. Not run on macOS or Windows.
 
 Two fresh readers. One read every changed line of the engines (manifold, vault, wizard with its shelf) and of the domain, the other every changed line of the repositories runtime, arrow, downloadqueue, graph and discovery, the containers, the API, the usecases and the CLI. Both read code that isn't a test only; on Windows and macOS nothing ran. The mocks and the generated swagger files weren't read.
 
