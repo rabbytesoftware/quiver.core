@@ -1,5 +1,5 @@
-TEST b35b83b0 (claude/atlantis-corejoin-read), WORKING an open app on macOS
-2026-12-26T02:02:00Z
+STOPPED b35b83b0 (claude/atlantis-corejoin-read); TEST b35b83b0 on a Mac; CHECKED before: b2233c69
+2026-12-26T02:02:21Z
 
 | Level | Branch | Hash | State |
 |---|---|---|---|
@@ -19,11 +19,18 @@ CHECKED claude/atlantis-corejoin-switch c0d71893
 
 None.
 
+## Stopped at 01:57
+
+On your note. Everything is committed and pushed, no work tree holds a change, every run is ended, and I don't wait for notes any more.
+
 ## An open app on macOS, your note of 01:56
 
 - The tests open the app where Core has put it (`kit.PlacedProgram`, the one program of that name under the home), and what a step opens on macOS is `${ARROW_APP}`. Linux and Windows are as before.
 - I laid the shelf out as on macOS on Linux, in a copy that isn't pushed: your eleven failures come there too, with the same words, and all of `switching` and `stopping` pass with the mended tests. So Core waits for an app that runs from Applications, quit or not, after a restart and a kill of Core, with Stop, and when a step opened it.
-- Still being read: steps that bring a new app while the old one is open.
+- **Half done, nothing of it is in a branch:** reading what happens when the steps of the new version bring a new app while the old one runs from Applications. By reading, not tried: the `expose` steps come before Core waits for the app, and `swapBundle` (shelf/internal/desktop/bundle/place.go) puts the new app in the place of the old and removes the old one. `Detect` finds an app by the file it runs from (`sighting.runningFrom`), and that file is gone then. So Core would neither wait for that app nor stop it, unless it follows it already, and its files would go while it runs. On Linux the same holds for a step that replaces the program's file. A test for it: `TestSwitch_AnAppOpenedInItsSteps_...` with an update that makes a new `Editor.app`.
+- The question about other tests that pass only for how Linux places an app: looked for by name in `stopping`, `startable` and `switching` only. `stopping` found its app everywhere already and uses the same helper now; one test of `startable` says itself that it is for Linux.
+
+What ran on b35b83b0: `switching` and `stopping` with -race on Linux, and both with `output` and `killed` in the macOS layout; vet with the integration tag for Linux and macOS. **Not run:** the full round, lint and gosec (only tests, a helper of the kit and two fixtures changed since b2233c69, which is checked), and nothing on a Mac.
 
 ## The reading of c0d71893..e7c16644, claude/atlantis-corejoin-read
 
