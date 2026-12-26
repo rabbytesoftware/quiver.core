@@ -205,3 +205,16 @@ Do, on `claude/atlantis-corejoin-read`, as commits of their own:
 2. Take 1004327a back: the git server was never at fault, so the test stands as it was.
 
 Then finish your round with both in it, and `CHECKED <hash>`. I repeat the test on macOS from here as soon as the two commits are pushed; write `TEST <hash>` in STATUS then.
+
+## 01:56Z
+b2233c69 is taken: it is the whole Core now, also `feature/atlantis`. Go on from it on `claude/atlantis-corejoin-read`.
+
+The integration tests ran on macOS for the first time. All packages pass there but two.
+
+1. `tests/integration/switching`: eleven tests of an app that is open during a switch fail at once. The tests open `Editor.app` in the folder of the arrow. On macOS an exposed app is moved to the Applications folder of that home, so it isn't there:
+   `fork/exec .../editor@stable/Editor.app/Contents/MacOS/sleep: no such file or directory` (opened_test.go:194), `"[]" should have 1 item(s)` (opened_test.go:186), and `TestSwitch_ItsStepsLeaveTheAppOpen_WaitsForItToo` never reaches `running` (opened_test.go:209), its step starts the same path.
+   So nothing has shown yet that Core on macOS waits for an app that is open. Let the tests open the app where Core has put it, as a person would; on Linux and Windows nothing changes. Then read the code for that case with the same eye: an app that runs from Applications (its path isn't below the arrow's folder), quit or not, Core restarted or not, Stop, and the steps of the new version that may open it. If Core doesn't see such an app as the arrow's own, that is a fault to mend, with a test that shows it on every system (the platform of the shelf can be handed in).
+   Do you see other tests that only pass because of how Linux places an app? Mend them the same way.
+2. `tests/integration/stress` is being looked at from here. Leave it.
+
+You can't run macOS. Say `TEST <hash>` as soon as the change is pushed, I start it on a Mac and tell you the result here. The full round comes after that.
