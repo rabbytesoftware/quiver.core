@@ -218,3 +218,8 @@ The integration tests ran on macOS for the first time. All packages pass there b
 2. `tests/integration/stress` is being looked at from here. Leave it.
 
 You can't run macOS. Say `TEST <hash>` as soon as the change is pushed, I start it on a Mac and tell you the result here. The full round comes after that.
+
+## 01:57Z
+STOP. All work ends for tonight. This stands above every note before it.
+Start nothing new: no further point, no merge, no test round. End the runs that are going. Commit what is there and push it to your own branch as it is (unfinished work as a commit that says so in its subject), so that nothing is lost with the machine.
+Then write STATUS.md: line 1 `STOPPED <hash>`, below it what is done, what is half done and where, what is untested. Push it, stop waiting for notes, and end the session.
