@@ -28,10 +28,11 @@ type Assembler interface {
 }
 
 type assemblerService struct {
-	getArrow  GetArrowFn
-	variables assemblerinternal.Variables
-	extension *extensionRun
-	os        domain.OS
+	getArrow    GetArrowFn
+	getDepArrow GetArrowFn
+	variables   assemblerinternal.Variables
+	extension   *extensionRun
+	os          domain.OS
 }
 
 func New(
@@ -46,8 +47,9 @@ func New(
 ) Assembler {
 	variables := assemblerinternal.NewVariables(getDepArrow, axRuntime, v, nb, surfaces, os)
 	return &assemblerService{
-		getArrow:  getArrow,
-		variables: variables,
+		getArrow:    getArrow,
+		getDepArrow: getDepArrow,
+		variables:   variables,
 		extension: &extensionRun{
 			family:  &family{parentOf: parentOf, getArrow: getArrow, axRuntime: axRuntime, vault: v, os: os},
 			folders: variables.DependencyFolders,
@@ -61,20 +63,20 @@ func (a *assemblerService) Assemble(
 	ctx context.Context,
 	order domainRuntime.RunOrder,
 ) (domainRuntime.ResolvedExecution, error) {
-	return a.resolved(ctx, order, a.variables.Resolve)
+	return a.resolved(ctx, order, filling{resolve: a.variables.Resolve, awaited: awaitsNobody})
 }
 
 func (a *assemblerService) Preview(
 	ctx context.Context,
 	order domainRuntime.RunOrder,
 ) (domainRuntime.ResolvedExecution, error) {
-	return a.resolved(ctx, order, a.variables.Preview)
+	return a.resolved(ctx, order, filling{resolve: a.variables.Preview, awaited: a.withoutRow})
 }
 
 func (a *assemblerService) resolved(
 	ctx context.Context,
 	order domainRuntime.RunOrder,
-	resolve resolveFn,
+	by filling,
 ) (domainRuntime.ResolvedExecution, error) {
 	arrow, err := a.getArrow.ManifestOf(ctx, order)
 	if errors.Is(err, asynxModels.ErrNotFound) {
@@ -93,11 +95,12 @@ func (a *assemblerService) resolved(
 	}
 	requested := run{
 		ns: order.Namespace, arrow: arrow, target: target, method: order.Method, steps: steps, isPlanned: order.Manifest != nil,
+		awaited: by.awaited(ctx, target),
 	}
 	if order.Recorded != nil {
 		return a.resolveRecorded(ctx, requested, availableIn, *order.Recorded)
 	}
-	filled, err := a.fillIn(ctx, requested, order, resolve)
+	filled, err := a.fillIn(ctx, requested, order, by.resolve)
 	if err != nil {
 		return domainRuntime.ResolvedExecution{}, err
 	}

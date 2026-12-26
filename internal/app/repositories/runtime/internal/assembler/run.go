@@ -17,6 +17,7 @@ type run struct {
 	steps  []domainStep.Step
 
 	isPlanned bool
+	awaited   []domain.Namespace
 }
 
 func (r run) leaves() bool {
@@ -44,6 +45,7 @@ func (r run) isOfDependency(
 	name string,
 ) bool {
 	return slices.ContainsFunc(slices.Concat(r.target.Tools, r.target.Services), func(edge domain.DependencyEdge) bool {
-		return strings.HasPrefix(name, edge.Namespace.BareNamespace().String()+".")
+		isIts := strings.HasPrefix(name, edge.Namespace.BareNamespace().String()+".")
+		return isIts && !slices.Contains(r.awaited, edge.Namespace)
 	})
 }
