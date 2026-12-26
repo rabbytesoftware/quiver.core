@@ -1,5 +1,5 @@
-WORKING an open app on macOS, claude/atlantis-corejoin-read on b2233c69
-2026-12-26T01:57:17Z
+TEST b35b83b0 (claude/atlantis-corejoin-read), WORKING an open app on macOS
+2026-12-26T02:02:00Z
 
 | Level | Branch | Hash | State |
 |---|---|---|---|
@@ -18,6 +18,12 @@ CHECKED claude/atlantis-corejoin-switch c0d71893
 ## Open questions
 
 None.
+
+## An open app on macOS, your note of 01:56
+
+- The tests open the app where Core has put it (`kit.PlacedProgram`, the one program of that name under the home), and what a step opens on macOS is `${ARROW_APP}`. Linux and Windows are as before.
+- I laid the shelf out as on macOS on Linux, in a copy that isn't pushed: your eleven failures come there too, with the same words, and all of `switching` and `stopping` pass with the mended tests. So Core waits for an app that runs from Applications, quit or not, after a restart and a kill of Core, with Stop, and when a step opened it.
+- Still being read: steps that bring a new app while the old one is open.
 
 ## The reading of c0d71893..e7c16644, claude/atlantis-corejoin-read
 
