@@ -1,5 +1,5 @@
-WORKING full round on e7c16644
-2026-12-26T00:28:55Z
+CHECKED e7c16644aae2b76e57abd11db9974a7f48e636c8
+2026-12-26T00:39:57Z
 
 Report, code only.
 
@@ -13,9 +13,16 @@ Done
   - A switch that waited for a running look couldn't be cancelled for that long. It can now (`stepping.go`).
   - usecases.md §8.1 and §8.2, http-api.md and AGENTS.md say who waits for a waiting switch, that a switch asks for the fit of extensions, and that the links follow.
 
-Checks on 41b122e7
-- `make fmt` no difference, vet for linux and macOS with and without the integration tag and for Windows without it, golangci-lint 2.12.1 (0), gosec (0 in 1727 files), swagger without a difference, AsyncAPI valid.
-- The unit tests with -race are running. The full round on e7c16644 follows.
+Checks on e7c16644
+- `make fmt` (gofumpt, goimports): no difference. `go build`, `go vet` for linux, Windows and macOS, each with and without the integration tag: clean. golangci-lint 2.12.1 `run ./...`: 0. gosec with the exclusions of the Makefile: 0 in 1728 files. swagger: no difference. AsyncAPI: valid.
+- `go test -race ./...`, Go 1.26.2, as a normal user: 359 packages passed, engine/netbridge failed with TestIsListenedOn and TestIsAnswered: no IPv6 here. 344 of the results came from the test cache: they ran with -race on 41b122e7 minutes before, and nothing they are built from has changed since.
+- tests/integration with -race, all 26 packages, none from the cache: passed. startable, stopping, stress, switching and versioning are among them, and `extensions` with its new tests.
+
+Not run, not certain
+- No coverage run in the alpine image as ci.yml has it; the last note doesn't ask for it. Nothing ran on Windows or macOS, there is only vet for them.
+- The integration packages ran two at a time, where the Makefile runs them one by one.
+- The reader didn't read everything: not the runtime, arrow and downloadqueue repositories beyond what the lifecycle calls, nor the API, the CLI and the engines.
+- While a switch waits for its app, a row it doesn't concern gets its commands back only after the switch is recorded, if they were held by something that went meanwhile. usecases.md says so.
 
 Point 4 (long files, full folders) waits, as noted.
 
