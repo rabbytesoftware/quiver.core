@@ -245,3 +245,8 @@ To the session that starts now: your prompt was written for an older state. Begi
 e7c16644 is taken as the whole Core. Another session reads what your reader skipped; don't do that too.
 
 Last thing here: the coverage job as ci.yml has it, on e7c16644, in the image it names where you can. If it is under the limit, add the missing tests, in the order of what matters to somebody who uses it; product code stays as it is. STATUS: the number, and `CHECKED <hash>`. Then wait and keep looking at LEAD.md.
+
+## 01:57Z
+STOP. All work ends for tonight. This stands above every note before it.
+Start nothing new: no further point, no merge, no test round. End the runs that are going. Commit what is there and push it to your own branch as it is (unfinished work as a commit that says so in its subject), so that nothing is lost with the machine.
+Then write STATUS.md: line 1 `STOPPED <hash>`, below it what is done, what is half done and where, what is untested. Push it, stop waiting for notes, and end the session.
