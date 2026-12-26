@@ -1,13 +1,13 @@
-WORKING merging develop (#264) into level 5
-2026-12-26T00:04:15Z
+WORKING the round on level 5, MERGED c0d71893
+2026-12-26T00:07:54Z
 
 | Level | Branch | Hash | State |
 |---|---|---|---|
 | 1 | claude/atlantis-misc | ee20b205 | **CHECKED**: `make fmt`, build, vet (three systems, each with the integration tag too), lint 0, gosec 0 in 831 files, docs: clean. Unit tests 237 packages, 0 failed, plain and with -race; integration with -race 19, 0 failed; coverage 97.2 %. Nobody left behind |
 | 2 | claude/atlantis-up-usage | 84096541 | **CHECKED**: `make fmt`, build, vet (three systems, each with the integration tag too), lint 0, gosec 0 in 855 files, docs: clean. Unit tests 246 packages, 0 failed, plain and with -race; integration with -race 19, 0 failed; coverage 97.2 %. Nobody left behind |
-| 3 | claude/atlantis-up-internet | 9e614983 | merged, **not checked**, the round was ended: static checks clean (gosec 937 files), unit tests without -race 256 packages passed, engine/netbridge failed with TestIsListenedOn and TestIsAnswered (no IPv6 here); -race with coverage was ended half way, integration not begun |
-| 4 | claude/atlantis-corejoin | e8fd3679 | merged with claude/atlantis-ends 847943a5, **not checked**: only the packages I changed and vet ran before the last merges |
-| 5 | claude/atlantis-corejoin-switch | 94a39b96 | merged with claude/atlantis-words c73dc341 (4a5e20d3 was in it), **not checked**: as level 4; the integration tests with -race passed on 9e9537ba, before the merges |
+| 3 | claude/atlantis-up-internet | 9e614983 | merged, **not checked** (no round of its own any more), the round was ended: static checks clean (gosec 937 files), unit tests without -race 256 packages passed, engine/netbridge failed with TestIsListenedOn and TestIsAnswered (no IPv6 here); -race with coverage was ended half way, integration not begun |
+| 4 | claude/atlantis-corejoin | e8fd3679 | merged with claude/atlantis-ends 847943a5, **not checked** (no round of its own any more): only the packages I changed and vet ran before the last merges |
+| 5 | claude/atlantis-corejoin-switch | c0d71893 | origin/develop 746c35c8 merged; builds, vet for the three systems, wizard, runtime and lifecycle with -race passed (103 packages); the full round is running |
 
 CHECKED claude/atlantis-misc ee20b205
 
@@ -17,7 +17,15 @@ CHECKED claude/atlantis-up-usage 84096541
 
 None.
 
-## Stopped
+## develop merged into level 5
+
+MERGED claude/atlantis-corejoin-switch c0d71893
+
+- Every program Core starts leads a session of its own (#264), from the one place where its attributes are made, `attributesOf` in process/unix.go. A session's leader leads a group with its own number too, so what the later code asks of the group holds unchanged: a stop, who is left, and taking a program back from its row after a restart.
+- `unix_session_test.go` stays, with both of its tests written for the process of this branch and without its waiting on time: the program and what it starts are in the session of the first one and not in Core's, and a stop takes the grandchild. A third one takes the program back from its row when the first process has ended. The first of them fails with `Setpgid`.
+- The helpers that play a program of Core in the tests of `program`, the leash and the wizard start a session as well. runtime.md says it.
+
+## Stopped at 23:21
 
 On the note of 23:21. Everything is committed and pushed, no work tree holds a change, every test run is ended. Nothing is half written: points 1 to 4 and 49, 50 are done.
 
