@@ -1,13 +1,23 @@
-WORKING full round and review on 41b122e7
-2026-12-26T00:13:22Z
+WORKING full round on e7c16644
+2026-12-26T00:28:55Z
 
 Report, code only.
 
 Open questions: none.
 
-- claude/atlantis-corejoin-switch c0d71893 is merged into claude/atlantis-corejoin-ext as 41b122e7, without a conflict. Six files were changed on both sides (http-api.md, wizard.md, describe.go and its test, tests/kit/env.go and pid_capture.go); both changes are in each. `go build ./...` and `go vet` with the integration tag pass.
-- The full round and the separate review of 86b5b249..41b122e7 are running.
-- Point 4 (long files, full folders) waits, as noted.
+Done
+- claude/atlantis-corejoin-switch c0d71893 is merged into claude/atlantis-corejoin-ext as 41b122e7, without a conflict. Six files were changed on both sides; both changes are in each.
+- `go vet` for Windows with the integration tag failed at 0b20e8b5 already: three tests of `extensions` made named pipes by themselves. They use `kit.Pipes` now, which skips on Windows (cdb87596).
+- A second reader read 9e9537ba..41b122e7. It found no lost refusal and no deadlock. Mended since:
+  - A switch that waits for its open app is `installing` for as long as the app is open, and `dropping.Look` waited until nothing is. So nothing any other update dropped went away until then. Beside such a switch the look lets go now what doesn't concern it (`dropping/beside.go`); names are given back only by the whole look afterwards. A whole-Core test in tests/integration/switching/waiting_test.go fails without it.
+  - A switch that waited for a running look couldn't be cancelled for that long. It can now (`stepping.go`).
+  - usecases.md §8.1 and §8.2, http-api.md and AGENTS.md say who waits for a waiting switch, that a switch asks for the fit of extensions, and that the links follow.
+
+Checks on 41b122e7
+- `make fmt` no difference, vet for linux and macOS with and without the integration tag and for Windows without it, golangci-lint 2.12.1 (0), gosec (0 in 1727 files), swagger without a difference, AsyncAPI valid.
+- The unit tests with -race are running. The full round on e7c16644 follows.
+
+Point 4 (long files, full folders) waits, as noted.
 
 # Report of the session before, second
 
