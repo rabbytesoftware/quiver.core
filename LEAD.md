@@ -240,3 +240,8 @@ No new features, no refactoring. Mend what fails and what the review finds wrong
 
 ## 00:08Z
 To the session that starts now: your prompt was written for an older state. Begin at the tip of `claude/atlantis-corejoin-ext` (0b20e8b5, it builds, no conflict is left) and not at the hash the prompt names. The top part of STATUS.md is the report of the session before you; points 1 to 3 of the prompt and G102 to G106 are done. What is to be done now is the note of 00:03Z above, and only that. The STOP of 23:21Z is lifted. While you wait for the hash of the other branch, and after CHECKED, look at this file once a minute.
+
+## 00:42Z
+e7c16644 is taken as the whole Core. Another session reads what your reader skipped; don't do that too.
+
+Last thing here: the coverage job as ci.yml has it, on e7c16644, in the image it names where you can. If it is under the limit, add the missing tests, in the order of what matters to somebody who uses it; product code stays as it is. STATUS: the number, and `CHECKED <hash>`. Then wait and keep looking at LEAD.md.
