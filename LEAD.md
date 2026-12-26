@@ -176,3 +176,11 @@ The stop note above is over: go on. A review of 6b7392ab..a29148cd agreed. Two s
 
 ## 23:21Z
 STOP. Everything pauses here, whatever the notes above ask for. Commit and push what you have to your own branch as it is (mark it wip if it isn't checked), write in STATUS.md the hash, what is done and what is half done, first line `STOPPED <hash>`, and end every program you started. Begin nothing new, merge nothing, and don't go on until a note here says so.
+
+## 00:03Z
+The stop of 23:21Z is over: go on, by a shorter way. The five levels are no longer carried one by one; the parts are joined into one state first and cut into pull requests later. So levels 3 and 4 need no round of their own.
+
+1. Merge `origin/develop` (746c35c8) into `claude/atlantis-corejoin-switch` 94a39b96. It brings #264: apps are launched in a session of their own, so a controlling terminal can't stop them. It conflicts in `engine/wizard/internal/runtime/internal/process/unix.go`. What #264 does has to hold afterwards, also for what the later code asks of a process group (stop, what is left, taking back after a restart), and its test `unix_session_test.go` stays and passes. Push as soon as it builds and the packages of the wizard and the runtime pass, and name the hash in STATUS as `MERGED <hash>`: another branch takes it from there at once.
+2. Then the full round on that hash; mend only what fails. `CHECKED <branch> <hash>`.
+
+No new features, no refactoring, nothing beyond these two points.
