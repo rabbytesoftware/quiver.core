@@ -3,45 +3,63 @@ package selfupdate
 import (
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"syscall"
+
+	"github.com/rabbytesoftware/quiver.core/internal/core/starter"
 )
 
-// Detach starts the update as a process of its own, with no stdio so the
-// caller's run step sees both pipes close and ends, and returns at once.
 func Detach(
 	exe string,
 	args ...string,
 ) error {
-	_, err := launch(exe, args, detachAttempts())
-	return err
+	started, err := launch(exe, args, os.Environ(), detachAttempts())
+	if err != nil {
+		return err
+	}
+	return started.Release()
 }
 
 func startDetached(
 	exe string,
 	args []string,
-) (int, error) {
-	return launch(exe, args, detachAttempts())
+	startedBy string,
+) (Daemon, error) {
+	started, err := launch(exe, args, starter.Environ(startedBy), detachAttempts())
+	if err != nil {
+		return nil, err
+	}
+	return daemon{process: started}, nil
 }
 
-// launch starts exe with the first attributes that let it start: a detach
-// that asks for more (leaving a job on Windows) may be refused where a plainer
-// one is not.
 func launch(
 	exe string,
 	args []string,
+	environ []string,
 	attempts []*syscall.SysProcAttr,
-) (int, error) {
+) (*os.Process, error) {
 	var errs []error
 	for _, attrs := range attempts {
-		cmd := exec.Command(exe, args...) // #nosec G204 G702 -- this binary's own path, or the daemon's own recorded command line
-		cmd.SysProcAttr = attrs
-		if err := cmd.Start(); err != nil {
-			errs = append(errs, err)
-			continue
+		started, err := launchWith(exe, args, environ, attrs)
+		if err == nil {
+			return started, nil
 		}
-		pid := cmd.Process.Pid
-		return pid, cmd.Process.Release()
+		errs = append(errs, err)
 	}
-	return 0, fmt.Errorf("selfupdate: start %s: %w", exe, errors.Join(errs...))
+	return nil, fmt.Errorf("selfupdate: start %s: %w", exe, errors.Join(errs...))
+}
+
+func launchWith(
+	exe string,
+	args []string,
+	environ []string,
+	attrs *syscall.SysProcAttr,
+) (*os.Process, error) {
+	cmd := exec.Command(exe, args...)
+	cmd.Env, cmd.SysProcAttr = environ, attrs
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return cmd.Process, nil
 }

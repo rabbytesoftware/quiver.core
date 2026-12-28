@@ -118,17 +118,25 @@ func runSelfUpdate(ctx context.Context, newBin string) error {
 	return err
 }
 
-// followPID keeps quiver.pid naming the daemon the update starts, but only
-// when the file exists now: it means the CLI booted the daemon being replaced.
-// Writing it for a daemon someone else started (the desktop app, a service
-// manager) would hand it to the CLI's stop-when-idle, which shuts down any
-// daemon the file names.
-func followPID(ctx context.Context, m *daemon.Manager) func(pid int) {
-	if _, err := m.ReadPID(); err != nil {
+func followPID(
+	ctx context.Context,
+	m *daemon.Manager,
+) func(
+	replaced int,
+	started int,
+) {
+	recorded, err := m.ReadPID()
+	if err != nil {
 		return nil
 	}
-	return func(pid int) {
-		if err := m.RecordPID(pid); err != nil {
+	return func(
+		replaced int,
+		started int,
+	) {
+		if recorded != replaced {
+			return
+		}
+		if err := m.RecordPID(started); err != nil {
 			slog.WarnContext(ctx, "self-update: record daemon pid", "err", err)
 		}
 	}
