@@ -12,9 +12,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
+	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
+	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
 const ran = domain.Namespace("github.com/u/ran@stable")
@@ -154,4 +157,52 @@ func adopting(
 		require.NoError(t, usage.Shutdown(t.Context()))
 		assert.Equal(t, slices.Concat(want, want), kept.recorded)
 	}
+}
+
+type datedFolders struct {
+	*mocks.Vault
+
+	begun []time.Time
+	walks int
+}
+
+func (d *datedFolders) Usage(
+	context.Context,
+	domain.Namespace,
+) (diskusage.Usage, error) {
+	begun := d.begun[d.walks]
+	d.walks++
+	return diskusage.Usage{Bytes: 10, Files: 1, MeasuredAt: begun}, nil
+}
+
+func TestAfterAdoption_ARefreshAfterOneOfTheSameSizeWalksNoMore(
+	t *testing.T,
+) {
+	first := time.Date(2026, 12, 24, 21, 0, 0, 0, time.UTC)
+	second := first.Add(time.Hour)
+	folders := &datedFolders{Vault: &mocks.Vault{}, begun: []time.Time{
+		first.Add(time.Minute), second.Add(time.Minute), second.Add(2 * time.Minute),
+	}}
+	axArrow := newTestAsynxArrow(t)
+	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
+	cat, err := arrow.NewTestableProjecting(&arrowStoreMocks.MockCQRS{}, axArrow, folders, nil, nil)
+	require.NoError(t, err)
+	usage := arrow.NewKeepUsage(cat)
+	require.NoError(t, cat.OnArrowAdded(usage.AfterAdding))
+	require.NoError(t, cat.OnArrowUpdated(usage.AfterAdvancing))
+	measured, unsubscribe, err := axArrow.Listen("arrow.measured.*", 3)
+	require.NoError(t, err)
+	t.Cleanup(unsubscribe)
+
+	_, err = axArrow.SendWait(t.Context(), arrowcmds.AddArrow{Namespace: ran, InstalledAt: first})
+	require.NoError(t, err)
+	assert.Equal(t, first.Add(time.Minute), (<-measured).Aggregate.Usage.MeasuredAt)
+	_, err = axArrow.SendWait(t.Context(), arrowcmds.AdvanceArrow{Namespace: ran, InstalledAt: second})
+	require.NoError(t, err)
+	assert.Equal(t, second.Add(time.Minute), (<-measured).Aggregate.Usage.MeasuredAt)
+	_, err = axArrow.SendWait(t.Context(), arrowcmds.RefreshManifest{Namespace: ran})
+	require.NoError(t, err)
+
+	require.NoError(t, usage.Shutdown(t.Context()))
+	assert.Equal(t, 2, folders.walks)
 }

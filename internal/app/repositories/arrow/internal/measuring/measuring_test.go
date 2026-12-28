@@ -207,24 +207,21 @@ func (b *bench) record(
 	require.NoError(b.t, <-recorded)
 }
 
-func TestRecordUsage_TheSameNumberTwiceIsOneEvent(
+func TestRecordUsage_ANewerCountOfTheSameSizeIsKept(
 	t *testing.T,
 ) {
 	b := newBench(t)
 	events, unsubscribe, err := b.axArrow.Listen("arrow.measured.*", 2)
 	require.NoError(t, err)
 	t.Cleanup(unsubscribe)
-	later, grown := usage, usage
+	later := usage
 	later.MeasuredAt = now.Add(time.Hour)
-	grown.MeasuredAt = now.Add(2 * time.Hour)
-	grown.Files++
 
 	b.record(usage)
 	b.record(later)
-	b.record(grown)
 
 	assert.Equal(t, &usage, (<-events).Aggregate.Usage)
-	assert.Equal(t, &grown, (<-events).Aggregate.Usage)
+	assert.Equal(t, &later, (<-events).Aggregate.Usage)
 }
 
 func TestRecordUsage_OfARowThatIsGoneIsNothing(

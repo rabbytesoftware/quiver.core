@@ -9,9 +9,3 @@ type Usage struct {
 	Files      int       `json:"files"`
 	MeasuredAt time.Time `json:"measured_at"`
 }
-
-func (u Usage) IsSameSize(
-	other Usage,
-) bool {
-	return u.Bytes == other.Bytes && u.Files == other.Files
-}

@@ -35,14 +35,8 @@ func (c RecordUsage) Validate(
 	if current.InstalledAt.IsZero() {
 		return fmt.Errorf("record usage: not installed: %w", asynxModels.ErrValidation)
 	}
-	if current.Usage == nil {
-		return nil
-	}
-	if current.Usage.IsSameSize(c.Usage) {
-		return fmt.Errorf("record usage: nothing changed: %w", asynxModels.ErrValidation)
-	}
-	if current.Usage.MeasuredAt.After(c.Usage.MeasuredAt) {
-		return fmt.Errorf("record usage: measured again since: %w", asynxModels.ErrValidation)
+	if current.Usage != nil && !c.Usage.MeasuredAt.After(current.Usage.MeasuredAt) {
+		return fmt.Errorf("record usage: not measured since: %w", asynxModels.ErrValidation)
 	}
 	return nil
 }

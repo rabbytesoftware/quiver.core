@@ -62,7 +62,7 @@ Removal is performed via `axArrow.Forget(namespace)`, not a dedicated command. T
 | `MarkUninstalled` | `arrow.uninstalled.<ns>` | yes | `current != nil` | namespace |
 | `MarkLastUsed` | `arrow.last_used.<ns>` | yes | `current != nil` | namespace |
 | `RecordAvailable` | `arrow.available_checked.<ns>` | yes | `current != nil` and `current.Resolved` equals the `Resolved` the answer was judged against | namespace |
-| `RecordUsage` | `arrow.measured.<ns>` | yes | `current != nil`, installed, with another number of bytes or files than this one, not measured later than this | namespace |
+| `RecordUsage` | `arrow.measured.<ns>` | yes | `current != nil`, installed, measured before this | namespace |
 | `RefreshManifest` | `arrow.manifest_refreshed.<ns>` | yes | `current != nil` | namespace |
 | `AdvanceArrow` | `arrow.advanced.<ns>` | yes | `current != nil` | namespace |
 
@@ -88,10 +88,9 @@ Records what a version check found ahead of the row (`Available`), or clears it 
 
 ### `RecordUsage` (`arrow.measured`)
 
-Records how much space the arrow's own folder takes (`Usage`: bytes, files, and when they were counted). Sent after an install or an update that ended well. Validation refuses three things, and a refusal is not an error for the sender:
+Records how much space the arrow's own folder takes (`Usage`: bytes, files, and when they were counted). Sent after an install or an update that ended well. Validation refuses two things, and a refusal is not an error for the sender:
 
-- A number that didn't change. Measuring the same folder twice is one event.
-- A number whose count began before the one the row has.
+- A number whose count began before the one the row has, or at the same moment. A later one of the same size is recorded, so `measured_at` says when the folder was last counted.
 - A number for a row that isn't installed: the arrow may have been uninstalled while its folder was being counted.
 
 Every other command keeps the number, except `MarkUninstalled`.

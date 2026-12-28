@@ -29,6 +29,7 @@ func TestRecordUsage_ReplacesTheUsage(
 		{name: "never measured"},
 		{name: "more bytes in as many files", before: &diskusage.Usage{Bytes: 1, Files: 1204, MeasuredAt: checkedAt.Add(-time.Hour)}},
 		{name: "as many bytes in more files", before: &diskusage.Usage{Bytes: 412345678, Files: 1, MeasuredAt: checkedAt.Add(-time.Hour)}},
+		{name: "the same size, counted later", before: &diskusage.Usage{Bytes: 412345678, Files: 1204, MeasuredAt: checkedAt.Add(-time.Hour)}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -53,9 +54,9 @@ func TestRecordUsage_IsRefused(
 		{name: "the row is gone"},
 		{name: "nothing is installed any more", current: &domain.Arrow{}},
 		{
-			name: "the number did not change",
+			name: "it was measured at the same moment",
 			current: &domain.Arrow{InstalledAt: checkedAt, Usage: &diskusage.Usage{
-				Bytes: 412345678, Files: 1204, MeasuredAt: checkedAt.Add(-time.Hour),
+				Bytes: 1, Files: 1, MeasuredAt: checkedAt,
 			}},
 		},
 		{

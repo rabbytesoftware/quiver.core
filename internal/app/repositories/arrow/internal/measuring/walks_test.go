@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -47,4 +48,25 @@ func TestRecordUsage_NeverJoinsAWalkAClientBegan(
 	row, err := b.axArrow.Get(context.Background(), installed.String())
 	require.NoError(t, err)
 	assert.Equal(t, &usage, row.Usage)
+}
+
+func TestRecordUsage_AnOldWalkThatEndsLateDoesNotWin(
+	t *testing.T,
+) {
+	b := newBench(t)
+	b.record(usage)
+	halfUpdated := diskusage.Usage{Bytes: 1, Files: 1, MeasuredAt: now.Add(time.Hour)}
+	updated := diskusage.Usage{Bytes: usage.Bytes, Files: usage.Files, MeasuredAt: now.Add(2 * time.Hour)}
+	held := b.folders.holdNext()
+	late := make(chan error)
+	go func() { late <- b.measuring.RecordUsage(context.Background(), installed) }()
+	<-b.folders.started
+
+	b.record(updated)
+	held <- halfUpdated
+
+	require.NoError(t, <-late)
+	row, err := b.axArrow.Get(context.Background(), installed.String())
+	require.NoError(t, err)
+	assert.Equal(t, &updated, row.Usage)
 }
