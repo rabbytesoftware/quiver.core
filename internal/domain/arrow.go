@@ -3,6 +3,7 @@ package domain
 import (
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 )
 
@@ -42,7 +43,8 @@ type Arrow struct {
 	// Resolved carries the installed ref and its resolved commit.
 	Resolved Resolved `json:"resolved" yaml:"resolved"`
 	// Available carries a newly available ref and its commit, or nil when no newer version is available.
-	Available *Available `json:"available,omitempty" yaml:"available,omitempty"`
+	Available *Available       `json:"available,omitempty" yaml:"available,omitempty"`
+	Usage     *diskusage.Usage `json:"usage,omitempty" yaml:"-"`
 }
 
 // ArrowMeta carries gorm tags so read models can embed it instead of restating

@@ -62,6 +62,7 @@ Removal is performed via `axArrow.Forget(namespace)`, not a dedicated command. T
 | `MarkUninstalled` | `arrow.uninstalled.<ns>` | yes | `current != nil` | namespace |
 | `MarkLastUsed` | `arrow.last_used.<ns>` | yes | `current != nil` | namespace |
 | `RecordAvailable` | `arrow.available_checked.<ns>` | yes | `current != nil` and `current.Resolved` equals the `Resolved` the answer was judged against | namespace |
+| `RecordUsage` | `arrow.measured.<ns>` | yes | `current != nil`, installed, with another number of bytes or files than this one, not measured later than this | namespace |
 | `RefreshManifest` | `arrow.manifest_refreshed.<ns>` | yes | `current != nil` | namespace |
 | `AdvanceArrow` | `arrow.advanced.<ns>` | yes | `current != nil` | namespace |
 
@@ -75,7 +76,7 @@ Promotes an existing arrow to user-installed status without mutating any other f
 
 ### `MarkInstalled` / `MarkUninstalled` (`arrow.installed` / `arrow.uninstalled`)
 
-Stamp and clear `InstalledAt`. Neither names a version: which version is on disk is `Resolved`. Fired from the post-execution hook after a successful `_install` or `_uninstall` run. Validation only requires the aggregate to exist; the lifecycle layer is responsible for ordering.
+Stamp and clear `InstalledAt`. Neither names a version: which version is on disk is `Resolved`. Fired from the post-execution hook after a successful `_install` or `_uninstall` run. Validation only requires the aggregate to exist; the lifecycle layer is responsible for ordering. An uninstall also forgets `Usage`, since there is nothing left to measure.
 
 ### `MarkLastUsed` (`arrow.last_used`)
 
@@ -84,6 +85,16 @@ Stamps `LastUsedAt` after an `_execute` run completes successfully.
 ### `RecordAvailable` (`arrow.available_checked`)
 
 Records what a version check found ahead of the row (`Available`), or clears it (nil) when the row is current. The command carries the `Resolved` the check judged against, and validation refuses it when the row has moved since — an update committed between the check and the write — so an answer about a version the row has already left is never recorded. The repository re-reads and re-judges a refused write a bounded number of times, and never sends one when the answer is unchanged.
+
+### `RecordUsage` (`arrow.measured`)
+
+Records how much space the arrow's own folder takes (`Usage`: bytes, files, and when they were counted). Sent after an install or an update that ended well. Validation refuses three things, and a refusal is not an error for the sender:
+
+- A number that didn't change. Measuring the same folder twice is one event.
+- A number whose count began before the one the row has.
+- A number for a row that isn't installed: the arrow may have been uninstalled while its folder was being counted.
+
+Every other command keeps the number, except `MarkUninstalled`.
 
 ### `RefreshManifest` (`arrow.manifest_refreshed`)
 

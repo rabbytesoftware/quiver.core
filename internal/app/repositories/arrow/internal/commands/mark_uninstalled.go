@@ -45,5 +45,6 @@ func (c MarkUninstalled) EmitEvent(
 ) domain.Arrow {
 	updated := *current
 	updated.InstalledAt = time.Time{}
+	updated.Usage = nil
 	return updated
 }

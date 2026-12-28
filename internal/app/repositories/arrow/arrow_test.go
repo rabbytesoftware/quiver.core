@@ -1620,6 +1620,43 @@ func TestProjectUninstalled_WritesReadModelAndAnnounces(t *testing.T) {
 	assert.Equal(t, []apphub.CatalogEventKind{apphub.CatalogUpserted}, hub.kinds())
 }
 
+func projectingTo(
+	projected chan<- domain.Arrow,
+) *arrowStoreMocks.MockCQRS {
+	return &arrowStoreMocks.MockCQRS{ProjectFn: func(_ context.Context, arrow domain.Arrow) error {
+		projected <- arrow
+		return nil
+	}}
+}
+
+func shutDownAfter(
+	t *testing.T,
+	axArrow asynx.Asynx[domain.Arrow],
+) {
+	t.Helper()
+	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
+}
+
+func TestProject_WhatACheckLearnedIsWrittenAndAnnounced(
+	t *testing.T,
+) {
+	for _, topic := range []string{"arrow.measured."} {
+		t.Run(topic, func(t *testing.T) {
+			ns := testNs()
+			axArrow := newTestAsynxArrow(t)
+			shutDownAfter(t, axArrow)
+			hub := &recordingHub{}
+			projected := make(chan domain.Arrow, 1)
+			newProjectingTestableWithHub(t, projectingTo(projected), axArrow, hub)
+
+			_, err := axArrow.SendWait(context.Background(), emitArrowCmd{ns: ns, eventName: topic + ns.String()})
+			require.NoError(t, err)
+
+			assert.Equal(t, []apphub.ArrowEvent{{Kind: apphub.CatalogUpserted, Arrow: <-projected}}, hub.events)
+		})
+	}
+}
+
 // A version check that finds a diff has to reach the read model too — that is
 // where the API answers available from. This also guards against the easiest
 // way to make the whole feature silently inert: wiring the command's
