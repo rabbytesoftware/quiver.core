@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"sync/atomic"
-	"time"
 
 	"github.com/char2cs/asynx"
 	gormdb "gorm.io/gorm"
@@ -53,32 +52,6 @@ type Container struct {
 	Config         repoconfig.Config
 	PairingCode    pairingcode.PairingCode
 	Device         device.Device
-}
-
-type repoOpts struct {
-	versionCheckInterval *time.Duration
-}
-
-// Option configures repositories.New.
-type Option func(*repoOpts)
-
-// WithVersionCheckInterval overrides arrows.version_check_interval, the
-// period of the installed rows' version check; zero turns it off.
-func WithVersionCheckInterval(
-	d time.Duration,
-) Option {
-	return func(o *repoOpts) { o.versionCheckInterval = &d }
-}
-
-func resolveOpts(
-	opts []Option,
-) repoOpts {
-	cfg := repoOpts{}
-	for _, o := range opts {
-		o(&cfg)
-	}
-
-	return cfg
 }
 
 func New(
@@ -270,25 +243,6 @@ func (u *updateTargets) lookup(
 		return domain.Available{}, false
 	}
 	return (*of)(ns)
-}
-
-// arrowOptions assembles what the arrow repository needs from the runtime
-// side, handed over as closures since runtime.New itself takes the arrow
-// repository's MarkInstalled and friends, so neither can be constructed first.
-func arrowOptions(
-	w wizardPkg.Wizard,
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	os domain.OS,
-	versionCheckInterval *time.Duration,
-) []repoarrow.Option {
-	opts := []repoarrow.Option{
-		repoarrow.WithVersionOutdatedSync(runtime.SetVersionOutdated(axRuntime)),
-	}
-	if versionCheckInterval != nil {
-		opts = append(opts, repoarrow.WithVersionCheckInterval(*versionCheckInterval))
-	}
-
-	return append(opts, preinstalledDetection(w, axRuntime, os)...)
 }
 
 // preinstalledDetection wires Add-time preinstalled detection into the arrow

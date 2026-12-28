@@ -824,71 +824,6 @@ func (s *arrowService) ValidateManifest(
 	return invalidManifestResult(err), nil
 }
 
-// MarkInstalled stays on Send. It is called from inside a runtime projection,
-// and waiting there would close the circular wait newAsynx documents
-// (internal/app/container.go): an arrow worker blocked on axRuntime for the
-// forget cascade while a runtime worker blocks on axArrow for this. Nothing
-// reads the install stamp before the runtime reports the arrow ready anyway.
-func (s *arrowService) MarkInstalled(
-	ctx context.Context,
-	ns domain.Namespace,
-	at time.Time,
-) error {
-	_, err := s.axArrow.Send(ctx, arrowcmds.MarkInstalled{
-		Namespace:   ns,
-		InstalledAt: at,
-	})
-	return err
-}
-
-// MarkUninstalled stays on Send for the same reason MarkInstalled does: it is
-// sent from the same runtime projection, so waiting here would close the same
-// circular wait.
-func (s *arrowService) MarkUninstalled(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	_, err := s.axArrow.Send(ctx, arrowcmds.MarkUninstalled{Namespace: ns})
-	return err
-}
-
-func (s *arrowService) MarkUserInstalled(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	current, err := s.axArrow.Get(ctx, ns.String())
-	if err != nil {
-		return fmt.Errorf("mark user installed %s: %w", ns, advance.MapGetErr(err))
-	}
-	if current.UserInstalled {
-		return nil
-	}
-	_, err = s.axArrow.SendWait(ctx, arrowcmds.SetUserInstalled{Namespace: ns})
-	if err == nil {
-		return nil
-	}
-	if errors.Is(err, asynxModels.ErrValidation) ||
-		errors.Is(err, asynxModels.ErrPipelineFailed) {
-		return fmt.Errorf("mark user installed %s: %w", ns, apperrors.ErrStateViolation)
-	}
-	return fmt.Errorf("mark user installed %s: %w", ns, err)
-}
-
-// MarkLastUsed stays on Send for the same reason MarkInstalled does: it is
-// sent from the same runtime projection, so waiting here would close the same
-// circular wait.
-func (s *arrowService) MarkLastUsed(
-	ctx context.Context,
-	ns domain.Namespace,
-	at time.Time,
-) error {
-	_, err := s.axArrow.Send(ctx, arrowcmds.MarkLastUsed{
-		Namespace:  ns,
-		LastUsedAt: at,
-	})
-	return err
-}
-
 func (s *arrowService) Forget(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -999,31 +934,6 @@ func (s *arrowService) removedCallbacks() []func(
 	s.callbacksMu.RLock()
 	defer s.callbacksMu.RUnlock()
 	return slices.Clone(s.removedFns)
-}
-
-func (s *arrowService) ListChannels(
-	ctx context.Context,
-	ns domain.Namespace,
-) ([]models.ChannelInfo, error) {
-	channels, held := s.store.HeldChannels(ctx, ns)
-	var err error
-	if !held {
-		channels, err = s.manifold.ListChannels(ctx, ns)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("list channels: %w", err)
-	}
-	out := make([]models.ChannelInfo, 0, len(channels))
-	for _, c := range channels {
-		out = append(out, models.ChannelInfo{
-			Name:    c.Name,
-			Kind:    c.Kind,
-			Latest:  c.Latest,
-			Count:   c.Count,
-			Members: c.Members,
-		})
-	}
-	return out, nil
 }
 
 func validManifestResult(

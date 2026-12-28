@@ -16,7 +16,6 @@ import (
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
-	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -308,76 +307,6 @@ func (a plannedAssembler) Assemble(
 	return resolved, nil
 }
 
-// MarkPreinstalled returns a function that lands ns's runtime aggregate at
-// Ready without an install, for an arrow whose preinstalled lifecycle found it
-// already present on this machine. It is idempotent: a namespace already Ready
-// stays Ready, with whatever return history it had.
-//
-// It is a function over the aggregate rather than a method on Runtime because
-// the arrow repository needs it before runtime.New can be called at all —
-// runtime.New itself takes the arrow repository's MarkInstalled and friends, so
-// the two cannot each be constructed first. Handing out a closure over
-// axRuntime breaks that cycle in the same shape repositories/container.go's
-// arrowGetter already breaks it in the other direction.
-//
-// The send is a SendWait. Its one caller is arrowService.Add, running on the
-// caller's own goroutine rather than inside an asynx worker, so waiting here
-// blocks nobody: the cross-instance circular wait documented on
-// internal/app/container.go's newAsynx needs an arrow worker blocked on a
-// runtime send, which this deliberately is not. Waiting is also the point —
-// Add must not write the catalog row until the runtime already reads Ready.
-func MarkPreinstalled(
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-) func(ctx context.Context, ns domain.Namespace) error {
-	return func(ctx context.Context, ns domain.Namespace) error {
-		_, err := axRuntime.SendWait(ctx, runtimecmds.RecordPreinstalled{Namespace: ns})
-		if err == nil {
-			return nil
-		}
-		if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
-			return fmt.Errorf("mark preinstalled %s: %w", ns, apperrors.ErrStateViolation)
-		}
-
-		return fmt.Errorf("mark preinstalled %s: %w", ns, err)
-	}
-}
-
-// ForgetPreinstalled returns a function that clears ns's runtime aggregate
-// entirely, for the one moment Add's preinstalled path needs it: a probe that
-// finds nothing for a namespace that is not yet catalogued. Without this, a
-// prior Add that reached MarkPreinstalled but died before its catalog row was
-// ever written (a crash, a store error) leaves a Ready runtime behind that no
-// later Add — including one whose own probe finds nothing — ever revisits,
-// because nothing in this codebase reconciles a runtime against a catalog row
-// that was never written. A negative probe on an uncatalogued namespace is the
-// one place that orphan can still be observed, so it is the one place that
-// clears it.
-//
-// It is built the same way MarkPreinstalled is, as a closure over axRuntime
-// rather than a method on Runtime, for the same construction-order reason:
-// the arrow repository needs this before runtime.New can be called at all.
-// The existence check mirrors Runtime.Forget's own — Asynx's Forget on an
-// aggregate that was never written is not something this path needs to ask
-// for, and the common case (no prior attempt ever detected anything) hits
-// exactly that branch.
-func ForgetPreinstalled(
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-) func(ctx context.Context, ns domain.Namespace) error {
-	return func(ctx context.Context, ns domain.Namespace) error {
-		exists, err := axRuntime.Exists(ctx, ns.String())
-		if err != nil {
-			return fmt.Errorf("forget preinstalled %s: %w", ns, err)
-		}
-		if !exists {
-			return nil
-		}
-		if err := axRuntime.Forget(ctx, ns.String()); err != nil {
-			return fmt.Errorf("forget preinstalled %s: %w", ns, err)
-		}
-		return nil
-	}
-}
-
 // stateViolation builds an ErrStateViolation naming the operation and the
 // arrow's current state, so the user sees why a transition was rejected.
 func (s *runtimeRepository) stateViolation(ctx context.Context, op string, ns domain.Namespace) error {
@@ -576,21 +505,6 @@ func (s *runtimeRepository) tryAddDrain(method string) (func(), bool) {
 	return s.drainWg.Done, true
 }
 
-func (s *runtimeRepository) Shutdown(ctx context.Context) error {
-	return shutdown.Split(ctx, "runtime shutdown", []shutdown.Phase{
-		{Name: "wizard", Run: s.shutdownWizard},
-		{Name: "drain", Run: s.waitDrains},
-		{Name: "aggregate", Run: s.axRuntime.Shutdown},
-	})
-}
-
-func (s *runtimeRepository) shutdownWizard(ctx context.Context) error {
-	if s.wizard == nil {
-		return nil
-	}
-	return s.wizard.Shutdown(ctx)
-}
-
 // waitDrains closes the drain gate, then waits only for the one-shot-method
 // drain goroutines already past it (_install, _uninstall, _update, _stop) —
 // bounded by ctx, which carries this phase's own share of the shutdown budget
@@ -770,36 +684,6 @@ func (s *runtimeRepository) ListenEnded(
 	return resultCh, unsub, nil
 }
 
-func (s *runtimeRepository) MarkOutdated(
-	ctx context.Context,
-	ns domain.Namespace,
-	addedDeps []domain.Namespace,
-	removedDeps []domain.Namespace,
-) error {
-	_, err := s.axRuntime.Send(ctx, runtimecmds.MarkOutdated{
-		Namespace:   ns,
-		AddedDeps:   addedDeps,
-		RemovedDeps: removedDeps,
-	})
-	if err != nil {
-		if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
-			return apperrors.ErrStateViolation
-		}
-		return err
-	}
-	return nil
-}
-
-func (s *runtimeRepository) ClearVersionBadge(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	if err := SetVersionOutdated(s.axRuntime)(ctx, ns, false); err != nil {
-		return fmt.Errorf("clear version badge: %w", err)
-	}
-	return nil
-}
-
 func (s *runtimeRepository) ReconcileVersionBadge(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -823,22 +707,6 @@ func (s *runtimeRepository) MarkReady(ctx context.Context, ns domain.Namespace) 
 		return fmt.Errorf("mark ready %s: %w", ns, apperrors.ErrStateViolation)
 	}
 	return fmt.Errorf("mark ready %s: %w", ns, err)
-}
-
-func (s *runtimeRepository) Forget(ctx context.Context, ns domain.Namespace) error {
-	if s.netbridge != nil {
-		if err := s.netbridge.DeallocateByOwner(ctx, ns.String()); err != nil {
-			return fmt.Errorf("forget runtime: release ports: %w", err)
-		}
-	}
-	exists, err := s.axRuntime.Exists(ctx, ns.String())
-	if err != nil {
-		return fmt.Errorf("forget runtime: %w", err)
-	}
-	if !exists {
-		return nil
-	}
-	return apperrors.FromForget(s.axRuntime.Forget(ctx, ns.String()))
 }
 
 func (s *runtimeRepository) onDurable(
