@@ -74,7 +74,9 @@ func TestIsLive_FalseWhenSocketFileIsStale(t *testing.T) {
 
 // ─── Ensure ──────────────────────────────────────────────────────────────────
 
-func TestEnsure_NoopWhenAlreadyLive(t *testing.T) {
+func TestEnsure_NoopWhenAlreadyLive(
+	t *testing.T,
+) {
 	started := false
 	m, socket := newManager(t, func() (int, error) { started = true; return 0, nil })
 	answerReady(t, socket)
@@ -83,7 +85,9 @@ func TestEnsure_NoopWhenAlreadyLive(t *testing.T) {
 	assert.False(t, started, "Start must not run when the socket is live")
 }
 
-func TestEnsure_BootsAndWaitsForSocket(t *testing.T) {
+func TestEnsure_BootsAndWaitsForSocket(
+	t *testing.T,
+) {
 	var m *daemon.Manager
 	var socket string
 	m, socket = newManager(t, func() (int, error) {
@@ -153,13 +157,14 @@ func TestEnsure_ContextCancelAborts(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestEnsure_SecondCallerWaitsForBootInProgress(t *testing.T) {
+func TestEnsure_SecondCallerWaitsForBootInProgress(
+	t *testing.T,
+) {
 	m, socket := newManager(t, func() (int, error) {
 		t.Fatal("Start must not run while another boot holds the lock")
 		return 0, nil
 	})
 
-	// Simulate another CLI holding the boot lock, then bringing up the socket.
 	require.NoError(t, os.WriteFile(m.PIDFile+".lock", []byte("1"), 0o600))
 	go func() {
 		time.Sleep(150 * time.Millisecond)
@@ -170,7 +175,9 @@ func TestEnsure_SecondCallerWaitsForBootInProgress(t *testing.T) {
 	assert.True(t, m.IsLive())
 }
 
-func TestEnsure_StaleLockIsReclaimed(t *testing.T) {
+func TestEnsure_StaleLockIsReclaimed(
+	t *testing.T,
+) {
 	booted := false
 	var m *daemon.Manager
 	var socket string
@@ -181,7 +188,6 @@ func TestEnsure_StaleLockIsReclaimed(t *testing.T) {
 	})
 	m.BootTimeout = 400 * time.Millisecond
 
-	// A stale lock from a crashed CLI, older than the boot timeout.
 	require.NoError(t, os.WriteFile(m.PIDFile+".lock", []byte("1"), 0o600))
 	old := time.Now().Add(-time.Hour)
 	require.NoError(t, os.Chtimes(m.PIDFile+".lock", old, old))

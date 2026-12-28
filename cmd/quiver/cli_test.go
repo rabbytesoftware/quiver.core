@@ -39,7 +39,9 @@ func TestNewCLIDeps_EnsureDaemonPropagatesManagerError(t *testing.T) {
 	assert.Error(t, deps.EnsureDaemon(context.Background()))
 }
 
-func TestNewCLIDeps_EnsureDaemonSucceedsWhenLive(t *testing.T) {
+func TestNewCLIDeps_EnsureDaemonSucceedsWhenLive(
+	t *testing.T,
+) {
 	home := testutil.SocketDir(t)
 	t.Setenv("HOME", home)
 	socket := filepath.Join(home, ".quiver", "quiver.sock")
