@@ -239,6 +239,8 @@ For the full type catalog see [domain.md](domain.md). For namespaces and `namesp
 | `core/metadata` | Embedded `metadata.yaml` with version, paths template (`{{home}}/state/events`, etc.), and platform table for resolving raw URLs (GitHub, GitLab, Bitbucket). |
 | `core/paths` | Concrete on-disk path resolution with per-path mutex on `MkdirAll`. Bridges metadata templates to absolute paths (`Events()`, `Store()`, `Namespaces()`, `Logs()`, plus `*At(homeDir)` variants for tests). |
 | `core/logger` | `slog` initialization. Stderr-only when disabled; rotating file under `logs/Quiver.log` plus stdout when enabled. |
+| `core/filelock` | An exclusive lock on a file that the system lets go of when its process ends. The file names who held it last. |
+| `core/tick` | Waiting for a length of time, until a context ends. |
 | `core/fns` | FetchNShare — strategy-dispatched filesystem and HTTP I/O (`Read`, `Write`, `Download`, `Fetch`, `Copy`, etc.). Local strategy for paths, remote strategy for `http://` and `https://` URLs. |
 
 `core.Core` (in `core.go`) is a thin façade combining metadata and config; it is not the DI container — `internal.Container` is.
