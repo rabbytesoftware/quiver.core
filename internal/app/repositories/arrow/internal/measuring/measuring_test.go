@@ -21,6 +21,7 @@ const (
 	installed = domain.Namespace("github.com/u/r@stable")
 	another   = domain.Namespace("github.com/u/r@nightly")
 	absent    = domain.Namespace("github.com/u/absent@stable")
+	forgotten = domain.Namespace("github.com/u/forgotten@stable")
 )
 
 var (
@@ -59,7 +60,7 @@ func newBench(
 	t.Cleanup(func() { _ = axArrow.Shutdown(context.Background()) })
 
 	b := &bench{t: t, axArrow: axArrow, folders: newFolders()}
-	known := rows{bare: installed, installed: installed, another: another, absent: absent}
+	known := rows{bare: installed, installed: installed, another: another, absent: absent, forgotten: forgotten}
 	b.measuring = New(known, axArrow, b.folders)
 	b.send(arrowcmds.AddArrow{Namespace: absent})
 	b.install(installed)
@@ -121,6 +122,7 @@ func TestMeasureUsage_IsRefused(
 	}{
 		{name: "nothing is installed", ns: absent, want: apperrors.ErrStateViolation},
 		{name: "not in the library", ns: "github.com/u/unknown@v1", want: apperrors.ErrNotFound},
+		{name: "forgotten since its name was looked up", ns: forgotten, want: apperrors.ErrNotFound},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

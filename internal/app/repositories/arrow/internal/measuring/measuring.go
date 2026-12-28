@@ -94,6 +94,9 @@ func (m *measuring) installedRow(
 		return "", err
 	}
 	arrow, err := m.axArrow.Get(ctx, row.String())
+	if errors.Is(err, asynxModels.ErrNotFound) {
+		return "", fmt.Errorf("%s was forgotten: %w", row, apperrors.ErrNotFound)
+	}
 	if err != nil {
 		return "", fmt.Errorf("read %s: %w", row, err)
 	}
