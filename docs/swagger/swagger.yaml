@@ -145,6 +145,15 @@ definitions:
       ttl:
         type: string
     type: object
+  disk.UsageDTO:
+    properties:
+      bytes:
+        type: integer
+      files:
+        type: integer
+      measured_at:
+        type: string
+    type: object
   domain.ArrowGenerator:
     properties:
       confidence:
@@ -444,6 +453,8 @@ definitions:
         items:
           type: string
         type: array
+      usage:
+        $ref: '#/definitions/disk.UsageDTO'
       user_installed:
         type: boolean
     type: object
@@ -1652,6 +1663,48 @@ paths:
           schema:
             $ref: '#/definitions/libs.ErrResponse'
       summary: Get arrow readme
+      tags:
+      - arrows
+  /arrow/{ns}/usage:
+    get:
+      description: 'Counts the bytes and files of the arrow''s own folder now and
+        answers with the result. Nothing is stored: the usage on the arrow detail
+        changes after an install or an update.'
+      parameters:
+      - description: Arrow namespace
+        in: path
+        name: ns
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/libs.QueryResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/disk.UsageDTO'
+              type: object
+        "400":
+          description: Invalid namespace
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "422":
+          description: The arrow is not installed
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Measure an arrow's folder
       tags:
       - arrows
   /auth/devices:

@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -27,4 +28,5 @@ type ArrowDetailDTO struct {
 	LastReturn    *domainRuntime.Return       `json:"last_return,omitempty"`
 	Origin        string                      `json:"origin"`
 	Generator     *domain.ArrowGenerator      `json:"generator,omitempty"`
+	Usage         *diskusage.Usage            `json:"usage,omitempty"`
 }

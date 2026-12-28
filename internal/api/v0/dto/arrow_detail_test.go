@@ -11,6 +11,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -249,4 +250,18 @@ func TestArrowDetailDTO_WireShape_License(t *testing.T) {
 	})
 
 	assert.Equal(t, "MIT", got["license"])
+}
+
+func TestArrowDetailDTOFrom_Usage(
+	t *testing.T,
+) {
+	measured := detailWire(t, &models.ArrowDetailDTO{Usage: &diskusage.Usage{
+		Bytes: 412345678, Files: 1204, MeasuredAt: time.Date(2026, 12, 23, 14, 5, 0, 0, time.UTC),
+	}})
+	never := detailWire(t, &models.ArrowDetailDTO{})
+
+	assert.Equal(t, map[string]any{
+		"bytes": float64(412345678), "files": float64(1204), "measured_at": "2026-12-23T14:05:00Z",
+	}, measured["usage"])
+	assert.NotContains(t, never, "usage")
 }

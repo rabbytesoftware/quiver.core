@@ -11,6 +11,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/api/libs"
 	"github.com/rabbytesoftware/quiver.core/internal/api/libs/apierr"
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/disk"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -199,6 +200,37 @@ func (h *Handlers) GetDetail(c *gin.Context) {
 		return
 	}
 	libs.WriteQueryOK(c, apidto.ArrowDetailDTOFrom(detail))
+}
+
+// @Summary      Measure an arrow's folder
+// @Description  Counts the bytes and files of the arrow's own folder now and answers with the result. Nothing is stored: the usage on the arrow detail changes after an install or an update.
+// @Tags         arrows
+// @Produce      json
+// @Param        ns   path  string  true  "Arrow namespace"
+// @Success      200  {object}  libs.QueryResponse{data=disk.UsageDTO}
+// @Failure      400  {object}  libs.ErrResponse  "Invalid namespace"
+// @Failure      404  {object}  libs.ErrResponse
+// @Failure      422  {object}  libs.ErrResponse  "The arrow is not installed"
+// @Failure      500  {object}  libs.ErrResponse
+// @Router       /arrow/{ns}/usage [get]
+func (h *Handlers) MeasureUsage(
+	c *gin.Context,
+) {
+	ns := domain.Namespace(c.Param("ns"))
+	if !validNamespace(c, ns) {
+		return
+	}
+	usage, err := h.svc.MeasureUsage(c.Request.Context(), ns)
+	if c.Request.Context().Err() != nil {
+		c.Abort()
+		return
+	}
+	if err != nil {
+		status, msg := apierr.StatusAndMessage(err)
+		libs.WriteErr(c, status, msg, string(ns), err)
+		return
+	}
+	libs.WriteQueryOK(c, disk.UsageDTOFrom(&usage))
 }
 
 // GetManifest returns the raw manifest definition for an arrow.

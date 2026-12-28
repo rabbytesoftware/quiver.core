@@ -1,6 +1,9 @@
 package dto
 
-import "github.com/rabbytesoftware/quiver.core/internal/app/models"
+import (
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/disk"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+)
 
 type ArrowDetailDTO struct {
 	Namespace     string   `json:"namespace" yaml:"namespace"`
@@ -18,11 +21,12 @@ type ArrowDetailDTO struct {
 	InstalledCommit string        `json:"installed_commit" yaml:"installed_commit"`
 	Available       *AvailableDTO `json:"available,omitempty" yaml:"available,omitempty"`
 	// Outdated is true exactly when Available is set.
-	Outdated   bool          `json:"outdated" yaml:"outdated"`
-	ActiveRun  *RunRecordDTO `json:"active_run,omitempty" yaml:"active_run,omitempty"`
-	LastReturn *ReturnDTO    `json:"last_return,omitempty" yaml:"last_return,omitempty"`
-	Origin     string        `json:"origin" yaml:"origin"`
-	Inference  *InferenceDTO `json:"inference,omitempty" yaml:"inference,omitempty"`
+	Outdated   bool           `json:"outdated" yaml:"outdated"`
+	ActiveRun  *RunRecordDTO  `json:"active_run,omitempty" yaml:"active_run,omitempty"`
+	LastReturn *ReturnDTO     `json:"last_return,omitempty" yaml:"last_return,omitempty"`
+	Origin     string         `json:"origin" yaml:"origin"`
+	Inference  *InferenceDTO  `json:"inference,omitempty" yaml:"inference,omitempty"`
+	Usage      *disk.UsageDTO `json:"usage,omitempty" yaml:"usage,omitempty"`
 }
 
 func ArrowDetailDTOFrom(
@@ -55,5 +59,6 @@ func ArrowDetailDTOFrom(
 		LastReturn:      ReturnDTOFrom(a.LastReturn),
 		Origin:          a.Origin,
 		Inference:       InferenceDTOFrom(a.Generator),
+		Usage:           disk.UsageDTOFrom(a.Usage),
 	}
 }

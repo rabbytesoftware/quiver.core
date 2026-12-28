@@ -447,6 +447,7 @@ Any Asynx projection fires a hub broadcast → Hub fans out to all Subscribers (
 - Subdirectory `internal/` inside each repository hides implementation details
 - Mock interfaces in `mocks/mocks.go` (single file, multiple stubs)
 - API DTOs in `api/v0/dto/<name>.go`
+- An example of a body in `api/v0/dto/testdata/contract/`; its DTO's test compares with it through `tests/contractexample`, and `UPDATE_CONTRACT_EXAMPLES=1 go test ./internal/api/...` writes it again
 - Handler files: `endpoints/<resource>/handlers/handlers.go`
 - Routes file: `endpoints/<resource>/routes.go`
 

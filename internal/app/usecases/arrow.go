@@ -12,6 +12,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	runtimerepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 )
 
 // ArrowUsecase is the public contract for arrow read/write operations.
@@ -57,6 +58,11 @@ type ArrowUsecase interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*models.ArrowDetailDTO, error)
+
+	MeasureUsage(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (diskusage.Usage, error)
 
 	GetManifest(
 		ctx context.Context,
@@ -221,6 +227,13 @@ func (u *arrowUsecase) GetDetail(
 		view.LastReturn = rt.LastReturn
 	}
 	return mappers.ArrowDetailDTOFrom(view), nil
+}
+
+func (u *arrowUsecase) MeasureUsage(
+	ctx context.Context,
+	ns domain.Namespace,
+) (diskusage.Usage, error) {
+	return u.arrow.MeasureUsage(ctx, ns)
 }
 
 func (u *arrowUsecase) GetManifest(
