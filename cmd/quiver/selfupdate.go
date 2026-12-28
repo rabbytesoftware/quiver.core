@@ -133,11 +133,21 @@ func followPID(
 		replaced int,
 		started int,
 	) {
-		if recorded != replaced {
-			return
-		}
-		if err := m.RecordPID(started); err != nil {
-			slog.WarnContext(ctx, "self-update: record daemon pid", "err", err)
-		}
+		movePID(ctx, m, recorded, replaced, started)
+	}
+}
+
+func movePID(
+	ctx context.Context,
+	m *daemon.Manager,
+	recorded int,
+	replaced int,
+	started int,
+) {
+	if recorded != replaced {
+		return
+	}
+	if err := m.RecordPID(started); err != nil {
+		slog.WarnContext(ctx, "self-update: record daemon pid", "err", err)
 	}
 }
