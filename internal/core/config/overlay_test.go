@@ -143,7 +143,7 @@ func TestSaveAt_EveryFieldRoundTrips(t *testing.T) {
 		Logger:    Logger{Enabled: false, Level: "debug"},
 		Manifold: Manifold{
 			FetchTimeout: "45s",
-			Fletcher:     ManifoldFletcher{Enabled: true},
+			Fletcher:     ManifoldFletcher{Enabled: false},
 		},
 		Vault: Vault{SweepInterval: "10m", TTL: "48h", IndexTTL: "360h"},
 		Arrows: Arrows{

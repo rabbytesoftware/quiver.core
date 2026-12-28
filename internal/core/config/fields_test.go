@@ -17,7 +17,7 @@ func changedConfig() ConfigData {
 		Logger:    Logger{Enabled: false, Level: "debug"},
 		Manifold: Manifold{
 			FetchTimeout: "1s",
-			Fletcher:     ManifoldFletcher{Enabled: true},
+			Fletcher:     ManifoldFletcher{Enabled: false},
 		},
 		Vault: Vault{SweepInterval: "1s", TTL: "1s", IndexTTL: "1s"},
 		Arrows: Arrows{

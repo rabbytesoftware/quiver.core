@@ -2,6 +2,15 @@ basePath: /v0
 consumes:
 - application/json
 definitions:
+  assessment.Assessment:
+    properties:
+      confidence:
+        type: string
+      warnings:
+        items:
+          type: string
+        type: array
+    type: object
   config.API:
     properties:
       host:
@@ -149,8 +158,16 @@ definitions:
     properties:
       confidence:
         type: string
+      general_warnings:
+        items:
+          type: string
+        type: array
       name:
         type: string
+      platforms:
+        additionalProperties:
+          $ref: '#/definitions/assessment.Assessment'
+        type: object
       warnings:
         items:
           type: string
@@ -781,8 +798,16 @@ definitions:
     properties:
       confidence:
         type: string
+      general_warnings:
+        items:
+          type: string
+        type: array
       generator:
         type: string
+      platforms:
+        additionalProperties:
+          $ref: '#/definitions/platform.InferenceDTO'
+        type: object
       warnings:
         items:
           type: string
@@ -1110,6 +1135,15 @@ definitions:
     - ProtocolTCP
     - ProtocolUDP
     - ProtocolTCPUDP
+  platform.InferenceDTO:
+    properties:
+      confidence:
+        type: string
+      warnings:
+        items:
+          type: string
+        type: array
+    type: object
   usecases.Config:
     properties:
       api:

@@ -161,9 +161,11 @@ func draft(
 	}
 	in.Picks = assessment.Picks
 	in.Generator = domain.ArrowGenerator{
-		Name:       heuristics,
-		Confidence: string(assessment.Level),
-		Warnings:   assessment.Warnings,
+		Name:            heuristics,
+		Confidence:      string(assessment.Level),
+		Warnings:        assessment.Warnings,
+		Platforms:       assessment.Platforms,
+		GeneralWarnings: assessment.GeneralWarnings,
 	}
 	manifest, err := forge.Render(in)
 	if err != nil {

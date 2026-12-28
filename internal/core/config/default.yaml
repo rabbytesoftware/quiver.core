@@ -23,7 +23,7 @@ config:
     # ? fletcher synthesizes a manifest from a repository's release assets
     # ? when it publishes no ARROW.md.
     fletcher:
-      enabled: false
+      enabled: true
 
   vault:
     sweep_interval: 5m

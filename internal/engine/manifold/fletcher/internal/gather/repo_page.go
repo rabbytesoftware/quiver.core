@@ -40,14 +40,27 @@ func parsePage(
 	pageURL string,
 	slug string,
 ) repoPage {
-	meta := openGraph(body)
+	meta := metaTags(body)
 	return repoPage{
-		description: cleanDescription(meta["og:description"], slug),
+		description: cleanDescription(descriptionOf(meta, slug), slug),
 		socialImage: authoredImage(meta["og:image"], pageURL, slug),
 	}
 }
 
-func openGraph(
+func descriptionOf(
+	meta map[string]string,
+	slug string,
+) string {
+	whole, social := meta["description"], meta["og:description"]
+	_, repo, _ := strings.Cut(slug, "/")
+	isNamedFirst := strings.EqualFold(whole, repo+" - "+social)
+	if whole == "" || isNamedFirst {
+		return social
+	}
+	return whole
+}
+
+func metaTags(
 	body []byte,
 ) map[string]string {
 	found := make(map[string]string)
@@ -64,29 +77,27 @@ func collectMeta(
 	found map[string]string,
 ) {
 	if n.Type == html.ElementNode && n.Data == "meta" {
-		property, content := metaAttrs(n)
-		if _, seen := found[property]; property != "" && !seen {
-			found[property] = content
-		}
+		recordMeta(n, found)
 	}
 	for child := n.FirstChild; child != nil; child = child.NextSibling {
 		collectMeta(child, found)
 	}
 }
 
-func metaAttrs(
+func recordMeta(
 	n *html.Node,
-) (string, string) {
-	var property, content string
+	found map[string]string,
+) {
+	attrs := make(map[string]string, len(n.Attr))
 	for _, attr := range n.Attr {
-		switch attr.Key {
-		case "property":
-			property = attr.Val
-		case "content":
-			content = attr.Val
-		}
+		attrs[attr.Key] = attr.Val
 	}
-	return property, content
+	for _, key := range []string{attrs["property"], attrs["name"]} {
+		if _, seen := found[key]; seen || key == "" {
+			continue
+		}
+		found[key] = attrs["content"]
+	}
 }
 
 func cleanDescription(

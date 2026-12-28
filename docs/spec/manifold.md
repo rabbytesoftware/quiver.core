@@ -225,7 +225,7 @@ neither the manifold root nor versioning.
 
 **When it runs.** `ResolveArrow` falls back to Fletcher only when all of these hold:
 
-- the flag `manifold.fletcher.enabled` is `true` (default `false`, read once at construction
+- the flag `manifold.fletcher.enabled` is `true` (the default; read once at construction
   by the engine container and passed to `manifold.WithFletcher` — a change needs a daemon
   restart);
 - the resolver returned `resolver.ErrManifestNotFound` — never on a network, timeout or
@@ -233,8 +233,8 @@ neither the manifold root nor versioning.
 - the namespace is not quiver-hosted (4 segments).
 
 A declared manifest always wins: every re-resolve (update, refresh) tries the declared file
-first, so a maintainer's `ARROW.md` takes over the moment it exists. With the flag off, behaviour is
-unchanged: `ErrManifestNotFound` surfaces as not found, and an already installed inferred arrow
+first, so a maintainer's `ARROW.md` takes over the moment it exists. With the flag off, nothing is
+synthesized: `ErrManifestNotFound` surfaces as not found, and an already installed inferred arrow
 keeps working from its cached manifest.
 
 **Ref selection.** The namespace's ref is tried first. When it has no release and the ref is
@@ -272,7 +272,7 @@ once that was spent): everything it reads is an unmetered page or raw file:
 | README, icon probes | `RawFileURL` (`raw.githubusercontent.com`). |
 | Repo page | `RepoPageURL` (`github.com/<repo>`), parsed by Fletcher for the banner and as the description fallback. |
 | Owner avatar (icon fallback) | `OwnerAvatarURL`: the stable, unmetered `github.com/<owner>.png` (`owner_avatar_url` in `metadata.yaml`), fetched once through the same 64 KiB prefix probe and image sniff as any icon, and stored as that stable URL, never the `avatars.githubusercontent.com` address it redirects to. A host with no template returns `""`. |
-| Description | The repo page's `og:description` (see **Repo page**). A host with no repo page has none. |
+| Description | The repo page's `<meta name="description">`, or its `og:description` when it has none (see **Repo page**). A host with no repo page has none. |
 | README links | `RawFileURL` for images, `BlobFileURL` for other relative links, both pinned to the ref. |
 
 On GitLab the provider uses the public REST API anonymously (500/min) for release assets only:
@@ -288,10 +288,12 @@ the picker drops it. A 404 on the release is an empty list. The README, icon pro
 (`gitlab.com/<repo>`) come through `RawFileURL` and `RepoPageURL` exactly as on GitHub. A host
 with no `OwnerAvatarURL` template has no avatar fallback.
 
-**Repo page.** Fletcher reads the page's Open Graph tags with one host-agnostic rule set: text or
+**Repo page.** Fletcher reads the page's description and Open Graph tags with one host-agnostic rule set: text or
 images that name the repository's own `owner/repo` slug are the site's template, not the
-author's. `og:description` is the description; it becomes the description after a trailing ` - <slug>` and every
-sentence naming the slug are dropped. `og:image` is a banner candidate only when its URL does not
+author's. `<meta name="description">` is the description, after a trailing ` - <slug>` and every
+sentence naming the slug are dropped. `og:description` counts only on a page without it: GitHub encodes that one
+twice and cuts a long text. It counts too where the other one is only the repository's name before it
+(`<repo> - <text>`, as Gitea writes it). The text is decoded once, by the HTML parser. `og:image` is a banner candidate only when its URL does not
 name the slug and its sniffed dimensions (one capped fetch) are banner-shaped; it is never an
 icon. A host with no repo page (`RepoPageURL` empty) contributes neither.
 
@@ -433,6 +435,15 @@ platform is **dropped** from the manifest and raises `name_mismatch`; a consiste
 merely is not named after the repo (`zen` in repo `desktop`) also raises `name_mismatch` (medium).
 `low` is reached only when no platform survives.
 
+**Platforms apart.** `warnings` is the one list of everything raised. The same block also says whose each warning is, so that a client can show the ones for its own machine:
+
+| Warning | Belongs to | Where |
+|---|---|---|
+| `assumed_arch`, `emulated`, `windows_exe_unverified` | A platform | `platforms.<os/arch>.warnings` |
+| `name_mismatch`, `unpinned_rolling_tag` | The whole arrow | `general_warnings` |
+
+A platform is `medium` when it has a warning of its own or the whole arrow has one, and `high` otherwise. Only the platforms that stay in the manifest are listed. A manifest made before this has neither part, and shows only the one list until it is made again.
+
 **Rolling tags.** A ref with no version core (`tip`, `nightly`; see `resolvers.ParseTag`) names
 assets replaced on every build, so a pinned `sha256` would fail later installs. Fletcher then
 omits the `fetch` checksum from every target, tolerates assets that carry no digest, and raises
@@ -440,7 +451,7 @@ omits the `fetch` checksum from every target, tolerates assets that carry no dig
 
 A `low` build is refused: `Recover` returns `NotFletchableError{Reason: low_confidence}` instead
 of a manifest, so every synthesized manifest is `high` or `medium`. The generator block is data
-exposed for debugging; nothing outside Fletcher branches on it.
+for clients to show; nothing outside Fletcher branches on it.
 
 **`NotFletchableError` reasons.** `fletcher.NotFletchableError{Reason}` wraps
 `fletcher.ErrNotFletchable`, and `ResolveArrow` wraps it in `resolver.ErrManifestNotFound`: to
@@ -463,7 +474,7 @@ which the app layer maps to `apperrors.ErrFetchFailed` (502). It is never cached
 **Caching.** Fletcher output is cached by the vault like any manifest (24h TTL). Manifold never
 touches the vault: caching is the app layer's job. The arrow store's resolver
 (`arrow/internal/store/resolver.go`) reads the vault first, else calls `ResolveArrow` and
-`PutArrow`s the result. Discovery (both passes) calls `ResolveArrow` at the default branch the
+`PutArrow`s the result. Discovery (both passes) calls `ResolveFoundArrow` at the default branch the
 search response named and `PutArrow`s the manifest with the index metadata before streaming it,
 so every streamed result is returned by the `GET /v0/search` that follows. A candidate that fails to resolve is skipped, not streamed. A
 repository Fletcher cannot build is recorded as confirmed-absent, like any repository without a

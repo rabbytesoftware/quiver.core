@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/assessment"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/fletcher/internal/confidence"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/fletcher/internal/gather"
@@ -704,7 +705,9 @@ func TestDrafter_LowConfidenceIsNotFletchable(t *testing.T) {
 	}
 }
 
-func TestDrafter_Draft_MediumConfidenceWarningsReachTheGenerator(t *testing.T) {
+func TestDrafter_Draft_MediumConfidenceWarningsReachTheGenerator(
+	t *testing.T,
+) {
 	pk := &stubPicker{picks: map[domain.OS]picker.Pick{
 		domain.OSLinuxAMD64:  withMatch(exactPick("tool-linux.tar.gz", picker.FormatArchive), picker.MatchAssumed, true),
 		domain.OSDarwinARM64: withMatch(exactPick("tool-mac.zip", picker.FormatArchive), picker.MatchEmulated, true),
@@ -714,9 +717,15 @@ func TestDrafter_Draft_MediumConfidenceWarningsReachTheGenerator(t *testing.T) {
 	require.NoError(t, err)
 
 	arrow := parse(t, manifest)
-	wantWarnings := []string{confidence.WarningAssumedArch, confidence.WarningEmulated}
-	assert.Equal(t, string(confidence.ConfidenceMedium), arrow.Generator.Confidence)
-	assert.Equal(t, wantWarnings, arrow.Generator.Warnings)
+	assert.Equal(t, &domain.ArrowGenerator{
+		Name:       "fletcher/1",
+		Confidence: string(confidence.ConfidenceMedium),
+		Warnings:   []string{confidence.WarningAssumedArch, confidence.WarningEmulated},
+		Platforms: map[domain.OS]assessment.Assessment{
+			domain.OSLinuxAMD64:  {Confidence: "medium", Warnings: []string{confidence.WarningAssumedArch}},
+			domain.OSDarwinARM64: {Confidence: "medium", Warnings: []string{confidence.WarningEmulated}},
+		},
+	}, arrow.Generator)
 }
 
 func TestDrafter_Draft_AnInconsistentPlatformIsDroppedNotTheWholeDraft(t *testing.T) {
@@ -887,4 +896,23 @@ func TestDrafter_Draft_LabelledAssetsResolveTheOSFromTheLabelAndTheFormatFromThe
 		assert.Equal(t, want, target.Expose.CLI, os)
 		assert.Equal(t, want, target.Expose.Desktop, os)
 	}
+}
+
+func TestDrafter_Draft_ARollingTagWarnsAboutTheWholeArrow(
+	t *testing.T,
+) {
+	pk := &stubPicker{picks: map[domain.OS]picker.Pick{
+		domain.OSLinuxAMD64: exactPick("tool-linux.tar.gz", picker.FormatArchive),
+	}}
+
+	manifest, err := newDrafter(t, &stubHost{assets: realAssets()}, pk).Draft(context.Background(), testNS, "nightly")
+
+	require.NoError(t, err)
+	assert.Equal(t, &domain.ArrowGenerator{
+		Name:            "fletcher/1",
+		Confidence:      string(confidence.ConfidenceMedium),
+		Warnings:        []string{confidence.WarningUnpinnedRollingTag},
+		Platforms:       map[domain.OS]assessment.Assessment{domain.OSLinuxAMD64: {Confidence: "medium"}},
+		GeneralWarnings: []string{confidence.WarningUnpinnedRollingTag},
+	}, parse(t, manifest).Generator)
 }
