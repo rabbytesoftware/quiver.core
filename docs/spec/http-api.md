@@ -417,7 +417,7 @@ Errors: 500.
 
 #### POST /system/shutdown: graceful shutdown
 
-Asks the daemon to leave through the same graceful sequence a SIGTERM takes it through. Returns **200 OK** with a `ShutdownDTO` (`pid`, `exe`, `args`) naming the process that is going away, and with `started_by` when Core was given one, so the caller can wait for that pid and the socket to disappear and then start the same command again. It is what `quiver self-update` uses to replace the daemon's binary. Over `tcp://` it needs a bearer token like every other route.
+Asks the daemon to leave through the same graceful sequence a SIGTERM takes it through. Returns **200 OK** with a `ShutdownDTO` (`pid`, `exe`, `args`) naming the process that is going away, and with `started_by` when Core was given one, so the caller can wait for that pid and the socket to disappear and then start the same command again. It is what `quiver self-update` uses to replace the daemon's binary, and what the CLI uses to end an idle Core it started. Over `tcp://` it needs a bearer token like every other route.
 
 The local socket takes this from the moment it is bound. A Core that is still starting finishes a migration it has begun, never cuts it off, and leaves then. The request counts once Core has read it: nobody has to wait for the answer, and a sender that has already closed the connection is obeyed all the same.
 

@@ -2,10 +2,15 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"os"
+	"slices"
 
 	"github.com/charmbracelet/x/term"
 
+	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/client"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/daemon"
@@ -54,31 +59,53 @@ func shouldManageDaemon(args []string) bool {
 	return true
 }
 
-// stopIdleDaemon terminates a CLI-booted local daemon once nothing is
-// active, honoring the promise that the daemon shuts down on its own. An
-// update still settling counts as active: its steps ended, but the commit
-// that advances its row has not landed yet.
-// Every step is best-effort: a daemon that cannot be probed is left alone.
-func stopIdleDaemon(ctx context.Context, mgr *daemon.Manager) {
-	if _, err := mgr.ReadPID(); err != nil {
-		return
-	}
-	if !mgr.IsLive() {
-		return
-	}
-
-	cli, err := client.New(gateway.LocalURI(mgr.Socket))
+func tidyDaemon(
+	ctx context.Context,
+	stderr io.Writer,
+) {
+	mgr, err := daemon.NewManager()
 	if err != nil {
 		return
 	}
+	if err := stopIdleDaemon(ctx, mgr); err != nil {
+		_, _ = fmt.Fprintln(stderr, "quiver:", err)
+	}
+}
+
+func stopIdleDaemon(
+	ctx context.Context,
+	mgr *daemon.Manager,
+) error {
+	if !mgr.HasStarted() {
+		return nil
+	}
+	core, err := client.New(gateway.LocalURI(mgr.Socket))
+	if err != nil {
+		return err
+	}
+	idle, err := isIdle(ctx, core)
+	if _, isSilent := errors.AsType[*client.ConnError](err); isSilent {
+		return mgr.ForgetUnlessHeld()
+	}
+	if err != nil || !idle {
+		return nil
+	}
+	return mgr.Stop(ctx)
+}
+
+func isIdle(
+	ctx context.Context,
+	cli *client.Client,
+) (bool, error) {
 	runtimes, err := cli.ListRuntimes(ctx)
 	if err != nil {
-		return
+		return false, err
 	}
-	for _, rt := range runtimes {
-		if commands.IsActiveState(rt.State) || rt.Settling {
-			return
-		}
-	}
-	_ = mgr.Stop()
+	return !slices.ContainsFunc(runtimes, isBusy), nil
+}
+
+func isBusy(
+	rt apidto.ArrowRuntimeDTO,
+) bool {
+	return commands.IsActiveState(rt.State) || rt.Settling
 }

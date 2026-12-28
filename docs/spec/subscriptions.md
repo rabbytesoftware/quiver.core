@@ -296,6 +296,24 @@ A shutdown that comes this early ends the wait for the folder at once. Data that
 
 The server then takes no more connections and answers every one it has already accepted, for 2 seconds at most. The ones after that go to the API itself, so no request, and above all no request to stop, is lost in between. `http.Server.Shutdown` isn't used for this: it drops a request that it reads after it was called.
 
+### Who ends an idle Core
+
+The CLI starts a Core when none answers, and ends it after a command once nothing runs. It waits 15 seconds at most until Core answers `/health` with something else than `starting`. `quiver.pid` says: the CLI started the Core with this number, and may end it when it is idle. A Core the desktop app or a service manager started has no such file, and lives on. A Core of an earlier version holds no `core.lock`, so whether that number is its own can't be told: the CLI doesn't stop it and says so on stderr, with the number.
+
+The CLI never signals a process. It compares the number in `quiver.pid` with the one in `core.lock`, and only when the lock is really held and the two are the same it asks for `POST /system/shutdown` over the local socket.
+
+The socket the CLI talks to is always the one of `~/.quiver`, while `quiver.pid` and `core.lock` are in Core's home. With `QUIVER_HOME` set to another folder the two say nothing about each other, so the CLI then leaves every Core alone, and `quiver.pid` too.
+
+| What the CLI finds | What it does |
+|---|---|
+| A Core that answers and holds the lock with the number of `quiver.pid` | Asks it to shut down, if nothing runs, and removes `quiver.pid` |
+| A Core that answers and has another number | `quiver.pid` is a left-over: it goes, the Core stays |
+| A Core that answers, and a lock nobody holds (an older Core) | Leaves it alone, and says so on stderr with the number of `quiver.pid` |
+| A Core that answers, and a held lock without a number | Nothing |
+| A Core that is starting | Nothing |
+| No answer, and nobody holds the lock | Removes `quiver.pid` |
+| No answer, and the lock is held | Says on stderr that Core is running but doesn't answer, with its number. The exit code of the command stays |
+
 ### One Core for a socket
 
 A Core binds its socket file a moment before it listens on it. A second Core that dials in between is refused exactly as it is by the file a crash left behind, so an unanswered file says nothing about its owner. Whoever listens on a socket therefore holds an exclusive lock on the file beside it, `quiver.sock.lock` for `quiver.sock` (`core/gateway/transports`, over `core/filelock`), from before it looks at the socket file until it has closed the listener. Who doesn't get the lock says that a daemon is already running and leaves at once. Only the holder may take a socket file for a leftover and remove it, and only when the connection is refused: on Linux a full backlog means that somebody listens, and any other failure to dial says nothing, so the file stays. macOS calls a full backlog refused too, which only matters beside a Core of an earlier version.
