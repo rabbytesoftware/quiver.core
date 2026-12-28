@@ -53,6 +53,7 @@ type Container struct {
 	Config         repoconfig.Config
 	PairingCode    pairingcode.PairingCode
 	Device         device.Device
+	usage          *repoarrow.KeepUsage
 }
 
 type repoOpts struct {
@@ -176,12 +177,7 @@ func New(
 		Device:         dev,
 	}
 
-	if err := c.wireCallbacks(); err != nil {
-		discardCollection(coll)
-		return nil, err
-	}
-
-	if err := c.wireLifecycle(); err != nil {
+	if err := c.wire(); err != nil {
 		discardCollection(coll)
 		return nil, err
 	}
@@ -498,6 +494,7 @@ func (c *Container) Shutdown(ctx context.Context) error {
 		{Name: "recommendation shutdown", Run: c.shutdownRecommendation},
 		{Name: "cascade shutdown", Run: c.Cascade.Shutdown},
 		{Name: "runtime shutdown", Run: c.Runtime.Shutdown},
+		{Name: "usage shutdown", Run: c.shutdownUsage},
 		{Name: "collection shutdown", Run: c.Collection.Shutdown},
 		{Name: "arrow shutdown", Run: c.Arrow.Shutdown},
 		{Name: "pairingcode shutdown", Run: c.PairingCode.Shutdown},
@@ -578,6 +575,16 @@ func (c *Container) wireLifecycle() error {
 	}
 
 	return nil
+}
+
+func (c *Container) wire() error {
+	if err := c.wireCallbacks(); err != nil {
+		return err
+	}
+	if err := c.wireLifecycle(); err != nil {
+		return err
+	}
+	return c.wireUsage()
 }
 
 func (c *Container) RegisterHubProjections(hub apphub.WebSocketHub) error {

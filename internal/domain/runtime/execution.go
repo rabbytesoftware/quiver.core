@@ -31,3 +31,7 @@ type Return struct {
 	Steps       []StepProgress    `json:"steps"`
 	Variables   map[string]string `json:"variables"`
 }
+
+func (r *Return) Succeeded() bool {
+	return r != nil && r.Outcome == ExecutionOutcomeSuccess
+}

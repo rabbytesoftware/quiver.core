@@ -94,6 +94,10 @@ func (c *Container) WireLifecycle() error {
 	return c.wireLifecycle()
 }
 
+func (c *Container) WireUsage() error {
+	return c.wireUsage()
+}
+
 // UpdateTargets exposes the late-bound update-target lookup for unit tests.
 func UpdateTargets() (
 	set func(func(domain.Namespace) (domain.Available, bool)),
