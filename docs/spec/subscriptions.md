@@ -55,7 +55,7 @@ The arrow repository claims exactly one subscriber per arrow topic (`registerPro
 | `arrow.installed.*` | `projectInstallStamp` | — | Read-model write (stamps `InstalledAt`) + broadcast |
 | `arrow.uninstalled.*` | `projectInstallStamp` | — | Read-model write (clears `InstalledAt`) + broadcast |
 | `arrow.available_checked.*` | `projectVersionCheck` | — | Read-model write (`Available`) + broadcast |
-| `arrow.measured.*` | `projectMeasured` | — | Read-model write (`Usage`) + broadcast |
+| `arrow.measured.*` | `projectUsage` | — | Read-model write (`Usage`) + broadcast |
 | `arrow.user_installed.*` | `projectUsage` | — | Read-model write (`UserInstalled`) + broadcast |
 | `arrow.last_used.*` | `projectUsage` | — | Read-model write (`LastUsedAt`) + broadcast |
 | `OnForget` | `projectForgotten` | — | Read-model delete, then `OnArrowRemoved` callbacks, vault `DeleteWorkDir`, broadcast (removed) |

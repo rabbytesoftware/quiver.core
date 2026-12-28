@@ -330,7 +330,7 @@ func (s *arrowService) registerProjections() error {
 		{"arrow.installed.*", s.projectInstallStamp},
 		{"arrow.uninstalled.*", s.projectInstallStamp},
 		{"arrow.available_checked.*", s.projectVersionCheck},
-		{"arrow.measured.*", s.projectMeasured},
+		{"arrow.measured.*", s.projectUsage},
 		{"arrow.user_installed.*", s.projectUsage},
 		{"arrow.last_used.*", s.projectUsage},
 	}
@@ -418,13 +418,6 @@ func (s *arrowService) projectVersionCheck(
 // projectUsage carries the user-installed flag and the last-used stamp into
 // the read model, which the library's user_installed filter reads.
 func (s *arrowService) projectUsage(
-	ctx context.Context,
-	evt asynxModels.Event[domain.Arrow],
-) error {
-	return s.project(ctx, evt.Aggregate, nil)
-}
-
-func (s *arrowService) projectMeasured(
 	ctx context.Context,
 	evt asynxModels.Event[domain.Arrow],
 ) error {
