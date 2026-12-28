@@ -203,7 +203,7 @@ func (h *Handlers) GetDetail(c *gin.Context) {
 }
 
 // @Summary      Measure an arrow's folder
-// @Description  Counts the bytes and files of the arrow's own folder now and answers with the result. Nothing is stored: the usage on the arrow detail changes after an install or an update.
+// @Description  Counts the bytes and files of the arrow's own folder now and answers with the result. Nothing is stored: the usage on the arrow detail changes after an install, an update or an adoption.
 // @Tags         arrows
 // @Produce      json
 // @Param        ns   path  string  true  "Arrow namespace"

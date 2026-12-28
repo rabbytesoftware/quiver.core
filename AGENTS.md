@@ -309,7 +309,7 @@ repositories/<name>/
 
 `repositories/lifecycle/` owns no aggregate: it orchestrates the runtime verbs over the arrow, runtime and graph repositories. `lifecycle.go` holds the interface, the consumer-side `Arrow`/`Runtime`/`Graph` interfaces it is handed and the constructor; `internal/bracket/` the per-row bracket (remembered targets, the update bracket, the catalog advance), `internal/commits/` the detached update commits a shutdown drains, `internal/settle/` the settling of an ended update (commit or restore, badge holds), `internal/deps/` installs with their dependencies, dependency sync and the stop/uninstall cascades. In the arrow repository, `internal/advance/` holds advancing, adoption and `Available` records, `internal/measuring/` the walks that count an arrow's folder, and `internal/watch/` the periodic version check.
 
-What serves one repository lies with it: `arrow/keep_usage.go` measures an arrow's folder after a run that changed it.
+What serves one repository lies with it: `arrow/keep_usage.go` measures an arrow's folder after a run or an adoption that changed it.
 
 ---
 

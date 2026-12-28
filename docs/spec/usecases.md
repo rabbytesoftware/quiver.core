@@ -316,7 +316,7 @@ See [subscriptions.md](subscriptions.md) for the broader coordinator/subscriptio
 5. Builds `repositories.Container` (`Arrow`, `Runtime`, `Collection`, `Graph`) and wires their cross-callbacks (`OnArrowAdded` / `OnArrowUpdated` → `Graph.SyncDependencies`; `OnArrowRemoved` → `Graph.RemoveDependencies` + `Runtime.Forget`).
 6. Calls `repos.RegisterHubProjections(hub)`.
    It also builds `lifecycle` over the arrow, runtime and graph repositories and wires it (`wireLifecycle`): the arrow repository's version check asks it whether to hold a settling row's badge, and its `OnRuntimeEnded` reaction is subscribed.
-   `arrow.KeepUsage` is the reaction that measures an arrow's folder after a run that changed it. It works in the background, because a walk may take long and stores its result on the arrow aggregate, and it is stopped before the arrow store closes.
+   `arrow.KeepUsage` is the reaction that measures an arrow's folder after a run or an adoption that changed it. It works in the background, because a walk may take long and stores its result on the arrow aggregate, and it is stopped before the arrow store closes.
 7. Builds `usecases.Container` (`Arrow`, `Runtime`, `Collection`, …) over the repositories, `Lifecycle` included. It wires nothing.
 
 ```mermaid

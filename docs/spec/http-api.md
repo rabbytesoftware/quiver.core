@@ -185,13 +185,13 @@ Response shape (query envelope, `data` is a list):
 }
 ```
 
-`ref` is the selector the row is filed under and is always set. `resolved_ref` is the ref the row resolved to — the version, since an arrow manifest declares none of its own — and is empty only for a row that never resolved one. Whether anything is on disk is `installed_at`'s to say: it is omitted until a successful `_install` stamps it, and again after an `_uninstall`. `last_used_at` is stamped when a successful `_execute` run completes, and is omitted while the row has never been run. See [manifests/v0/versioning.md](manifests/v0/versioning.md).
+`ref` is the selector the row is filed under and is always set. `resolved_ref` is the ref the row resolved to — the version, since an arrow manifest declares none of its own — and is empty only for a row that never resolved one. Whether anything is on disk is `installed_at`'s to say: it is omitted until a successful `_install` or an adoption stamps it, and again after an `_uninstall`. `last_used_at` is stamped when a successful `_execute` run completes, and is omitted while the row has never been run. See [manifests/v0/versioning.md](manifests/v0/versioning.md).
 
 #### GET /arrow/{ns}/usage — Disk usage
 
 Counts the arrow's own folder now and answers with `{bytes, files, measured_at}`. Its dependencies have their own numbers, and what the app wrote elsewhere isn't counted. A link counts as itself. On macOS an arrow that offers a desktop app has it moved to Applications, so its folder is nearly empty and the number is small.
 
-Asking stores nothing. `usage` on the detail changes after an install or an update that ended well, and a client shows it until this answer arrives. Two requests for the same arrow at once share one walk of the folder, and the walk stops when the last client that waits for it leaves. Errors: 400 (invalid namespace), 404 (not in the library), 422 (nothing is installed), 500.
+Asking stores nothing. `usage` on the detail changes after an install or an update that ended well and after an adoption, and a client shows it until this answer arrives. Two requests for the same arrow at once share one walk of the folder, and the walk stops when the last client that waits for it leaves. Errors: 400 (invalid namespace), 404 (not in the library), 422 (nothing is installed), 500.
 
 #### GET /arrow/{ns} — Detail
 

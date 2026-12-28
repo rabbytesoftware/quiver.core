@@ -64,7 +64,7 @@ The arrow repository claims exactly one subscriber per arrow topic (`registerPro
 
 - One walk of the folder serves everybody who asks for the same arrow while it runs. Somebody who leaves doesn't stop it for the others, and the last one to leave does.
 - `RecordUsage` never joins a walk that already runs. A client may have begun that one while the arrow was still being updated, and its count would then be of a half-updated folder.
-- `Shutdown` cancels every walk and starts no other. It waits for them, for at most half of the time that is left, so the event store always has the other half to drain. A number lost that way comes back after the next install or update, and `GET /v0/arrow/{ns}/usage` measures again whenever it is asked.
+- `Shutdown` cancels every walk and starts no other. It waits for them, for at most half of the time that is left, so the event store always has the other half to drain. A number lost that way comes back after the next install, update or adoption, and `GET /v0/arrow/{ns}/usage` measures again whenever it is asked.
 
 The graph repository has no subscription of its own: its edges are written by the `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks the repositories container wires (see [Use-Case Wiring](#use-case-wiring)).
 
@@ -113,6 +113,7 @@ The lifecycle repository (`app/repositories/lifecycle`) registers one further ca
 |---|---|
 | `Runtime.OnRuntimeEnded` | lifecycle `deps.OnRuntimeEnded` — cascades stops/uninstalls of orphaned dependencies (see [usecases.md § Stop Cascade](usecases.md)) and hands an update's end to the settling |
 | `Runtime.OnRuntimeEnded` | `arrow.KeepUsage` (`usage.go::wireUsage`) — after an `_install` or `_update` that succeeded, has the arrow's folder measured and recorded (`Arrow.RecordUsage`). It runs in the background: a walk of a big folder inside the subscriber would hold every later event of that runtime, and waiting there for the arrow aggregate could close a circle between the two aggregates' workers. The container's shutdown ends and waits for it after the runtime drained and before the arrow store closes |
+| `Arrow.OnArrowAdded`, `Arrow.OnArrowUpdated` | `arrow.KeepUsage`, in the same way: a row whose `InstalledAt` is newer than its last count is measured, which is what an adoption leaves |
 
 `OnRuntimeEnded` is the linchpin of the stop and uninstall cascades. It dispatches on `rt.LastReturn.Method`:
 
