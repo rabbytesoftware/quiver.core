@@ -14,6 +14,8 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/rabbytesoftware/quiver.core/internal/core/gateway"
 )
 
 func newTestContainer(t *testing.T) *Container {
@@ -70,23 +72,23 @@ func TestNew_WithHomeDir_ScopesConfigAndLoggingToo(t *testing.T) {
 	assert.NoError(t, statErr, "expected Quiver.log under the container's own home, not ~/.quiver")
 }
 
-func TestNew_UnusableHome_ReturnsEngineError(t *testing.T) {
+func TestNew_UnusableHome_SaysSo(
+	t *testing.T,
+) {
 	prev := slog.Default()
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
-	// A regular file where a directory must be created makes os.MkdirAll fail
-	// with ENOTDIR from its portable fast path, so this is unusable on every
-	// platform. Sabotaging HOME instead would be a no-op on Windows, which
-	// resolves the home directory from USERPROFILE.
 	home := filepath.Join(t.TempDir(), "home")
 	require.NoError(t, os.WriteFile(home, []byte("not a directory"), 0o600))
 
 	_, err := New(context.Background(), "v0.0.0-test", "test-build", WithHomeDir(home))
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "internal: engine")
+	assert.Contains(t, err.Error(), "internal: home")
 }
 
-func TestContainer_ShutdownPhases_ClosesStoresAfterEveryDrain(t *testing.T) {
+func TestContainer_ShutdownPhases_ClosesStoresAfterEveryDrain(
+	t *testing.T,
+) {
 	c := newTestContainer(t)
 	t.Cleanup(func() { _ = c.Shutdown() })
 
@@ -96,7 +98,7 @@ func TestContainer_ShutdownPhases_ClosesStoresAfterEveryDrain(t *testing.T) {
 	}
 
 	assert.Equal(t,
-		[]string{"api shutdown", "update commits drain", "app shutdown", "engine shutdown", "adapters close", "logger close"},
+		[]string{"api shutdown", "update commits drain", "app shutdown", "engine shutdown", "adapters close", "home release", "logger close"},
 		names,
 		"update commits drain under their own budget before the aggregates they write to, "+
 			"stores close only after every aggregate has drained, logger last of all")
@@ -190,16 +192,13 @@ func TestContainer_Start_TCPHost_RequiresAuth(t *testing.T) {
 	assert.True(t, c.authGate.Required())
 }
 
-func TestContainer_Start_UnixHost_DoesNotRequireAuth(t *testing.T) {
+func TestContainer_Start_UnixHost_DoesNotRequireAuth(
+	t *testing.T,
+) {
 	c := newTestContainer(t)
 	t.Cleanup(func() { _ = c.Shutdown() })
 
-	f, err := os.CreateTemp("", "qv-internal-*.sock")
-	require.NoError(t, err)
-	sockPath := f.Name()
-	require.NoError(t, f.Close())
-	require.NoError(t, os.Remove(sockPath))
-	t.Cleanup(func() { _ = os.Remove(sockPath) })
+	sockPath := shortSocketPath(t)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -208,25 +207,25 @@ func TestContainer_Start_UnixHost_DoesNotRequireAuth(t *testing.T) {
 	assert.False(t, c.authGate.Required())
 }
 
-func TestWithGateway_SetsOption(t *testing.T) {
+func TestWithGateway_SetsOption(
+	t *testing.T,
+) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer ln.Close()
 
 	cfg := internalOpts{}
-	WithGateway(ln, "tcp")(&cfg)
+	lender := gateway.NewLender(ln)
+	WithGateway(lender, "tcp")(&cfg)
 
-	assert.Same(t, ln, cfg.listener)
+	assert.Same(t, lender, cfg.listener)
 	assert.Equal(t, "tcp", cfg.scheme)
 }
 
-func TestPrepareGateway_Unix_BindsAndReturnsScheme(t *testing.T) {
-	f, err := os.CreateTemp("", "qv-internal-prepare-*.sock")
-	require.NoError(t, err)
-	sockPath := f.Name()
-	require.NoError(t, f.Close())
-	require.NoError(t, os.Remove(sockPath))
-	t.Cleanup(func() { _ = os.Remove(sockPath) })
+func TestPrepareGateway_Unix_BindsAndReturnsScheme(
+	t *testing.T,
+) {
+	sockPath := shortSocketPath(t)
 
 	ln, scheme, err := PrepareGateway("unix://" + sockPath)
 	require.NoError(t, err)
@@ -257,18 +256,10 @@ func TestPrepareGateway_MalformedHost_ReturnsGatewayError(t *testing.T) {
 	assert.Contains(t, err.Error(), "internal: gateway")
 }
 
-// The regression this whole option exists for: a daemon that loses the race
-// for its socket path must fail via PrepareGateway alone, before New -- and
-// so before adapter.New's sqlite migration -- is ever reached. See
-// cmd/quiver's daemon race test for the full end-to-end reproduction; this
-// pins the seam PrepareGateway itself is responsible for.
-func TestPrepareGateway_DaemonAlreadyRunning_ReturnsErrorWithoutBindingASecondListener(t *testing.T) {
-	f, err := os.CreateTemp("", "qv-internal-prepare-*.sock")
-	require.NoError(t, err)
-	sockPath := f.Name()
-	require.NoError(t, f.Close())
-	require.NoError(t, os.Remove(sockPath))
-	t.Cleanup(func() { _ = os.Remove(sockPath) })
+func TestPrepareGateway_DaemonAlreadyRunning_ReturnsErrorWithoutBindingASecondListener(
+	t *testing.T,
+) {
+	sockPath := shortSocketPath(t)
 
 	winner, _, err := PrepareGateway("unix://" + sockPath)
 	require.NoError(t, err)
@@ -378,13 +369,23 @@ func TestNew_ConsoleLogs_ServeTheDaemonsOwnRecords(
 		_ = c.Shutdown()
 	})
 	slog.Info("console ring probe", "component", "internal-test")
-	srv := httptest.NewServer(c.API)
+	served := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(
+		w http.ResponseWriter,
+		r *http.Request,
+	) {
+		defer close(served)
+		c.API.ServeHTTP(w, r)
+	}))
 	defer srv.Close()
 	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v0/console/logs"
 	conn, resp, err := websocket.DefaultDialer.Dial(url, nil)
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
-	defer conn.Close()
+	defer func() {
+		_ = conn.Close()
+		<-served
+	}()
 
 	var frame map[string]any
 	for frame == nil || frame["msg"] != "console ring probe" {
@@ -392,4 +393,14 @@ func TestNew_ConsoleLogs_ServeTheDaemonsOwnRecords(
 		require.NotEqual(t, "ready", frame["type"], "the probe must be replayed before ready")
 	}
 	assert.Equal(t, "internal-test", frame["component"])
+}
+
+func shortSocketPath(
+	t *testing.T,
+) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "qv-")
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(dir)) })
+	return filepath.Join(dir, "s")
 }

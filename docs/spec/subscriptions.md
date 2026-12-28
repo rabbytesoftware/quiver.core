@@ -259,7 +259,17 @@ See [runtime.md § PID Persistence and Crash Recovery](runtime.md#pid-persistenc
 
 ## Shutdown
 
-There is no SIGTERM/SIGINT signal handler in `cmd/quiver/daemon.go` today. `daemon.go` calls `internal.Container.Start(ctx, host, port)`, which blocks on `c.API.Run(host, port)` (Gin's `Run`). When Gin returns, the goroutine returns and the process exits without calling `App.Shutdown` or the engine container's shutdown hooks.
+`quiver daemon` ends the context of `internal.Container.Start` on SIGINT and SIGTERM, and the container then goes through its phases (`shutdownPhases`), each with a budget of its own:
+
+1. Requests stop.
+2. The update commits that are in flight land.
+3. The app drains: every aggregate, as below.
+4. The engines end what they still hold.
+5. The stores close, so a write that was in flight still reached an open one.
+6. The folder is released ([One Core for a folder](#one-core-for-a-folder)).
+7. The log closes last, so the others can still write to it.
+
+A phase that takes longer than its budget is left behind and not waited for. A write that comes after its store closed is then lost, and the aggregate is read from the event store on the next start. A daemon that never exits would be worse.
 
 `App.Shutdown(ctx)` exists and delegates to `Runtime.Shutdown(ctx)`, which:
 
@@ -268,9 +278,23 @@ There is no SIGTERM/SIGINT signal handler in `cmd/quiver/daemon.go` today. `daem
 3. Waits for any in-flight drain goroutines (`drainWg.Wait()`).
 4. Calls `axRuntime.Shutdown(ctx)` to stop the Asynx instance.
 
-Because nothing wires this to a process signal, in practice the daemon currently terminates abruptly. Subscriptions stop firing the moment the process dies; partial executions are surfaced on the next start by `RecoverTransients`.
-
 See [wizard.md § Shutdown](wizard.md#shutdown) and [runtime.md § Shutdown](runtime.md#shutdown) for the engine-side details.
+
+### One Core for a folder
+
+Two Cores on one folder would each follow, end and record the same programs. So a Core holds its folder from before it opens a store in it until its stores are closed: an exclusive lock on `store/core.lock` (`internal/home.go`, over `core/filelock`). The system lets go of it when the process ends, however it ends, so a crash leaves nothing to clean up. The file stays, and holds the number of whoever held it last. That number is only true while somebody holds the lock, and nothing is ever signalled by it.
+
+A file system without locks (some network shares) refuses the lock itself. Core then starts without it and says so in the log, since a second Core in that folder would stay unnoticed.
+
+A second Core waits as long as the phases above can take, because the first one may be ending. If the folder isn't free by then it says which folder is in use and exits without having opened a store. It listens before it waits, so that of two Cores started at once one loses the socket and ends before it touches a store.
+
+### What a starting Core says
+
+From the moment the socket is bound until the API serves, a small server on a loan of that listener (`gateway.Lender`, `api/v0/starting`, given by `internal/notice.go`) answers `starting` with the reason of the moment, and takes a shutdown over the local socket. So a client can tell a Core that migrates a big store from one that hangs, and the updater waits for the first as long as it says so.
+
+A shutdown that comes this early ends the wait for the folder at once. Data that is being opened or migrated is finished first: the engines get a context without that cancellation, and Core leaves when it has everything open, through the phases above, without having begun its work. When it comes before anything was opened, nothing is.
+
+The server then takes no more connections and answers every one it has already accepted, for 2 seconds at most. The ones after that go to the API itself, so no request, and above all no request to stop, is lost in between. `http.Server.Shutdown` isn't used for this: it drops a request that it reads after it was called.
 
 ### One Core for a socket
 
