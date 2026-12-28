@@ -1,13 +1,5 @@
 package runtime
 
-type ExecutionOutcome string
-
-const (
-	ExecutionOutcomeSuccess   ExecutionOutcome = "success"
-	ExecutionOutcomeFailed    ExecutionOutcome = "failed"
-	ExecutionOutcomeCancelled ExecutionOutcome = "cancelled"
-)
-
 // Execution is the run the arrow is currently performing. ID identifies that
 // run: a stop or an update may take over an arrow while an earlier run is still
 // alive, and progress reported by the run that was taken over must not land on
