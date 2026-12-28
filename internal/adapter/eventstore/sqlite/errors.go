@@ -11,6 +11,8 @@ import (
 // written and the command can be sent again from scratch.
 var ErrVersionConflict = entries.ErrVersionConflict
 
+var ErrRead = entries.ErrRead
+
 // ErrNotSQLTx is returned by TxSession for a Tx that is not backed by a
 // database/sql transaction.
 var ErrNotSQLTx = errors.New("eventstore: tx is not backed by a database/sql transaction")
