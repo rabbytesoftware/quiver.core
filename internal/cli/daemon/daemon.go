@@ -267,12 +267,11 @@ func (m *Manager) IsLive() bool {
 	return true
 }
 
-// Ensure makes sure a daemon is serving on the socket, booting one if
-// needed. Concurrent callers serialise on the boot lock: the loser waits for
-// the winner's daemon instead of double-booting.
-func (m *Manager) Ensure(ctx context.Context) error {
+func (m *Manager) Ensure(
+	ctx context.Context,
+) error {
 	if m.IsLive() {
-		return nil
+		return m.waitLive(ctx)
 	}
 
 	acquired, err := m.acquireBootLock()
@@ -288,8 +287,6 @@ func (m *Manager) Ensure(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("daemon: boot: %w", err)
 	}
-	// bootFailure (inside waitLive) is the last reader of the stderr capture
-	// file, so cleanup runs after it, not before.
 	defer m.cleanupStderrFile()
 
 	if err := m.RecordPID(pid); err != nil {

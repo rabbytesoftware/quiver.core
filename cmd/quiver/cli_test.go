@@ -41,9 +41,7 @@ func TestNewCLIDeps_EnsureDaemonSucceedsWhenLive(t *testing.T) {
 	t.Setenv("HOME", home)
 	socket := filepath.Join(home, ".quiver", "quiver.sock")
 	require.NoError(t, os.MkdirAll(filepath.Dir(socket), 0o750))
-	listener, err := net.Listen("unix", socket)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = listener.Close() })
+	serveRuntimeSocket(t, socket, "[]")
 
 	assert.NoError(t, newCLIDeps().EnsureDaemon(context.Background()))
 }

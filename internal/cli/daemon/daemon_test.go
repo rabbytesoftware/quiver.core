@@ -75,7 +75,7 @@ func TestIsLive_FalseWhenSocketFileIsStale(t *testing.T) {
 func TestEnsure_NoopWhenAlreadyLive(t *testing.T) {
 	started := false
 	m, socket := newManager(t, func() (int, error) { started = true; return 0, nil })
-	listenUnix(t, socket)
+	answerReady(t, socket)
 
 	require.NoError(t, m.Ensure(context.Background()))
 	assert.False(t, started, "Start must not run when the socket is live")
@@ -87,17 +87,7 @@ func TestEnsure_BootsAndWaitsForSocket(t *testing.T) {
 	m, socket = newManager(t, func() (int, error) {
 		go func() {
 			time.Sleep(100 * time.Millisecond)
-			ln, err := net.Listen("unix", socket)
-			if err != nil {
-				return
-			}
-			for {
-				conn, err := ln.Accept()
-				if err != nil {
-					return
-				}
-				_ = conn.Close()
-			}
+			answerReady(t, socket)
 		}()
 		return 4242, nil
 	})
@@ -171,17 +161,7 @@ func TestEnsure_SecondCallerWaitsForBootInProgress(t *testing.T) {
 	require.NoError(t, os.WriteFile(m.PIDFile+".lock", []byte("1"), 0o600))
 	go func() {
 		time.Sleep(150 * time.Millisecond)
-		ln, err := net.Listen("unix", socket)
-		if err != nil {
-			return
-		}
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			_ = conn.Close()
-		}
+		answerReady(t, socket)
 	}()
 
 	require.NoError(t, m.Ensure(context.Background()))
@@ -194,7 +174,7 @@ func TestEnsure_StaleLockIsReclaimed(t *testing.T) {
 	var socket string
 	m, socket = newManager(t, func() (int, error) {
 		booted = true
-		listenUnix(t, socket)
+		answerReady(t, socket)
 		return 99, nil
 	})
 	m.BootTimeout = 400 * time.Millisecond
