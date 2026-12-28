@@ -334,25 +334,6 @@ func (m *Manager) acquireBootLock() (bool, error) {
 	return false, nil
 }
 
-// waitLive polls the socket until it answers, ctx is cancelled, or
-// BootTimeout elapses.
-func (m *Manager) waitLive(ctx context.Context) error {
-	deadline := time.Now().Add(m.BootTimeout)
-	for {
-		if m.IsLive() {
-			return nil
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("daemon: %s", m.bootFailure())
-		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("daemon: waiting for socket: %w", ctx.Err())
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
-}
-
 // ReadPID returns the PID recorded at boot time.
 func (m *Manager) ReadPID() (int, error) {
 	raw, err := os.ReadFile(m.PIDFile)
