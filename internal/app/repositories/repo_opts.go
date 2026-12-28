@@ -1,8 +1,6 @@
 package repositories
 
-import (
-	"time"
-)
+import "time"
 
 type repoOpts struct {
 	versionCheckInterval *time.Duration

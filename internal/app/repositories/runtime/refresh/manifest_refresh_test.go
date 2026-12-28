@@ -1,4 +1,4 @@
-package repositories_test
+package refresh_test
 
 import (
 	"context"
@@ -9,13 +9,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	repositories "github.com/rabbytesoftware/quiver.core/internal/app/repositories"
-	repoarrow "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/refresh"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
 type refreshingArrow struct {
-	repoarrow.Arrow
 	row        *domain.Arrow
 	getErr     error
 	refreshErr error
@@ -41,7 +39,9 @@ func (a *refreshingArrow) RefreshToTarget(
 func rememberedTarget(
 	target *domain.Available,
 ) func(domain.Namespace) (domain.Available, bool) {
-	return func(domain.Namespace) (domain.Available, bool) {
+	return func(
+		domain.Namespace,
+	) (domain.Available, bool) {
 		if target == nil {
 			return domain.Available{}, false
 		}
@@ -49,7 +49,9 @@ func rememberedTarget(
 	}
 }
 
-func TestManifestRefresher_StagesTheReleaseTheRunBuilds(t *testing.T) {
+func TestManifestRefresh_StagesTheReleaseTheRunBuilds(
+	t *testing.T,
+) {
 	installed := domain.Resolved{Ref: "v1.0.0", Commit: "c1"}
 	began := &domain.Available{Ref: "v1.1.0", Commit: "c2"}
 	testCases := []struct {
@@ -75,10 +77,12 @@ func TestManifestRefresher_StagesTheReleaseTheRunBuilds(t *testing.T) {
 		},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
 			cat := &refreshingArrow{row: &domain.Arrow{Resolved: installed, Available: tc.available}}
 
-			err := repositories.ManifestRefresher(cat, rememberedTarget(began))(context.Background(), "github.com/u/r@stable", tc.method)
+			err := refresh.ManifestRefresh(cat, rememberedTarget(began))(context.Background(), "github.com/u/r@stable", tc.method)
 
 			require.NoError(t, err)
 			assert.Equal(t, []domain.Available{tc.want}, cat.staged)
@@ -86,7 +90,9 @@ func TestManifestRefresher_StagesTheReleaseTheRunBuilds(t *testing.T) {
 	}
 }
 
-func TestManifestRefresher_Failures(t *testing.T) {
+func TestManifestRefresh_Failures(
+	t *testing.T,
+) {
 	errBoom := errors.New("boom")
 	target := &domain.Available{Ref: "v1.1.0", Commit: "c2"}
 	testCases := []struct {
@@ -101,23 +107,12 @@ func TestManifestRefresher_Failures(t *testing.T) {
 		{name: "update began toward no remembered target", cat: &refreshingArrow{row: &domain.Arrow{Available: target}}, method: domain.MethodUpdate, wantErr: apperrors.ErrStateViolation},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			err := repositories.ManifestRefresher(tc.cat, rememberedTarget(tc.target))(context.Background(), "github.com/u/r@stable", tc.method)
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			err := refresh.ManifestRefresh(tc.cat, rememberedTarget(tc.target))(context.Background(), "github.com/u/r@stable", tc.method)
 
 			require.ErrorIs(t, err, tc.wantErr)
 		})
 	}
-}
-
-func TestUpdateTargets_AnswerOnlyOnceTheLifecycleIsSet(t *testing.T) {
-	set, lookup := repositories.UpdateTargets()
-	target := domain.Available{Ref: "v1.1.0", Commit: "c2"}
-
-	_, ok := lookup("github.com/u/r@stable")
-	assert.False(t, ok)
-
-	set(rememberedTarget(&target))
-	got, ok := lookup("github.com/u/r@stable")
-	assert.True(t, ok)
-	assert.Equal(t, target, got)
 }

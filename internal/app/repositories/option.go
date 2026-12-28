@@ -1,8 +1,6 @@
 package repositories
 
-import (
-	"time"
-)
+import "time"
 
 type Option func(*repoOpts)
 

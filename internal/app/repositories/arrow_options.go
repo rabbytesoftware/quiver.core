@@ -24,6 +24,13 @@ func arrowOptions(
 	if versionCheckInterval != nil {
 		opts = append(opts, repoarrow.WithVersionCheckInterval(*versionCheckInterval))
 	}
-
-	return append(opts, preinstalledDetection(w, axRuntime, os)...)
+	if w == nil {
+		return opts
+	}
+	return append(opts, repoarrow.WithPreinstalledDetection(
+		os,
+		repoarrow.ProbeWith(w),
+		runtime.MarkPreinstalled(axRuntime),
+		runtime.ForgetPreinstalled(axRuntime),
+	))
 }
