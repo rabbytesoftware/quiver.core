@@ -46,9 +46,6 @@ type Host interface {
 	// carries none.
 	DefaultBranches() []string
 
-	// RepoMetadata is what the host says about the repository itself. It may
-	// cost a metered request, so an implementation asks at most once per
-	// repository; an error is a miss the caller degrades past.
 	RepoMetadata(
 		ctx context.Context,
 		ns domain.Namespace,

@@ -16,21 +16,27 @@ The `Manifold` interface is the only surface the app layer imports.
 
 | Method | Inputs | Outputs |
 |---|---|---|
-| `ResolveArrow` | `ctx`, `namespace` | `*domain.Arrow`, raw `[]byte`, resolved filename, `error` |
+| `ResolveArrow` | `ctx`, `namespace` | `*domain.Arrow`, raw `[]byte`, resolved filename, `error`. The arrow has no `Namespace`, except when Fletcher drafted it from another ref than the one asked for (a branch whose release assets are under a tag): then it is the bare namespace at that ref. |
 | `ResolveCollection` | `ctx`, `namespace` | `*domain.Collection`, `error` |
 | `ParseArrow` | raw `[]byte` | `*domain.Arrow`, `error` |
 | `ParseCollection` | raw `[]byte`, `domain.Namespace` (collection ns) | `*domain.Collection`, `error` |
-| `ResolveArrowAt` | `ctx`, `namespace`, `path` | as `ResolveArrow`, at an explicit path inside the repository |
+| `ResolveFoundArrow` | `ctx`, `namespace` | as `ResolveArrow`, for a repository Core found by itself: raw files only, never a clone (§4) |
+| `ResolveArrowAt` | `ctx`, `namespace`, `path` | as `ResolveArrow`, at an explicit path inside the repository. For a caller that already knows where the file is. |
 | `ResolveArrowAtCommit` | `ctx`, `namespace`, `ref`, `commit` | as `ResolveArrow`, fetched at `commit` (falling back to `ref`) and stamped with `namespace` |
 | `ListChannels` | `ctx`, `namespace` | `[]ChannelInfo`, `error` |
 | `Snapshot` | `ctx`, `namespace` | `domain.RefSnapshot` (cached), `error` |
 | `FreshSnapshot` | `ctx`, `namespace` | `domain.RefSnapshot` (read live, refreshes the cache), `error` |
+| `RepoMetadata` | `ctx`, `namespace` | `domain.RepoMetadata`: what the namespace's host says about the repository (description, owner avatar, stars), `error` |
 
 `ResolveArrow` returns the raw bytes alongside the parsed aggregate so the app layer (Vault, primarily) can persist exactly what was fetched without re-serializing. The filename is whichever of `ARROW.md` / `arrow.yaml` / `<auid>.md` / `<auid>.yaml` was actually picked up.
 
 `Parse*` skip the resolver entirely — they translate, validate, and compile bytes already in hand. Used in tests, by the wizard for ad-hoc validation, and anywhere the bytes come from a non-resolver source.
 
-`ResolveArrowAtCommit` is how every install, adoption and advance reads a manifest: at the commit the selector points at (`namespace.WithRef(commit)`), which raw-file hosts serve as a ref. `ref` is the ref that commit was resolved from (`Resolved.Ref`, the update's target ref, or the admitted ref of an adoption). When the fetch at the commit fails for any reason other than an invalid manifest — the clone path only checks out tags and branches, so a self-hosted git server never serves a SHA — it falls back to `namespace.WithRef(ref)`: the resolved ref, never the namespace's own selector, which for a channel or constraint (`stable`, `v1.*`) names no git ref at all. No fallback runs when `ref` is empty or is the commit itself. The ref may have moved since it was resolved. Only the update bracket verifies the commit afterwards (its snapshot re-check before it stamps anything); an add or an adoption on such a host records the snapshot's commit, so a tag that moved in between is simply offered as an update by the next check.
+The parsing itself: translate, the rules before compiling, compile, the rules after. Every error `ParseArrow` returns wraps `ErrInvalidManifest`, so a caller can tell bad content from a failed fetch without reading the text. `ResolveArrow` and `ResolveCollection` hand it what they fetched.
+
+`ResolveArrowAtCommit` is how every install, adoption and advance reads a manifest: at the commit the selector points at (`namespace.WithRef(commit)`), which raw-file hosts serve as a ref. `ref` is the ref that commit was resolved from (`Resolved.Ref`, the update's target ref, or the admitted ref of an adoption). When the fetch at the commit fails for any reason other than an invalid manifest, a repository or a manifest that is too large, or a host that asks to wait — a self-hosted git server usually serves tags and branches only — it falls back to `namespace.WithRef(ref)`: the resolved ref, never the namespace's own selector, which for a channel or constraint (`stable`, `v1.*`) names no git ref at all. No fallback runs when `ref` is empty or is the commit itself. The ref may have moved since it was resolved. Only the update bracket verifies the commit afterwards (its snapshot re-check before it stamps anything); an add or an adoption on such a host records the snapshot's commit, so a tag that moved in between is simply offered as an update by the next check.
+
+`RepoMetadata` asks the host of the namespace and is `ErrNoHost` when none serves it. `Stars` is nil when the host doesn't say, which is not the same as 0. Only GitHub answers: its repository API, one metered request per repository, whose answer the provider keeps for one hour and whose failure for ten minutes. A repository that moved is followed by its redirect. Every other host is `ErrNoRepoMetadata`. A limit GitHub names with a time holds for every repository: until it is over, the answer is that limit with what is left of it, and no request is made. Who stops waiting leaves at once, and the request goes on for the others. The only caller is the arrow repository's version check ([subscriptions.md](./subscriptions.md)); Fletcher never asks it (§4.1).
 
 ### 2.1 Ref snapshots, selectors and drift
 
@@ -85,21 +91,49 @@ The resolver layer takes a `Namespace` and returns raw manifest bytes plus the f
 | Fetcher | When it applies | How it fetches |
 |---|---|---|
 | `httpFetcher` | `namespace.Domain()` is in `metadata.GetPlatforms()` (currently `github.com`, `gitlab.com`, `bitbucket.org`) | Single `GET` against the platform's `RawURL` template, substituting `{user}/{repo}/{branch}/{file}`. Branch defaults to the platform's `DefaultBranch` (currently `main`) unless `namespace.Ref()` overrides it. |
-| `gitFetcher` | Always (universal fallback) | `gogit.CloneContext` with `Depth=1` into `memory.NewStorage()` + `memfs.New()`, optionally pinned to `Ref()` as tag (then retried as branch). Reads the file from the in-memory worktree. |
+| `gitFetcher` | Always, for what a person named (universal fallback); never for what Core reads by itself | Asks the server for the one commit `Ref()` names, as a tag, a branch, or a commit when the server serves commits, and for the one file, over git's own protocol, into a folder that is removed afterwards. See below. |
 
-The resolver hands each fetcher that returns `CanResolve(ns) == true` the full candidate list, in fetcher order: every candidate over HTTP, then every candidate via git. First success wins.
+The resolver hands each fetcher that returns `CanResolve(ns) == true` the full candidate list, in fetcher order: every candidate over HTTP, then every candidate via git. First success wins. When none succeeds, the failures are returned together, and only absence everywhere is `ErrManifestNotFound`.
+
+**Who asks decides whether git may be asked.** The caller says it, by the method it takes.
+`ResolveArrow` and the other methods are for what a person named: a view, an add, an install, an
+update, a collection. `ResolveFoundArrow` is for what nobody named: every candidate of a search and
+of the home refresh (`discovery.verifyOne`), and the members of a collection that live in other
+repositories (`manifold.Found` wraps a manifold so that all its arrows are read this way).
+It reads raw files only and never takes git's way: such a pass goes over dozens of popular
+repositories at once, and a host that refuses its raw files for a while would turn it into as many
+clones. A version check reads no manifest at all, only the refs.
 
 A namespace that carries a ref is settled by HTTP alone when HTTP can answer: if the host's raw
 URL at that exact ref returns 404 for every candidate, the HTTP fetcher reports
 `resolvers.ErrAbsentAtRef` and the resolver returns `ErrManifestNotFound` without cloning. A
 clone could only confirm the absence, and on large repositories (`astral-sh/uv`,
 `torvalds/linux`) it times out first, which would keep Fletcher from ever running. Any non-404
-answer (5xx, 429, transport failure) on any candidate is a failure, not absence, and the git
-fallback still runs. A refless namespace guesses the host's default branches, so a 404 there is
-not definitive and git still runs. A ref naming a branch trusts the raw 404 too: a manifest
+answer (5xx, 429, transport failure) on any candidate is a failure, not absence. It ends the asking
+over HTTP, so the other names don't each wait as long again, and git is asked
+next: a person whose network blocks a host's raw files can still add, install and update what they
+name. A refless namespace guesses the host's default branches, so a 404 there is not definitive and
+git still runs. A ref naming a branch trusts the raw 404 too: a manifest
 pushed to that branch moments ago can still 404 while the host's raw CDN serves a cached miss,
 so Fletcher may synthesize for it until the cache expires. The declared manifest wins on the
 next re-resolve (vault TTL, refresh or update), so this only delays the switch.
+
+**What a fetch through git costs** (`resolvers/git.go`). The snapshot of one commit is fetched, as deep
+as that commit, for a tag, else a branch, or for a commit where the server gives one out by its hash. It goes to a folder of its own
+under `~/.quiver/clones` and never into memory; no files are checked out, the manifest is read from the
+objects. The folder is removed however the fetch ends, and what a killed Core left there goes when the
+next one starts. A fetch may write a pack of 256 MB. More ends it with `ErrRepositoryTooLarge`, and the person
+reads that the repository is too large. go-git unpacks each object in memory while it indexes the
+pack. So the pack is looked through first, and an object of more than 128 MB ends the fetch the same
+way; a delta counts as what it makes. For that the pack is on the disk twice for a moment. Every read
+of these files asks whether the fetch is still wanted, because go-git looks at the context only while
+it downloads.
+
+A manifest that is a symbolic link is followed inside the repository. One that leads out of it, in a
+circle or to nothing is no file, and neither is one behind a linked folder.
+
+**A manifest has 4 MB at most**, over HTTP and through git. A larger one is `ErrManifestTooLarge`, and
+nobody is asked for it a second time.
 
 Filename candidates per call:
 
@@ -137,9 +171,9 @@ sequenceDiagram
                 H-->>R: ErrFetchFailed
             end
         end
-        alt H failed or absent
+        alt H failed, or found nothing without a ref
             R->>G: Fetch(ctx, ns, file, timeout)
-            G->>Web: clone --depth=1 (memory)
+            G->>Web: the commit, its trees, the one file
             alt found
                 G-->>R: ([]byte, nil)
             else missing path
@@ -152,15 +186,18 @@ sequenceDiagram
     R-->>M: (bytes, filename, err)
 ```
 
-Every fetch derives a `context.WithTimeout(ctx, fetchTimeout)`. The timeout is constructor-injected and defaults to 30s; a tighter caller deadline always wins. The git fetcher's tag-then-branch retry happens only when `Ref()` is non-empty, since `gogit` requires a `ReferenceName` to disambiguate.
+Every fetch derives a `context.WithTimeout(ctx, fetchTimeout)`. The timeout is constructor-injected and defaults to 30s; a tighter caller deadline always wins. The git fetcher looks for `Ref()` among the tags, then among the branches; without one it takes the head. A full commit is asked for as it is when the server offers `allow-reachable-sha1-in-want`, and is `ErrFetchFailed` otherwise.
 
 Resolver-side errors:
 
 | Sentinel | Meaning |
 |---|---|
-| `resolver.ErrNotFound` | Manifest file does not exist at any candidate path on the remote (HTTP 404 or missing path in cloned worktree). |
+| `resolver.ErrNotFound` | Manifest file does not exist at any candidate path on the remote (HTTP 404 or missing path in the fetched tree), or the repository itself doesn't: its refs are refused with "repository not found" or with "authentication required", which is how GitHub answers for one that isn't there or is private. |
 | `resolver.ErrManifestNotFound` | Wraps `ErrNotFound`; returned only when **every** fetcher definitively reported the file absent, or when HTTP alone reported it absent at a pinned ref (`resolvers.ErrAbsentAtRef`, see above). A transport, timeout or rate-limit failure on any fetcher that ran keeps its own error instead. This is the only error that lets Fletcher run (§4.1). |
-| `resolver.ErrFetchFailed` | Network/transport failure: non-2xx HTTP status, clone failure, body read error, etc. |
+| `resolver.ErrFetchFailed` | Network/transport failure: non-2xx HTTP status, a failed fetch through git, body read error, etc. |
+| `*resolver.HostBusyError` | Wraps `ErrFetchFailed`: the host answered 429, or 403 with a time to wait, which it carries. The other candidate names are not asked for. Over git only a 429 is seen, because go-git drops the headers of a 403. Until that time is over the host is not asked again for what it refused, and whoever wants it gets this error with what is left of the time. Raw files and refs are counted apart, also on a host that serves both under one name, and a fetch through git for something a person named goes on. |
+| `resolver.ErrManifestTooLarge` | Wraps `ErrFetchFailed`: the manifest has more than 4 MB. |
+| `resolver.ErrRepositoryTooLarge` | Wraps `ErrFetchFailed`: a fetch through git passed its limit on disk. |
 | `resolver.ErrUnsupportedPlatform` | Reserved for namespaces whose domain neither HTTP nor git can serve (currently unused — git is universal). |
 
 ### 4.1 Fletcher — synthesized manifests
@@ -307,7 +344,7 @@ unparsable file is never an icon.
 before calling it. Every fetch is bounded by manifold's `fetch_timeout` through its context;
 fns's own fixed client timeout is disabled. Media probes (icon probes, the
 `og:image` sniff) stream and read at most 64 KiB. The repo page streams and reads at most 1 MiB
-(Open Graph tags sit in `<head>`). The README is read whole under `fns.Do`'s own body cap (20
+(the tags sit in `<head>`). The README is read whole under `fns.Do`'s own body cap (20
 MiB): a 404 moves on to the next README name, while any other status, a transport failure or a
 body over the cap is `resolver.ErrFetchFailed`.
 
@@ -517,7 +554,9 @@ For a given OS:
 4. **Tie at the top rank** is `AmbiguousTargetError` — fail compile.
 5. **No match** is `ErrNoTargetForOS` — silently omitted from `Targets` (some OSes simply aren't supported).
 6. **Flatten the base chain** — walk `base:` references depth-first, merging parent into child (requirements field-wise, namespaces child-wins, exports/methods merged maps, step lists child-wins-if-non-nil). Cycles produce a hard error.
-7. **Resolve overrideables** — for each `Overrideable[T]`, run the same specificity algorithm against the OS, falling back to `Default` when nothing matches. Tools/services become `DependencyEdge` carrying their `Constraint` from `namespace@ref`. Steps are resolved via `Step.Resolve(os)`.
+7. **Resolve overrideables** — for each `Overrideable[T]`, run the same specificity algorithm against the OS, falling back to `Default` when nothing matches. Tools/services become `DependencyEdge` carrying their `Constraint` from `namespace@ref`. A step's fields go through the same algorithm and keep only the chosen value, as a `Default` with no OS keys, so nothing later can resolve them for another OS.
+
+Steps are not resolved by the domain's `Step.Resolve`: that is an exact lookup of the key. Matching globs can end in a tie, which must be refused as `AmbiguousTargetError` instead of taking whichever key a map hands over first, and `domain` cannot know that error. Only a step with no `Overrideable` field goes through `Step.Resolve`, which returns it as it is.
 
 ### 5.7 Collection v0 mapper specifics
 
@@ -585,7 +624,7 @@ After all compiled rules run, the manifold ruleset adds one more check: `len(man
 | `CheckArrowEntries` | Each `CollectionArrowEntry` has exactly one of `Path` or `Namespace` (XOR). |
 | `ValidateCollection` | `meta.name`, `meta.description`, and a non-empty `Arrows` list are required; and `CheckDuplicateNamespaces` ensures resolved namespaces are unique. |
 
-`Arrows` is populated by `manifold.deriveArrows` from the validated entries: a `Namespace` entry passes through as `IsLocal: false`; a `Path` entry has its last segment appended to the collection's bare namespace and is marked `IsLocal: true`. Empty path segments are an error.
+`Arrows` is populated by `deriveArrows` from the validated entries: a `Namespace` entry passes through as `IsLocal: false`; a `Path` entry has its last segment appended to the collection's bare namespace and is marked `IsLocal: true`. The member lives in the collection's own repository at the collection's own commit, so its ref is always the collection's: a ref written on the path is dropped, not believed. The whole path is kept as `SourcePath`, because the file can be anywhere in the repository. Empty path segments are an error.
 
 ---
 
@@ -598,6 +637,7 @@ After all compiled rules run, the manifold ruleset adds one more check: `len(man
 | Validation | `aerrors.ErrInvalidManifest` (via `RuleError.Unwrap`); also `aerrors.ErrNoSupportedPlatform` | Ruleset |
 | Assembly/compile | Wrapped errors from selector (`AmbiguousTargetError`, `ErrNoTargetForOS`) and base-chain walk | Compiler / selector |
 | Selector | `manifold.ErrUnknownSelector` — a selector that names no channel, ref, glob or commit, a constraint no tag matches, or a target absent from the snapshot; transport failures while listing refs are wrapped | `versioning/internal/{selector,drift,admit}`, ref lister |
+| Repository facts | `manifold.ErrNoHost`; the host's own errors as they are | `RepoMetadata` |
 | Synthesis | `fletcher.NotFletchableError` wrapped in `resolver.ErrManifestNotFound` (§4.1); transient failures as `resolver.ErrFetchFailed` | Fletcher |
 
 Callers use `errors.Is` for the sentinels and `errors.As` for `RuleErrors` / `AmbiguousTargetError` to extract structured detail.
@@ -606,7 +646,7 @@ Callers use `errors.Is` for the sentinels and `errors.As` for `RuleErrors` / `Am
 
 ## 9. Constraints and non-goals
 
-- No disk I/O. All clones go through `memory.NewStorage()` + `memfs.New()`; HTTP responses are buffered into memory; YAML is parsed in-place. Persistence is `vault`'s job.
+- No persistence. A fetch through git uses a folder of its own, which is gone when it ends; HTTP responses are buffered into memory; YAML is parsed in-place. Persistence is `vault`'s job.
 - No event emission, no command bus, no orchestration. Pure functions over namespaces.
 - No authentication. Public repositories only.
 - No mutation of the input bytes. The bytes returned from `ResolveArrow` are exactly what was fetched; the parsed aggregate is a separate value.

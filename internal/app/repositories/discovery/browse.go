@@ -39,6 +39,7 @@ func (d *discovery) Browse(
 		Skipped:   plan.absent + counted.skipped,
 		Providers: outcomes,
 		Order:     plan.order,
+		IsBusy:    d.isAnyBusy(unique, outcomes),
 	}, nil
 }
 

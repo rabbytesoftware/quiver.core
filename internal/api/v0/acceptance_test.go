@@ -88,6 +88,13 @@ func (m *countingManifold) ResolveArrow(
 	return acceptanceArrow(), []byte(acceptanceManifest), "ARROW.md", nil
 }
 
+func (m *countingManifold) ResolveFoundArrow(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, []byte, string, error) {
+	return m.ResolveArrow(ctx, ns)
+}
+
 func (m *countingManifold) ResolveArrowAt(
 	context.Context,
 	domain.Namespace,
@@ -167,6 +174,13 @@ func (m *countingManifold) counts() (resolves, parses int) {
 }
 
 // blockingProvider answers one candidate, but not until the test releases it.
+func (m *countingManifold) RepoMetadata(
+	_ context.Context,
+	ns domain.Namespace,
+) (domain.RepoMetadata, error) {
+	return domain.RepoMetadata{}, fmt.Errorf("manifold: no repo metadata of %s", ns)
+}
+
 // Holding the pass open is what makes subscribing to its stream deterministic:
 // nothing can be verified before there is a subscriber to receive it.
 type blockingProvider struct {
