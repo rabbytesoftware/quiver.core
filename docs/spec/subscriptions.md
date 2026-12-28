@@ -60,6 +60,12 @@ The arrow repository claims exactly one subscriber per arrow topic (`registerPro
 | `arrow.last_used.*` | `projectUsage` | — | Read-model write (`LastUsedAt`) + broadcast |
 | `OnForget` | `projectForgotten` | — | Read-model delete, then `OnArrowRemoved` callbacks, vault `DeleteWorkDir`, broadcast (removed) |
 
+**Measuring** (`arrow/internal/measuring`) counts what an arrow's own folder takes. `MeasureUsage` only reads, and `RecordUsage` is what sends `arrow.measured`:
+
+- One walk of the folder serves everybody who asks for the same arrow while it runs. Somebody who leaves doesn't stop it for the others, and the last one to leave does.
+- `RecordUsage` never joins a walk that already runs. A client may have begun that one while the arrow was still being updated, and its count would then be of a half-updated folder.
+- `Shutdown` cancels every walk and starts no other. It waits for them, for at most half of the time that is left, so the event store always has the other half to drain. A number lost that way comes back after the next install or update.
+
 The graph repository has no subscription of its own: its edges are written by the `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks the repositories container wires (see [Use-Case Wiring](#use-case-wiring)).
 
 ### Runtime Repository — `Asynx[domainRuntime.ArrowRuntime]`

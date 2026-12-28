@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/char2cs/asynx"
@@ -27,6 +28,7 @@ import (
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	runtimeRepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
@@ -944,6 +946,87 @@ func TestShutdown_DelegatesToAsynxArrow(t *testing.T) {
 	cat := arrowRepo.NewTestable(&arrowStoreMocks.MockCQRS{}, axArrow, nil, nil)
 	err := cat.Shutdown(context.Background())
 	require.NoError(t, err)
+}
+
+type heldFolders struct {
+	*mocks.Vault
+
+	asked chan struct{}
+	letGo chan struct{}
+}
+
+func (h *heldFolders) Usage(
+	context.Context,
+	domain.Namespace,
+) (diskusage.Usage, error) {
+	h.asked <- struct{}{}
+	<-h.letGo
+	return diskusage.Usage{}, nil
+}
+
+func drainedAfter(
+	drained chan<- time.Duration,
+) *arrowMocks.AsynxArrow {
+	return &arrowMocks.AsynxArrow{ShutdownFn: func(ctx context.Context) error {
+		deadline, _ := ctx.Deadline()
+		drained <- time.Until(deadline)
+		return ctx.Err()
+	}}
+}
+
+func holdAWalk(
+	folders *heldFolders,
+	axArrow *arrowMocks.AsynxArrow,
+) arrowRepo.Arrow {
+	cat := arrowRepo.NewTestable(&arrowStoreMocks.MockCQRS{}, axArrow, folders, nil)
+	go func() { _ = cat.RecordUsage(context.Background(), testNs()) }()
+	return cat
+}
+
+func TestShutdown_WhatDoesNotEndLeavesHalfTheTimeToDrain(
+	t *testing.T,
+) {
+	tests := map[string]func(
+		folders *heldFolders,
+		axArrow *arrowMocks.AsynxArrow,
+	) arrowRepo.Arrow{
+		"a walk": holdAWalk,
+	}
+	for name, hold := range tests {
+		t.Run(name, leavingHalfTheTime(hold))
+	}
+}
+
+func leavingHalfTheTime(
+	hold func(
+		folders *heldFolders,
+		axArrow *arrowMocks.AsynxArrow,
+	) arrowRepo.Arrow,
+) func(t *testing.T) {
+	return func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) { checkHalfTheTime(t, hold) })
+	}
+}
+
+func checkHalfTheTime(
+	t *testing.T,
+	hold func(
+		folders *heldFolders,
+		axArrow *arrowMocks.AsynxArrow,
+	) arrowRepo.Arrow,
+) {
+	drained := make(chan time.Duration, 1)
+	folders := &heldFolders{Vault: &mocks.Vault{}, asked: make(chan struct{}, 1), letGo: make(chan struct{})}
+	cat := hold(folders, drainedAfter(drained))
+	<-folders.asked
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	err := cat.Shutdown(ctx)
+
+	require.NoError(t, err)
+	assert.Equal(t, time.Second, <-drained)
+	close(folders.letGo)
 }
 
 // ─── Internal command helpers ──────────────────────────────────────────────

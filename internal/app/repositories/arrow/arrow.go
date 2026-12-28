@@ -20,9 +20,12 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/measuring"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/watch"
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
@@ -154,6 +157,14 @@ type Arrow interface {
 		ns domain.Namespace,
 		at time.Time,
 	) error
+	MeasureUsage(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (diskusage.Usage, error)
+	RecordUsage(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	// CheckVersionNow launches an immediate version-drift check for ns,
 	// bypassing the TTL GetDetail's passive maybeCheckVersion otherwise
 	// enforces, detached from the caller.
@@ -215,6 +226,8 @@ type Arrow interface {
 }
 
 type arrowService struct {
+	measuring.Measuring
+
 	store    arrowstore.Store
 	axArrow  asynx.Asynx[domain.Arrow]
 	vault    vault.Vault
@@ -289,6 +302,7 @@ func newService(
 		versionOutdatedSync: o.versionOutdatedSync,
 	}
 	s.advance = advance.New(r, axArrow, v, m, s.syncBadgeFromRow)
+	s.Measuring = measuring.New(r, axArrow, v)
 	s.watch = watch.New(watch.Interval(o.versionCheckInterval), s.CheckInstalledVersions)
 	return s
 }
@@ -905,8 +919,17 @@ func (s *arrowService) Forget(
 }
 
 func (s *arrowService) Shutdown(ctx context.Context) error {
+	s.stopChecks(ctx)
 	s.store.Stop()
 	return s.axArrow.Shutdown(ctx)
+}
+
+func (s *arrowService) stopChecks(
+	ctx context.Context,
+) {
+	half, cancel := shutdown.Share(ctx, 2)
+	defer cancel()
+	s.StopMeasuring(half)
 }
 
 // OnArrowAdded registers fn on the projection that owns arrow.added. Callbacks
