@@ -2,6 +2,7 @@ package commands
 
 import (
 	"fmt"
+	"time"
 
 	asynxModels "github.com/char2cs/asynx/models"
 
@@ -19,6 +20,7 @@ type AddArrow struct {
 	DirectInstall bool
 	SelectorKind  domain.SelectorKind
 	Resolved      domain.Resolved
+	InstalledAt   time.Time
 }
 
 func (c AddArrow) AggregateID() string {
@@ -55,5 +57,6 @@ func (c AddArrow) EmitEvent(
 		UserInstalled: c.DirectInstall,
 		SelectorKind:  c.SelectorKind,
 		Resolved:      c.Resolved,
+		InstalledAt:   c.InstalledAt,
 	}
 }

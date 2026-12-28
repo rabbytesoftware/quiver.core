@@ -102,7 +102,7 @@ manifold contexts) — in those uses the installation fields stay zero.
 | `Variables`            | `[]Variable`                        | User-configurable parameters declared by the manifest.                |
 | `Netbridge`            | `[]netbridge.PortDef`               | Required network ports.                                               |
 | `Targets`              | `map[OS]Target`                     | Per-OS execution recipes — already compiled from manifest globs.      |
-| `InstalledAt`          | `time.Time`                         | Timestamp written when the install transitions to `ready`; zero until then and again after an uninstall. |
+| `InstalledAt`          | `time.Time`                         | When what is on disk was put there: written when an install transitions to `ready`, and by an adoption that records another commit or version than the row had, also on a new row. The same version announced again keeps it, and an update does too. Zero until then and again after an uninstall. A manifest that creates a row without a commit (a seeded one, or one of a collection) says nothing about the disk and leaves it zero. |
 | `LastUsedAt`           | `time.Time`                         | Timestamp written when an `_execute` run completes successfully; zero if the arrow has never been run. |
 | `UserInstalled`        | `bool`                              | True when a user explicitly installed this arrow; false for deps.     |
 | `SelectorKind`         | `SelectorKind`                      | How the selector is followed: `pin` (the zero value), `channel`, `constraint`, `commit`, refined by the ref it named at creation (`pin:tag`, `pin:branch`, `channel:ordered`, `channel:pointer`, `channel:branch`; `Family()` maps back). Decided at creation and stored. |
@@ -141,7 +141,7 @@ candidates; dependency-only arrows are removed by orphan detection on uninstall.
 | Use site                      | `InstalledAt` | `UserInstalled`/`SelectorKind`/`Resolved`/`Available` | Notes                          |
 |-------------------------------|---------------|-------------------------------------------------------|--------------------------------|
 | Vault entry / manifold output | zero          | zero/empty                                            | Pure manifest data             |
-| Arrow aggregate (catalogued)  | zero until `_install` succeeds | populated                            | Result of an add, adoption or dependency install |
+| Arrow aggregate (catalogued)  | zero until `_install` succeeds or an adoption stamps it | populated                            | Result of an add, adoption or dependency install |
 
 The same struct serves both modes; the app layer decides which fields are valid
 in each context.

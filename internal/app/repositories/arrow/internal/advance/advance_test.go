@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -561,4 +563,52 @@ func TestAdoptInstalled_ManifestThatDoesNotParse_IsAnInvalidManifest(t *testing.
 	err := cat.AdoptInstalled(context.Background(), adoptBare.WithRef("stable"), "v1.2.0")
 
 	require.ErrorIs(t, err, apperrors.ErrInvalidManifest)
+}
+
+func TestAdopt_StampsWhatWasPutThere(
+	t *testing.T,
+) {
+	before := domain.Resolved{Ref: "v1", Commit: "c1", Fingerprint: "c1"}
+	testCases := []struct {
+		name    string
+		kind    domain.SelectorKind
+		known   []domain.Resolved
+		adopted domain.Resolved
+		stamped bool
+	}{
+		{"another version", domain.SelectorChannel, []domain.Resolved{before}, domain.Resolved{Ref: "v2", Commit: "c2"}, true},
+		{"another commit of the same version", domain.SelectorChannel, []domain.Resolved{before}, domain.Resolved{Ref: "v1", Commit: "c2"}, true},
+		{"another version without a commit", domain.SelectorChannel, []domain.Resolved{before}, domain.Resolved{Ref: "v2"}, true},
+		{"the same version without a commit", domain.SelectorChannel, []domain.Resolved{before}, domain.Resolved{Ref: "v1"}, false},
+		{"the same version again", domain.SelectorChannel, []domain.Resolved{before}, before, false},
+		{"a new row", domain.SelectorChannel, nil, before, true},
+		{"a manifest without a release", domain.SelectorPin, nil, domain.Resolved{Ref: "v1"}, false},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ax, start := newTestAsynxArrow(t), time.Now()
+			ns := adoptBare.WithRef("stable")
+			seedEach(t, ax, ns, tc.known)
+			cat := newTestable(&arrowStoreMocks.MockCQRS{}, ax, &mocks.Vault{}, &mocks.Manifold{ParseArrowResult: adoptedManifest("Old")})
+
+			require.NoError(t, cat.Adopt(t.Context(), ns, tc.kind, tc.adopted, []byte("raw"), "ARROW.md"))
+
+			row, err := ax.Get(t.Context(), ns.String())
+			require.NoError(t, err)
+			assert.Equal(t, tc.stamped, !row.InstalledAt.Before(start))
+			assert.Equal(t, tc.stamped, !row.InstalledAt.IsZero())
+		})
+	}
+}
+
+func seedEach(
+	t *testing.T,
+	ax asynx.Asynx[domain.Arrow],
+	ns domain.Namespace,
+	known []domain.Resolved,
+) {
+	t.Helper()
+	for _, installed := range known {
+		seedSelectorRow(t, ax, ns, domain.SelectorChannel, installed)
+	}
 }
