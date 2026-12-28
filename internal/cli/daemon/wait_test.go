@@ -119,14 +119,14 @@ func TestEnsure_CoreHoldsItsAnswer_IsWaitedFor(
 	assert.NoError(t, <-ensured)
 }
 
-func TestEnsure_CoreHoldsItsAnswerForTooLong_IsNotReady(
+func TestEnsure_CoreNeverAnswers_SaysSo(
 	t *testing.T,
 ) {
 	m, socket := newManager(t, nil)
 	m.BootTimeout = 0
 	holdHealth(t, socket, make(chan struct{}, 1), nil)
 
-	assert.ErrorIs(t, m.Ensure(t.Context()), daemon.ErrStillStarting)
+	assert.ErrorIs(t, m.Ensure(t.Context()), daemon.ErrNotAnswering)
 }
 
 func TestEnsure_CoreAnswersAnythingElse_IsReady(
@@ -136,12 +136,19 @@ func TestEnsure_CoreAnswersAnythingElse_IsReady(
 		t.Run(body, func(
 			t *testing.T,
 		) {
-			m, socket := newManager(t, nil)
-			answerHealth(t, socket, func(int32) string { return body })
-
-			assert.NoError(t, m.Ensure(t.Context()))
+			assert.NoError(t, ensureOneThatAnswers(t, body))
 		})
 	}
+}
+
+func ensureOneThatAnswers(
+	t *testing.T,
+	body string,
+) error {
+	t.Helper()
+	m, socket := newManager(t, nil)
+	answerHealth(t, socket, func(int32) string { return body })
+	return m.Ensure(t.Context())
 }
 
 func holdHealth(

@@ -17,10 +17,18 @@ func (m *Manager) waitLive(
 	ctx context.Context,
 ) error {
 	deadline := time.Now().Add(m.BootTimeout)
-	for !m.isReady(ctx) {
+	late := ErrNotAnswering
+	for {
+		err := m.notReady(ctx)
+		if err == nil {
+			return nil
+		}
+		if client.IsStarting(err) {
+			late = ErrStillStarting
+		}
 		isLate := time.Now().After(deadline)
 		if isLate && m.IsLive() {
-			return ErrStillStarting
+			return late
 		}
 		if isLate {
 			return fmt.Errorf("daemon: %s", m.bootFailure())
@@ -29,19 +37,20 @@ func (m *Manager) waitLive(
 			return fmt.Errorf("daemon: waiting for socket: %w", ctx.Err())
 		}
 	}
-	return nil
 }
 
-func (m *Manager) isReady(
+func (m *Manager) notReady(
 	ctx context.Context,
-) bool {
+) error {
 	core, err := client.New(gateway.LocalURI(m.Socket))
-	if err != nil || !m.IsLive() {
-		return false
+	if err != nil {
+		return err
 	}
 	asking, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	err = core.Health(asking)
-	_, isSilent := errors.AsType[*client.ConnError](err)
-	return !isSilent && !client.IsStarting(err) && asking.Err() == nil
+	if _, isSilent := errors.AsType[*client.ConnError](err); isSilent || client.IsStarting(err) {
+		return err
+	}
+	return asking.Err()
 }
