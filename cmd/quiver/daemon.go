@@ -20,44 +20,11 @@ func newDaemonCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "daemon",
 		Short: "Start the Quiver API server",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := scopeDevHome(version); err != nil {
-				return err
-			}
-
-			// Before anything can write a log line: whoever is reading this
-			// daemon's stdout may exit at any moment, and on unix that would
-			// otherwise kill it. See surviveBrokenLogPipe.
-			defer surviveBrokenLogPipe()()
-
-			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-			defer stop()
-
-			// Bound before internal.New, not after: see PrepareGateway's own
-			// doc for why a daemon that loses this race must be stopped here,
-			// before New's construction ever reaches the sqlite migration.
-			listener, scheme, err := internal.PrepareGateway(host)
-			if err != nil {
-				return err
-			}
-
-			container, err := internal.New(
-				ctx, version, buildID,
-				internal.WithCommit(commit),
-				internal.WithBuiltAt(builtAt),
-				internal.WithChannel(channel),
-				internal.WithStop(stop),
-				internal.WithGateway(listener, scheme),
-				internal.WithRecommendations(),
-			)
-			if err != nil {
-				_ = listener.Close()
-				return err
-			}
-
-			slog.Info("starting quiver daemon", "version", version, "build", buildID)
-
-			return container.Start(ctx, host)
+		RunE: func(
+			_ *cobra.Command,
+			_ []string,
+		) error {
+			return runDaemon(host)
 		},
 	}
 
@@ -68,6 +35,48 @@ func newDaemonCmd() *cobra.Command {
   tcp://0.0.0.0:40257               TCP socket (remote mode)`)
 
 	return cmd
+}
+
+func runDaemon(
+	host string,
+) error {
+	if err := scopeDevHome(version); err != nil {
+		return err
+	}
+
+	// Before anything can write a log line: whoever is reading this
+	// daemon's stdout may exit at any moment, and on unix that would
+	// otherwise kill it. See surviveBrokenLogPipe.
+	defer surviveBrokenLogPipe()()
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	// Bound before internal.New, not after: see PrepareGateway's own
+	// doc for why a daemon that loses this race must be stopped here,
+	// before New's construction ever reaches the sqlite migration.
+	listener, scheme, err := internal.PrepareGateway(host)
+	if err != nil {
+		return err
+	}
+
+	container, err := internal.New(
+		ctx, version, buildID,
+		internal.WithCommit(commit),
+		internal.WithBuiltAt(builtAt),
+		internal.WithChannel(channel),
+		internal.WithStop(stop),
+		internal.WithGateway(listener, scheme),
+		internal.WithRecommendations(),
+	)
+	if err != nil {
+		_ = listener.Close()
+		return err
+	}
+
+	slog.Info("starting quiver daemon", "version", version, "build", buildID)
+
+	return container.Start(ctx, host)
 }
 
 // scopeDevHome points QUIVER_HOME at a .quiver directory inside the current
