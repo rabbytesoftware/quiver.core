@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
@@ -154,6 +155,13 @@ func (m *Vault) SearchArrows(
 ) ([]vault.IndexRow, error) {
 	m.SearchArrowsQuery = q
 	return m.SearchArrowsResult, m.SearchArrowsErr
+}
+
+func (m *Vault) Usage(
+	_ context.Context,
+	_ domain.Namespace,
+) (diskusage.Usage, error) {
+	return diskusage.Usage{}, nil
 }
 
 func (m *Vault) ForgetArrow(

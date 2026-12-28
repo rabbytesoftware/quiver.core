@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 )
 
 const quiverFilename = "collection.json"
@@ -33,6 +34,11 @@ type Vault interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (string, error)
+
+	Usage(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (diskusage.Usage, error)
 
 	// PutArrow also creates the namespace workdir as a side effect.
 	PutArrow(
