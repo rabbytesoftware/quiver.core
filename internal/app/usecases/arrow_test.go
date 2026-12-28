@@ -766,3 +766,20 @@ func TestArrowRemove_DependentsUnreadable(
 	assert.ErrorIs(t, err, broken)
 	assert.NotErrorIs(t, err, apperrors.ErrDependentsExist)
 }
+
+func TestArrowRemove_StateThatNobodyCanDecode_IsRemoved(
+	t *testing.T,
+) {
+	removed := domain.Namespace("")
+	arrows := &ucmocks.MockArrow{RemoveFn: func(_ context.Context, ns domain.Namespace) error {
+		removed = ns
+		return nil
+	}}
+	runtimes := &ucmocks.MockRuntime{GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) {
+		return "", apperrors.ErrStateUnreadable
+	}}
+
+	require.NoError(t, newArrowUC(arrows, &ucmocks.MockGraph{}, runtimes).Remove(t.Context(), "test/arrow@v1"))
+
+	assert.Equal(t, domain.Namespace("test/arrow@v1"), removed)
+}

@@ -92,7 +92,17 @@ Commands (one file each in `internal/commands/`):
 | `RecordDetached` | `runtime.detached.<ns>` | `detached` | Sent during recovery when the running PID is still alive. |
 | `RecoverInterrupted` | `runtime.recovered.<ns>` | `absent` or `ready` (per `stableStateFor`) | Resets transient states after a crash. |
 
-Every Begin* method follows the same pattern: call `assembler.Assemble(ctx, ns, method, vars)` to produce `ResolvedExecution` (steps, vars, AvailableIn, work dir), then `axRuntime.Send` the corresponding command. Validation errors are mapped to `apperrors.ErrStateViolation`.
+Every Begin* method follows the same pattern: call `assembler.Assemble(ctx, ns, method, vars)` to produce `ResolvedExecution` (steps, vars, AvailableIn, work dir), then `axRuntime.Send` the corresponding command. They live in `internal/launch`. The assembler they use is wrapped by `internal/assembler/planned.go`, which adds the steps the wizard plans. Validation errors are mapped to `apperrors.ErrStateViolation`, naming the operation and the state the arrow is in.
+
+**A row nobody can decode.** `GetState` and `GetRuntime` answer it with `ErrStateUnreadable` and the arrow's namespace (`internal/readfault`). A store that can't be read just now, or a caller that left, is an ordinary error, for the next read may succeed. Such an arrow can only be removed: `ArrowUsecase.Remove` lets it pass, and `Runtime.Forget` erases its events, its snapshot and its waiting deliveries (`bind.Erase`), because asynx's own `Forget` has to read the row first. It can be added again then. A row of the catalog that can't be decoded is left out of the list with a line in the log, and the others are still listed.
+
+#### Runtimes that need no install
+
+`MarkPreinstalled` and `ForgetPreinstalled` (`preinstalled.go`) are functions over the aggregate and not methods of `Runtime`, because the arrow repository needs them before `runtime.New` can be called.
+
+- **`MarkPreinstalled`** lands the runtime at `ready` for an arrow already present on the machine. It can be repeated. It waits for the write, because `Add` must not write the catalog row until the runtime reads `ready`. Waiting is safe: `Add` runs on its caller's goroutine and not on an Asynx worker.
+- **`ForgetPreinstalled`** clears the runtime when a probe finds nothing for an arrow that is not catalogued. An `Add` that died between the two writes leaves a `ready` runtime with no row, and nothing else would ever look at it again.
+- **`MarkReady`** sends the same command from a built `Runtime`.
 
 #### Drain goroutine — Wizard ⇄ Asynx bridge
 

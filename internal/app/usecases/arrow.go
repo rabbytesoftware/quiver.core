@@ -2,6 +2,7 @@ package usecases
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
@@ -149,7 +150,7 @@ func (u *arrowUsecase) Remove(
 	}
 
 	state, err := u.runtime.GetState(ctx, ns)
-	if err != nil {
+	if err != nil && !errors.Is(err, apperrors.ErrStateUnreadable) {
 		return fmt.Errorf("remove: get state: %w", err)
 	}
 

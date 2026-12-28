@@ -13,7 +13,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-func TestMarkOutdated_ReadyState_Success(t *testing.T) {
+func TestMarkOutdated_ReadyState_Success(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 	ns := testNs()
@@ -33,7 +35,9 @@ func TestMarkOutdated_ReadyState_Success(t *testing.T) {
 	assert.Equal(t, domain.ArrowStateOutdated, state)
 }
 
-func TestMarkOutdated_NotReadyState_StateViolation(t *testing.T) {
+func TestMarkOutdated_NotReadyState_StateViolation(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 	ns := testNs()
@@ -42,7 +46,6 @@ func TestMarkOutdated_NotReadyState_StateViolation(t *testing.T) {
 	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
-	// Seed as Installing (not Ready)
 	_, err = axRuntime.Send(context.Background(), setRuntimeStateCmd{ns: ns, state: domain.ArrowStateInstalling})
 	require.NoError(t, err)
 
@@ -51,7 +54,9 @@ func TestMarkOutdated_NotReadyState_StateViolation(t *testing.T) {
 	assert.ErrorIs(t, err, apperrors.ErrStateViolation)
 }
 
-func TestMarkOutdated_GenericError_ReturnsError(t *testing.T) {
+func TestMarkOutdated_GenericError_ReturnsError(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	cat := &runtimeMocks.MockArrow{}
 	ns := testNs()
@@ -59,7 +64,6 @@ func TestMarkOutdated_GenericError_ReturnsError(t *testing.T) {
 	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
 	require.NoError(t, err)
 
-	// Seed ready so validation passes, then shut down to trigger generic error.
 	_, seedErr := axRuntime.Send(context.Background(), setRuntimeStateCmd{ns: ns, state: domain.ArrowStateReady})
 	require.NoError(t, seedErr)
 	_ = axRuntime.Shutdown(context.Background())
