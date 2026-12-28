@@ -1086,6 +1086,11 @@ definitions:
     type: object
   libs.ErrResponse:
     properties:
+      code:
+        type: string
+      detail:
+        additionalProperties: {}
+        type: object
       error:
         type: string
       namespace:
@@ -1252,6 +1257,10 @@ paths:
                 data:
                   $ref: '#/definitions/dto.ArrowDetailDTO'
               type: object
+        "400":
+          description: Invalid namespace
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
         "404":
           description: Not Found
           schema:
@@ -1434,6 +1443,10 @@ paths:
                 data:
                   $ref: '#/definitions/dto.ChannelListDTO'
               type: object
+        "400":
+          description: Invalid namespace
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
         "404":
           description: Arrow not found
           schema:
@@ -1467,6 +1480,10 @@ paths:
                 data:
                   $ref: '#/definitions/dto.ArrowDependenciesDTO'
               type: object
+        "400":
+          description: Invalid namespace
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
         "404":
           description: Not Found
           schema:
@@ -1534,6 +1551,10 @@ paths:
                 data:
                   $ref: '#/definitions/dto.ArrowManifestDTO'
               type: object
+        "400":
+          description: Invalid namespace
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
         "404":
           description: Not Found
           schema:
@@ -1669,6 +1690,10 @@ paths:
                 data:
                   $ref: '#/definitions/dto.ArrowReadmeDTO'
               type: object
+        "400":
+          description: Invalid namespace
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
         "404":
           description: Not Found
           schema:

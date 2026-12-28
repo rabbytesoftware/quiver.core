@@ -217,7 +217,9 @@ Read `internal/app/` for current code.
 
 ### 5.1 Sentinel errors
 
-All app-layer sentinel errors live in `internal/app/errors/errors.go`. The available sentinels are: `ErrNotFound`, `ErrAlreadyExists`, `ErrStateViolation`, `ErrMethodNotFound`, `ErrFetchFailed`, `ErrInvalidNamespace`, `ErrDependentsExist`, `ErrInvalidManifest`, `ErrPlatformNotSupported`, `ErrMissingVariable`.
+All app-layer sentinel errors live in `internal/app/errors/errors.go`. The available sentinels are: `ErrNotFound`, `ErrAlreadyExists`, `ErrStateViolation`, `ErrMethodNotFound`, `ErrFetchFailed`, `ErrInvalidNamespace`, `ErrDependentsExist`, `ErrInvalidManifest`, `ErrPlatformNotSupported`, `ErrMissingVariable`, `ErrReservedVariable`, `ErrExecutionSuperseded`, `ErrInvalidConfig`, `ErrInvalidPairingCode`, `ErrUnauthorized`, `ErrChannelNotFound`, `ErrNoSurface`, `ErrStateUnreadable`.
+
+Every sentinel has exactly one row, with a code of its own, in the table in `describe.go` beside it; the codes are the constants in `codes.go`, which the table and `apierr` both use; a test reads this package and fails for one without a row. `apperrors.Describe(err)` gives the code, the sentence and the detail to the API. The table's order is the only order: the first row that matches wins. An error about particular arrows is `apperrors.NewAffectedArrows(sentinel, namespaces)`. Any error with a `Detail() map[string]any` method puts that map in the answer's `detail`.
 
 Always wrap with context: `fmt.Errorf("operation name: %w", apperrors.ErrXxx)`. Never create new sentinel errors in usecases or handlers — add to `errors.go` if a new one is truly needed.
 
@@ -262,10 +264,12 @@ Each endpoint group has a `Handlers` struct that holds the usecase interface and
 ### 6.2 Response helpers
 
 All response writing goes through `internal/api/libs/`:
-- `libs.WriteErr(c, status, msg, subject)` — error response
+- `libs.WriteFailure(c, err, subject)` — an error, answered with its status, code, sentence and detail; a 5xx is logged with its whole chain, except `no_surface`, which is an expected state
+- `libs.WriteUnauthorized(c, msg)` — a request without a usable token, with the code `unauthorized`
+- `libs.WriteErr(c, status, msg, subject)` — a request refused by the handler itself, without a code
 - `libs.WriteMutationOK(c, status, subject)` — write success (201/204)
 - `libs.WriteQueryOK(c, data)` — read success (200)
-- `apierr.StatusAndMessage(err)` — maps sentinel errors to HTTP codes
+- `apierr.FailureOf(err)` — what `apperrors.Describe` says, with the HTTP status of its code
 
 ### 6.3 HTTP/WebSocket dispatch
 
@@ -569,9 +573,9 @@ Injected into repositories. Fire-and-forget. Three broadcast methods, each accep
 
 **Do NOT:** write to WS connections directly from repositories or usecases, call broadcasts from usecases.
 
-### 15.16 Error type → HTTP status — `api/libs/apierr`
+### 15.16 Error type → HTTP status and code — `api/libs/apierr`
 
-`apierr.StatusAndMessage(err)` maps app-layer sentinel errors to HTTP status codes. Always use this — don't hard-code status codes in handlers. Read `internal/api/libs/apierr/` for the current mapping.
+`apperrors.Describe(err)` gives an app-layer error its stable code, sentence and detail, and `apierr.FailureOf(err)` adds the HTTP status. A code without a status in `apierr` is 500. Handlers reach it through `libs.WriteFailure` — don't hard-code status codes for an error that came from a usecase. Clients read the code, so a code never changes once released; the sentence may. Read `internal/app/errors/codes.go` for the codes and `internal/api/libs/apierr/mapper.go` for the statuses.
 
 ### 15.17 Summary table
 
@@ -593,7 +597,8 @@ Injected into repositories. Fire-and-forget. Three broadcast methods, each accep
 | Read/write runtime state | `internal/app/repositories/runtime` |
 | Install/update/stop orchestration, update bracket | `internal/app/repositories/lifecycle` |
 | Broadcast to WS clients | `internal/app/hub` |
-| Error type → HTTP status | `internal/api/libs/apierr` |
+| Error type → code and sentence | `internal/app/errors` |
+| Error code → HTTP status | `internal/api/libs/apierr` |
 
 ---
 

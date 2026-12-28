@@ -162,10 +162,21 @@ func (u *arrowUsecase) Remove(
 		return fmt.Errorf("remove: check dependents: %w", err)
 	}
 	if hasDeps {
-		return fmt.Errorf("remove: %w", apperrors.ErrDependentsExist)
+		return u.refuseRemoval(ctx, ns)
 	}
 
 	return u.arrow.Remove(ctx, ns)
+}
+
+func (u *arrowUsecase) refuseRemoval(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	dependents, err := u.graph.GetDependents(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("remove: name dependents: %w", err)
+	}
+	return fmt.Errorf("remove: %w", apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, dependents))
 }
 
 func (u *arrowUsecase) Update(
