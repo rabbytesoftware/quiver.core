@@ -191,7 +191,7 @@ func (d *drain) finish(
 	if d.report.superseded {
 		return
 	}
-	d.conclude(ctx, outcome)
+	d.conclude(ctx, outcome, exec.Left())
 }
 
 func (d *drain) recordUnended(
@@ -216,20 +216,20 @@ func (d *drain) logFailure(
 func (d *drain) conclude(
 	ctx context.Context,
 	outcome domainRuntime.ExecutionOutcome,
+	left *domainRuntime.Process,
 ) {
 	if outcome == domainRuntime.ExecutionOutcomeSuccess {
 		d.stampCatalog(ctx)
 	}
-	d.closeRun(ctx, outcome)
+	d.closeRun(ctx, outcome, left)
 }
 
 func (d *drain) closeRun(
 	ctx context.Context,
 	outcome domainRuntime.ExecutionOutcome,
+	left *domainRuntime.Process,
 ) {
-	err := SendRetryingConflicts(ctx, d.axRuntime, runtimecmds.EndExecution{
-		Namespace: d.ns, ExecutionID: d.executionID, Outcome: outcome,
-	})
+	isOfTheStop, err := d.writeEnd(ctx, outcome, left)
 	if errors.Is(err, apperrors.ErrExecutionSuperseded) {
 		return
 	}
@@ -238,10 +238,32 @@ func (d *drain) closeRun(
 		return
 	}
 	d.logFailure(ctx, "end", err)
-	if err != nil {
+	if err != nil || isOfTheStop {
+		return
+	}
+	if left != nil {
 		return
 	}
 	d.tidyUp(ctx)
+}
+
+func (d *drain) writeEnd(
+	ctx context.Context,
+	outcome domainRuntime.ExecutionOutcome,
+	left *domainRuntime.Process,
+) (isOfTheStop bool, err error) {
+	end := runtimecmds.EndExecution{
+		Namespace: d.ns, ExecutionID: d.executionID, Outcome: outcome, Left: left,
+	}
+	err = SendRetryingConflicts(ctx, d.axRuntime, end)
+	if !errors.Is(err, apperrors.ErrExecutionSuperseded) {
+		return false, err
+	}
+	err = SendRetryingConflicts(ctx, d.axRuntime, runtimecmds.EndStoppedRun{Namespace: d.ns, ExecutionID: d.executionID})
+	if !errors.Is(err, apperrors.ErrExecutionSuperseded) {
+		return true, err
+	}
+	return false, SendRetryingConflicts(ctx, d.axRuntime, end)
 }
 
 func (d *drain) tidyUp(

@@ -14,9 +14,11 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
+	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
 func TestDrainExecution_StepStarted_SendsAdvanceStepRunning(
@@ -203,6 +205,36 @@ func stoppedAndGoingOn(
 	got, err := ax.Get(t.Context(), testNs().String())
 	require.NoError(t, err)
 	return got
+}
+
+func TestDrain_TheStopLeavesTheProgram_ItsRunGoesOn(
+	t *testing.T,
+) {
+	ax := newTestAsynxRuntime(t)
+	runID, stopID := seedStoppedOverRun(t, ax, testNs())
+	closed := 0
+	hooks := runtimeinternal.CatalogHooks{Drains: shutdown.NewGroup(), CloseSurface: func(domain.Namespace) { closed++ }}
+	left := &domainRuntime.Process{Family: domainRuntime.Family{ProcessID: program(4822), Group: 4821}}
+
+	got := stoppedAndGoingOn(t, ax, stopID, left, hooks, &mocks.Wizard{})
+
+	assert.Equal(t, domain.ArrowStateRunning, got.State)
+	assert.Equal(t, runID, got.Execution.ID)
+	assert.Equal(t, left, got.Process)
+	assert.Equal(t, domainRuntime.ExecutionOutcomeFailed, got.LastReturn.Outcome)
+	assert.Equal(t, assert.AnError.Error(), *got.LastReturn.Steps[0].Error)
+	assert.Zero(t, closed)
+
+	run := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
+	run.close()
+	hooks.MarkLastUsed = noopMarkLastUsed
+	runtimeinternal.DrainExecutionWithHooks(t.Context(), run, testNs().String(), runID, domain.MethodExecute, hooks, ax)
+
+	got, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, domain.ArrowStateReady, got.State)
+	assert.Equal(t, runID, got.LastReturn.ExecutionID)
+	assert.Equal(t, 1, closed)
 }
 
 func TestDrain_ANumber_IsAnsweredOnceTheRowHasIt(

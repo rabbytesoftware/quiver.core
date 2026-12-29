@@ -49,7 +49,7 @@ func onBegun(
 		WorkDir:   run.WorkDir,
 	}
 	if run.Method == domain.MethodStop {
-		request.Process = toStop(rt)
+		request.Process, request.Stops = toStop(rt)
 	}
 	exec := w.Start(ctx, request)
 
@@ -64,11 +64,14 @@ func onBegun(
 
 func toStop(
 	rt domainRuntime.ArrowRuntime,
-) (process domainRuntime.Process) {
+) (process domainRuntime.Process, executionID string) {
 	if rt.Process != nil {
 		process = *rt.Process
 	}
-	return process
+	if rt.Execution.Stops != nil {
+		executionID = rt.Execution.Stops.ID
+	}
+	return process, executionID
 }
 
 func toItsEnd(

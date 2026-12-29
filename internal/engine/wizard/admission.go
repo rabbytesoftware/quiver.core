@@ -4,8 +4,23 @@ import (
 	"context"
 	"slices"
 
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
+
+func (w *wizard) starterOf(
+	req RunRequest,
+) func(
+	ctx context.Context,
+	run func(
+		ctx context.Context,
+	),
+) bool {
+	if req.Method == domain.MethodStop {
+		return w.work.Linger
+	}
+	return w.work.Go
+}
 
 func admitted(
 	caller context.Context,

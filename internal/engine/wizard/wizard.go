@@ -7,6 +7,7 @@ import (
 	"os"
 	goruntime "runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
@@ -24,6 +25,7 @@ import (
 	stepportable "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/portable"
 	steprun "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/run"
 	stepsignal "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/signal"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/stopping"
 )
 
 // maxProbeDuration bounds every Probe call regardless of what its steps'
@@ -128,6 +130,8 @@ type wizard struct {
 	exposer  stepexpose.Handler
 	patience time.Duration
 	work     shutdown.Group
+	running  sync.Map
+	stopping stopping.Stopping
 }
 
 type options struct {
@@ -172,6 +176,7 @@ func New(
 		work:     shutdown.NewGroup(),
 		dispatch: make(map[domainstep.StepType]DispatchFn),
 	}
+	w.stopping = stopping.New(w.runSteps, rt)
 
 	adapt(w.dispatch, domainstep.StepTypeRun, steprun.NewHandler(rt))
 	adapt(w.dispatch, domainstep.StepTypeFetch, stepdownload.NewHandler())
@@ -189,9 +194,10 @@ func (w *wizard) Start(
 	req RunRequest,
 ) Execution {
 	exec := models.NewExecution(len(req.Steps))
+	w.note(req, exec)
 	run := func(ctx context.Context) { w.perform(ctx, req, exec) }
-	if !w.work.Go(ctx, admitted(ctx, req, run)) {
-		exec.Finish(domainRuntime.ExecutionOutcomeCancelled)
+	if !w.starterOf(req)(ctx, admitted(ctx, req, run)) {
+		w.finish(req, exec, domainRuntime.ExecutionOutcomeCancelled)
 	}
 	return exec
 }
@@ -333,7 +339,7 @@ func (w *wizard) runSteps(
 	exec *models.ExecutionImpl,
 ) domainRuntime.ExecutionOutcome {
 	for i := 0; i < len(req.Steps); i++ {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || isHalted(exec) {
 			return domainRuntime.ExecutionOutcomeCancelled
 		}
 
@@ -345,16 +351,14 @@ func (w *wizard) runSteps(
 
 		s := req.Steps[i]
 		exec.Emit(Event{Kind: EventKindStepStarted, StepIndex: i})
-		sr := w.stepRequest(req, target, exec.Emit)
-		sr.Record = exec.Record
-		err := w.executeStep(ctx, sr, s)
+		isCut, err := w.executeUntilHalted(ctx, req, target, s, exec)
 
 		if err == nil {
 			exec.Emit(Event{Kind: EventKindStepCompleted, StepIndex: i})
 			continue
 		}
 
-		if ctx.Err() != nil {
+		if isCut {
 			return domainRuntime.ExecutionOutcomeCancelled
 		}
 
