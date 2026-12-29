@@ -22,7 +22,6 @@ var (
 )
 
 type Turn struct {
-	Owner    string
 	State    State
 	Place    int
 	Received int64
@@ -35,7 +34,9 @@ type Change struct {
 }
 
 type Control interface {
-	Turns() []Turn
+	TurnOf(
+		owner string,
+	) (turn Turn, isInLine bool)
 
 	Change(
 		owner string,
@@ -99,14 +100,17 @@ func (l *line) Join(
 	return s
 }
 
-func (l *line) Turns() []Turn {
+func (l *line) TurnOf(
+	owner string,
+) (turn Turn, isInLine bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	turns := make([]Turn, len(l.seats))
-	for place, s := range l.seats {
-		turns[place] = Turn{Owner: s.owner, State: s.state(), Place: place, Received: s.received, Total: s.total}
+	place := l.placeOf(owner)
+	if place < 0 {
+		return Turn{}, false
 	}
-	return turns
+	s := l.seats[place]
+	return Turn{State: s.state(), Place: place, Received: s.received, Total: s.total}, true
 }
 
 func (l *line) Change(

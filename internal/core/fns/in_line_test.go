@@ -72,8 +72,20 @@ func TestDownload_InLine_TheTimeoutCountsItsTurnOnly(
 		go download("second", 2*time.Hour, time.Minute)
 
 		assert.Equal(t, []time.Duration{time.Hour, time.Hour + time.Minute}, []time.Duration{<-ended, <-ended})
-		assert.Empty(t, l.Turns())
+		assertGone(t, l, "first", "second")
 	})
+}
+
+func assertGone(
+	t *testing.T,
+	l fns.Line,
+	owners ...string,
+) {
+	t.Helper()
+	for _, owner := range owners {
+		_, isInLine := l.TurnOf(owner)
+		assert.False(t, isInLine, owner)
+	}
 }
 
 func TestDownload_InLine_SaysWhatHasArrived(
@@ -87,15 +99,15 @@ func TestDownload_InLine_SaysWhatHasArrived(
 	}))
 	t.Cleanup(server.Close)
 	l := fns.NewLine()
-	var turns []fns.Turn
+	var turn fns.Turn
 
 	err := fns.Download(context.Background(), server.URL, filepath.Join(t.TempDir(), "file"), func(int) {
-		turns = l.Turns()
+		turn, _ = l.TurnOf("a")
 	}, fns.InLine(l, "a"))
 
 	require.NoError(t, err)
-	assert.Equal(t, []fns.Turn{{Owner: "a", State: "loading", Received: 10, Total: new(int64(10))}}, turns)
-	assert.Empty(t, l.Turns())
+	assert.Equal(t, fns.Turn{State: "loading", Received: 10, Total: new(int64(10))}, turn)
+	assertGone(t, l, "a")
 }
 
 func TestDownload_InLine_CancelledWhileWaiting_AsksNothing(
@@ -126,10 +138,10 @@ func TestDownload_InLine_CancelledWhileWaiting_AsksNothing(
 		require.ErrorIs(t, <-ended, context.Canceled)
 		assert.Equal(t, []int{0}, said)
 		assert.NoFileExists(t, filepath.Join(dir, "b"))
-		assert.Len(t, l.Turns(), 1)
+		assertGone(t, l, "b")
 		endFirst()
 		synctest.Wait()
-		assert.Empty(t, l.Turns())
+		assertGone(t, l, "a")
 	})
 }
 
@@ -191,7 +203,8 @@ func startControlled(
 }
 
 func (c *controlled) isPaused() bool {
-	return c.line.Turns()[0].State == "paused"
+	turn, _ := c.line.TurnOf("a")
+	return turn.State == "paused"
 }
 
 func TestDownload_InLine_PausedAndResumed_GoesOnWithTheRest(
@@ -239,7 +252,7 @@ func TestDownload_InLine_Cancelled_LeavesNothing(
 			require.ErrorIs(t, <-c.ended, fns.ErrCancelled)
 			assert.NoFileExists(t, c.path)
 			assert.NoFileExists(t, c.path+config.MarkSuffix)
-			assert.Empty(t, c.line.Turns())
+			assertGone(t, c.line, "a")
 		})
 	}
 }

@@ -47,17 +47,19 @@ func TestHandler_Execute_TwoFetchesOfOneFile_WaitForEachOtherOnce(
 	go fetch("b")
 	waiting := <-events
 
-	turns := line.Turns()
+	turn, _ := line.TurnOf("b")
 	close(letGo)
 
 	assert.Equal(t, models.Event{Kind: models.EventKindStepProgress}, waiting)
-	require.Len(t, turns, 2)
-	assert.Equal(t, fns.Turn{Owner: "b", State: "waiting", Place: 1}, turns[1])
+	assert.Equal(t, fns.Turn{State: "waiting", Place: 1}, turn)
 	require.NoError(t, <-ended)
 	require.NoError(t, <-ended)
 	written, err := os.ReadFile(dst)
 	require.NoError(t, err)
 	assert.Equal(t, release, string(written))
 	assert.Equal(t, []string{"shared"}, namesIn(t, filepath.Dir(dst)))
-	assert.Empty(t, line.Turns())
+	for _, owner := range []string{"a", "b"} {
+		_, isInLine := line.TurnOf(owner)
+		assert.False(t, isInLine, owner)
+	}
 }

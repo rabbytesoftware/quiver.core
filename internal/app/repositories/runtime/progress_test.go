@@ -85,9 +85,11 @@ func TestDownload_ChangeAndCancel_ReachTheLine(
 	require.NoError(t, err)
 
 	require.NoError(t, repo.ChangeDownload(testNs(), domainRuntime.DownloadChange{Paused: new(true)}))
-	assert.Equal(t, []fns.Turn{{Owner: testNs().String(), State: "paused"}}, line.Turns())
+	turn, _ := line.TurnOf(testNs().String())
+	assert.Equal(t, fns.Turn{State: "paused"}, turn)
 	require.NoError(t, repo.CancelDownload(testNs()))
-	assert.Empty(t, line.Turns())
+	_, isInLine := line.TurnOf(testNs().String())
+	assert.False(t, isInLine)
 
 	require.ErrorIs(t, repo.ChangeDownload(testNs(), domainRuntime.DownloadChange{}), apperrors.ErrNotFound)
 	require.ErrorIs(t, repo.CancelDownload(testNs()), apperrors.ErrNotFound)

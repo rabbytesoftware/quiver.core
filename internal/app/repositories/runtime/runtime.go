@@ -425,16 +425,11 @@ func (s *runtimeRepository) showDownload(
 	) bool {
 		return step.Status == domainRuntime.StepStatusRunning
 	})
-	turns := s.wizard.Downloads().Turns()
-	place := slices.IndexFunc(turns, func(
-		turn fns.Turn,
-	) bool {
-		return turn.Owner == rt.Ref.String()
-	})
-	if running < 0 || place < 0 {
+	turn, isInLine := s.wizard.Downloads().TurnOf(rt.Ref.String())
+	if running < 0 || !isInLine {
 		return
 	}
-	turn, execution := turns[place], *rt.Execution
+	execution := *rt.Execution
 	execution.Steps = slices.Clone(execution.Steps)
 	execution.Steps[running].Download = &domainRuntime.Download{
 		State:    string(turn.State),

@@ -39,9 +39,15 @@ func join(
 func inOrder(
 	l line.Line,
 ) []string {
+	found := map[int]string{}
+	for _, owner := range []string{"a", "b", "c"} {
+		if turn, isInLine := l.TurnOf(owner); isInLine {
+			found[turn.Place] = owner + " " + string(turn.State)
+		}
+	}
 	var owners []string
-	for _, turn := range l.Turns() {
-		owners = append(owners, turn.Owner+" "+string(turn.State))
+	for place := range len(found) {
+		owners = append(owners, found[place])
 	}
 	return owners
 }
@@ -71,7 +77,7 @@ func TestLine_OneAtATime_InTheOrderTheyCame(
 		synctest.Wait()
 		c.seat.Leave()
 		c.seat.Leave()
-		assert.Empty(t, l.Turns())
+		assert.Empty(t, inOrder(l))
 	})
 }
 
@@ -211,5 +217,7 @@ func TestLine_Report_IsWhatTurnsSay(
 
 	l.Join("a").Report(5, new(int64(10)))
 
-	assert.Equal(t, []line.Turn{{Owner: "a", State: line.Loading, Received: 5, Total: new(int64(10))}}, l.Turns())
+	turn, isInLine := l.TurnOf("a")
+	assert.True(t, isInLine)
+	assert.Equal(t, line.Turn{State: line.Loading, Received: 5, Total: new(int64(10))}, turn)
 }
