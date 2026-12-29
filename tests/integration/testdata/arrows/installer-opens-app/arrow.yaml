@@ -1,0 +1,41 @@
+schema: "arrow@v0"
+metadata:
+  name: quiver-test.installer-opens-app
+  description: Arrow whose installer opens the app and ends
+targets:
+  "linux/*":
+    lifecycle:
+      install:
+        - type: run
+          command: mkdir -p app && cp "$(command -v sleep)" app/sleep && { app/sleep 3600 & }
+          title: Install
+      uninstall:
+        - type: run
+          command: echo uninstalled
+          title: Uninstall
+      execute:
+        - type: run
+          command: app/sleep 3600
+          title: Open
+    expose:
+      desktop:
+        - name: Opened
+          path: "${INSTALL_PATH}/app/sleep"
+  "darwin/*":
+    lifecycle:
+      install:
+        - type: run
+          command: mkdir -p Opened.app/Contents/MacOS && cp "$(command -v sleep)" Opened.app/Contents/MacOS/sleep && { Opened.app/Contents/MacOS/sleep 3600 & }
+          title: Install
+      uninstall:
+        - type: run
+          command: echo uninstalled
+          title: Uninstall
+      execute:
+        - type: run
+          command: '"${ARROW_APP}" 3600'
+          title: Open
+    expose:
+      desktop:
+        - name: Opened
+          path: "${INSTALL_PATH}/Opened.app"

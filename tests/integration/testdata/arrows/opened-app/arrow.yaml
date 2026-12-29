@@ -1,0 +1,41 @@
+schema: "arrow@v0"
+metadata:
+  name: quiver-test.opened-app
+  description: Arrow with an app that a person can open without Quiver
+targets:
+  "linux/*":
+    lifecycle:
+      install:
+        - type: run
+          command: mkdir -p app && cp "$(command -v sleep)" app/sleep
+          title: Install
+      uninstall:
+        - type: run
+          command: echo uninstalled
+          title: Uninstall
+      execute:
+        - type: run
+          command: app/sleep 3600
+          title: Open
+    expose:
+      desktop:
+        - name: Opened
+          path: "${INSTALL_PATH}/app/sleep"
+  "darwin/*":
+    lifecycle:
+      install:
+        - type: run
+          command: mkdir -p Opened.app/Contents/MacOS && cp "$(command -v sleep)" Opened.app/Contents/MacOS/sleep
+          title: Install
+      uninstall:
+        - type: run
+          command: echo uninstalled
+          title: Uninstall
+      execute:
+        - type: run
+          command: '"${ARROW_APP}" 3600'
+          title: Open
+    expose:
+      desktop:
+        - name: Opened
+          path: "${INSTALL_PATH}/Opened.app"
