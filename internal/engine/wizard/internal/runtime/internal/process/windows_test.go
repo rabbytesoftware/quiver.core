@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 
@@ -270,11 +271,14 @@ func TestWindowsShellCommandLine_GoEscapingWouldMangleTheProbe(t *testing.T) {
 	}
 }
 
-// childOf returns the PID of a direct child of parent, or 0 when it has none.
-func childOf(t *testing.T, parent int) int {
+func childOf(
+	t *testing.T,
+	parent int,
+	name string,
+) int {
 	t.Helper()
 
-	script := "(Get-CimInstance Win32_Process -Filter 'ParentProcessId=" + strconv.Itoa(parent) + "' | Select-Object -First 1).ProcessId"
+	script := "(Get-CimInstance Win32_Process -Filter \"ParentProcessId=" + strconv.Itoa(parent) + " AND Name='" + name + "'\").ProcessId"
 	out, err := exec.Command("powershell", "-NoProfile", "-Command", script).Output()
 	if err != nil {
 		t.Fatalf("listing children of %d: %v", parent, err)
@@ -283,20 +287,24 @@ func childOf(t *testing.T, parent int) int {
 	return pid
 }
 
-func pidRunning(t *testing.T, pid int) bool {
+func isRunningAs(
+	t *testing.T,
+	pid int,
+	name string,
+) bool {
 	t.Helper()
 
-	out, err := exec.Command("tasklist", "/FI", "PID eq "+strconv.Itoa(pid), "/NH").Output()
+	out, err := exec.Command("tasklist", "/FI", "PID eq "+strconv.Itoa(pid), "/FI", "IMAGENAME eq "+name, "/NH").Output()
 	if err != nil {
 		t.Fatalf("tasklist: %v", err)
 	}
 	return strings.Contains(string(out), " "+strconv.Itoa(pid)+" ")
 }
 
-// A shell-wrapped step is cmd.exe /C <command>, so the program the step runs
-// is a child of cmd. Stopping the step has to take that child with it, or it
-// outlives its run: an arrow's ui server would keep running, unreachable.
-func TestWindowsProcess_Stop_KillsTheWholeTree(t *testing.T) {
+func TestWindowsProcess_Stop_KillsTheWholeTree(
+	t *testing.T,
+) {
+	const program = "PING.EXE"
 	config := models.NewConfig([]string{"ping -n 120 127.0.0.1 >nul"})
 	config.ShellWrap = true
 
@@ -309,7 +317,7 @@ func TestWindowsProcess_Stop_KillsTheWholeTree(t *testing.T) {
 	var child int
 	deadline := time.Now().Add(15 * time.Second)
 	for child == 0 && time.Now().Before(deadline) {
-		child = childOf(t, proc.PID())
+		child = childOf(t, proc.PID(), program)
 		time.Sleep(200 * time.Millisecond)
 	}
 	if child == 0 {
@@ -324,11 +332,74 @@ func TestWindowsProcess_Stop_KillsTheWholeTree(t *testing.T) {
 	}
 
 	deadline = time.Now().Add(10 * time.Second)
-	for pidRunning(t, child) && time.Now().Before(deadline) {
+	for isRunningAs(t, child, program) && time.Now().Before(deadline) {
 		time.Sleep(200 * time.Millisecond)
 	}
-	if pidRunning(t, child) {
-		t.Errorf("child %d outlived Stop: only the shell was killed", child)
+	if isRunningAs(t, child, program) {
+		t.Errorf("%s %d outlived Stop: only the shell was killed", program, child)
+	}
+}
+
+func runningChildren(
+	t *testing.T,
+	parent int,
+	name string,
+) []int {
+	t.Helper()
+	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		t.Fatalf("CreateToolhelp32Snapshot() error = %v", err)
+	}
+	defer func() { _ = windows.CloseHandle(snapshot) }()
+
+	entry := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
+	var pids []int
+	for err = windows.Process32First(snapshot, &entry); err == nil; err = windows.Process32Next(snapshot, &entry) {
+		if int(entry.ParentProcessID) == parent && strings.EqualFold(windows.UTF16ToString(entry.ExeFile[:]), name) {
+			pids = append(pids, int(entry.ProcessID))
+		}
+	}
+	return pids
+}
+
+func endAll(
+	pids []int,
+) {
+	for _, pid := range pids {
+		if program, err := os.FindProcess(pid); err == nil {
+			_ = program.Kill()
+		}
+	}
+}
+
+func TestWindowsProcess_Stop_WhileTheShellKeepsStartingPrograms_LeavesNone(
+	t *testing.T,
+) {
+	const program = "PING.EXE"
+	config := models.NewConfig([]string{"for /L %i in (1,1,200) do @start /b ping -n 60 127.0.0.1 >nul"})
+	config.ShellWrap = true
+	proc, err := newProcess(context.Background(), config)
+	if err != nil {
+		t.Fatalf("newProcess() error = %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(func() {
+		cancel()
+		if proc.Status() == models.StatusRunning {
+			_ = proc.Kill(ctx)
+		}
+		endAll(runningChildren(t, proc.PID(), program))
+	})
+	for len(runningChildren(t, proc.PID(), program)) == 0 {
+		if ctx.Err() != nil {
+			t.Fatal("the shell never started a program")
+		}
+	}
+
+	err = proc.Stop(ctx)
+
+	if left := runningChildren(t, proc.PID(), program); err != nil || len(left) > 0 {
+		t.Errorf("Stop() error = %v, it left %d programs of the shell running", err, len(left))
 	}
 }
 
