@@ -167,11 +167,13 @@ func (m *countingManifold) ResolveArrowAtCommit(
 	return arrow, raw, filename, nil
 }
 
-func (m *countingManifold) RepoMetadata(
+func (m *countingManifold) Stars(
 	_ context.Context,
-	ns domain.Namespace,
-) (domain.RepoMetadata, error) {
-	return domain.RepoMetadata{}, fmt.Errorf("manifold: no repo metadata of %s", ns)
+	_ domain.Namespace,
+	known *int,
+	checkedAt time.Time,
+) (stars *int, askedAt time.Time, err error) {
+	return known, checkedAt, errors.New("manifold: no stars here")
 }
 
 func (m *countingManifold) counts() (resolves, parses int) {

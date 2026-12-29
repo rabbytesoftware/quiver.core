@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 
@@ -61,6 +62,22 @@ func (d *discovery) resolvePending(
 		return tally{}
 	}
 	return d.verifyUntil(ctx, plan.pending, emit, remaining)
+}
+
+func (d *discovery) isAnyBusy(
+	candidates []provider.Candidate,
+	searched []ProviderOutcome,
+) bool {
+	for _, outcome := range searched {
+		if outcome.Reason == ReasonRateLimited {
+			return true
+		}
+	}
+	return slices.ContainsFunc(candidates, func(
+		candidate provider.Candidate,
+	) bool {
+		return d.manifold.StillAsked(candidate.Namespace) != nil
+	})
 }
 
 type cachedHit struct {

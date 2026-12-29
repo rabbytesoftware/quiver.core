@@ -16,7 +16,7 @@ import (
 func TestRepoMetadataCache_Get_EvictsWhenFull(
 	t *testing.T,
 ) {
-	cache := newRepoMetadataCache(time.Now)
+	cache := newRepoMetadataCache("github.com", time.Now)
 	load := func(context.Context) (domain.RepoMetadata, error) { return domain.RepoMetadata{}, nil }
 
 	for i := range repoMetadataMaxEntries + 1 {
@@ -65,7 +65,7 @@ func TestRepoMetadataCache_ALimitTheHostNames(
 			t *testing.T,
 		) {
 			host := &limitedHost{clock: time.Unix(1_000_000, 0), answers: []error{tc.answer, nil}}
-			cache := newRepoMetadataCache(host.now)
+			cache := newRepoMetadataCache("github.com", host.now)
 			_, first := cache.get(context.Background(), "u/one", host.load)
 			host.clock = host.clock.Add(tc.after)
 
@@ -83,7 +83,7 @@ func TestRepoMetadataCache_AShortLimitIsOverWhenItSays(
 ) {
 	limit := &RateLimitedError{Host: "github.com", RetryAfter: time.Minute}
 	host := &limitedHost{clock: time.Unix(1_000_000, 0), answers: []error{limit, nil}}
-	cache := newRepoMetadataCache(host.now)
+	cache := newRepoMetadataCache("github.com", host.now)
 	_, first := cache.get(context.Background(), "u/r", host.load)
 	host.clock = host.clock.Add(time.Minute)
 
@@ -100,7 +100,7 @@ func TestRepoMetadataCache_WhoAsksAtOnceSharesTheRequest(
 	synctest.Test(t, func(
 		t *testing.T,
 	) {
-		cache := newRepoMetadataCache(time.Now)
+		cache := newRepoMetadataCache("github.com", time.Now)
 		asked, letGo := make(chan struct{}, 2), make(chan struct{})
 		load := func(
 			context.Context,
@@ -140,7 +140,7 @@ func TestRepoMetadataCache_WhoLeavesIsNotKeptWaiting(
 		return domain.RepoMetadata{}, nil
 	}
 
-	_, err := newRepoMetadataCache(time.Now).get(left, "u/r", load)
+	_, err := newRepoMetadataCache("github.com", time.Now).get(left, "u/r", load)
 
 	assert.ErrorIs(t, err, context.Canceled)
 }

@@ -192,11 +192,13 @@ func (s *stubManifold) FreshSnapshot(
 	return s.Snapshot(ctx, ns)
 }
 
-func (s *stubManifold) RepoMetadata(
+func (s *stubManifold) Stars(
 	_ context.Context,
 	_ domain.Namespace,
-) (domain.RepoMetadata, error) {
-	return domain.RepoMetadata{}, errors.New("not used")
+	known *int,
+	checkedAt time.Time,
+) (stars *int, askedAt time.Time, err error) {
+	return known, checkedAt, errors.New("not used")
 }
 
 func (s *stubManifold) ResolveArrowAtCommit(

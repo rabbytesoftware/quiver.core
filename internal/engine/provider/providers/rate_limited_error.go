@@ -3,6 +3,8 @@ package providers
 import (
 	"fmt"
 	"time"
+
+	"github.com/rabbytesoftware/quiver.core/internal/core/throttle"
 )
 
 // RateLimitedError says a host refused the search because the caller is out of
@@ -14,9 +16,24 @@ type RateLimitedError struct {
 	RetryAfter time.Duration
 }
 
+func (e *RateLimitedError) AskedWait() time.Duration {
+	return e.RetryAfter
+}
+
 func (e *RateLimitedError) Error() string {
 	if e.RetryAfter <= 0 {
 		return fmt.Sprintf("%s is rate limited", e.Host)
 	}
 	return fmt.Sprintf("%s is rate limited, retry in %s", e.Host, e.RetryAfter)
+}
+
+func stillLimited(
+	waits *throttle.Waits,
+	host string,
+	now time.Time,
+) error {
+	if left := waits.Left(host, now); left > 0 {
+		return &RateLimitedError{Host: host, RetryAfter: left}
+	}
+	return nil
 }

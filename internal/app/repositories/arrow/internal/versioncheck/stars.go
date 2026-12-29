@@ -9,18 +9,14 @@ import (
 	asynxModels "github.com/char2cs/asynx/models"
 
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
-	"github.com/rabbytesoftware/quiver.core/internal/core/config"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/provider"
 )
-
-const defaultStarTTL = 24 * time.Hour
 
 func (c *versionCheck) checkStars(
 	ctx context.Context,
 	arrow domain.Arrow,
 ) {
-	if ctx.Err() != nil || !c.starsAreDue(arrow.StarsCheckedAt) {
+	if ctx.Err() != nil {
 		return
 	}
 	rows, err := c.store.ListRepository(ctx, arrow.Namespace)
@@ -31,39 +27,13 @@ func (c *versionCheck) checkStars(
 	if len(rows) == 0 {
 		return
 	}
-	stars, checkedAt := c.store.KnownStars(ctx, arrow.Namespace)
-	if !c.starsAreDue(checkedAt) {
-		c.recordStars(ctx, rows, stars, checkedAt)
-		return
-	}
-	asked, isAnswered := c.askStars(ctx, domain.Namespace(arrow.Namespace.GetQUID()), stars)
-	if !isAnswered {
-		return
-	}
-	c.recordStars(context.WithoutCancel(ctx), rows, asked, c.clock())
-}
-
-func (c *versionCheck) askStars(
-	ctx context.Context,
-	repository domain.Namespace,
-	known *int,
-) (stars *int, isAnswered bool) {
-	metadata, err := c.manifold.RepoMetadata(ctx, repository)
+	known, checkedAt := c.store.KnownStars(ctx, arrow.Namespace)
+	stars, askedAt, err := c.manifold.Stars(ctx, arrow.Namespace, known, checkedAt)
 	if err != nil {
-		slog.DebugContext(ctx, "arrow star check: no answer", "repository", repository, "err", err)
-		return known, !errors.Is(ctx.Err(), context.Canceled) && !namesAWait(err)
+		slog.DebugContext(ctx, "arrow star check: no answer", "ns", arrow.Namespace, "err", err)
+		return
 	}
-	if metadata.Stars == nil {
-		return known, true
-	}
-	return metadata.Stars, true
-}
-
-func namesAWait(
-	err error,
-) bool {
-	var limited *provider.RateLimitedError
-	return errors.As(err, &limited) && limited.RetryAfter > 0
+	c.recordStars(context.WithoutCancel(ctx), rows, stars, askedAt)
 }
 
 func (c *versionCheck) recordStars(
@@ -94,18 +64,4 @@ func (c *versionCheck) recordRowStars(
 	if err != nil && !errors.Is(err, asynxModels.ErrValidation) {
 		slog.WarnContext(ctx, "arrow star check: record", "ns", ns, "err", err)
 	}
-}
-
-func (c *versionCheck) starsAreDue(
-	checkedAt time.Time,
-) bool {
-	return c.clock().Sub(checkedAt) >= starTTL()
-}
-
-func starTTL() time.Duration {
-	ttl, err := time.ParseDuration(config.GetArrows().StarTTL)
-	if err != nil || ttl <= 0 {
-		return defaultStarTTL
-	}
-	return ttl
 }

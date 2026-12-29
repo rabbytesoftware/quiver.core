@@ -3,6 +3,7 @@ package mocks
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
@@ -28,9 +29,11 @@ func (*HostlessManifold) FreshSnapshot(
 	return domain.RefSnapshot{}, ErrNoHost
 }
 
-func (*HostlessManifold) RepoMetadata(
+func (*HostlessManifold) Stars(
 	_ context.Context,
 	_ domain.Namespace,
-) (domain.RepoMetadata, error) {
-	return domain.RepoMetadata{}, ErrNoHost
+	known *int,
+	checkedAt time.Time,
+) (stars *int, askedAt time.Time, err error) {
+	return known, checkedAt, ErrNoHost
 }

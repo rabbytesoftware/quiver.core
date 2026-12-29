@@ -146,6 +146,7 @@ type manifold struct {
 	timeout   time.Duration
 	fl        fletcher.Fletcher
 	snapshots versioning.Snapshots
+	clock     func() time.Time
 }
 
 // New builds a Manifold that asks lookup whatever only a git host can answer.
@@ -198,6 +199,7 @@ func newManifold(
 		hosts:     lookup,
 		timeout:   fetchTimeout,
 		snapshots: versioning.New(crs, clock, cacheTTL),
+		clock:     clock,
 	}, opts)
 }
 
@@ -234,6 +236,7 @@ func NewWithResolversAndClock(
 		rls:       ruleset.New(),
 		hosts:     hosts.Or(lookup),
 		snapshots: versioning.New(crs, clock, defaultManifoldCacheTTL),
+		clock:     clock,
 	}, opts)
 }
 
