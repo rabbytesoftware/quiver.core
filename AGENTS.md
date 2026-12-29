@@ -98,7 +98,7 @@ The canonical catalog aggregate, keyed by `namespace@selector`. Holds the compil
 | `absent` | `ready` |
 | `ready` | `running`, `installing`, `uninstalling`, `updating`, `outdated` |
 | `running` | `stopping`, `detached` |
-| `stopping` | `ready`, `draining` |
+| `stopping` | `ready`, `running`, `draining` |
 | `draining` | `ready` |
 | `detached` | `ready`, `stopping`, `running` |
 | `installing` | `ready`, `absent` |
@@ -111,7 +111,7 @@ The canonical catalog aggregate, keyed by `namespace@selector`. Holds the compil
 
 ### 3.3 ArrowRuntime
 
-Execution state for an arrow. Tracks current state, active execution (method being run, progress steps, PID, workdir, variables), and last return value (outcome, steps, variables). Lives in `internal/domain/runtime/`.
+Execution state for an arrow. Tracks current state, active execution (method being run, progress steps, PID and its start time, workdir, variables; on a stop also the run being stopped), and last return value (outcome, steps, variables). Lives in `internal/domain/runtime/`.
 
 ### 3.4 Collection
 
@@ -531,7 +531,7 @@ Injected via DI. Use vault to: store resolved manifests, retrieve cached manifes
 
 ### 15.8 Running steps — `engine/wizard`
 
-Injected via DI. Call `Start` from inside the `runtime` repository's reaction goroutine ONLY — never from usecases or handlers; the one usecase that holds the wizard is `PathUsecase`, and only for `PathStatus`/`SetupPath`. `wizard.Start(ctx, RunRequest)` returns a channel of WizardEvents. Drain the channel: step progress → AdvanceStep command, PID → RecordPID command, outcome → EndExecution command. Read `internal/engine/wizard/` for current types.
+Injected via DI. Call `Start` from inside the `runtime` repository's reaction goroutine ONLY — never from usecases or handlers; the one usecase that holds the wizard is `PathUsecase`, and only for `PathStatus`/`SetupPath`. `Resume` is called once per running arrow by the recovery at start and takes a saved program back. Both return an `Execution` with a channel of WizardEvents. Drain the channel: step progress → AdvanceStep command, PID → RecordPID command, a failed stop whose program goes on → EndExecution with `StillRuns`, a living program that can't be followed → RecordDetached, outcome → EndExecution command. Read `internal/engine/wizard/` for current types.
 
 **Do NOT:** call wizard lifecycle methods from usecases, check process state via `os.FindProcess`.
 
