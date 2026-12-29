@@ -13,12 +13,12 @@ const (
 )
 
 type ExecutionImpl struct {
-	events  chan Event
-	done    chan struct{}
-	halted  chan struct{}
-	halting sync.Once
+	events chan Event
+	done   chan struct{}
 
 	mu       sync.RWMutex
+	halted   chan struct{}
+	isHalted bool
 	outcome  domainRuntime.ExecutionOutcome
 	left     *domainRuntime.Process
 	process  domainRuntime.Process
@@ -123,16 +123,38 @@ func (e *ExecutionImpl) Release() {
 }
 
 func (e *ExecutionImpl) Halted() <-chan struct{} {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
 	return e.halted
 }
 
 func (e *ExecutionImpl) Halt() domainRuntime.Process {
-	e.halting.Do(func() { close(e.halted) })
+	e.hold()
 	process, recorded := e.current()
 	for !process.IsIdentified() && e.awaits(recorded) {
 		process, recorded = e.current()
 	}
 	return process
+}
+
+func (e *ExecutionImpl) hold() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.isHalted {
+		return
+	}
+	e.isHalted = true
+	close(e.halted)
+}
+
+func (e *ExecutionImpl) Lift() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.isHalted {
+		return
+	}
+	e.isHalted = false
+	e.halted = make(chan struct{})
 }
 
 func (e *ExecutionImpl) current() (domainRuntime.Process, <-chan struct{}) {

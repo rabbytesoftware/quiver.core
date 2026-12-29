@@ -5,6 +5,7 @@ package stopping_test
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -114,6 +115,22 @@ func (s *StoppingSuite) TestProgramGoesOn_TheArrowRunsAndEveryoneIsTold() {
 	s.Equal(http.StatusAccepted, sc.client.Stop(sc.ns))
 	kit.KillGroup(pid)
 	sc.env.WaitForState(s.T(), sc.ns, domain.ArrowStateReady, patience)
+}
+
+func (s *StoppingSuite) TestProgramGoesOn_ItsRunGoesOnWithTheNextStep() {
+	sc := s.installed(kit.NSFor("quiver-test/two-programs", "v1"))
+	pid := sc.starts()
+	live := sc.listen()
+	s.Require().Equal(http.StatusAccepted, sc.client.Stop(sc.ns))
+	s.Require().Equal("failed", sc.returned(live, domain.MethodStop).LastReturn.Outcome)
+
+	s.Require().NoError(os.WriteFile(filepath.Join(sc.gates, "leave"), nil, 0o600))
+
+	s.Equal("second\n", sc.said.Said(s.T(), sc.client, sc.ns, patience))
+	told := sc.returned(live, domain.MethodExecute)
+	s.Equal("ready", told.State)
+	s.Equal("success", told.LastReturn.Outcome)
+	s.False(sc.env.ProcessAlive(pid))
 }
 
 func (s *StoppingSuite) TestProgramGoesOn_AnUpdateIsRefused() {

@@ -50,15 +50,15 @@ func TestEndExecution_TheProgramGoesOn_IsRunningAgain(
 ) {
 	running := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
 	detached := busyRow(domain.ArrowStateDetached, "")
-	left := domainRuntime.Process{Family: domainRuntime.Family{ProcessID: program(4822), Group: 4821}}
+	left := domainRuntime.Process{Family: domainRuntime.Family{ProcessID: program(4822), Group: 4821, First: program(4821)}}
 	known := *running.Execution
-	known.ProcessID, known.Group = left.ProcessID, left.Group
+	known.Family = left.Family
 	tests := map[string]struct {
 		row  domainRuntime.ArrowRuntime
 		want *domainRuntime.Execution
 	}{
 		"its run goes on":     {running, &known},
-		"nobody ran it since": {detached, &domainRuntime.Execution{ID: "stop", Method: domain.MethodExecute, IsOver: true, Family: domainRuntime.Family{ProcessID: left.ProcessID, Group: left.Group}}},
+		"nobody ran it since": {detached, &domainRuntime.Execution{ID: "stop", Method: domain.MethodExecute, IsOver: true, Family: left.Family}},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(
@@ -81,6 +81,20 @@ func TestEndExecution_TheProgramGoesOn_IsRunningAgain(
 			assert.Equal(t, domainRuntime.ExecutionOutcomeFailed, got.LastReturn.Outcome)
 		})
 	}
+}
+
+func TestEndExecution_TheRunHasStartedItsNextProgram_KeepsThatOne(
+	t *testing.T,
+) {
+	running := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
+	stopping := stoppingRow(running)
+	next := started(4900)
+	row := commands.RecordPID{ExecutionID: "main", Process: next}.EmitEvent(&stopping)
+
+	got := commands.EndExecution{ExecutionID: "stop", Left: heldProcess()}.EmitEvent(&row)
+
+	assert.Equal(t, &next, got.Process)
+	assert.Equal(t, next.Family, got.Execution.Family)
 }
 
 func TestEndExecution_TheProgramGoesOn_KeepsItsInterface(

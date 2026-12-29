@@ -361,11 +361,12 @@ sequenceDiagram
   alt nothing of the program is left
     Stop-->>App: success, Left() is nil
   else it goes on
+    Stop->>Run: Lift: go on after this step
     Stop-->>App: failed, Left() is what still runs
   end
 ```
 
-- **The run that is stopped starts nothing more.** `Halt` says so, and answers with the process of the step that is running. If that step hasn't said yet which process it started, `Halt` waits for it, so a stop that comes early reaches the program too.
+- **The run that is stopped starts nothing more.** `Halt` says so, and answers with the process of the step that is running. If that step hasn't said yet which process it started, `Halt` waits for it, so a stop that comes early reaches the program too. When the stop fails and the program goes on, `Lift` takes that back: the run goes on with its next step once the program has ended, and its outcome is its own. A step of the run that isn't a program, and was cut by the halt, stays cut.
 - **A signal step waits.** Its `timeout` is how long it gives the program to end, 30 seconds when the manifest names none. If the program goes on, the step has failed, and the next step runs unless `exit_on_failure` says otherwise. That is how an author asks with `graceful` and insists with `kill`.
 - **A stop without a signal step waits too.** Steps that ask the program to quit in another way, with a command of its own for example, get the same 30 seconds after the last one.
 - **Core doesn't end the program by force.** If it goes on, the stop has failed: `Left()` says what still runs, the row is `running` again with it, and `last_return` says that the stop failed and why. A program that ignores a stop may be saving something, and only its author or the person can decide that it must go.

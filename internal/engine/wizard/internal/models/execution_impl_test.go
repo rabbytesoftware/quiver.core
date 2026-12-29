@@ -139,6 +139,25 @@ func TestHalt_WaitsUntilTheRunKnowsItsProgramOrIsOver(
 	}
 }
 
+func TestLift_AnotherHaltIsHeardAnew(
+	t *testing.T,
+) {
+	exec := NewExecution(2)
+	exec.Emit(Event{Kind: EventKindPID, Process: domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 42, Birth: "1"}}}})
+	exec.Lift()
+	exec.Halt()
+	exec.Halt()
+	first := exec.Halted()
+	<-first
+
+	exec.Lift()
+	second := exec.Halted()
+	assert.NotEqual(t, first, second)
+
+	exec.Halt()
+	<-second
+}
+
 func TestLeave_SaysWhatIsStillRunning(
 	t *testing.T,
 ) {

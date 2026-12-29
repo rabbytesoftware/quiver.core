@@ -48,7 +48,21 @@ func goingOn(
 	if !left.IsIdentified() {
 		return detached(current, left)
 	}
+	if hasStartedAnother(current, left) {
+		return takenBack(current, *current.Process)
+	}
 	return takenBack(current, left)
+}
+
+func hasStartedAnother(
+	current *domainRuntime.ArrowRuntime,
+	left domainRuntime.Process,
+) bool {
+	stopped := current.Execution.Stops
+	if stopped == nil || !stopped.IsIdentified() || current.Process == nil {
+		return false
+	}
+	return stopped.FirstOne() != left.FirstOne()
 }
 
 func stateAfterEnd(method string, outcome domainRuntime.ExecutionOutcome) domain.ArrowState {

@@ -56,5 +56,9 @@ func (w *wizard) stop(
 ) domainRuntime.ExecutionOutcome {
 	found, _ := w.running.Load(req.Stops)
 	stopped, _ := found.(*models.ExecutionImpl)
-	return w.stopping.Stop(ctx, req, stopped, exec)
+	outcome := w.stopping.Stop(ctx, req, stopped, exec)
+	if stopped != nil && exec.Left() != nil {
+		stopped.Lift()
+	}
+	return outcome
 }
