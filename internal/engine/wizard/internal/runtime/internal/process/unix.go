@@ -31,7 +31,7 @@ func newProcess(
 			Timeout:     config.Timeout,
 			KillTimeout: config.KillTimeout,
 			StopTimeout: config.StopTimeout,
-			BufferSize:  config.BufferSize,
+			OutputPath:  config.OutputPath,
 		}
 	}
 
@@ -152,8 +152,8 @@ func (p *unixProcess) Interrupt(
 // only exec-optimizes itself into a single simple command, and for anything
 // else (`a & wait`, `a; b`, `a && b`) it forks a child and stays on as its
 // supervisor. Killing just the shell then orphans that child, which keeps the
-// stdout/stderr pipe write-ends it inherited open — so startCommon's scanners
-// never reach EOF, cmd.Wait is never called, the shell is never reaped, and
+// output it inherited open — so startCommon's wait for it
+// never ends, cmd.Wait is never called, the shell is never reaped, and
 // isAlive keeps reporting its zombie as running for as long as the orphan
 // lives. Group-signalling a group of one behaves identically to signalling
 // that one PID, so this is the correct call for every spawned process.

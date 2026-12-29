@@ -219,7 +219,7 @@ Read `internal/app/` for current code.
 
 ### 5.1 Sentinel errors
 
-All app-layer sentinel errors live in `internal/app/errors/errors.go`. The available sentinels are: `ErrNotFound`, `ErrAlreadyExists`, `ErrStateViolation`, `ErrMethodNotFound`, `ErrFetchFailed`, `ErrInvalidNamespace`, `ErrDependentsExist`, `ErrInvalidManifest`, `ErrPlatformNotSupported`, `ErrMissingVariable`, `ErrReservedVariable`, `ErrExecutionSuperseded`, `ErrInvalidConfig`, `ErrInvalidPairingCode`, `ErrUnauthorized`, `ErrChannelNotFound`, `ErrFolderInUse`, `ErrNoSurface`, `ErrStateUnreadable`.
+All app-layer sentinel errors live in `internal/app/errors/errors.go`. The available sentinels are: `ErrNotFound`, `ErrAlreadyExists`, `ErrStateViolation`, `ErrMethodNotFound`, `ErrFetchFailed`, `ErrInvalidNamespace`, `ErrDependentsExist`, `ErrInvalidManifest`, `ErrPlatformNotSupported`, `ErrMissingVariable`, `ErrReservedVariable`, `ErrExecutionSuperseded`, `ErrInvalidConfig`, `ErrInvalidPairingCode`, `ErrUnauthorized`, `ErrChannelNotFound`, `ErrFolderInUse`, `ErrNoSurface`, `ErrOutputNotFound`, `ErrStateUnreadable`.
 
 Every sentinel has exactly one row, with a code of its own, in the table in `describe.go` beside it; the codes are the constants in `codes.go`, which the table and `apierr` both use; a test reads this package and fails for one without a row. `apperrors.Describe(err)` gives the code, the sentence and the detail to the API. The table's order is the only order: the first row that matches wins. An error about particular arrows is `apperrors.NewAffectedArrows(sentinel, namespaces)`. Any error with a `Detail() map[string]any` method puts that map in the answer's `detail`.
 

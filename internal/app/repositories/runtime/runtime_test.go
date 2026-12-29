@@ -832,19 +832,22 @@ func TestTakeOver_TheOtherNameIsReadyWithItsEntries(
 	lastRun := &domainRuntime.Return{Method: domain.MethodExecute}
 	f := catToFuncs(&runtimeMocks.MockArrow{})
 	axRuntime, w, folders := newTestAsynxRuntime(t), &mocks.Wizard{}, &mocks.Vault{WorkDirValue: "/folder"}
+	var moved []domain.Namespace
+	w.MoveOutputFn = func(_ context.Context, from, to domain.Namespace) { moved = append(moved, from, to) }
 	lc, err := runtime.New(nil, nil, axRuntime, w, nil, nil, folders, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, domain.CurrentOS(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, nil)
 	require.NoError(t, err)
 	row := &domain.Arrow{Namespace: testNs()}
 
-	require.NoError(t, lc.TakeOver(t.Context(), row, lastRun))
+	require.NoError(t, lc.TakeOver(t.Context(), "github.com/u/old@v1", row, lastRun))
 
 	got, err := lc.GetRuntime(t.Context(), testNs())
 	require.NoError(t, err)
 	assert.Equal(t, &domainRuntime.ArrowRuntime{Ref: testNs(), State: domain.ArrowStateReady, LastReturn: lastRun}, got)
 	assert.Equal(t, []string{"/folder"}, w.PlacedIn)
+	assert.Equal(t, []domain.Namespace{"github.com/u/old@v1", testNs()}, moved)
 	folders.WorkDirErr = noDisk
-	require.ErrorIs(t, lc.TakeOver(t.Context(), row, nil), noDisk)
+	require.ErrorIs(t, lc.TakeOver(t.Context(), "github.com/u/old@v1", row, nil), noDisk)
 	_, err = axRuntime.Send(t.Context(), setRuntimeStateCmd{ns: testNs(), state: domain.ArrowStateInstalling})
 	require.NoError(t, err)
-	assert.ErrorIs(t, lc.TakeOver(t.Context(), row, nil), apperrors.ErrStateViolation)
+	assert.ErrorIs(t, lc.TakeOver(t.Context(), "github.com/u/old@v1", row, nil), apperrors.ErrStateViolation)
 }

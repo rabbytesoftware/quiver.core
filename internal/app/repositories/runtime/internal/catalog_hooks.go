@@ -23,5 +23,6 @@ type CatalogHooks struct {
 	) ([]domainStep.Step, error)
 	SurfaceReady func(ctx context.Context, ns domain.Namespace, s domainRuntime.Surface) bool
 	CloseSurface func(ns domain.Namespace)
+	IsSensitive  func(ctx context.Context, ns domain.Namespace) func(variable string) bool
 	Progressed   func(ctx context.Context, ns domain.Namespace)
 }

@@ -43,5 +43,6 @@ func statuses() map[string]int {
 		apperrors.CodeUnauthorized:         http.StatusUnauthorized,
 		apperrors.CodeFolderInUse:          http.StatusUnprocessableEntity,
 		apperrors.CodeNoSurface:            http.StatusServiceUnavailable,
+		apperrors.CodeOutputNotFound:       http.StatusNotFound,
 	}
 }

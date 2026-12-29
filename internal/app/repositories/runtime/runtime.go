@@ -13,7 +13,6 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
-	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/progress"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/readfault"
@@ -167,6 +166,7 @@ type Runtime interface {
 	) error
 	TakeOver(
 		ctx context.Context,
+		from domain.Namespace,
 		row *domain.Arrow,
 		lastRun *domainRuntime.Return,
 	) error
@@ -174,6 +174,13 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	ReadOutput(
+		ctx context.Context,
+		ns domain.Namespace,
+		method string,
+		since int64,
+		wait bool,
+	) (domainRuntime.Output, error)
 }
 
 const endedBuffer = 4
@@ -242,6 +249,7 @@ func New(
 		Reassemble:            repo.Reassemble,
 		SurfaceReady:          surfaceReady,
 		CloseSurface:          closeSurface,
+		IsSensitive:           sensitivityOf(getArrow),
 		Progressed:            repo.progressed,
 	}
 
@@ -350,6 +358,23 @@ func (s *runtimeRepository) GetRuntime(
 	return &got, nil
 }
 
+func (s *runtimeRepository) ReadOutput(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	since int64,
+	wait bool,
+) (domainRuntime.Output, error) {
+	output, err := s.wizard.ReadOutput(ctx, wizardPkg.OutputQuery{Namespace: ns, Method: method, Since: since, Wait: wait})
+	if errors.Is(err, wizardPkg.ErrNoOutput) {
+		return domainRuntime.Output{}, fmt.Errorf("%w: %w", apperrors.ErrOutputNotFound, err)
+	}
+	if err != nil {
+		return domainRuntime.Output{}, fmt.Errorf("read output of %s: %w", ns, err)
+	}
+	return output, nil
+}
+
 func (s *runtimeRepository) ListenEnded(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -392,37 +417,6 @@ func (s *runtimeRepository) ReconcileVersionBadge(
 // constraint applies here.
 func (s *runtimeRepository) MarkReady(ctx context.Context, ns domain.Namespace) error {
 	return s.markReady(ctx, ns, nil)
-}
-
-func (s *runtimeRepository) markReady(
-	ctx context.Context,
-	ns domain.Namespace,
-	lastRun *domainRuntime.Return,
-) error {
-	_, err := s.axRuntime.SendWait(ctx, runtimecmds.RecordPreinstalled{Namespace: ns, LastReturn: lastRun})
-	if err == nil {
-		return nil
-	}
-	if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
-		return fmt.Errorf("mark ready %s: %w", ns, apperrors.ErrStateViolation)
-	}
-	return fmt.Errorf("mark ready %s: %w", ns, err)
-}
-
-func (s *runtimeRepository) TakeOver(
-	ctx context.Context,
-	row *domain.Arrow,
-	lastRun *domainRuntime.Return,
-) error {
-	if err := s.markReady(ctx, row.Namespace, lastRun); err != nil {
-		return err
-	}
-	folder, err := s.vault.WorkDir(ctx, row.Namespace)
-	if err != nil {
-		return fmt.Errorf("take over %s: %w", row.Namespace, err)
-	}
-	s.wizard.PlaceEntries(ctx, row, folder)
-	return nil
 }
 
 func (s *runtimeRepository) OnRuntimeProgressed(

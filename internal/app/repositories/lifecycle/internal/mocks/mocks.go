@@ -169,6 +169,7 @@ func (m *MockArrow) Advance(
 type MockRuntime struct {
 	TakeOverFn func(
 		ctx context.Context,
+		from domain.Namespace,
 		row *domain.Arrow,
 		lastRun *domainRuntime.Return,
 	) error
@@ -452,11 +453,12 @@ func (m *MockArrow) Save(
 
 func (m *MockRuntime) TakeOver(
 	ctx context.Context,
+	from domain.Namespace,
 	row *domain.Arrow,
 	lastRun *domainRuntime.Return,
 ) error {
 	if m.TakeOverFn != nil {
-		return m.TakeOverFn(ctx, row, lastRun)
+		return m.TakeOverFn(ctx, from, row, lastRun)
 	}
 	return nil
 }

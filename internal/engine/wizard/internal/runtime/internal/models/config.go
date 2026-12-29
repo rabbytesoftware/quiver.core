@@ -9,7 +9,7 @@ type Config struct {
 	Timeout     time.Duration
 	KillTimeout time.Duration
 	StopTimeout time.Duration
-	BufferSize  int
+	OutputPath  string
 	ShellWrap   bool
 }
 

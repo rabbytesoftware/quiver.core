@@ -47,6 +47,7 @@ func TestBeginBeside_Validate(
 		{name: "a second one", change: func(row *domainRuntime.ArrowRuntime, _ *commands.BeginBeside) {
 			row.Execution.Beside = &domainRuntime.Execution{ID: "first"}
 		}},
+		{name: "the method the arrow runs", change: func(_ *domainRuntime.ArrowRuntime, cmd *commands.BeginBeside) { cmd.Method = domain.MethodExecute }},
 		{name: "a method for a ready arrow", change: func(_ *domainRuntime.ArrowRuntime, cmd *commands.BeginBeside) {
 			cmd.AvailableIn = []domain.ArrowState{domain.ArrowStateReady}
 		}},
