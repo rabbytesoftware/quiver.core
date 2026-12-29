@@ -35,17 +35,6 @@ func TailFrom(
 	return size - int64(len(part.FromLineStart(last[redact.Past(last, int(margin), pieces):]))), nil
 }
 
-func ToNothing(
-	path string,
-	limit int64,
-) error {
-	info, err := os.Stat(path)
-	if err != nil || info.Size() <= limit {
-		return err
-	}
-	return DropBefore(path, info.Size())
-}
-
 func DropBefore(
 	path string,
 	from int64,

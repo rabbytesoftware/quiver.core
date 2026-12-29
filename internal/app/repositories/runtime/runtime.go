@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"sync"
 
 	"github.com/char2cs/asynx"
@@ -15,11 +14,11 @@ import (
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/progress"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/readfault"
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/surface"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
@@ -279,6 +278,21 @@ func (s *runtimeRepository) Start(ctx context.Context) {
 	runtimeinternal.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, s.axRuntime, s.wizard, s.hooks, s.tryAddDrain)
 }
 
+func (s *runtimeRepository) tryAddDrain(
+	endsWithCore bool,
+) (func(), bool) {
+	s.drainMu.Lock()
+	defer s.drainMu.Unlock()
+	if s.drainClosed {
+		return nil, false
+	}
+	if !endsWithCore {
+		return func() {}, true
+	}
+	s.drainWg.Add(1)
+	return s.drainWg.Done, true
+}
+
 // waitDrains closes the drain gate, then waits only for the one-shot-method
 // drain goroutines already past it (_install, _uninstall, _update, _stop) —
 // bounded by ctx, which carries this phase's own share of the shutdown budget
@@ -434,41 +448,9 @@ func (s *runtimeRepository) showDownload(
 	if s.wizard == nil || rt.Execution == nil {
 		return
 	}
-	turn, isInLine := s.wizard.Downloads().TurnOf(rt.Ref.String())
-	if !isInLine {
-		return
+	if turn, isInLine := s.wizard.Downloads().TurnOf(rt.Ref.String()); isInLine {
+		rt.Execution = progress.WithDownload(rt.Execution, turn)
 	}
-	rt.Execution = withDownload(rt.Execution, &domainRuntime.Download{
-		State:    string(turn.State),
-		Place:    turn.Place,
-		Received: turn.Received,
-		Total:    turn.Total,
-	})
-}
-
-func withDownload(
-	run *domainRuntime.Execution,
-	download *domainRuntime.Download,
-) *domainRuntime.Execution {
-	if run == nil {
-		return nil
-	}
-	shown := *run
-	fetching := slices.IndexFunc(run.Steps, isFetching)
-	if fetching < 0 {
-		shown.Beside = withDownload(run.Beside, download)
-		return &shown
-	}
-	shown.Steps = slices.Clone(run.Steps)
-	shown.Steps[fetching].Download = download
-	return &shown
-}
-
-func isFetching(
-	step domainRuntime.StepProgress,
-) bool {
-	_, isFetch := step.Step.(domainStep.FetchStep)
-	return isFetch && step.Status == domainRuntime.StepStatusRunning
 }
 
 func (s *runtimeRepository) ChangeDownload(

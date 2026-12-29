@@ -380,31 +380,6 @@ func TestLimit_NothingIsCutThatCouldNotBeNoted(
 	})
 }
 
-func TestLimit_ARunThatIsntTheNewestAnyMoreIsKeptSmallUntilItEnds(
-	t *testing.T,
-) {
-	logs := t.TempDir()
-	synctest.Test(t, func(t *testing.T) {
-		o, ended := output.New(inFolder(logs)), make(chan struct{})
-		older := o.Begin(t.Context(), execute(), ended)
-		newer := o.Begin(t.Context(), execute(), over())
-		say(t, older, strings.Repeat("a line\n", 2<<20))
-		say(t, newer, "newer\n")
-
-		time.Sleep(1500 * time.Millisecond)
-		synctest.Wait()
-
-		left, err := os.ReadFile(older)
-		require.NoError(t, err)
-		assert.Empty(t, bytes.Trim(left, "\x00"))
-		assert.Equal(t, "newer\n", read(t, o, since(models.NewestOutput)).Text)
-		close(ended)
-		synctest.Wait()
-		o.Begin(t.Context(), runOf(other, domain.MethodExecute), over())
-		assert.NoFileExists(t, older)
-	})
-}
-
 func TestLimit_AFileThatIsGoneIsLeftAlone(
 	t *testing.T,
 ) {
