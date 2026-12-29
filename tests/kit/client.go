@@ -501,6 +501,17 @@ func (c *Client) DialConsoleLogs(
 	return conn, resp.Body.Close()
 }
 
+func (c *Client) GetRuntime(
+	ns string,
+) *http.Response {
+	c.t.Helper()
+	resp, err := c.http.Get(c.url("/v0/runtime/" + url.PathEscape(ns)))
+	if err != nil {
+		c.t.Fatalf("Client.GetRuntime: do request: %v", err)
+	}
+	return resp
+}
+
 func (c *Client) ReadOutput(
 	ns string,
 	query string,
