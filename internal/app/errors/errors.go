@@ -23,6 +23,7 @@ var (
 	ErrUnauthorized         = errors.New("unauthorized")
 	ErrChannelNotFound      = errors.New("channel not found")
 	ErrNoSurface            = errors.New("arrow has no open surface")
+	ErrOutputNotFound       = errors.New("method has no output")
 
 	ErrStateUnreadable = errors.New("the state of this arrow can't be read; remove the arrow and add it again")
 )

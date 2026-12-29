@@ -432,3 +432,30 @@ func TestRuntimeGetRuntime_Failures(t *testing.T) {
 		})
 	}
 }
+
+func TestRuntimeUsecase_ReadOutput_OfTheCataloguedRow(
+	t *testing.T,
+) {
+	unknown := errors.New("no such arrow")
+	printed := domainRuntime.Output{Text: "hi\n", Next: 3}
+	arrows := &ucmocks.MockArrow{ResolveCataloguedFn: func(_ context.Context, ns domain.Namespace) (domain.Namespace, error) {
+		if ns != "github.com/u/r" {
+			return "", unknown
+		}
+		return ns.WithRef("stable"), nil
+	}}
+	var asked domain.Namespace
+	runtimes := &ucmocks.MockRuntime{ReadOutputFn: func(_ context.Context, ns domain.Namespace, _ string, _ int64, _ bool) (domainRuntime.Output, error) {
+		asked = ns
+		return printed, nil
+	}}
+	uc := NewRuntimeUsecase(arrows, runtimes, nil)
+
+	got, err := uc.ReadOutput(t.Context(), "github.com/u/r", domain.MethodExecute, 0, false)
+	_, refused := uc.ReadOutput(t.Context(), "github.com/u/other", domain.MethodExecute, 0, false)
+
+	require.NoError(t, err)
+	assert.Equal(t, printed, got)
+	assert.Equal(t, domain.Namespace("github.com/u/r@stable"), asked)
+	assert.ErrorIs(t, refused, unknown)
+}

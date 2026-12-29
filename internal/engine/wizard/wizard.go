@@ -42,11 +42,12 @@ const maxProbeDuration = 30 * time.Second
 
 // Re-exports from internal/models — public API of the wizard package.
 type (
-	Event      = models.Event
-	EventKind  = models.EventKind
-	Execution  = models.Execution
-	RunRequest = models.RunRequest
-	PathStatus = shelf.PathStatus
+	Event       = models.Event
+	EventKind   = models.EventKind
+	Execution   = models.Execution
+	RunRequest  = models.RunRequest
+	OutputQuery = models.OutputQuery
+	PathStatus  = shelf.PathStatus
 )
 
 const (
@@ -65,6 +66,7 @@ var (
 	ErrUnknownStepType = models.ErrUnknownStepType
 	ErrShuttingDown    = models.ErrShuttingDown
 	ErrVacuousProbe    = models.ErrVacuousProbe
+	ErrNoOutput        = models.ErrNoOutput
 
 	// ErrChecksumMismatch is what a failed fetch step's event carries when the
 	// downloaded content did not match the checksum its manifest declares.
@@ -113,6 +115,10 @@ type Wizard interface {
 		ctx context.Context,
 	) error
 
+	ReadOutput(
+		ctx context.Context,
+		query OutputQuery,
+	) (domainRuntime.Output, error)
 	DropOutput(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -220,6 +226,7 @@ func (w *wizard) Start(
 	if oneShot {
 		w.wg.Add(1)
 	}
+	req.OutputPath = w.output.Begin(context.WithoutCancel(ctx), req.Namespace, req.Method, exec.Done())
 	go func() {
 		if oneShot {
 			defer w.wg.Done()
@@ -237,7 +244,6 @@ func (w *wizard) Start(
 		exec.Finish(outcome)
 	}()
 	w.mu.Unlock()
-	go w.output.KeepInLimit(context.WithoutCancel(ctx), req.Namespace, req.Method, exec.Done())
 
 	return exec
 }
@@ -410,8 +416,15 @@ func (w *wizard) Resume(
 	req RunRequest,
 ) Execution {
 	exec := supervision.Resume(ctx, w.runtime, req, opensSurface)
-	go w.output.KeepInLimit(context.WithoutCancel(ctx), req.Namespace, req.Method, exec.Done())
+	w.output.TakeUp(context.WithoutCancel(ctx), req.Namespace, req.Method, exec.Done())
 	return exec
+}
+
+func (w *wizard) ReadOutput(
+	ctx context.Context,
+	query OutputQuery,
+) (domainRuntime.Output, error) {
+	return w.output.Read(ctx, query)
 }
 
 func (w *wizard) DropOutput(
@@ -429,7 +442,6 @@ func (w *wizard) runSteps(
 ) domainRuntime.ExecutionOutcome {
 	stepReq := stepRequest(req, exec.Emit)
 	stepReq.Program = program
-	stepReq.OutputPath = w.output.Begin(ctx, req.Namespace, req.Method)
 
 	for i := 0; i < len(req.Steps); i++ {
 		if ctx.Err() != nil {
@@ -520,6 +532,8 @@ func stepRequest(
 		Vars:    req.Variables,
 		OSArch:  currentOSArch(),
 		Emit:    emit,
+
+		OutputPath: req.OutputPath,
 	}
 }
 

@@ -10,10 +10,10 @@ The package layout under `internal/engine/wizard/`:
 
 | Path | Role |
 |------|------|
-| `wizard.go` | Public `Wizard` interface, `New` + `WithSandboxHome`, `Start`, `Resume`, `Probe`, `Shutdown`, `DropOutput`, `PathStatus`, `SetupPath`, and the `Plan` function |
+| `wizard.go` | Public `Wizard` interface, `New` + `WithSandboxHome`, `Start`, `Resume`, `Probe`, `Shutdown`, `ReadOutput`, `DropOutput`, `PathStatus`, `SetupPath`, and the `Plan` function |
 | `internal/models/` | `RunRequest`, `Event`, `EventKind`, `Execution`, `ExecutionImpl` |
 | `internal/supervision/` | What the wizard does about a program that was started earlier: `Resume`, and for a `_stop` taking its program, waiting for it and reporting when it goes on |
-| `internal/output/` | The file each method prints into: begins it with a run, keeps it in its limit, removes it ([runtime.md](runtime.md#what-a-program-prints)). `internal/trim` cuts it |
+| `internal/output/` | The file each method prints into: begins it with a run, keeps it in its limit, reads it, removes it ([runtime.md](runtime.md#what-a-program-prints)). `internal/trim` cuts it, `internal/part` reads a part, `internal/redact` takes the secrets out |
 | `internal/step/` | `Handler[S]` generic interface, `Request` carrier |
 | `internal/step/run/` | `RunStep` handler — spawns OS processes |
 | `internal/step/download/` | `FetchStep` handler — HTTP download via `internal/core/fns` |

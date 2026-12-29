@@ -497,6 +497,7 @@ func (m *MockArrow) OnArrowRemoved(
 }
 
 type MockRuntime struct {
+	ReadOutputFn   func(ctx context.Context, ns domain.Namespace, method string, since int64, wait bool) (domainRuntime.Output, error)
 	BeginInstallFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -609,6 +610,19 @@ type MockRuntime struct {
 	) error
 	ForgottenNamespaces []domain.Namespace
 	ForgetErr           error
+}
+
+func (m *MockRuntime) ReadOutput(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	since int64,
+	wait bool,
+) (domainRuntime.Output, error) {
+	if m.ReadOutputFn != nil {
+		return m.ReadOutputFn(ctx, ns, method, since, wait)
+	}
+	return domainRuntime.Output{}, nil
 }
 
 func (m *MockRuntime) BeginInstall(ctx context.Context, ns domain.Namespace, vars map[string]string) error {

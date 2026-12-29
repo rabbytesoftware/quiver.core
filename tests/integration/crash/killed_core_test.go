@@ -5,6 +5,7 @@ package crash_test
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	dto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/output"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/client"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/tests/kit"
@@ -213,4 +215,13 @@ func TestKilledCore_AProgramThatPrintsRunsOn(
 	_, err = io.ReadFull(said, word)
 	require.NoError(t, err, "the program ended when it printed")
 	assert.Equal(t, "alive\n", string(word))
+
+	core.boot(t)
+	resp := kit.NewClient(t, "http://localhost", filepath.Join(core.home, "quiver.sock")).ReadOutput(killedNS, "")
+	defer resp.Body.Close()
+	var answer struct {
+		Data output.DTO `json:"data"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&answer))
+	assert.Equal(t, output.DTO{Method: "execute", Text: "begun\none\ntwo\nthree\n", Next: 20, Running: true}, answer.Data)
 }

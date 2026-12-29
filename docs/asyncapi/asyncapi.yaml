@@ -80,6 +80,19 @@ channels:
       runtime:
         $ref: '#/components/messages/ArrowRuntimeMessage'
 
+  runtimeOutput:
+    address: /v0/runtime/{namespace}/output
+    description: >
+      What one method of one arrow prints. Sends what is there from the since
+      query on, then what is printed, then one ended message when the run is
+      over. Values of sensitive variables are replaced.
+    parameters:
+      namespace:
+        $ref: '#/components/parameters/Namespace'
+    messages:
+      output:
+        $ref: '#/components/messages/OutputMessage'
+
   consoleLogs:
     address: /v0/console/logs
     description: >
@@ -92,6 +105,12 @@ channels:
         $ref: '#/components/messages/ConsoleLogMessage'
 
 operations:
+  receiveRuntimeOutput:
+    action: receive
+    channel:
+      $ref: '#/channels/runtimeOutput'
+    summary: What a method prints, until its run ends
+
   receiveConsoleLogs:
     action: receive
     channel:
@@ -154,6 +173,12 @@ components:
       payload:
         $ref: '#/components/schemas/CollectionEvent'
 
+    OutputMessage:
+      name: Output
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/OutputEvent'
+
     ConsoleLogMessage:
       name: ConsoleLog
       contentType: application/json
@@ -167,6 +192,24 @@ components:
         $ref: '#/components/schemas/ArrowRuntime'
 
   schemas:
+    OutputEvent:
+      type: object
+      required:
+        - event
+      properties:
+        event:
+          type: string
+          enum: [output, ended]
+        text:
+          type: string
+          description: What was printed. Left out when nothing was.
+        next:
+          type: integer
+          description: The offset to go on from, as the since of a new connection.
+        reset:
+          type: boolean
+          description: What was sent before doesn't belong to what comes.
+
     ConsoleFrame:
       type: object
       required:

@@ -155,6 +155,13 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	ReadOutput(
+		ctx context.Context,
+		ns domain.Namespace,
+		method string,
+		since int64,
+		wait bool,
+	) (domainRuntime.Output, error)
 }
 
 type runtimeRepository struct {
@@ -164,6 +171,7 @@ type runtimeRepository struct {
 	axRuntime             asynx.Asynx[domainRuntime.ArrowRuntime]
 	reconcileBadge        func(ctx context.Context, ns domain.Namespace) error
 	wizard                wizardPkg.Wizard
+	getArrow              GetArrowFn
 	hasDependents         HasDependentsFn
 	listArrows            ListArrowsFn
 	listRuntimeAggregates ListRuntimeAggregatesFn
@@ -201,6 +209,7 @@ func New(
 		Hooks:                 runtimeinternal.NewHooks(axRuntime),
 		axRuntime:             axRuntime,
 		wizard:                w,
+		getArrow:              getArrow,
 		netbridge:             nb,
 		hasDependents:         hasDependents,
 		listArrows:            listArrows,
@@ -330,6 +339,54 @@ func (s *runtimeRepository) GetRuntime(
 		return nil, readfault.Of(ns, err)
 	}
 	return &got, nil
+}
+
+func (s *runtimeRepository) ReadOutput(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	since int64,
+	wait bool,
+) (domainRuntime.Output, error) {
+	row, err := s.GetRuntime(ctx, ns)
+	if err != nil {
+		return domainRuntime.Output{}, fmt.Errorf("read output: %w", err)
+	}
+	if row == nil {
+		return domainRuntime.Output{}, fmt.Errorf("read output: %s has not run: %w", ns, apperrors.ErrOutputNotFound)
+	}
+	arrow, err := s.getArrow(ctx, ns)
+	if err != nil {
+		return domainRuntime.Output{}, fmt.Errorf("read output: %w", apperrors.FromRead(err))
+	}
+
+	output, err := s.wizard.ReadOutput(ctx, wizardPkg.OutputQuery{
+		Namespace: ns,
+		Method:    method,
+		Since:     since,
+		Wait:      wait,
+		Secrets:   secretsOf(arrow, row),
+	})
+	if errors.Is(err, wizardPkg.ErrNoOutput) {
+		return domainRuntime.Output{}, fmt.Errorf("%w: %w", apperrors.ErrOutputNotFound, err)
+	}
+	if err != nil {
+		return domainRuntime.Output{}, fmt.Errorf("read output of %s: %w", ns, err)
+	}
+	return output, nil
+}
+
+func secretsOf(
+	arrow *domain.Arrow,
+	row *domainRuntime.ArrowRuntime,
+) []string {
+	var secrets []string
+	for _, variable := range arrow.Variables {
+		if variable.Sensitive {
+			secrets = append(append(secrets, variable.Default), row.ValuesOf(variable.Name)...)
+		}
+	}
+	return secrets
 }
 
 func (s *runtimeRepository) ListenEnded(

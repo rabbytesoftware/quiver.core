@@ -62,6 +62,7 @@ func TestDescribe_NamedErrors(
 		"ErrInvalidPairingCode":   {apperrors.ErrInvalidPairingCode, "invalid_pairing_code", "invalid or expired pairing code"},
 		"ErrUnauthorized":         {apperrors.ErrUnauthorized, "unauthorized", "unauthorized"},
 		"ErrNoSurface":            {apperrors.ErrNoSurface, "no_surface", "arrow has no open surface"},
+		"ErrOutputNotFound":       {apperrors.ErrOutputNotFound, "output_not_found", "method has no output"},
 		"ErrExecutionSuperseded":  {apperrors.ErrExecutionSuperseded, "execution_superseded", "internal error"},
 	}
 	named := map[string]string{}

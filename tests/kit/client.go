@@ -449,6 +449,31 @@ func (c *Client) DialConsoleLogs(
 	return conn, resp.Body.Close()
 }
 
+func (c *Client) ReadOutput(
+	ns string,
+	query string,
+) *http.Response {
+	c.t.Helper()
+	resp, err := c.http.Get(c.url("/v0/runtime/" + url.PathEscape(ns) + "/output" + query))
+	if err != nil {
+		c.t.Fatalf("Client.ReadOutput: do request: %v", err)
+	}
+	return resp
+}
+
+func (c *Client) FollowOutput(
+	ns string,
+	query string,
+) (*websocket.Conn, error) {
+	c.t.Helper()
+	wsURL := strings.Replace(c.baseURL, "http://", "ws://", 1) + "/v0/runtime/" + url.PathEscape(ns) + "/output" + query
+	conn, resp, err := unixWSDialer(c.socketPath).Dial(wsURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	return conn, resp.Body.Close()
+}
+
 func (c *Client) url(path string) string {
 	return c.baseURL + path
 }

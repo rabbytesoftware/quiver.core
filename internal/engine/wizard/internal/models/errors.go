@@ -25,3 +25,5 @@ var ErrShuttingDown = errors.New("wizard: shutting down")
 // validator gap, or a path that bypasses validation, must degrade to "not
 // detected" rather than to a silent install.
 var ErrVacuousProbe = errors.New("wizard: probe has nothing to verify")
+
+var ErrNoOutput = errors.New("wizard: the method has no output")

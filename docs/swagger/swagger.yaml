@@ -1138,6 +1138,19 @@ definitions:
     - ProtocolTCP
     - ProtocolUDP
     - ProtocolTCPUDP
+  output.DTO:
+    properties:
+      method:
+        type: string
+      next:
+        type: integer
+      reset:
+        type: boolean
+      running:
+        type: boolean
+      text:
+        type: string
+    type: object
   platform.DTO:
     properties:
       platform:
@@ -2429,6 +2442,65 @@ paths:
           schema:
             $ref: '#/definitions/libs.ErrResponse'
       summary: Execute method
+      tags:
+      - runtime
+  /runtime/{ns}/output:
+    get:
+      description: 'Answers what the newest run of a method printed, normal and error
+        output together, from the offset since on. since 0 answers the newest 256
+        KB. next is the offset to go on from. reset is true when since is beyond the
+        end, because the output was cut or a new run began: the newest text is answered
+        then. running says whether that run still goes on. Values of variables the
+        manifest declares sensitive are replaced. With wait the answer comes once
+        there is something new or the run ended. With a WebSocket upgrade the output
+        is followed: `output` messages, then one `ended`.'
+      parameters:
+      - description: Arrow namespace
+        in: path
+        name: ns
+        required: true
+        type: string
+      - default: execute
+        description: Method name (install | uninstall | execute | stop | update |
+          <custom>)
+        in: query
+        name: method
+        type: string
+      - default: 0
+        description: Offset to read from
+        in: query
+        name: since
+        type: integer
+      - default: false
+        description: Answer only once there is something new
+        in: query
+        name: wait
+        type: boolean
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/libs.QueryResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/output.DTO'
+              type: object
+        "400":
+          description: since or wait is invalid
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "404":
+          description: Arrow not found, or the method has no output
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Read what a method printed
       tags:
       - runtime
   /search:

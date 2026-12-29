@@ -15,6 +15,7 @@ type Wizard struct {
 	ShutdownFn   func(ctx context.Context) error
 	PathStatusFn func(ctx context.Context) (wizard.PathStatus, error)
 	SetupPathFn  func(ctx context.Context) (wizard.PathStatus, error)
+	ReadOutputFn func(ctx context.Context, query wizard.OutputQuery) (domainRuntime.Output, error)
 	DropOutputFn func(ctx context.Context, ns domain.Namespace)
 	BlockStart   chan struct{}
 }
@@ -59,6 +60,16 @@ func (m *Wizard) Shutdown(ctx context.Context) error {
 		return m.ShutdownFn(ctx)
 	}
 	return nil
+}
+
+func (m *Wizard) ReadOutput(
+	ctx context.Context,
+	query wizard.OutputQuery,
+) (domainRuntime.Output, error) {
+	if m.ReadOutputFn != nil {
+		return m.ReadOutputFn(ctx, query)
+	}
+	return domainRuntime.Output{}, nil
 }
 
 func (m *Wizard) DropOutput(

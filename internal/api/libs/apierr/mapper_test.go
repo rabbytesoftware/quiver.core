@@ -39,6 +39,7 @@ func TestFailureOf_Statuses(
 		{apperrors.ErrInvalidPairingCode, http.StatusBadRequest, "invalid_pairing_code"},
 		{apperrors.ErrUnauthorized, http.StatusUnauthorized, "unauthorized"},
 		{apperrors.ErrNoSurface, http.StatusServiceUnavailable, "no_surface"},
+		{apperrors.ErrOutputNotFound, http.StatusNotFound, "output_not_found"},
 		{apperrors.ErrExecutionSuperseded, http.StatusInternalServerError, "execution_superseded"},
 		{deptree.ErrCyclicDependency, http.StatusConflict, "cyclic_dependency"},
 		{errors.New("unexpected"), http.StatusInternalServerError, "internal"},

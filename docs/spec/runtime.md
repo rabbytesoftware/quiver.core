@@ -222,6 +222,8 @@ Who only reads the file holds nothing.
 
 **The limit** is 8 MB. While a run is on, also one that was taken back after a restart, the wizard looks every second, and cuts a file above it down to its last 1 MB, from the start of a line on. A line that is printed in that very moment may be lost or come before older ones. Nobody looks while Core is down, or at a program Core couldn't take back (`detached`).
 
+**Reading** (`wizard.ReadOutput`) opens the file anew each time, from an offset on, and holds nothing in between. A caller may let it wait: it then looks four times a second, until there is something new, the run ended or the caller left. The repository finds the row and names the values that are secret; they are taken out of the text here. The contract is in [http-api.md](http-api.md).
+
 **Without the file the program runs all the same.** When it can't be made or opened (no rights, a full disk), what is printed is thrown away, Core's log says so, and the step ends with its shell.
 
 On Linux a script that writes to `/dev/stderr` or `/dev/stdout` by path opens the file anew and empties it. `>&2` doesn't.

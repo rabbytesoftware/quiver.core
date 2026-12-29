@@ -14,3 +14,16 @@ type DepSyncInfo struct {
 	AddedDeps   []domain.Namespace
 	RemovedDeps []domain.Namespace
 }
+
+func (r *ArrowRuntime) ValuesOf(
+	variable string,
+) []string {
+	var values []string
+	for run := r.Execution; run != nil; run = run.Stopping {
+		values = append(values, run.Variables[variable])
+	}
+	if r.LastReturn != nil {
+		values = append(values, r.LastReturn.Variables[variable])
+	}
+	return values
+}

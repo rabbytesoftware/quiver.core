@@ -2,18 +2,23 @@ package handlers_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/mocks"
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/output"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/runtime/handlers"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
@@ -296,4 +301,209 @@ func decodeRuntimes(t *testing.T, body []byte) []apidto.ArrowRuntimeDTO {
 	}
 	require.NoError(t, json.Unmarshal(body, &one))
 	return []apidto.ArrowRuntimeDTO{one.Data}
+}
+
+type askedOutput struct {
+	ns     domain.Namespace
+	method string
+	since  int64
+	wait   bool
+}
+
+func printing(
+	parts chan domainRuntime.Output,
+	asked chan<- askedOutput,
+	err error,
+) *mocks.RuntimeService {
+	return &mocks.RuntimeService{ReadOutputFn: func(ctx context.Context, ns domain.Namespace, method string, since int64, wait bool) (domainRuntime.Output, error) {
+		asked <- askedOutput{ns: ns, method: method, since: since, wait: wait}
+		select {
+		case part := <-parts:
+			return part, err
+		case <-ctx.Done():
+			return domainRuntime.Output{}, ctx.Err()
+		}
+	}}
+}
+
+func outputServer(
+	t *testing.T,
+	svc *mocks.RuntimeService,
+) *httptest.Server {
+	t.Helper()
+	h, r := setup(svc)
+	r.GET("/v0/runtime/:ns/output", func(c *gin.Context) {
+		if websocket.IsWebSocketUpgrade(c.Request) {
+			h.FollowOutput(c)
+			return
+		}
+		h.ReadOutput(c)
+	})
+	srv := httptest.NewServer(r)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+const outputPath = "/v0/runtime/github.com%2Fuser%2Frepo/output"
+
+func bodyOf(
+	t *testing.T,
+	url string,
+) (int, string) {
+	t.Helper()
+	resp, err := http.Get(url)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	return resp.StatusCode, string(body)
+}
+
+func TestReadOutput(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name   string
+		query  string
+		err    error
+		asked  []askedOutput
+		status int
+		body   string
+	}{
+		{
+			name: "execute from the start", asked: []askedOutput{{"github.com/user/repo", "_execute", 0, false}}, status: http.StatusOK,
+			body: `{"success":true,"error":null,"data":{"method":"execute","text":"hi\n","next":3,"reset":false,"running":true}}`,
+		},
+		{
+			name: "a method of its own, waiting", query: "?method=backup&since=7&wait=true",
+			asked: []askedOutput{{"github.com/user/repo", "backup", 7, true}}, status: http.StatusOK,
+			body: `{"success":true,"error":null,"data":{"method":"backup","text":"hi\n","next":3,"reset":false,"running":true}}`,
+		},
+		{
+			name: "never ran", err: apperrors.ErrOutputNotFound, asked: []askedOutput{{"github.com/user/repo", "_execute", 0, false}}, status: http.StatusNotFound,
+			body: `{"success":false,"error":"method has no output","code":"output_not_found","namespace":"github.com/user/repo"}`,
+		},
+		{name: "no offset", query: "?since=-1", status: http.StatusBadRequest, body: `{"success":false,"error":"since must be an offset","namespace":"github.com/user/repo"}`},
+		{name: "no choice", query: "?wait=maybe", status: http.StatusBadRequest, body: `{"success":false,"error":"wait must be true or false","namespace":"github.com/user/repo"}`},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			parts, asked := make(chan domainRuntime.Output, 1), make(chan askedOutput, 1)
+			parts <- domainRuntime.Output{Text: "hi\n", Next: 3, Running: true}
+			srv := outputServer(t, printing(parts, asked, tc.err))
+
+			status, body := bodyOf(t, srv.URL+outputPath+tc.query)
+
+			assert.Equal(t, tc.status, status)
+			assert.JSONEq(t, tc.body, body)
+			close(asked)
+			var questions []askedOutput
+			for question := range asked {
+				questions = append(questions, question)
+			}
+			assert.Equal(t, tc.asked, questions)
+		})
+	}
+}
+
+func TestReadOutput_AClientThatLeftGetsNoAnswer(
+	t *testing.T,
+) {
+	h, _ := setup(printing(nil, make(chan askedOutput, 1), nil))
+	ctx, leave := context.WithCancel(t.Context())
+	leave()
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+
+	h.ReadOutput(c)
+
+	assert.Empty(t, w.Body.String())
+}
+
+func follow(
+	t *testing.T,
+	srv *httptest.Server,
+	query string,
+) (*websocket.Conn, *http.Response, error) {
+	t.Helper()
+	return websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+outputPath+query, nil)
+}
+
+func TestFollowOutput_UntilTheRunEnds(
+	t *testing.T,
+) {
+	parts, asked := make(chan domainRuntime.Output, 4), make(chan askedOutput, 4)
+	parts <- domainRuntime.Output{Text: "one\n", Next: 4, Running: true}
+	parts <- domainRuntime.Output{Reset: true, Running: true}
+	parts <- domainRuntime.Output{Text: "two\n", Next: 4, Running: true}
+	parts <- domainRuntime.Output{Next: 4}
+	conn, _, err := follow(t, outputServer(t, printing(parts, asked, nil)), "")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	var events []output.EventDTO
+	for {
+		var event output.EventDTO
+		if conn.ReadJSON(&event) != nil {
+			break
+		}
+		events = append(events, event)
+	}
+
+	assert.Equal(t, []output.EventDTO{
+		{Event: "output", Text: "one\n", Next: 4},
+		{Event: "output", Reset: true},
+		{Event: "output", Text: "two\n", Next: 4},
+		{Event: "ended"},
+	}, events)
+	assert.Equal(t, askedOutput{"github.com/user/repo", "_execute", 0, false}, <-asked)
+	assert.Equal(t, askedOutput{"github.com/user/repo", "_execute", 4, true}, <-asked)
+	assert.Equal(t, askedOutput{"github.com/user/repo", "_execute", 0, true}, <-asked)
+}
+
+func TestFollowOutput_AClientThatLeavesEndsTheReading(
+	t *testing.T,
+) {
+	left := make(chan error, 1)
+	first := true
+	svc := &mocks.RuntimeService{ReadOutputFn: func(ctx context.Context, _ domain.Namespace, _ string, _ int64, _ bool) (domainRuntime.Output, error) {
+		if first {
+			first = false
+			return domainRuntime.Output{Text: "one\n", Next: 4, Running: true}, nil
+		}
+		<-ctx.Done()
+		left <- ctx.Err()
+		return domainRuntime.Output{}, ctx.Err()
+	}}
+	conn, _, err := follow(t, outputServer(t, svc), "")
+	require.NoError(t, err)
+
+	require.NoError(t, conn.Close())
+
+	assert.ErrorIs(t, <-left, context.Canceled)
+}
+
+func TestFollowOutput_IsRefusedBeforeTheUpgrade(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name  string
+		query string
+		want  int
+	}{
+		{name: "never ran", want: http.StatusNotFound},
+		{name: "no offset", query: "?since=x", want: http.StatusBadRequest},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			parts := make(chan domainRuntime.Output, 1)
+			parts <- domainRuntime.Output{}
+
+			_, resp, err := follow(t, outputServer(t, printing(parts, make(chan askedOutput, 1), apperrors.ErrOutputNotFound)), tc.query)
+
+			require.Error(t, err)
+			assert.Equal(t, tc.want, resp.StatusCode)
+		})
+	}
 }
