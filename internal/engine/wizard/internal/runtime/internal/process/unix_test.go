@@ -98,12 +98,14 @@ func TestUnixProcess_Stop_InvalidState(t *testing.T) {
 }
 
 func TestUnixProcess_StatusTransitions(t *testing.T) {
-	proc := startTestProcess(t, "echo hello")
+	word := newWordPipe(t)
+	proc := startTestProcess(t, "read go < "+word.path)
 
 	if proc.Status() != models.StatusRunning {
 		t.Errorf("initial Status = %v, want %v", proc.Status(), models.StatusRunning)
 	}
 
+	word.say(t, "go\n")
 	proc.Wait(context.Background())
 
 	if proc.Status() != models.StatusFinished {

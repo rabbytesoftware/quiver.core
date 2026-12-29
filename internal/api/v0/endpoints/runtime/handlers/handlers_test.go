@@ -423,8 +423,9 @@ func TestFollowOutput_UntilTheRunEnds(
 	parts <- domainRuntime.Output{Text: "a lot at\n", Next: 14}
 	parts <- domainRuntime.Output{Text: "the end\n", Next: 22}
 	parts <- domainRuntime.Output{Next: 22}
-	conn, _, err := follow(t, outputServer(t, printing(parts, asked, nil)), "")
+	conn, resp, err := follow(t, outputServer(t, printing(parts, asked, nil)), "")
 	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
 	t.Cleanup(func() { _ = conn.Close() })
 
 	var events []output.EventDTO
@@ -468,8 +469,9 @@ func TestFollowOutput_AClientThatLeavesEndsTheReading(
 		left <- ctx.Err()
 		return domainRuntime.Output{}, ctx.Err()
 	}}
-	conn, _, err := follow(t, outputServer(t, svc), "")
+	conn, resp, err := follow(t, outputServer(t, svc), "")
 	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
 
 	require.NoError(t, conn.Close())
 
@@ -495,6 +497,7 @@ func TestFollowOutput_IsRefusedBeforeTheUpgrade(
 			_, resp, err := follow(t, outputServer(t, printing(parts, make(chan askedOutput, 1), apperrors.ErrOutputNotFound)), tc.query)
 
 			require.Error(t, err)
+			require.NoError(t, resp.Body.Close())
 			assert.Equal(t, tc.want, resp.StatusCode)
 		})
 	}

@@ -45,3 +45,13 @@ func (p wordPipe) next(
 	}
 	return line
 }
+
+func (p wordPipe) say(
+	t *testing.T,
+	word string,
+) {
+	t.Helper()
+	if _, err := p.pipe.WriteString(word); err != nil {
+		t.Fatalf("WriteString() error = %v", err)
+	}
+}

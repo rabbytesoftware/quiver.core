@@ -26,6 +26,7 @@ func TestRead(
 		{name: "from the start", printed: "one\ntwo\n", want: part.Part{Text: "one\ntwo\n", Next: 8}},
 		{name: "the newest whole lines", printed: "first\nsecond\nlast\n", from: part.Newest, want: part.Part{Text: "last\n", Next: 18}},
 		{name: "the newest of one long line", printed: "0123456789abc", from: part.Newest, want: part.Part{Text: "3456789abc", Next: 13}},
+		{name: "the newest is the end of one long line", printed: "0123456789abc\n", from: part.Newest, want: part.Part{Text: "456789abc\n", Next: 14}},
 		{name: "the newest when all fits", printed: "one\n", from: part.Newest, want: part.Part{Text: "one\n", Next: 4}},
 		{name: "from an offset on", printed: "one\ntwo", from: 4, want: part.Part{Text: "two", Next: 7}},
 		{name: "whole lines when there is more", printed: "one\ntwo\nthirteen\n", from: 4, want: part.Part{Text: "two\n", Next: 8}},
@@ -66,6 +67,18 @@ func TestRead_NoCutShowsAnythingOfASecret(
 		}
 		assert.Equal(t, "aaaaaaaa[redacted]bbbbbbbbbbbbb[redacted]cc", shown, size)
 	}
+}
+
+func TestRead_AProgramEmptiedItMeanwhile(
+	t *testing.T,
+) {
+	path := filepath.Join(t.TempDir(), "output.log")
+	require.NoError(t, os.WriteFile(path, []byte("new\n"), 0o600))
+
+	got, err := part.Read(path, 20, 10, true, []string{"hunter22"})
+
+	require.NoError(t, err)
+	assert.Empty(t, got.Text)
 }
 
 func TestRead_WhatCannotBeRead(

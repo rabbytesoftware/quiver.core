@@ -13,7 +13,7 @@ import (
 func watch(
 	output *os.File,
 	path string,
-) (awaitReleased func(), forget func(), err error) {
+) (awaitReleased, forget func(), err error) {
 	asking, err := os.Open(filepath.Clean(path))
 	if err != nil {
 		return nil, nil, err

@@ -179,6 +179,22 @@ func TestBegin_WhatCouldNotBeRemovedBeforeGoesLater(
 	assert.Equal(t, []string{kept}, filesIn(t, logs, ".log"))
 }
 
+func TestBegin_ARunWithoutAFileDoesNotTurnTheOffsetsBack(
+	t *testing.T,
+) {
+	o := output.New(inFolder(t.TempDir()))
+	path := o.Begin(t.Context(), execute(), over())
+	say(t, path, "old\n")
+	blocked := strings.TrimSuffix(path, ".0.log") + ".json.new"
+	require.NoError(t, os.MkdirAll(blocked, 0o700))
+	require.Empty(t, o.Begin(t.Context(), execute(), over()))
+	require.NoError(t, os.Remove(blocked))
+
+	say(t, o.Begin(t.Context(), execute(), over()), "a longer text\n")
+
+	assert.Equal(t, domainRuntime.Output{Text: "a longer text\n", Next: 19, Reset: true}, read(t, o, since(4)))
+}
+
 func TestDrop_RemovesWhatOneArrowPrinted(
 	t *testing.T,
 ) {

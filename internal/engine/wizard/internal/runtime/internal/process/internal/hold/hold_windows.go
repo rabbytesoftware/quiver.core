@@ -16,7 +16,7 @@ const askEvery = 250 * time.Millisecond
 func watch(
 	_ *os.File,
 	path string,
-) (awaitReleased func(), forget func(), err error) {
+) (awaitReleased, forget func(), err error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, nil, err

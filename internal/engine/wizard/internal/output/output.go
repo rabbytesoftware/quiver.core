@@ -114,6 +114,8 @@ func (o *output) Drop(
 	ctx context.Context,
 	ns domain.Namespace,
 ) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
 	folder, err := o.folder()
 	if err == nil {
 		err = sweep(folder, short(ns.String())+".")
@@ -141,7 +143,6 @@ func (o *output) begin(
 		start = before.Start + sizeOf(before.File) + 1
 	}
 	base := strings.TrimSuffix(notePath, noteSuffix)
-	_ = os.Remove(notePath)
 	file := base + "." + strconv.FormatInt(start, 10) + ".log"
 	if err := os.WriteFile(file, nil, fileMode); err != nil {
 		return "", fmt.Errorf("new output: %w", err)

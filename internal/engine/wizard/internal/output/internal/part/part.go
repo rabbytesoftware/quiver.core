@@ -44,7 +44,7 @@ func Read(
 		return Part{}, fmt.Errorf("read output: %w", err)
 	}
 
-	first := int(from - start)
+	first := min(len(window), int(from-start))
 	last := min(len(window), first+int(size))
 	if isNewest && from > 0 {
 		first += lineStartIn(window[first:last])
@@ -68,7 +68,11 @@ func marginOf(
 func lineStartIn(
 	text []byte,
 ) int {
-	return bytes.IndexByte(text, '\n') + 1
+	_, lines, _ := bytes.Cut(text, []byte("\n"))
+	if len(lines) == 0 {
+		return 0
+	}
+	return len(text) - len(lines)
 }
 
 func wholeIn(

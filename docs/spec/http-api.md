@@ -351,7 +351,7 @@ Pure WebSocket endpoints — `dispatch` is not used because there is no REST equ
 
 A run has its output from the moment on at which `active_run` shows a `pid`. Between the 202 of the POST and that, the output of the run before is still there, or none. An `_install` or `_update` that is repeated after a checksum mismatch is two runs here.
 
-**Secrets.** The values of the variables the manifest declares `sensitive` become `[redacted]`, each line of a longer one by itself, wherever `since` points. A secret that begins before `since` isn't shown from there on. Values of fewer than 4 characters stay, and so does what a program prints in another form (encoded, or broken over two lines), and what a dependency exports.
+**Secrets.** The values of the variables the manifest declares `sensitive` become `[redacted]`, each line of a longer one by itself, wherever `since` points. A secret that begins before `since` isn't shown from there on. Values of fewer than 4 characters stay, and so does what a program prints in another form (encoded, or broken over two lines), what a dependency exports, and a value this run doesn't know: one that was given to an earlier run, isn't carried on, and is printed from a file of the app's own, for example.
 
 Errors: 400 (`since` is invalid), 404 (`not_found`: no such arrow; `output_not_found`: the method never ran, or its output was removed), 500. With `Upgrade: websocket` it is followed: [websocket.md §3.5](websocket.md#35-output-channel--v0runtimenamespaceoutput).
 
