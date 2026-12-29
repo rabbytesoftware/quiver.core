@@ -2186,6 +2186,9 @@ const docTemplate = `{
         "config.Arrows": {
             "type": "object",
             "properties": {
+                "app_watch_interval": {
+                    "type": "string"
+                },
                 "auto_retry": {
                     "$ref": "#/definitions/config.ArrowAutoRetry"
                 },

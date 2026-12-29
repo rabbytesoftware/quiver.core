@@ -17,6 +17,8 @@ definitions:
     type: object
   config.Arrows:
     properties:
+      app_watch_interval:
+        type: string
       auto_retry:
         $ref: '#/definitions/config.ArrowAutoRetry'
       extract_max_bytes:

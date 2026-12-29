@@ -2,6 +2,7 @@ package vault
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -798,4 +799,22 @@ func TestVault_Close_ThenPutUnindexedArrow_Succeeds(t *testing.T) {
 	require.NoError(t, v.Close())
 
 	assert.NoError(t, v.PutArrow(context.Background(), "github.com/u/r@v1", testManifest))
+}
+
+func TestFindWorkDir_OnlyLooks(
+	t *testing.T,
+) {
+	v := newTestVault(t)
+	ns := domain.Namespace("github.com/user/repo@stable")
+
+	_, missing := v.FindWorkDir(t.Context(), ns)
+	_, invalid := v.FindWorkDir(t.Context(), "")
+	made, err := v.WorkDir(t.Context(), ns)
+	require.NoError(t, err)
+	found, err := v.FindWorkDir(t.Context(), ns)
+
+	require.NoError(t, err)
+	assert.Equal(t, made, found)
+	require.ErrorIs(t, missing, fs.ErrNotExist)
+	assert.ErrorIs(t, invalid, ErrInvalidNamespace)
 }

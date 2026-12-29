@@ -34,6 +34,11 @@ type Vault interface {
 		ns domain.Namespace,
 	) (string, error)
 
+	FindWorkDir(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (string, error)
+
 	// PutArrow also creates the namespace workdir as a side effect.
 	PutArrow(
 		ctx context.Context,

@@ -24,6 +24,7 @@ func changedConfig() ConfigData {
 			AutoRetry:            ArrowAutoRetry{Enabled: false, Retries: 99},
 			VersionCheckTTL:      "1s",
 			VersionCheckInterval: "1s",
+			AppWatchInterval:     "9s",
 			SelfUpdateChannel:    "rc",
 			ExtractMaxBytes:      1,
 		},
@@ -60,6 +61,7 @@ func TestKeys_CoverEveryDocumentedSetting(t *testing.T) {
 		"arrows.auto_retry.retries",
 		"arrows.version_check_ttl",
 		"arrows.version_check_interval",
+		"arrows.app_watch_interval",
 		"arrows.self_update_channel",
 		"arrows.extract_max_bytes",
 		"search.per_provider_limit",
@@ -147,6 +149,15 @@ func TestSetField_DecodesEveryType(t *testing.T) {
 			want: func(c ConfigData) bool { return c.Arrows.VersionCheckInterval == "0s" },
 		},
 		{
+			key: "arrows.app_watch_interval",
+			raw: `"0s"`,
+			want: func(
+				c ConfigData,
+			) bool {
+				return c.Arrows.AppWatchInterval == "0s"
+			},
+		},
+		{
 			key:  "manifold.fletcher.enabled",
 			raw:  "true",
 			want: func(c ConfigData) bool { return c.Manifold.Fletcher.Enabled },
@@ -217,6 +228,11 @@ func TestValidate_ReportsOffendingKey(t *testing.T) {
 		{"version check ttl", func(c *ConfigData) { c.Arrows.VersionCheckTTL = "" }, "arrows.version_check_ttl"},
 		{"version check interval", func(c *ConfigData) { c.Arrows.VersionCheckInterval = "-1h" }, "arrows.version_check_interval"},
 		{"version check interval unreadable", func(c *ConfigData) { c.Arrows.VersionCheckInterval = "often" }, "arrows.version_check_interval"},
+		{"app watch interval", func(
+			c *ConfigData,
+		) {
+			c.Arrows.AppWatchInterval = "-5s"
+		}, "arrows.app_watch_interval"},
 		{"extract max bytes", func(c *ConfigData) { c.Arrows.ExtractMaxBytes = 0 }, "arrows.extract_max_bytes"},
 		{"per provider limit", func(c *ConfigData) { c.Search.PerProviderLimit = 0 }, "search.per_provider_limit"},
 		{"fetch concurrency", func(c *ConfigData) { c.Search.FetchConcurrency = 0 }, "search.fetch_concurrency"},
