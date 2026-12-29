@@ -1,6 +1,7 @@
 package arrows
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"net/http"
@@ -127,7 +128,7 @@ func (h *Handlers) Update(
 }
 
 // @Summary      Switch arrow to another version
-// @Description  Makes the arrow follow another selector of its repository: a channel, a constraint, a tag, a branch or a commit. The arrow gets its new name with its folder and its last run, and is then updated to the release the selector points at. The answer comes once that update began (202), or once the row was exchanged when nothing was installed (200), and names the new row. When the update fails, the old name comes back with the old version. The switch goes on when the client leaves.
+// @Description  Makes the arrow follow another selector of its repository: a channel, a constraint, a tag, a branch or a commit. The arrow gets its new name with its folder and its last run, and is then updated to the release the selector points at. The answer comes once that update began (202), or once the row was exchanged when nothing was installed (200), and names the new row. When the update cannot begin or fails, the arrow keeps the new name with the old version, and asking again tries the update again; namespace in the answer is always the row the arrow has now. The switch goes on when the client leaves.
 // @Tags         arrows
 // @Accept       json
 // @Produce      json
@@ -158,7 +159,7 @@ func (h *Handlers) Switch(
 	}
 	row, updating, err := h.svc.Switch(c.Request.Context(), ns, selector, req.Variables)
 	if err != nil {
-		libs.WriteFailure(c, err, string(ns))
+		libs.WriteFailure(c, err, string(cmp.Or(row, ns)))
 		return
 	}
 	status := http.StatusAccepted

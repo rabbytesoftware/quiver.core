@@ -825,23 +825,26 @@ func TestBeginInstall_ChecksumMismatch_ArrowUnreadableAfterRefresh_FailsWithoutR
 	assert.EqualValues(t, 1, starts.Load())
 }
 
-func TestInherit_TheOtherNameIsReady(
+func TestTakeOver_TheOtherNameIsReadyWithItsEntries(
 	t *testing.T,
 ) {
-	axRuntime := newTestAsynxRuntime(t)
+	noDisk := errors.New("no disk")
+	lastRun := &domainRuntime.Return{Method: domain.MethodExecute}
 	f := catToFuncs(&runtimeMocks.MockArrow{})
-	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	axRuntime, w, folders := newTestAsynxRuntime(t), &mocks.Wizard{}, &mocks.Vault{WorkDirValue: "/folder"}
+	lc, err := runtime.New(nil, nil, axRuntime, w, nil, nil, folders, f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, domain.CurrentOS(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, nil)
 	require.NoError(t, err)
-	want := domainRuntime.ArrowRuntime{Ref: testNs(), State: domain.ArrowStateReady, LastReturn: &domainRuntime.Return{Method: domain.MethodExecute}}
+	row := &domain.Arrow{Namespace: testNs()}
 
-	require.NoError(t, lc.Inherit(t.Context(), want))
+	require.NoError(t, lc.TakeOver(t.Context(), row, lastRun))
+
 	got, err := lc.GetRuntime(t.Context(), testNs())
 	require.NoError(t, err)
-	assert.Equal(t, &want, got)
-
-	want.Execution = &domainRuntime.Execution{}
-	require.ErrorIs(t, lc.Inherit(t.Context(), want), apperrors.ErrStateViolation)
-	want.Execution = nil
-	require.NoError(t, axRuntime.Shutdown(t.Context()))
-	assert.Error(t, lc.Inherit(t.Context(), want))
+	assert.Equal(t, &domainRuntime.ArrowRuntime{Ref: testNs(), State: domain.ArrowStateReady, LastReturn: lastRun}, got)
+	assert.Equal(t, []string{"/folder"}, w.PlacedIn)
+	folders.WorkDirErr = noDisk
+	require.ErrorIs(t, lc.TakeOver(t.Context(), row, nil), noDisk)
+	_, err = axRuntime.Send(t.Context(), setRuntimeStateCmd{ns: testNs(), state: domain.ArrowStateInstalling})
+	require.NoError(t, err)
+	assert.ErrorIs(t, lc.TakeOver(t.Context(), row, nil), apperrors.ErrStateViolation)
 }

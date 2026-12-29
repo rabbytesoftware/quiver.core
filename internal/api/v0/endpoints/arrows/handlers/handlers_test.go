@@ -798,7 +798,8 @@ func TestSwitch(
 		},
 		{
 			name: "the new name is taken", path: path, body: `{"selector":"nightly","variables":{"PORT":"8080"}}`, err: apperrors.ErrAlreadyExists,
-			want: http.StatusConflict,
+			want:   http.StatusConflict,
+			answer: `{"success":false,"namespace":"github.com/user/repo@nightly","code":"already_exists","error":"already exists"}`,
 		},
 		{name: "no namespace", path: "/v0/arrow/nonsense/switch", body: `{"selector":"nightly"}`, want: http.StatusBadRequest},
 		{name: "no JSON", path: path, body: "nightly", want: http.StatusBadRequest},

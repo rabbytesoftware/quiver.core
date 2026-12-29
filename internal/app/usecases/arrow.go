@@ -229,7 +229,7 @@ func (u *arrowUsecase) Switch(
 	userVars map[string]string,
 ) (row domain.Namespace, updating bool, err error) {
 	if err := rejectReservedVariables(userVars); err != nil {
-		return "", false, fmt.Errorf("switch: %w", err)
+		return ns, false, fmt.Errorf("switch: %w", err)
 	}
 	ctx, end := whileRunning(u.running, ctx)
 	defer end()

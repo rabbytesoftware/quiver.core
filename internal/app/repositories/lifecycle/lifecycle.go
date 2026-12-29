@@ -129,17 +129,12 @@ func New(
 	arrow Arrow,
 	runtime Runtime,
 	graph Graph,
-	finishRemovals func(ctx context.Context) error,
 ) Lifecycle {
 	targets := bracket.NewTargets()
 	inFlight := commits.New()
-	var switcher switching.Switcher
-	settler := settle.New(arrow, runtime, targets, inFlight, settle.WithSwitchBack(func(ctx context.Context, ns domain.Namespace, succeeded bool) bool {
-		return switcher.Ended(ctx, ns, succeeded)
-	}))
+	settler := settle.New(arrow, runtime, targets, inFlight)
 	depsRunner := deps.New(arrow, runtime, graph, targets, settler.OnUpdateEnded)
 	updater := bracket.NewUpdater(arrow, runtime, targets, settler, depsRunner)
-	switcher = switching.New(arrow, runtime, graph, targets, inFlight, updater, finishRemovals)
 
 	return &lifecycle{
 		runtime:  runtime,
@@ -149,7 +144,7 @@ func New(
 		deps:     depsRunner,
 		updater:  updater,
 		advancer: bracket.NewAdvancer(arrow, runtime, graph, targets),
-		switcher: switcher,
+		switcher: switching.New(arrow, runtime, graph, targets, inFlight, updater),
 	}
 }
 

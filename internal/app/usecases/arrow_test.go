@@ -20,7 +20,7 @@ import (
 
 // newArrowUC wires the usecase to a real lifecycle over the same mocks.
 func newArrowUC(a *ucmocks.MockArrow, g *ucmocks.MockGraph, rt *ucmocks.MockRuntime) ArrowUsecase {
-	return NewArrowUsecase(a, g, rt, lifecycle.New(a, rt, g, nil))
+	return NewArrowUsecase(a, g, rt, lifecycle.New(a, rt, g))
 }
 
 // --- tests ---

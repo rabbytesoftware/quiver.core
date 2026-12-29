@@ -33,9 +33,7 @@ func (s *runtimeRepository) forgetRow(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	outside, release := outsideHandler(ctx)
-	defer release()
-	refused := s.axRuntime.Forget(outside, ns.String())
+	refused := s.axRuntime.Forget(ctx, ns.String())
 	if refused == nil {
 		return nil
 	}

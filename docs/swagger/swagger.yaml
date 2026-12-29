@@ -1745,8 +1745,9 @@ paths:
         its folder and its last run, and is then updated to the release the selector
         points at. The answer comes once that update began (202), or once the row
         was exchanged when nothing was installed (200), and names the new row. When
-        the update fails, the old name comes back with the old version. The switch
-        goes on when the client leaves.'
+        the update cannot begin or fails, the arrow keeps the new name with the old
+        version, and asking again tries the update again; namespace in the answer
+        is always the row the arrow has now. The switch goes on when the client leaves.'
       parameters:
       - description: Arrow namespace (e.g. github.com/user/repo@stable)
         in: path

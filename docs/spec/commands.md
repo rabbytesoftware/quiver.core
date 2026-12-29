@@ -56,8 +56,7 @@ Removal is performed via `axArrow.Forget(namespace)`, not a dedicated command. T
 
 | Command | Event Name | Snapshot | Validates | Aggregate Identity |
 |---|---|---|---|---|
-| `AddArrow` | `arrow.added.<ns>` | yes | `current == nil` (aggregate must not exist) | namespace |
-| `SaveArrow` | `arrow.added.<ns>` | yes | none: writes over a row that is there | the whole row |
+| `AddArrow` | `arrow.added.<ns>` | yes | `current == nil` (aggregate must not exist), unless `Replaces` is set: a switch writes the row of the new name | namespace |
 | `SetUserInstalled` | `arrow.user_installed.<ns>` | yes | `current != nil` | namespace |
 | `MarkInstalled` | `arrow.installed.<ns>` | yes | `current != nil` | namespace |
 | `MarkUninstalled` | `arrow.uninstalled.<ns>` | yes | `current != nil` | namespace |
@@ -119,7 +118,6 @@ Lifecycle methods are constants in the `domain` package: `MethodInstall`, `Metho
 | `RestartExecution` | `runtime.step_advanced.<ns>` | yes | `Execution != nil` and its id is the current one |
 | `RecordPID` | `runtime.pid_recorded.<ns>` | yes | `Execution != nil` |
 | `RecordDetached` | `runtime.detached.<ns>` | yes | current state has a transition to `detached` |
-| `Inherit` | `runtime.recovered.<ns>` | yes | nothing runs in either runtime |
 | `RecoverInterrupted` | `runtime.recovered.<ns>` | yes | current state is transient (`installing`, `uninstalling`, `updating`, `running`, `stopping`, `draining`) |
 | `MarkOutdated` | `runtime.outdated.<ns>` | yes | aggregate absent OR state is `ready` |
 

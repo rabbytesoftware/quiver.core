@@ -25,11 +25,6 @@ type MockArrow struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	AdmitWorkDirMoveFn func(
-		ctx context.Context,
-		from domain.Namespace,
-		to domain.Namespace,
-	) error
 	MoveWorkDirFn func(
 		ctx context.Context,
 		from domain.Namespace,
@@ -172,9 +167,10 @@ func (m *MockArrow) Advance(
 }
 
 type MockRuntime struct {
-	InheritFn func(
+	TakeOverFn func(
 		ctx context.Context,
-		rt domainRuntime.ArrowRuntime,
+		row *domain.Arrow,
+		lastRun *domainRuntime.Return,
 	) error
 	BeginInstallFn func(
 		ctx context.Context,
@@ -423,17 +419,6 @@ func (m *MockArrow) Remove(
 	return nil
 }
 
-func (m *MockArrow) AdmitWorkDirMove(
-	ctx context.Context,
-	from domain.Namespace,
-	to domain.Namespace,
-) error {
-	if m.AdmitWorkDirMoveFn != nil {
-		return m.AdmitWorkDirMoveFn(ctx, from, to)
-	}
-	return nil
-}
-
 func (m *MockArrow) MoveWorkDir(
 	ctx context.Context,
 	from domain.Namespace,
@@ -465,12 +450,13 @@ func (m *MockArrow) Save(
 	return nil
 }
 
-func (m *MockRuntime) Inherit(
+func (m *MockRuntime) TakeOver(
 	ctx context.Context,
-	rt domainRuntime.ArrowRuntime,
+	row *domain.Arrow,
+	lastRun *domainRuntime.Return,
 ) error {
-	if m.InheritFn != nil {
-		return m.InheritFn(ctx, rt)
+	if m.TakeOverFn != nil {
+		return m.TakeOverFn(ctx, row, lastRun)
 	}
 	return nil
 }

@@ -151,9 +151,10 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
-	Inherit(
+	TakeOver(
 		ctx context.Context,
-		rt domainRuntime.ArrowRuntime,
+		row *domain.Arrow,
+		lastRun *domainRuntime.Return,
 	) error
 	Forget(
 		ctx context.Context,
@@ -168,6 +169,7 @@ type runtimeRepository struct {
 	axRuntime             asynx.Asynx[domainRuntime.ArrowRuntime]
 	reconcileBadge        func(ctx context.Context, ns domain.Namespace) error
 	wizard                wizardPkg.Wizard
+	vault                 vault.Vault
 	hasDependents         HasDependentsFn
 	listArrows            ListArrowsFn
 	listRuntimeAggregates ListRuntimeAggregatesFn
@@ -205,6 +207,7 @@ func New(
 		Hooks:                 runtimeinternal.NewHooks(axRuntime),
 		axRuntime:             axRuntime,
 		wizard:                w,
+		vault:                 v,
 		netbridge:             nb,
 		hasDependents:         hasDependents,
 		listArrows:            listArrows,
@@ -368,7 +371,15 @@ func (s *runtimeRepository) ReconcileVersionBadge(
 // a Runtime built by New, so none of MarkPreinstalled's construction-order
 // constraint applies here.
 func (s *runtimeRepository) MarkReady(ctx context.Context, ns domain.Namespace) error {
-	_, err := s.axRuntime.SendWait(ctx, runtimecmds.RecordPreinstalled{Namespace: ns})
+	return s.markReady(ctx, ns, nil)
+}
+
+func (s *runtimeRepository) markReady(
+	ctx context.Context,
+	ns domain.Namespace,
+	lastRun *domainRuntime.Return,
+) error {
+	_, err := s.axRuntime.SendWait(ctx, runtimecmds.RecordPreinstalled{Namespace: ns, LastReturn: lastRun})
 	if err == nil {
 		return nil
 	}
@@ -378,16 +389,18 @@ func (s *runtimeRepository) MarkReady(ctx context.Context, ns domain.Namespace) 
 	return fmt.Errorf("mark ready %s: %w", ns, err)
 }
 
-func (s *runtimeRepository) Inherit(
+func (s *runtimeRepository) TakeOver(
 	ctx context.Context,
-	rt domainRuntime.ArrowRuntime,
+	row *domain.Arrow,
+	lastRun *domainRuntime.Return,
 ) error {
-	_, err := s.axRuntime.SendWait(ctx, runtimecmds.Inherit{Runtime: rt})
-	if errors.Is(err, asynxModels.ErrValidation) {
-		return fmt.Errorf("inherit %s: %w", rt.Ref, apperrors.ErrStateViolation)
+	if err := s.markReady(ctx, row.Namespace, lastRun); err != nil {
+		return err
 	}
+	folder, err := s.vault.WorkDir(ctx, row.Namespace)
 	if err != nil {
-		return fmt.Errorf("inherit %s: %w", rt.Ref, err)
+		return fmt.Errorf("take over %s: %w", row.Namespace, err)
 	}
+	s.wizard.PlaceEntries(ctx, row, folder)
 	return nil
 }

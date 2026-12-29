@@ -209,22 +209,17 @@ func (s *SwitchingSuite) command(
 	return filepath.Join(bin, "switched")
 }
 
-func (s *SwitchingSuite) assertOldVersion(
+func (s *SwitchingSuite) assertOldVersionWorks(
 	env *kit.Env,
 	tc *kit.TypedClient,
 	stable string,
 	beta string,
 ) {
-	s.waitSettled(tc, stable, "v1.0.0")
-	kit.WaitForList(s.T(), tc, "the new name gone", wait, func(rows []dto.ArrowListItemDTO, _ int) bool {
-		return !slices.ContainsFunc(rows, func(row dto.ArrowListItemDTO) bool {
-			return slices.ContainsFunc(row.Versions, func(version dto.InstalledVersionItemDTO) bool { return version.Ref == "beta" })
-		})
-	})
-	s.assertGone(tc, env, beta)
-	s.assertFile(filepath.Join(s.folder(env, stable), "save"), "kept")
+	s.waitSettled(tc, beta, "v1.0.0")
+	s.assertGone(tc, env, stable)
+	s.assertFile(filepath.Join(s.folder(env, beta), "save"), "kept")
 	s.assertFile(s.command(env), "v1.0.0\n")
-	s.Equal(http.StatusAccepted, tc.Execute(stable, "execute", nil))
+	s.Equal(http.StatusAccepted, tc.Execute(beta, "execute", nil))
 }
 
 func (s *SwitchingSuite) TestSwitch_AnInstalledArrow_KeepsWhatIsThePersons() {
@@ -260,7 +255,7 @@ func (s *SwitchingSuite) TestSwitch_AnInstalledArrow_KeepsWhatIsThePersons() {
 	}
 }
 
-func (s *SwitchingSuite) TestSwitch_ADownloadThatFails_BringsTheOldVersionBack() {
+func (s *SwitchingSuite) TestSwitch_ADownloadThatFails_LeavesTheOldVersionWorking() {
 	stable, beta := s.released(withUpdate(unreachable))
 	env := s.NewEnv()
 	tc := env.TypedClient(s.T())
@@ -269,23 +264,31 @@ func (s *SwitchingSuite) TestSwitch_ADownloadThatFails_BringsTheOldVersionBack()
 	_, status := tc.Switch(stable, "beta", nil)
 
 	s.Require().Equal(http.StatusAccepted, status)
-	back := kit.WaitForDetail(s.T(), tc, stable, "the old name with the failed run", wait, func(d dto.ArrowDetailDTO, status int) bool {
-		return status == http.StatusOK && d.LastReturn != nil && d.LastReturn.Method == domain.MethodUpdate
+	failed := kit.WaitForDetail(s.T(), tc, beta, "the failed run", wait, func(d dto.ArrowDetailDTO, _ int) bool {
+		return d.LastReturn != nil && d.LastReturn.Method == domain.MethodUpdate
 	})
-	s.Equal("failed", back.LastReturn.Outcome)
-	s.assertOldVersion(env, tc, stable, beta)
+	s.Equal("failed", failed.LastReturn.Outcome)
+	s.assertOldVersionWorks(env, tc, stable, beta)
 }
 
-func (s *SwitchingSuite) TestSwitch_AValueThatIsMissing_BringsTheOldVersionBack() {
+func (s *SwitchingSuite) TestSwitch_AValueThatIsMissing_CanBeGivenTheNextTime() {
 	stable, beta := s.released(withUpdate(needy, "KEY"))
 	env := s.NewEnv()
 	tc := env.TypedClient(s.T())
 	s.install(env, tc, stable, nil)
 
-	_, status := tc.Switch(stable, "beta", nil)
+	row, refused := tc.Switch(stable, "beta", nil)
+	s.Equal(http.StatusUnprocessableEntity, refused)
+	s.Equal(beta, row)
+	s.waitSettled(tc, beta, "v1.0.0")
+	s.assertFile(s.command(env), "v1.0.0\n")
+	_, again := tc.Switch(beta, "beta", map[string]string{"KEY": "given"})
+	s.Require().Equal(http.StatusAccepted, again)
 
-	s.Equal(http.StatusUnprocessableEntity, status)
-	s.assertOldVersion(env, tc, stable, beta)
+	s.waitSettled(tc, beta, "v2.0.0-beta.1")
+	_, followed := tc.Switch(beta, "beta", nil)
+	s.Equal(http.StatusConflict, followed)
+	s.assertGone(tc, env, stable)
 }
 
 func (s *SwitchingSuite) TestSwitch_ARunThatEndsItsOwnClient_GoesOn() {

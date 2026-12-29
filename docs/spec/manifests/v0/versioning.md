@@ -46,53 +46,48 @@ repository's default channel (§6) — so the identity exists from day one.
 
 `POST /v0/arrow/{ns}/switch` makes `crowbar@stable` follow another selector, such as
 `crowbar@nightly-latest`. A row's selector never changes, so the arrow gets another row: first the
-new name, then an **update** of it to the release the selector points at. When the update fails,
-the old name comes back. Every installed arrow is switched this way, and nothing is uninstalled.
-The order is in `lifecycle/internal/switching`:
+new name, then an **update** of it to the release the selector points at. Every installed arrow is
+switched this way, and nothing is uninstalled. The order is in `lifecycle/internal/switching`:
 
 | | Step | When Core ends after it |
 |---|---|---|
 | 1 | Admit it, resolve the selector and read its manifest. Nothing is written | Nothing changed |
-| 2 | `Arrow.Save` writes the new row: the old one with the new selector and its kind | Both rows, the old one installed. Switch again |
-| 3 | `vault.MoveWorkDir` renames the folder | The same |
-| 4 | `Runtime.Inherit` gives the new row the state and the last run | Both rows read installed. Switch again |
-| 5 | The old runtime is forgotten, which frees its ports | The new row is installed, the old one isn't. Switch again |
-| 6 | The old row is removed | Only the new row, with the old version. Update it |
-| 7 | The update (§8.2, `Updater.UpdateTo`): stage the manifest, sync the dependencies, begin the steps | As for any update that is cut off: the new row is `absent`, with the folder. Install it |
-| 8 | Its end is settled as for any update | The new row, outdated. Update it |
+| 2 | `vault.MoveWorkDir` renames the folder | The old row says installed, its folder has the new name. Switch again |
+| 3 | `Arrow.Save` writes the new row: the old one with the new selector and its kind | Both rows, the old one installed. Switch again |
+| 4 | `Runtime.TakeOver` marks the new row ready with the last run, and places its commands and shortcuts for the new folder | Both rows read installed. Switch again |
+| 5 | The old runtime is forgotten, which frees its ports, and the old row removed | The old version, installed and working under the new name |
+| 6 | The update (§8.2, `Updater.UpdateTo`): stage the manifest, sync the dependencies, run the steps, settle | As for any update that is cut off |
 
-The name comes first because a run places links with the full path of the folder: renaming the
-folder after it would leave them pointing at nothing. When both rows are there, a row with the
-same install time as the old one is known as its copy, and asking again goes on from there. A row
-that has no install time (a program that was found and not installed) can't be told apart then:
-the switch is refused until one of the two is removed. A commit is never outdated, so after an end
-of Core between steps 6 and 7 no update to it is offered: switch to it from another selector.
+**From step 5 on the new name stays, also when the update fails.** The old version then works under
+it, and the arrow follows the new version, which couldn't be installed yet. Its last return says
+why. Update it, switch to the same selector again, or switch back.
 
-**When it fails.** An update that doesn't begin, or whose steps fail, is followed by steps 2 to 6
-the other way round. The old row is written as it was, its folder has its old name and its links
-are valid again, and the failed run is its last return. A row that was in the library under the
-new name is put back too. The new name stays when the old one can't come back: somebody runs the
-arrow already or has installed the old name again, a program holds the folder, or Core ended before
-it could. Then the row is outdated, and its links are dead until its next update. It also stays when
-the steps ended well but the release moved meanwhile (§8.2, step 7).
+**A switch to the selector a row has already** only updates it, when the release the selector
+points at isn't the installed one. That also goes on with a switch that Core's end cut off after
+step 5, and works for a commit, to which no update is ever offered.
+
+When both rows read installed, one with the same install time as the old one is known as its copy,
+and the switch goes on. A row without an install time (a program that was found and not installed)
+can't be told apart, and the switch is refused until one of the two is removed.
 
 **What refuses it.** Only an arrow at rest switches (`ready`, `outdated`, or not installed), and not
 while an update of it settles. An arrow others depend on is refused as its removal is. So is a new
 version that is installed. One that is only in the library is used, unless its folder and the old
 one both have files. The new version must have a target for this computer. A folder that can't be
-renamed, on Windows because a program in it runs, is refused with nothing changed.
+renamed, on Windows because a program in it runs, is refused. The rename is the first change, so
+all of these leave everything as it was.
 
 **What goes along.** The folder with everything in it, when the arrow was installed and last used,
 whether the user asked for it, and its last run. So the values a person set go along by the rule of
 every update, and what the request brings wins. Port numbers don't: ports are held by the full
-name, so the old ones are freed and the new row asks for the defaults of its manifest. After a
-failed switch the old row asks again too.
+name, so the old ones are freed and the new row asks for the defaults of its manifest.
 
 **What an update means here.** A version without `update:` steps runs its `install:` steps again,
 in place. An older version runs its own `update:` steps on a newer install. What the old version
 put outside its folder stays, as with every update.
 
 An arrow that isn't installed has nothing to update: its row is exchanged and keeps the folder.
+
 ---
 
 ## 2. Selectors

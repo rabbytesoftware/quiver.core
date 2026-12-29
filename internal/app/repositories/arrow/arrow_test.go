@@ -3,9 +3,6 @@ package arrow_test
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -1948,46 +1945,4 @@ func TestMoveWorkDir_AFolderThatIsTaken_IsAConflict(
 			assert.Equal(t, [][2]domain.Namespace{{installedNs, absentNs}}, folders.MovedWorkDirs)
 		})
 	}
-}
-
-func TestAdmitWorkDirMove_OnlyTwoFoldersWithFilesAreAConflict(
-	t *testing.T,
-) {
-	testCases := []struct {
-		name string
-		full []domain.Namespace
-		want error
-	}{
-		{name: "neither has files"},
-		{name: "only the old one", full: []domain.Namespace{installedNs}},
-		{name: "only the new one", full: []domain.Namespace{absentNs}},
-		{name: "both", full: []domain.Namespace{installedNs, absentNs}, want: apperrors.ErrAlreadyExists},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			folders, err := vault.New(t.TempDir(), t.TempDir(), time.Hour)
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = folders.Close() })
-			for _, ns := range tc.full {
-				dir, err := folders.WorkDir(t.Context(), ns)
-				require.NoError(t, err)
-				require.NoError(t, os.WriteFile(filepath.Join(dir, "save"), []byte("mine"), 0o600))
-			}
-			cat := arrowRepo.NewTestable(&arrowStoreMocks.MockCQRS{}, newTestAsynxArrow(t), folders, nil)
-
-			require.ErrorIs(t, cat.AdmitWorkDirMove(t.Context(), installedNs, absentNs), tc.want)
-			require.ErrorIs(t, cat.AdmitWorkDirMove(t.Context(), "nonsense", installedNs), brokenIf(tc.full, installedNs))
-			require.ErrorIs(t, cat.AdmitWorkDirMove(t.Context(), installedNs, "nonsense"), vault.ErrInvalidNamespace)
-		})
-	}
-}
-
-func brokenIf(
-	full []domain.Namespace,
-	ns domain.Namespace,
-) error {
-	if slices.Contains(full, ns) {
-		return vault.ErrInvalidNamespace
-	}
-	return nil
 }

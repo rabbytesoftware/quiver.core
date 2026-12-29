@@ -555,10 +555,13 @@ func TestSave_WritesOverWhatIsThere(
 	cat := newTestable(&arrowStoreMocks.MockCQRS{}, axArrow, nil, nil)
 
 	for _, readme := range []string{"one", "two"} {
-		require.NoError(t, cat.Save(t.Context(), domain.Arrow{Namespace: testNs(), Readme: readme}))
+		at := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+		want := domain.Arrow{Namespace: testNs(), Readme: readme, UserInstalled: true, InstalledAt: at, LastUsedAt: at.Add(time.Hour)}
+		require.NoError(t, cat.Save(t.Context(), want))
 		got, err := axArrow.Get(t.Context(), testNs().String())
 		require.NoError(t, err)
-		assert.Equal(t, readme, got.Readme)
+		assert.Equal(t, want, got)
 	}
-	assert.ErrorIs(t, cat.Save(t.Context(), domain.Arrow{}), apperrors.ErrStateViolation)
+	require.NoError(t, axArrow.Shutdown(t.Context()))
+	assert.Error(t, cat.Save(t.Context(), domain.Arrow{Namespace: testNs()}))
 }

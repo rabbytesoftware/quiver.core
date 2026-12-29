@@ -51,8 +51,6 @@ type cascadeService struct {
 	mu     sync.Mutex
 	wg     sync.WaitGroup
 	closed bool
-
-	draining sync.Mutex
 }
 
 // New builds a Cascade backed by db — the same handle the arrow and graph read
@@ -98,8 +96,6 @@ func (c *cascadeService) tryAddDrain() (func(), bool) {
 }
 
 func (c *cascadeService) Drain(ctx context.Context) error {
-	c.draining.Lock()
-	defer c.draining.Unlock()
 	pending, err := c.store.Pending(ctx)
 	if err != nil {
 		return fmt.Errorf("cascade: list pending: %w", err)

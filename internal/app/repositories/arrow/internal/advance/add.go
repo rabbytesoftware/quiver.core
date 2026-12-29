@@ -63,7 +63,9 @@ func (a *advancer) Save(
 	ctx context.Context,
 	row domain.Arrow,
 ) error {
-	return mapSendErr("save", row.Namespace, a.sendRetryingConflicts(ctx, arrowcmds.SaveArrow{Row: row}))
+	command := a.addOf(ctx, row.Namespace, &row)
+	command.LastUsedAt, command.Replaces = row.LastUsedAt, true
+	return mapSendErr("save", row.Namespace, a.sendRetryingConflicts(ctx, command))
 }
 
 func (a *advancer) AddDependency(
@@ -103,8 +105,17 @@ func (a *advancer) create(
 	ns domain.Namespace,
 	arrow *domain.Arrow,
 ) error {
+	_, err := a.axArrow.SendWait(ctx, a.addOf(ctx, ns, arrow))
+	return err
+}
+
+func (a *advancer) addOf(
+	ctx context.Context,
+	ns domain.Namespace,
+	arrow *domain.Arrow,
+) arrowcmds.AddArrow {
 	stars, checkedAt := a.store.KnownStars(ctx, ns)
-	_, err := a.axArrow.SendWait(ctx, arrowcmds.AddArrow{
+	return arrowcmds.AddArrow{
 		Namespace:      ns,
 		ArrowMeta:      arrow.ArrowMeta,
 		Variables:      arrow.Variables,
@@ -118,8 +129,7 @@ func (a *advancer) create(
 		StarsCheckedAt: checkedAt,
 		InstalledAt:    arrow.InstalledAt,
 		Usage:          arrow.Usage,
-	})
-	return err
+	}
 }
 
 func mapCreateErr(

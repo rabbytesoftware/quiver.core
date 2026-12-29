@@ -20,7 +20,7 @@ import (
 // newUC wires the usecase to a real lifecycle over the same mocks, so a test
 // observes what reaches the repositories.
 func newUC(a *ucmocks.MockArrow, rt *ucmocks.MockRuntime, g *ucmocks.MockGraph) RuntimeUsecase {
-	return NewRuntimeUsecase(a, rt, lifecycle.New(a, rt, g, nil))
+	return NewRuntimeUsecase(a, rt, lifecycle.New(a, rt, g))
 }
 
 func TestRuntimeNewUsecase_DoesNotPanic(t *testing.T) {

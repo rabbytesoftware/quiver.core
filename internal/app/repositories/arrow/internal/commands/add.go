@@ -25,6 +25,8 @@ type AddArrow struct {
 	StarsCheckedAt time.Time
 	InstalledAt    time.Time
 	Usage          *diskusage.Usage
+	LastUsedAt     time.Time
+	Replaces       bool
 }
 
 func (c AddArrow) AggregateID() string {
@@ -42,7 +44,7 @@ func (c AddArrow) ShouldSnapshot() bool {
 func (c AddArrow) Validate(
 	current *domain.Arrow,
 ) error {
-	if current != nil {
+	if current != nil && !c.Replaces {
 		return fmt.Errorf("add arrow: %w", asynxModels.ErrValidation)
 	}
 	return nil
@@ -65,5 +67,6 @@ func (c AddArrow) EmitEvent(
 		StarsCheckedAt: c.StarsCheckedAt,
 		InstalledAt:    c.InstalledAt,
 		Usage:          c.Usage,
+		LastUsedAt:     c.LastUsedAt,
 	}
 }

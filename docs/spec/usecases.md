@@ -50,14 +50,13 @@ Each repository owns exactly one Asynx aggregate (or in `Graph`'s case, a derive
 
 ### 2.1 Arrow repository
 
-Public methods (selected): `Add`, `AddDependency`, `ResolveRelease` (what a selector would install, writing nothing), `Save` (a whole row as it is), `Adopt`, `AdoptInstalled`, `Remove`, `Forget`, `Get`, `Exists`, `List`, `GetDetail`, `GetManifest`, `ResolveManifest`, `ResolveFoundManifest`, `ResolveCatalogued`, `Search`, `CheckAvailable`, `CheckVersionNow`, `TargetUnmoved`, `RefreshToTarget`, `Advance`, `ValidateManifest`, `MarkInstalled`, `MarkUninstalled`, `MarkLastUsed`, `MeasureUsage`, `AdmitWorkDirMove`, `MoveWorkDir`, `ListChannels`, `Shutdown`, plus the `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks.
+Public methods (selected): `Add`, `AddDependency`, `ResolveRelease` (what a selector would install, writing nothing), `Save` (a whole row, also over one that is there), `Adopt`, `AdoptInstalled`, `Remove`, `Forget`, `Get`, `Exists`, `List`, `GetDetail`, `GetManifest`, `ResolveManifest`, `ResolveFoundManifest`, `ResolveCatalogued`, `Search`, `CheckAvailable`, `CheckVersionNow`, `TargetUnmoved`, `RefreshToTarget`, `Advance`, `ValidateManifest`, `MarkInstalled`, `MarkUninstalled`, `MarkLastUsed`, `MeasureUsage`, `MoveWorkDir`, `ListChannels`, `Shutdown`, plus the `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks.
 
 Commands sent (one file each in `internal/commands/`; see [commands.md](commands.md)):
 
 | Command | Event | Notes |
 |---------|-------|-------|
 | `AddArrow` | `arrow.added.<ns>` | Carries the full manifest plus `DirectInstall` (UserInstalled), `SelectorKind` and the initial `Resolved`. Validation rejects if the aggregate already exists. |
-| `SaveArrow` | `arrow.added.<ns>` | Writes a whole row as it is, also over one that is there. For a switch, in both directions. |
 | `SetUserInstalled` | `arrow.user_installed.<ns>` | Promotes an existing dep-installed arrow to user-installed when the user explicitly adds or adopts it. |
 | `MarkInstalled` / `MarkUninstalled` | `arrow.installed.<ns>` / `arrow.uninstalled.<ns>` | Stamp / clear `InstalledAt`, sent from the runtime projection after `_install` / `_uninstall` succeeds. |
 | `MarkLastUsed` | `arrow.last_used.<ns>` | Stamps `LastUsedAt` after a successful `_execute`. |
@@ -110,7 +109,6 @@ Commands (one file each in `internal/commands/`):
 | `RecordPID` | `runtime.pid_recorded.<ns>` | unchanged | Sent on `EventKindPID` from the wizard. |
 | `EndExecution` | `runtime.ended.<ns>` | per-method state machine (`stateAfterEnd`) | Sent after the wizard execution finishes. |
 | `RecordDetached` | `runtime.detached.<ns>` | `detached` | Sent during recovery when the program lives but can\'t be followed: no saved start time, or an interface. |
-| `Inherit` | `runtime.recovered.<ns>` | as handed in | Gives a runtime to another version of the arrow. For a switch, in both directions; refused while something runs. |
 | `RecoverInterrupted` | `runtime.recovered.<ns>` | `absent` or `ready` (per `stableStateFor`), `running` for a stop whose program was saved | Resets transient states after a crash. |
 
 Every Begin* method follows the same pattern: call `assembler.Assemble(ctx, ns, method, vars)` to produce `ResolvedExecution` (steps, vars, AvailableIn, work dir), then `axRuntime.Send` the corresponding command. They live in `internal/launch`. The assembler they use is wrapped by `internal/assembler/planned.go`, which adds the steps the wizard plans. Validation errors are mapped to `apperrors.ErrStateViolation`, naming the operation and the state the arrow is in.
@@ -462,9 +460,7 @@ An update never creates a new aggregate. `PATCH /v0/arrow/{ns}` (`ArrowUsecase.U
 
 `POST /v0/arrow/{ns}/switch` (`ArrowUsecase.Switch` → `lifecycle.Switch`) renames the arrow and then updates it toward the release of its new selector (`Updater.UpdateTo`, the bracket of §8.1 with the release handed in). The steps, what a failure of each leaves and what goes along are in [manifests/v0/versioning.md §1.1](manifests/v0/versioning.md).
 
-The switch remembers the old row in memory until the update ended. The settling asks it first (`settle.WithSwitchBack` → `Switcher.Ended`): after a failed run it brings the old name back, and the settling leaves the row alone; otherwise the settling commits or restores as always. A removed row's runtime is forgotten in the background (`cascade`), so the switch waits for that (`Cascade.Drain`) before it writes a runtime: a late one would delete what it just wrote.
-
-The request holds the old row's bracket and counts as a commit in flight until the update began, so a graceful shutdown waits for it. It goes on when its client leaves and ends together with Core: the usecase gives it a context that Core's own ends (`whileRunning`). The renaming, and bringing the old name back, are written to their end even then.
+The request counts as a commit in flight until the update began, so a graceful shutdown waits for it. It goes on when its client leaves and ends together with Core: the usecase gives it a context that Core's own ends (`whileRunning`). The renaming is written to its end even then.
 
 ---
 

@@ -264,21 +264,19 @@ Body: `{"selector": "nightly", "variables": {"PORT": "8080"}}`. `selector` is wh
 | Installed | **202** once its update began. The run is on `/v0/runtime` under the new name |
 | Only in the library | **200**. The row was exchanged and nothing is installed |
 
-`namespace` in the answer is the new row, and the old name is gone by then. The request takes as long as the install of the new dependencies, not as long as the update, and the switch goes on when the client leaves.
+`namespace` in the answer is the row the arrow has now, **in an error too**. The request takes as long as the install of the new dependencies, not as long as the update, and it goes on when the client leaves.
 
-**When the update fails after the 202**, the run ends as `failed` under the new name, then the old row is back on `/v0/arrow` and the new one is removed. `last_return` of the old row is the failed run.
-
-After an error the arrow is as it was, under its old name:
+When the update can't begin or fails, the arrow keeps the new name with the old version installed and working. Asking for the same selector again tries the update again.
 
 | Status | Code | When |
 |---|---|---|
 | 400 | `invalid_namespace` | `selector` names nothing the repository has. A body that isn't JSON or has no `selector`, and a reserved variable, are 400 too |
 | 404 | `not_found` | The arrow isn't in the library, or the version can't be found |
-| 409 | `already_exists` | The new version is installed already or is the one it follows, or both versions have a folder with files. A new name that is only in the library is no reason to refuse |
+| 409 | `already_exists` | The new version is installed already, or both versions have a folder with files. A new name that is only in the library is no reason to refuse, and neither is the selector the arrow has, as long as another release is installed |
 | 422 | `state_violation` | The arrow isn't at rest, or an update of it settles |
 | 422 | `dependents_exist` | Another arrow depends on it. `detail.namespaces` says who |
 | 422 | `platform_not_supported` | The new version has no target for this computer |
-| 422 | `missing_variable` | The update needs a value nobody gave |
+| 422 | `missing_variable` | The update needs a value nobody gave. The arrow has the new name already: ask again with the value |
 | 422 | `folder_in_use` | The arrow's folder can't be renamed, on Windows because a program in it runs |
 | 502 | `fetch_failed` | The repository can't be read |
 

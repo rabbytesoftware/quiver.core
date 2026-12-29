@@ -63,7 +63,6 @@ type world struct {
 	commits  commits.Commits
 	targets  bracket.Targets
 	switcher switching.Switcher
-	onUpdate func()
 }
 
 func newWorld(
@@ -105,7 +104,7 @@ func ranOnce(
 
 func (w *world) restart() {
 	w.switcher = switching.New(&arrows{world: w}, &runtimes{world: w}, &dependents{world: w},
-		w.targets, w.commits, &updates{world: w}, func(context.Context) error { return w.did("finish removals") })
+		w.targets, w.commits, &updates{world: w})
 }
 
 func (w *world) did(
@@ -135,14 +134,6 @@ func (w *world) begins(
 	require.NoError(t, err)
 	require.True(t, updating)
 	require.Equal(t, nightly, row)
-}
-
-func (w *world) ends(
-	outcome domainRuntime.ExecutionOutcome,
-) {
-	w.runtimes[nightly] = domainRuntime.ArrowRuntime{Ref: nightly, State: domain.ArrowStateReady, LastReturn: &domainRuntime.Return{
-		Method: domain.MethodUpdate, Outcome: outcome, Variables: map[string]string{"GREETING": "ahoy", "api": "9311"},
-	}}
 }
 
 func (w *arrows) ResolveCatalogued(
@@ -215,17 +206,6 @@ func (w *arrows) Remove(
 	return nil
 }
 
-func (w *arrows) AdmitWorkDirMove(
-	_ context.Context,
-	from domain.Namespace,
-	to domain.Namespace,
-) error {
-	if w.files[from] != "" && w.files[to] != "" {
-		return apperrors.ErrAlreadyExists
-	}
-	return nil
-}
-
 func (w *arrows) MoveWorkDir(
 	_ context.Context,
 	from domain.Namespace,
@@ -233,6 +213,9 @@ func (w *arrows) MoveWorkDir(
 ) error {
 	if err := w.did("move to " + to.Ref()); err != nil {
 		return err
+	}
+	if w.files[from] != "" && w.files[to] != "" {
+		return apperrors.ErrAlreadyExists
 	}
 	if w.files[from] != "" {
 		w.files[to] = w.files[from]
@@ -262,14 +245,15 @@ func (w *runtimes) GetRuntime(
 	return &rt, nil
 }
 
-func (w *runtimes) Inherit(
+func (w *runtimes) TakeOver(
 	_ context.Context,
-	rt domainRuntime.ArrowRuntime,
+	row *domain.Arrow,
+	lastRun *domainRuntime.Return,
 ) error {
-	if err := w.did("inherit " + rt.Ref.Ref()); err != nil {
+	if err := w.did("take over " + row.Namespace.Ref()); err != nil {
 		return err
 	}
-	w.runtimes[rt.Ref] = rt
+	w.runtimes[row.Namespace] = domainRuntime.ArrowRuntime{Ref: row.Namespace, State: domain.ArrowStateReady, LastReturn: lastRun}
 	return nil
 }
 
@@ -282,13 +266,6 @@ func (w *runtimes) Forget(
 	}
 	delete(w.runtimes, ns)
 	return nil
-}
-
-func (w *runtimes) ReconcileVersionBadge(
-	_ context.Context,
-	ns domain.Namespace,
-) error {
-	return w.did("badge " + ns.Ref())
 }
 
 func (w *dependents) GetDependents(
@@ -305,9 +282,6 @@ func (w *updates) UpdateTo(
 	vars map[string]string,
 ) error {
 	w.asked = vars
-	if w.onUpdate != nil {
-		w.onUpdate()
-	}
 	if err := w.did("update " + ns.Ref() + " to " + target.Ref); err != nil {
 		return err
 	}

@@ -659,3 +659,35 @@ func TestShelf_Windows_SetupPathBroadcasts(t *testing.T) {
 	assert.Equal(t, []string{f.Bin}, f.userPath())
 	assert.Equal(t, 1, f.UserPath.Broadcasts)
 }
+
+func TestShelf_Apply_AfterTheFolderWasRenamed_KeepsTheMovedApp(
+	t *testing.T,
+) {
+	mocks.RequireUnixHost(t)
+	for _, path := range []string{"${INSTALL_PATH}/Tool.app", domain.ExposeAuto} {
+		t.Run(path, func(t *testing.T) {
+			f := newFixture(t, "darwin")
+			before := f.Workdir(t, mocks.NsA)
+			mocks.WriteFile(t, filepath.Join(before, "Tool.app", "Contents", "MacOS", "tool"), "x", 0o755)
+			mocks.WriteFile(t, filepath.Join(before, "other"), "x", 0o755)
+			expose := domain.Expose{
+				CLI:     []domain.ExposeEntry{{Name: "tool", Path: "${INSTALL_PATH}/other"}},
+				Desktop: []domain.ExposeEntry{{Name: "Tool", Path: path}},
+			}
+			_, err := f.shelf.Apply(t.Context(), mocks.NsA, before, expose, domain.ArrowMedia{})
+			require.NoError(t, err)
+			next := mocks.NsA.WithRef("another")
+			after := filepath.Join(filepath.Dir(before), filepath.Base(string(next)))
+			require.NoError(t, os.Rename(before, after))
+
+			applied, err := f.shelf.Apply(t.Context(), next, after, expose, domain.ArrowMedia{})
+
+			require.NoError(t, err)
+			assert.Empty(t, applied.Refused)
+			assert.DirExists(t, filepath.Join(f.Apps[0], "Tool.app"))
+			link, err := os.Readlink(filepath.Join(f.Bin, "tool"))
+			require.NoError(t, err)
+			assert.Equal(t, filepath.Join(after, "other"), link)
+		})
+	}
+}

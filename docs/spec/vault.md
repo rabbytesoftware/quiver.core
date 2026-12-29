@@ -337,7 +337,7 @@ Every `Put*` writes to a temp file in the destination directory and `os.Rename`s
 | Arrow proven by discovery (tagged or unmarked pass), at the search's default branch | `PutArrow` with `Meta` | `discovery.verifyOne` |
 | Discovery candidate that definitively has no manifest (including one Fletcher refuses to build) | `PutArrowNotFound` | `discovery.verifyOne` |
 | Arrow removed (`Forget`) | `DeleteWorkDir` | `OnForget` projection in `arrow.go` |
-| Arrow switched to another version | `MoveWorkDir`, before the old row is removed | `arrow.MoveWorkDir`, called by `lifecycle/internal/switching` |
+| Arrow switched to another version | `MoveWorkDir`, before anything is written | `arrow.MoveWorkDir`, called by `lifecycle/internal/switching` |
 | Update staged / row advanced | `DeleteArrow(ns)` → `PutArrow(ns, manifest at target commit)` under the same identity | `arrow.RefreshToTarget`, `arrow.Advance` |
 | Collection followed / fetched | `PutCollection` | `collection.Get` (`fetchAndCache`, `resolveStale`) |
 | Collection unfollowed | `DeleteCollection` | `collection.Unfollow` |

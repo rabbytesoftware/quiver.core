@@ -26,7 +26,7 @@ func TestContainerNew_OnRuntimeEndedError(t *testing.T) {
 		},
 	}
 
-	err := lifecycle.New(&mocks.MockArrow{}, rt, &mocks.MockGraph{}, nil).Start()
+	err := lifecycle.New(&mocks.MockArrow{}, rt, &mocks.MockGraph{}).Start()
 
 	require.ErrorIs(t, err, expected)
 }
@@ -53,7 +53,7 @@ func TestContainerNew_WiresOnRuntimeEnded(t *testing.T) {
 		},
 	}
 
-	require.NoError(t, lifecycle.New(&mocks.MockArrow{}, rt, g, nil).Start())
+	require.NoError(t, lifecycle.New(&mocks.MockArrow{}, rt, g).Start())
 	require.NotNil(t, reaction, "the reaction to a runtime's end is subscribed")
 
 	reaction(context.Background(), domainRuntime.ArrowRuntime{
@@ -95,7 +95,7 @@ func TestLifecycle_VerbsReachTheRuntime(t *testing.T) {
 			return nil
 		},
 	}
-	lc := lifecycle.New(a, rt, &mocks.MockGraph{}, nil)
+	lc := lifecycle.New(a, rt, &mocks.MockGraph{})
 	ctx := context.Background()
 
 	began, err := lc.Install(ctx, row, nil)
@@ -126,14 +126,14 @@ func TestLifecycle_Recheck_AdvancesARowNothingIsInstalledFrom(t *testing.T) {
 		},
 	}
 
-	_, err := lifecycle.New(a, &mocks.MockRuntime{}, &mocks.MockGraph{}, nil).Recheck(context.Background(), row)
+	_, err := lifecycle.New(a, &mocks.MockRuntime{}, &mocks.MockGraph{}).Recheck(context.Background(), row)
 
 	require.NoError(t, err)
 	assert.Equal(t, []domain.Available{target}, advanced)
 }
 
 func TestLifecycle_NothingSettling_HoldsNoBadgeAndDrainsAtOnce(t *testing.T) {
-	lc := lifecycle.New(&mocks.MockArrow{}, &mocks.MockRuntime{}, &mocks.MockGraph{}, nil)
+	lc := lifecycle.New(&mocks.MockArrow{}, &mocks.MockRuntime{}, &mocks.MockGraph{})
 
 	assert.False(t, lc.Settling(row))
 	assert.False(t, lc.HoldBadge(row))
@@ -162,7 +162,7 @@ func TestLifecycle_Switch_ExchangesTheRow(
 		},
 	}
 
-	next, installing, err := lifecycle.New(a, &mocks.MockRuntime{}, &mocks.MockGraph{}, nil).Switch(t.Context(), row, "nightly", nil)
+	next, installing, err := lifecycle.New(a, &mocks.MockRuntime{}, &mocks.MockGraph{}).Switch(t.Context(), row, "nightly", nil)
 
 	require.NoError(t, err)
 	assert.False(t, installing)
