@@ -636,8 +636,9 @@ tools:
 Declaring an Arrow in `services:` implies install-time installation as well, but installing
 or updating starts none of them. They are started in dependency order before this Arrow's
 `execute:` begins, each time it runs, and stopped when its run is over and no other running
-Arrow needs them. Custom methods start no services, and nothing waits for a service to be
-ready to serve. If a service can't be started, this Arrow isn't either. The same
+Arrow needs them. Custom methods start no services, but their end stops unneeded ones too.
+Nothing waits for a service to be ready to serve. If a service can't be started, this Arrow
+isn't either. The same
 namespace must not appear in both `tools:` and `services:` within the same target —
 `ToolsServicesRule` raises `tools_services_overlap`.
 

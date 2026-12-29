@@ -121,7 +121,7 @@ The lifecycle repository (`app/repositories/lifecycle`) registers one further ca
 |---|---|
 | `Runtime.OnRuntimeEnded` | lifecycle `services.StopUnneeded`, then `deps.OnRuntimeEnded` — stops the services an ended run no longer needs, uninstalls orphaned dependencies (see [usecases.md §8.2 and §9](usecases.md)) and hands an update's end to the settling |
 
-First `services.StopUnneeded`: after an `_execute` or a custom method that ended, or a `_stop` that succeeded, each service of the arrow that no other running arrow needs is stopped. Then `deps.OnRuntimeEnded` dispatches on `rt.LastReturn.Method`:
+First `services.StopUnneeded`: after an `_execute` or a custom method that ended, or a `_stop` that left the arrow stopped, each service of the arrow that no other running arrow needs is stopped. Then `deps.OnRuntimeEnded` dispatches on `rt.LastReturn.Method`:
 
 - **`MethodStop`** → `onStopEnded` may auto-uninstall the just-stopped arrow if it was a non-user-installed dep with no remaining installed parents.
 - **`MethodUninstall`** → `onUninstallEnded` walks the dep plan and stops/uninstalls each non-user-installed dep with no other installed parents.
