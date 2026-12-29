@@ -77,8 +77,8 @@ func TestCheckAvailable_RecordsWhatALiveSnapshotFinds(t *testing.T) {
 			assert.Equal(t, tc.want, row.Available)
 			assert.Equal(t, installed, row.Resolved)
 			assert.Equal(t, []bool{tc.wantOutdated}, synced)
-			assert.Equal(t, 1, m.FreshSnapshotCalls, "the check must not answer from a cached snapshot")
-			assert.Zero(t, m.SnapshotCalls)
+			assert.Equal(t, 1, m.FreshSnapshotCalls(), "the check must not answer from a cached snapshot")
+			assert.Zero(t, m.SnapshotCalls())
 		})
 	}
 }
@@ -215,8 +215,8 @@ func TestTargetUnmoved(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
-			assert.Equal(t, 1, m.FreshSnapshotCalls)
-			assert.Zero(t, m.SnapshotCalls)
+			assert.Equal(t, 1, m.FreshSnapshotCalls())
+			assert.Zero(t, m.SnapshotCalls())
 		})
 	}
 }

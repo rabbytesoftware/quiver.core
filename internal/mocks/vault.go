@@ -2,6 +2,7 @@ package mocks
 
 import (
 	"context"
+	"sync"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
@@ -9,6 +10,8 @@ import (
 )
 
 type Vault struct {
+	mu sync.Mutex
+
 	GetArrowFile  vault.ManifestFile
 	GetArrowErr   error
 	PutArrowErr   error
@@ -81,6 +84,8 @@ func (m *Vault) PutArrow(
 	ns domain.Namespace,
 	file vault.ManifestFile,
 ) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.PutArrowCalls++
 	m.ArrowOps = append(m.ArrowOps, "put "+ns.String())
 	m.PutArrowFiles = append(m.PutArrowFiles, file)
@@ -92,6 +97,8 @@ func (m *Vault) PutArrowNotFound(
 	ns domain.Namespace,
 	commit string,
 ) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.PutArrowNotFoundCalls++
 	m.PutArrowNotFoundNamespaces = append(m.PutArrowNotFoundNamespaces, ns)
 	m.PutArrowNotFoundCommits = append(m.PutArrowNotFoundCommits, commit)
@@ -102,6 +109,8 @@ func (m *Vault) DeleteArrow(
 	_ context.Context,
 	ns domain.Namespace,
 ) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.DeleteArrowCalls++
 	m.ArrowOps = append(m.ArrowOps, "delete "+ns.String())
 	return m.DeleteArrowErr
@@ -118,6 +127,8 @@ func (m *Vault) WorkDir(
 	_ context.Context,
 	ns domain.Namespace,
 ) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.WorkDirNamespaces = append(m.WorkDirNamespaces, ns)
 	return m.WorkDirValue, m.WorkDirErr
 }
@@ -141,11 +152,15 @@ func (m *Vault) PutCollection(
 	_ domain.Namespace,
 	_ *domain.Collection,
 ) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.PutCollectionCalls++
 	return m.PutCollectionPath, m.PutCollectionErr
 }
 
 func (m *Vault) ListCachedCollections(_ context.Context) ([]domain.Namespace, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.ListCachedCollectionsCalls++
 	return m.ListCachedCollectionsResult, m.ListCachedCollectionsErr
 }
@@ -161,6 +176,8 @@ func (m *Vault) SearchArrows(
 	_ context.Context,
 	q vault.IndexQuery,
 ) ([]vault.IndexRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.SearchArrowsQuery = q
 	return m.SearchArrowsResult, m.SearchArrowsErr
 }
@@ -176,6 +193,8 @@ func (m *Vault) Usage(
 	_ context.Context,
 	_ domain.Namespace,
 ) (diskusage.Usage, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.UsageCalls++
 	return m.UsageResult, m.UsageErr
 }
@@ -184,6 +203,8 @@ func (m *Vault) ForgetArrow(
 	_ context.Context,
 	_ domain.Namespace,
 ) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.ForgetArrowCalls++
 	return m.ForgetArrowErr
 }
@@ -191,6 +212,8 @@ func (m *Vault) ForgetArrow(
 func (m *Vault) Start(_ context.Context) {}
 
 func (m *Vault) Close() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.CloseCalls++
 	return m.CloseErr
 }
@@ -200,6 +223,8 @@ func (m *Vault) MoveWorkDir(
 	from domain.Namespace,
 	to domain.Namespace,
 ) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.MovedWorkDirs = append(m.MovedWorkDirs, [2]domain.Namespace{from, to})
 	return m.MoveWorkDirErr
 }

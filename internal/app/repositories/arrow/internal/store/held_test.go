@@ -116,7 +116,7 @@ func TestResolveManifest_Refless_UnparsableHeldCopy_TakesTheLivePath(t *testing.
 
 	require.NoError(t, err)
 	assert.Equal(t, "crowbar", got.Name)
-	assert.Equal(t, 1, m.FreshSnapshotCalls, "nothing usable was held, so the host is asked before answering")
+	assert.Equal(t, 1, m.FreshSnapshotCalls(), "nothing usable was held, so the host is asked before answering")
 	assert.Len(t, fetched, 1)
 }
 
