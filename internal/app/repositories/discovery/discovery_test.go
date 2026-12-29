@@ -16,6 +16,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/patience"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/provider"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
@@ -119,6 +120,14 @@ func (s *stubManifold) ResolveFoundArrow(
 	s.requested = append(s.requested, ns)
 	s.mu.Unlock()
 	return s.resolve(ctx, ns)
+}
+
+func (s *stubManifold) Found() manifold.ArrowReader {
+	return s
+}
+
+func (s *stubManifold) Patient() manifold.Patient {
+	return patience.New(s)
 }
 
 func (s *stubManifold) ResolveArrow(

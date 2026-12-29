@@ -1,4 +1,4 @@
-package manifold
+package patience
 
 import (
 	"context"
@@ -9,23 +9,15 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver/resolvers"
 )
 
-type Patient interface {
-	Manifold
-
-	StillAsked(
-		ns domain.Namespace,
-	) error
-}
-
 type patient struct {
-	Manifold
-	waits throttle.Waits
+	source Source
+	waits  throttle.Waits
 }
 
-func NewPatient(
-	m Manifold,
+func New(
+	source Source,
 ) Patient {
-	return &patient{Manifold: m, waits: throttle.Waits{Shortest: time.Minute}}
+	return &patient{source: source, waits: throttle.Waits{Shortest: time.Minute}}
 }
 
 func (p *patient) StillAsked(
@@ -41,7 +33,7 @@ func (p *patient) Snapshot(
 	if err := p.StillAsked(ns); err != nil {
 		return domain.RefSnapshot{}, err
 	}
-	snap, err := p.Manifold.Snapshot(ctx, ns)
+	snap, err := p.source.Snapshot(ctx, ns)
 	p.waits.Note(ns.Domain(), err, time.Now())
 	return snap, err
 }
@@ -53,7 +45,7 @@ func (p *patient) ResolveFoundArrow(
 	if err := p.StillAsked(ns); err != nil {
 		return nil, nil, "", err
 	}
-	arrow, raw, filename, err := p.Manifold.ResolveFoundArrow(ctx, ns)
+	arrow, raw, filename, err := p.source.ResolveFoundArrow(ctx, ns)
 	p.waits.Note(ns.Domain(), err, time.Now())
 	return arrow, raw, filename, err
 }

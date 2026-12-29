@@ -1,4 +1,4 @@
-package manifold
+package fletcher_test
 
 import (
 	"errors"
@@ -38,7 +38,7 @@ func TestDraftedElsewhere(
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, DraftedElsewhere(tc.arrow, tc.ref))
+			assert.Equal(t, tc.want, fletcher.DraftedElsewhere(tc.arrow, tc.ref))
 		})
 	}
 }
@@ -46,7 +46,7 @@ func TestDraftedElsewhere(
 func TestNotARelease_IsAMissingManifest(
 	t *testing.T,
 ) {
-	err := NotARelease(drafted("github.com/acme/tool@v1.2.0"))
+	err := fletcher.NotARelease(drafted("github.com/acme/tool@v1.2.0"))
 
 	if !errors.Is(err, resolver.ErrManifestNotFound) {
 		t.Fatalf("expected ErrManifestNotFound, got %v", err)

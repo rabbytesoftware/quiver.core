@@ -1,4 +1,4 @@
-package manifold
+package stars_test
 
 import (
 	"context"
@@ -10,11 +10,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/hosts"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/stars"
 )
 
 type starHost struct {
-	Host
+	hosts.Host
 	stars      *int
 	err        error
 	unanswered func()
@@ -23,7 +25,7 @@ type starHost struct {
 
 func (h *starHost) lookup(
 	ns domain.Namespace,
-) (Host, bool) {
+) (hosts.Host, bool) {
 	return h, ns.Domain() == "github.com"
 }
 
@@ -69,12 +71,12 @@ func TestStars(
 		t.Run(tc.name, func(
 			t *testing.T,
 		) {
-			m := NewWithClock(time.Second, tc.host.lookup, 0, func() time.Time { return now })
+			m := stars.New(tc.host.lookup, func() time.Time { return now })
 
-			stars, askedAt, err := m.Stars(context.Background(), tc.ns, new(100), tc.checkedAt)
+			got, askedAt, err := m.Stars(context.Background(), tc.ns, new(100), tc.checkedAt)
 
 			require.ErrorIs(t, err, tc.err)
-			assert.Equal(t, tc.stars, stars)
+			assert.Equal(t, tc.stars, got)
 			assert.Equal(t, tc.askedAt, askedAt)
 			assert.Equal(t, tc.asked, tc.host.asked)
 		})
@@ -102,7 +104,7 @@ func TestStars_AHostThatNeverAnswers(
 		) {
 			ctx, leave := tc.leave(context.Background())
 			host := &starHost{unanswered: leave}
-			m := NewWithClock(time.Second, host.lookup, 0, func() time.Time { return now })
+			m := stars.New(host.lookup, func() time.Time { return now })
 
 			_, askedAt, err := m.Stars(ctx, "github.com/u/r@stable", nil, time.Time{})
 

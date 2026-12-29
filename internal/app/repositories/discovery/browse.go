@@ -76,7 +76,7 @@ func (d *discovery) isAnyBusy(
 	return slices.ContainsFunc(candidates, func(
 		candidate provider.Candidate,
 	) bool {
-		return d.manifold.StillAsked(candidate.Namespace) != nil
+		return d.patient.StillAsked(candidate.Namespace) != nil
 	})
 }
 

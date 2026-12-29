@@ -12,9 +12,11 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/fletcher"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/hosts"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/patience"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
 	resolvers "github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver/resolvers"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/stars"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/translator"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/versioning"
 )
@@ -23,8 +25,6 @@ import (
 // Given a namespace it fetches the YAML manifest, validates and parses it,
 // then validates the result with business rules.
 type Manifold interface {
-	HostReader
-
 	// ResolveArrow fetches and validates an ArrowManifest for the given namespace.
 	// The returned aggregate includes compiled OS-specific targets in manifest.Targets.
 	// Also returns the raw manifest bytes and the filename it was resolved from.
@@ -102,6 +102,22 @@ type Manifold interface {
 		ref string,
 		commit string,
 	) (*domain.Arrow, []byte, string, error)
+
+	ResolveFoundArrow(
+		ctx context.Context,
+		namespace domain.Namespace,
+	) (*domain.Arrow, []byte, string, error)
+
+	Found() ArrowReader
+
+	Patient() Patient
+
+	Stars(
+		ctx context.Context,
+		ns domain.Namespace,
+		known *int,
+		checkedAt time.Time,
+	) (stars *int, askedAt time.Time, err error)
 }
 
 // ErrInvalidManifest reports that manifest content — fetched or handed in
@@ -114,13 +130,6 @@ var ErrInvalidManifest = errors.New("manifold: invalid manifest")
 // ErrArrowNotInCollection reports that a quiver-hosted namespace's AUID has
 // no matching entry in its owning collection's current arrow list.
 var ErrArrowNotInCollection = errors.New("manifold: arrow not found in its collection")
-
-// StableChannel is the channel a tag belongs to when it carries no channel
-// suffix at all.
-const StableChannel = resolvers.StableChannel
-
-// ChannelInfo describes one channel a namespace's repository publishes.
-type ChannelInfo = models.ChannelInfo
 
 // defaultManifoldCacheTTL is the fallback used when a Manifold is built with
 // no explicit cache TTL (a zero/negative value passed to New, or
@@ -146,7 +155,8 @@ type manifold struct {
 	timeout   time.Duration
 	fl        fletcher.Fletcher
 	snapshots versioning.Snapshots
-	clock     func() time.Time
+	stars     stars.Stars
+	patient   patience.Patient
 }
 
 // New builds a Manifold that asks lookup whatever only a git host can answer.
@@ -199,7 +209,7 @@ func newManifold(
 		hosts:     lookup,
 		timeout:   fetchTimeout,
 		snapshots: versioning.New(crs, clock, cacheTTL),
-		clock:     clock,
+		stars:     stars.New(lookup, clock),
 	}, opts)
 }
 
@@ -218,10 +228,6 @@ func NewWithResolvers(
 	return NewWithResolversAndClock(rsv, crs, lookup, time.Now, opts...)
 }
 
-// NewWithResolversAndClock is NewWithResolvers with an injectable clock, so
-// the integration test harness (tests/kit) can advance time deterministically
-// past cacheTTL — including the real, config-derived production default —
-// without a real sleep, the same way NewWithClock does for New.
 func NewWithResolversAndClock(
 	rsv resolver.Resolver,
 	crs resolvers.ConstraintResolver,
@@ -236,7 +242,7 @@ func NewWithResolversAndClock(
 		rls:       ruleset.New(),
 		hosts:     hosts.Or(lookup),
 		snapshots: versioning.New(crs, clock, defaultManifoldCacheTTL),
-		clock:     clock,
+		stars:     stars.New(lookup, clock),
 	}, opts)
 }
 
@@ -247,6 +253,7 @@ func withOptions(
 	for _, opt := range opts {
 		opt(m)
 	}
+	m.patient = patience.New(m)
 	return m
 }
 
@@ -421,23 +428,10 @@ func (m *manifold) ResolveArrowAtCommit(
 	ref string,
 	commit string,
 ) (*domain.Arrow, []byte, string, error) {
-	return arrowAtCommit(ctx, ns, ref, commit, m.ResolveArrow)
-}
-
-func arrowAtCommit(
-	ctx context.Context,
-	ns domain.Namespace,
-	ref string,
-	commit string,
-	resolve func(
-		ctx context.Context,
-		namespace domain.Namespace,
-	) (*domain.Arrow, []byte, string, error),
-) (*domain.Arrow, []byte, string, error) {
-	arrow, raw, filename, err := resolve(ctx, ns.WithRef(commit))
-	fallBack := ref != "" && ref != commit && !isFinal(err)
+	arrow, raw, filename, err := m.ResolveArrow(ctx, ns.WithRef(commit))
+	fallBack := ref != "" && ref != commit && !errors.Is(err, ErrInvalidManifest) && !resolver.IsFinal(err)
 	if err != nil && fallBack {
-		arrow, raw, filename, err = resolve(ctx, ns.WithRef(ref))
+		arrow, raw, filename, err = m.ResolveArrow(ctx, ns.WithRef(ref))
 	}
 	if err != nil {
 		return nil, nil, "", fmt.Errorf("manifold: resolve arrow %s at %s (commit %s): %w", ns, ref, commit, err)
@@ -450,27 +444,30 @@ func arrowAtCommit(
 	return arrow, raw, filename, nil
 }
 
-// NotARelease is the error for a draft DraftedElsewhere reports: to every
-// caller, the ref holds no manifest.
-func NotARelease(
-	arrow *domain.Arrow,
-) error {
-	return fmt.Errorf("drafted from %s: %w: %w",
-		arrow.Namespace.Ref(), resolver.ErrManifestNotFound, fletcher.NotFletchableError{Reason: fletcher.ReasonNotARelease})
+func (m *manifold) ResolveFoundArrow(
+	ctx context.Context,
+	namespace domain.Namespace,
+) (*domain.Arrow, []byte, string, error) {
+	return m.Found().ResolveArrow(ctx, namespace)
 }
 
-// DraftedElsewhere reports whether arrow is a draft Fletcher built from a
-// release other than the one at ref — what it does for a branch of a
-// repository with no manifest, which publishes no release of its own. Such
-// a draft is not what ref holds, so no row following ref is built from it.
-func DraftedElsewhere(
-	arrow *domain.Arrow,
-	ref string,
-) bool {
-	if arrow.Namespace == "" || ref == "" || arrow.Origin() != domain.ArrowOriginInferred {
-		return false
-	}
-	return arrow.Namespace.Ref() != ref && !strings.EqualFold(arrow.Namespace.Ref(), ref)
+func (m *manifold) Found() ArrowReader {
+	rawFilesOnly := *m
+	rawFilesOnly.rsv = m.rsv.RawFilesOnly()
+	return &rawFilesOnly
+}
+
+func (m *manifold) Patient() Patient {
+	return m.patient
+}
+
+func (m *manifold) Stars(
+	ctx context.Context,
+	ns domain.Namespace,
+	known *int,
+	checkedAt time.Time,
+) (stars *int, askedAt time.Time, err error) {
+	return m.stars.Stars(ctx, ns, known, checkedAt)
 }
 
 func (m *manifold) ResolveCollection(

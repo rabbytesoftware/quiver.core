@@ -70,7 +70,8 @@ type UnmarkedConfig struct {
 
 type discovery struct {
 	providers   []provider.Provider
-	manifold    manifold.Patient
+	manifold    manifold.Manifold
+	patient     manifold.Patient
 	vault       vault.Vault
 	known       KnownFn
 	topics      []string
@@ -102,7 +103,8 @@ func New(
 
 	return &discovery{
 		providers:   searchable(providers),
-		manifold:    manifold.NewPatient(m),
+		manifold:    m,
+		patient:     m.Patient(),
 		vault:       v,
 		known:       known,
 		topics:      cfg.Topics,
@@ -392,8 +394,8 @@ func (d *discovery) verifyOne(
 
 	// Read before the manifest, so the commit it names is never newer than
 	// what was built: a tag's commit is what lets an add reuse this build.
-	snap, snapErr := d.manifold.Snapshot(ctx, bare)
-	arrow, raw, filename, err := d.manifold.ResolveFoundArrow(ctx, resolvedNs)
+	snap, snapErr := d.patient.Snapshot(ctx, bare)
+	arrow, raw, filename, err := d.patient.ResolveFoundArrow(ctx, resolvedNs)
 	if err != nil {
 		d.recordAbsent(ctx, resolvedNs, err)
 		return false

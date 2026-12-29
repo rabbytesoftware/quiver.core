@@ -19,7 +19,7 @@ const refreshTimeout = 30 * time.Second
 
 func newResolver(
 	v vault.Vault,
-	m manifold.Manifold,
+	m manifold.ArrowReader,
 	onRefreshed func(domain.Arrow),
 ) ResolveFunc {
 	return func(
@@ -34,7 +34,7 @@ func resolve(
 	ctx context.Context,
 	ns domain.Namespace,
 	v vault.Vault,
-	m manifold.Manifold,
+	m manifold.ArrowReader,
 	onRefreshed func(domain.Arrow),
 ) (*domain.Arrow, error) {
 	if v == nil && m == nil {
@@ -50,7 +50,7 @@ func resolveWithVault(
 	ctx context.Context,
 	ns domain.Namespace,
 	v vault.Vault,
-	m manifold.Manifold,
+	m manifold.ArrowReader,
 	onRefreshed func(domain.Arrow),
 ) (*domain.Arrow, error) {
 	file, err := v.GetArrow(ctx, ns)
@@ -73,7 +73,7 @@ func resolveStale(
 	ctx context.Context,
 	ns domain.Namespace,
 	v vault.Vault,
-	m manifold.Manifold,
+	m manifold.ArrowReader,
 	onRefreshed func(domain.Arrow),
 	staleContent []byte,
 ) (*domain.Arrow, error) {
@@ -98,7 +98,7 @@ func refreshArrow(
 	ctx context.Context,
 	ns domain.Namespace,
 	v vault.Vault,
-	m manifold.Manifold,
+	m manifold.ArrowReader,
 	onRefreshed func(domain.Arrow),
 ) {
 	fresh, rawBytes, filename, err := resolveAt(ctx, m, ns)
@@ -120,7 +120,7 @@ func fetchAndCache(
 	ctx context.Context,
 	ns domain.Namespace,
 	v vault.Vault,
-	m manifold.Manifold,
+	m manifold.ArrowReader,
 ) (*domain.Arrow, error) {
 	if m == nil {
 		return nil, fmt.Errorf("resolver: not cached and no manifold configured")
@@ -194,7 +194,7 @@ func Cacheable(
 func fetchFromManifold(
 	ctx context.Context,
 	ns domain.Namespace,
-	m manifold.Manifold,
+	m manifold.ArrowReader,
 ) (*domain.Arrow, error) {
 	fresh, _, _, err := resolveAt(ctx, m, ns)
 	if err != nil {
@@ -208,7 +208,7 @@ func fetchFromManifold(
 // manifest — is not what that ref holds, so it answers as no manifest.
 func resolveAt(
 	ctx context.Context,
-	m manifold.Manifold,
+	m manifold.ArrowReader,
 	ns domain.Namespace,
 ) (*domain.Arrow, []byte, string, error) {
 	arrow, raw, filename, err := m.ResolveArrow(ctx, ns)
@@ -222,7 +222,7 @@ func resolveAt(
 }
 
 func parseManifest(
-	m manifold.Manifold,
+	m manifold.ArrowReader,
 	content []byte,
 	label string,
 ) (*domain.Arrow, error) {

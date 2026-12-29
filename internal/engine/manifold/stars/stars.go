@@ -1,4 +1,4 @@
-package manifold
+package stars
 
 import (
 	"context"
@@ -7,11 +7,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-type HostReader interface {
-	ResolveFoundArrow(
-		ctx context.Context,
-		namespace domain.Namespace,
-	) (*domain.Arrow, []byte, string, error)
+type Stars interface {
 	Stars(
 		ctx context.Context,
 		ns domain.Namespace,

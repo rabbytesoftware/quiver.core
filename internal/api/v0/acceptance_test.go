@@ -35,6 +35,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/patience"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/provider"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/surface"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
@@ -93,6 +94,14 @@ func (m *countingManifold) ResolveFoundArrow(
 	ns domain.Namespace,
 ) (*domain.Arrow, []byte, string, error) {
 	return m.ResolveArrow(ctx, ns)
+}
+
+func (m *countingManifold) Found() manifold.ArrowReader {
+	return m
+}
+
+func (m *countingManifold) Patient() manifold.Patient {
+	return patience.New(m)
 }
 
 func (m *countingManifold) ResolveArrowAt(

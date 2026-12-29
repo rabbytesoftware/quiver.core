@@ -1,4 +1,4 @@
-package manifold_test
+package patience_test
 
 import (
 	"context"
@@ -10,12 +10,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/patience"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
 )
 
 type refusingHost struct {
-	manifold.Manifold
 	refs      error
 	manifests error
 	asked     []string
@@ -37,7 +36,7 @@ func (h *refusingHost) ResolveFoundArrow(
 	return nil, nil, "", h.manifests
 }
 
-func TestPatient_HostThatAsksToWait_IsLeftAloneUntilThen(
+func TestPatience_HostThatAsksToWait_IsLeftAloneUntilThen(
 	t *testing.T,
 ) {
 	busy := &resolver.HostBusyError{RetryAfter: time.Hour}
@@ -56,7 +55,7 @@ func TestPatient_HostThatAsksToWait_IsLeftAloneUntilThen(
 		t.Run(tc.name, func(
 			t *testing.T,
 		) {
-			p := manifold.NewPatient(tc.host)
+			p := patience.New(tc.host)
 			for _, ns := range []domain.Namespace{"github.com/u/one", "github.com/u/two@main"} {
 				_, _ = p.Snapshot(context.Background(), ns)
 				_, _, _, _ = p.ResolveFoundArrow(context.Background(), ns)

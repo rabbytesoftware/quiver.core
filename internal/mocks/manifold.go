@@ -6,6 +6,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/patience"
 )
 
 type Manifold struct {
@@ -101,6 +102,14 @@ func (m *Manifold) ResolveFoundArrow(
 	ns domain.Namespace,
 ) (*domain.Arrow, []byte, string, error) {
 	return m.ResolveArrow(ctx, ns)
+}
+
+func (m *Manifold) Found() manifold.ArrowReader {
+	return m
+}
+
+func (m *Manifold) Patient() manifold.Patient {
+	return patience.New(m)
 }
 
 func (m *Manifold) ResolveArrowAt(

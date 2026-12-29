@@ -7,6 +7,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/patience"
 )
 
 var ErrNoHost = errors.New("mocks: no host in this test")
@@ -20,6 +21,10 @@ func (*HostlessManifold) Snapshot(
 	_ domain.Namespace,
 ) (domain.RefSnapshot, error) {
 	return domain.RefSnapshot{}, ErrNoHost
+}
+
+func (m *HostlessManifold) Patient() manifold.Patient {
+	return patience.New(m)
 }
 
 func (*HostlessManifold) FreshSnapshot(
