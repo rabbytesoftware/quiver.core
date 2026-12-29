@@ -1190,3 +1190,39 @@ func TestDiscover_Unmarked_ProviderUnsupportedForUnmarkedIsNotAFailure(t *testin
 	assert.True(t, unmarkedOutcome.OK, "an unsupported unmarked search is not a failure")
 	assert.Equal(t, discovery.ReasonUnsupported, unmarkedOutcome.Reason)
 }
+
+func TestDiscover_ANameFoundNow_IsWhatStoredResultsOfTheRepositoryShow(
+	t *testing.T,
+) {
+	const repo = domain.Namespace("github.com/zen-browser/desktop")
+	v := newVault(t)
+	require.NoError(t, v.PutArrow(context.Background(), repo.WithRef("v1.0.0"), vault.ManifestFile{
+		Content:  []byte("stored"),
+		Filename: "ARROW.md",
+		Meta: &vault.IndexMeta{Arrow: domain.ArrowMeta{
+			Name: "desktop", Generator: &domain.ArrowGenerator{Name: "fletcher/1", Confidence: "high"},
+		}},
+	}))
+	asked := 0
+	drafts := &stubManifold{resolve: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, []byte, string, error) {
+		asked++
+		return &domain.Arrow{
+			Namespace: ns.BareNamespace().WithRef("v1.2.0"),
+			ArrowMeta: domain.ArrowMeta{Name: "Zen Browser", Generator: &domain.ArrowGenerator{Name: "fletcher/2", Confidence: "high"}},
+		}, []byte("drafted"), "ARROW.md", nil
+	}}
+	host := &stubProvider{host: "github.com", candidates: []provider.Candidate{candidate(repo.String(), "dev")}}
+
+	_, err := newDiscovery(t, []provider.Provider{host}, drafts, v, neverKnown, nil).
+		Discover(context.Background(), "desktop", func(discovery.Result) {})
+	require.NoError(t, err)
+
+	rows, err := v.SearchArrows(context.Background(), vault.IndexQuery{Text: "desktop", Limit: 10})
+	require.NoError(t, err)
+	names := make(map[string]string, len(rows))
+	for _, row := range rows {
+		names[row.Ref] = row.Meta.Arrow.Name
+	}
+	assert.Equal(t, map[string]string{"v1.0.0": "Zen Browser", "v1.2.0": "Zen Browser"}, names)
+	assert.Equal(t, 1, asked, "a stored result asks no host")
+}

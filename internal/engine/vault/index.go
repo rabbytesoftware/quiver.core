@@ -73,9 +73,6 @@ func (i *index) close() error {
 	return sqlDB.Close()
 }
 
-// upsert writes one namespace@ref, replacing whatever was there. Both now and
-// ttl are supplied by the caller so the index holds no clock of its own; ttl
-// slides row_expire_at forward on every re-save.
 func (i *index) upsert(
 	ns domain.Namespace,
 	file ManifestFile,
@@ -109,11 +106,29 @@ func (i *index) upsert(
 			return fmt.Errorf("vault index: upsert row: %w", err)
 		}
 
+		if err := renameEarlierDrafts(tx, row); err != nil {
+			return err
+		}
 		if err := replaceChildRows(tx, bare, ref, meta); err != nil {
 			return err
 		}
 		return replaceFTS(tx, bare, ref, meta)
 	})
+}
+
+func renameEarlierDrafts(
+	tx *gorm.DB,
+	draft arrowIndexRow,
+) error {
+	const earlier = ` SET name = @Name WHERE namespace = @Namespace AND ref IN (
+		SELECT ref FROM vault_arrows WHERE namespace = @Namespace AND generator <> ''
+		AND (length(generator), generator) < (length(@Generator), @Generator))`
+	for _, table := range []string{"vault_arrows", "vault_arrows_fts"} {
+		if err := tx.Exec("UPDATE "+table+earlier, draft).Error; err != nil {
+			return fmt.Errorf("vault index: rename earlier drafts: %w", err)
+		}
+	}
+	return nil
 }
 
 func replaceChildRows(
