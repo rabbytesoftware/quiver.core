@@ -72,9 +72,25 @@ type daemon struct {
 	done   chan struct{}
 }
 
-func startOldDaemon(t *testing.T, bins binaries) *daemon {
+func hostOfTheTest(
+	t *testing.T,
+) string {
 	t.Helper()
-	// A short path: a unix socket's path is limited to about 100 bytes.
+	server := httptest.NewServer(http.HandlerFunc(func(
+		w http.ResponseWriter,
+		_ *http.Request,
+	) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
+func startOldDaemon(
+	t *testing.T,
+	bins binaries,
+) *daemon {
+	t.Helper()
 	home, err := os.MkdirTemp("", "qe")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(home) })
@@ -88,7 +104,7 @@ func startOldDaemon(t *testing.T, bins binaries) *daemon {
 	t.Cleanup(func() { _ = logFile.Close() })
 
 	cmd := exec.Command(self, "daemon")
-	cmd.Env = append(os.Environ(), "QUIVER_HOME="+home, "HOME="+home)
+	cmd.Env = append(os.Environ(), "QUIVER_HOME="+home, "HOME="+home, "HTTPS_PROXY="+hostOfTheTest(t))
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	require.NoError(t, cmd.Start())
 
@@ -96,8 +112,14 @@ func startOldDaemon(t *testing.T, bins binaries) *daemon {
 	go func() { _ = cmd.Wait(); close(d.done) }()
 	t.Cleanup(d.stop)
 
-	d.waitFor(60*time.Second, "the old daemon to answer", func(c *client.Client) bool { return c.Health(context.Background()) == nil })
+	d.waitFor(60*time.Second, "the old daemon to answer", isHealthy)
 	return d
+}
+
+func isHealthy(
+	c *client.Client,
+) bool {
+	return c.Health(context.Background()) == nil
 }
 
 func (d *daemon) client() *client.Client {
@@ -178,16 +200,19 @@ func releaseServer(t *testing.T, asset string) *httptest.Server {
 	return srv
 }
 
-// startSupervisedFixture runs a long-lived process under the old daemon and
-// returns its pid.
-func startSupervisedFixture(t *testing.T, d *daemon) int {
+func startSupervisedFixture(
+	t *testing.T,
+	d *daemon,
+) int {
 	t.Helper()
 	ctx := context.Background()
 	c := d.client()
 	require.NoError(t, c.SeedArrowManifest(ctx, fixtureNS, kit.ReadFixture(t, "self-update-fixture/arrow.yaml")))
 	_, err := c.ExecuteMethod(ctx, fixtureNS, "install", nil)
 	require.NoError(t, err)
-	d.waitFor(60*time.Second, "the fixture to install", func(c *client.Client) bool {
+	d.waitFor(60*time.Second, "the fixture to install", func(
+		c *client.Client,
+	) bool {
 		rt, err := c.GetRuntime(ctx, fixtureNS)
 		return err == nil && rt.State == "ready"
 	})
@@ -195,7 +220,9 @@ func startSupervisedFixture(t *testing.T, d *daemon) int {
 	require.NoError(t, err)
 
 	var pid int
-	d.waitFor(60*time.Second, "the fixture to run", func(c *client.Client) bool {
+	d.waitFor(60*time.Second, "the fixture to run", func(
+		c *client.Client,
+	) bool {
 		rt, err := c.GetRuntime(ctx, fixtureNS)
 		if err != nil || rt.State != "running" || rt.ActiveRun == nil {
 			return false
@@ -203,7 +230,7 @@ func startSupervisedFixture(t *testing.T, d *daemon) int {
 		pid = rt.ActiveRun.PID
 		return pid > 0
 	})
-	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	t.Cleanup(func() { _ = syscall.Kill(-pid, syscall.SIGKILL) })
 	return pid
 }
 
