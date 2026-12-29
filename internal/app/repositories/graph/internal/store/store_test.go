@@ -341,11 +341,11 @@ func TestPlacements(
 	require.NoError(t, err)
 	assert.False(t, isPlaced)
 
-	require.NoError(t, s.Place(ctx, extension, stable))
+	require.NoError(t, s.PlaceExtension(ctx, extension, stable))
 	assert.True(t, holds(stable))
 	assert.False(t, holds(nightly), "an extension holds only the version it is in")
 
-	require.NoError(t, s.Place(ctx, extension, nightly))
+	require.NoError(t, s.PlaceExtension(ctx, extension, nightly))
 	parent, isPlaced, err := s.ParentOf(ctx, extension)
 	require.NoError(t, err)
 	assert.True(t, isPlaced)
@@ -357,9 +357,9 @@ func TestPlacements(
 	}}))
 	assert.True(t, holds(nightly), "a new manifest leaves the extension where it is")
 
-	require.NoError(t, s.Release(ctx, "github.com/user/theme@other"))
+	require.NoError(t, s.ReleaseExtension(ctx, "github.com/user/theme@other"))
 	assert.True(t, holds(nightly))
-	require.NoError(t, s.Release(ctx, extension))
+	require.NoError(t, s.ReleaseExtension(ctx, extension))
 	assert.False(t, holds(nightly))
 	assert.True(t, holds("github.com/user/tool@v1"), "its dependencies stay")
 }

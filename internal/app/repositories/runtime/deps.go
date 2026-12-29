@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -50,7 +51,4 @@ type RefreshManifestFn func(
 	method string,
 ) error
 
-type ParentOfFn func(
-	ctx context.Context,
-	extension domain.Namespace,
-) (parent domain.Namespace, isPlaced bool, err error)
+type ParentOfFn = assembler.ParentOfFn

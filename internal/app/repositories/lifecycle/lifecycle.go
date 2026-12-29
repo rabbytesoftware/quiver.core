@@ -126,7 +126,7 @@ func New(
 	targets := bracket.NewTargets()
 	inFlight := commits.New()
 	settler := settle.New(arrow, runtime, targets, inFlight)
-	depsRunner := deps.New(arrow, runtime, graph, targets, parent.New(arrow, runtime, graph, targets), settler.OnUpdateEnded)
+	depsRunner := deps.New(arrow, runtime, graph, targets, parent.New(arrow, graph, runtime.GetState, targets.Open), settler.OnUpdateEnded)
 
 	return &lifecycle{
 		runtime:  runtime,

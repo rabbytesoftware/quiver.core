@@ -645,7 +645,7 @@ The ruleset is a set of independent business rules composed concurrently. Each r
 
 After all compiled rules run, the manifold ruleset adds one more check: `len(manifest.Targets) == 0` becomes a `no_supported_platform` rule failure, so a manifest that compiles cleanly but yields zero usable targets fails fast.
 
-Whether an extension fits the arrow it extends needs both manifests, so it isn't one of these rules. `manifold.ExtensionFit(versions, parent, extension, platform)` answers it with the same `RuleErrors`; it is a pure function in `ruleset/internal/extensionfit`, with the reading of a text in its `internal/wildcard`. `versions` may hold other arrows too, only those of `parent` are asked. The rules are in [arrow.md §3.4](manifests/v0/arrow.md). The arrow repository asks it in one place (`advancer.requireAccepted`) and turns the problems into `extension_not_accepted`.
+Whether an extension fits the arrow it extends needs both manifests, so it isn't one of these rules. `manifold.ExtensionFit(versions, parent, extension, platform)` answers it with the same `RuleErrors`; it is a pure function in `ruleset/extensionfit`, with the reading of a text in its `internal/wildcard`. `versions` may hold other arrows too, only those of `parent` are asked. The rules are in [arrow.md §3.4](manifests/v0/arrow.md). The arrow repository asks it in one place (`advancer.requireAccepted`) and turns the problems into `extension_not_accepted`.
 
 ### 7.3 Collection rules
 

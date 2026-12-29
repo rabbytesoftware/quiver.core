@@ -9,7 +9,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset/internal/extensionfit"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset/extensionfit"
 )
 
 const (

@@ -149,6 +149,10 @@ func (s ArrowState) IsActive() bool {
 		s == ArrowStateUpdating
 }
 
+func (s ArrowState) IsGone() bool {
+	return s == "" || s == ArrowStateAbsent || s == ArrowStateRemoved
+}
+
 func (s ArrowState) TakesExtensions() bool {
 	return s == ArrowStateReady ||
 		s == ArrowStateOutdated ||

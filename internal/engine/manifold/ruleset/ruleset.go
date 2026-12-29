@@ -7,7 +7,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset/arrow"
 	quiverrules "github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset/collection"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset/internal/extensionfit"
 )
 
 // Ruleset runs all business-rule validations against an ArrowManifest.
@@ -103,13 +102,4 @@ func (r *ruleset) ValidateCollection(coll *domain.Collection) error {
 
 func (r *ruleset) ValidateCollectionEntries(entries []domain.CollectionArrowEntry) error {
 	return quiverrules.CheckArrowEntries(entries)
-}
-
-func ExtensionFit(
-	versions []domain.Arrow,
-	parent domain.Namespace,
-	extension domain.Arrow,
-	platform domain.OS,
-) RuleErrors {
-	return extensionfit.ExtensionFit(versions, parent, extension, platform)
 }

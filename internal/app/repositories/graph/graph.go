@@ -18,25 +18,8 @@ type (
 	PlanEntry      = models.PlanEntry
 	ConstrainedDep = models.ConstrainedDep
 	DepDiff        = models.DepDiff
+	Placements     = store.Placements
 )
-
-type Placements interface {
-	PlaceExtension(
-		ctx context.Context,
-		extension domain.Namespace,
-		parent domain.Namespace,
-	) error
-
-	ReleaseExtension(
-		ctx context.Context,
-		extension domain.Namespace,
-	) error
-
-	ParentOf(
-		ctx context.Context,
-		extension domain.Namespace,
-	) (parent domain.Namespace, isPlaced bool, err error)
-}
 
 type Extensions interface {
 	ExtensionsOf(
@@ -92,6 +75,8 @@ type Graph interface {
 }
 
 type graphService struct {
+	Placements
+
 	os              domain.OS
 	edgeStore       store.DepEdgeStore
 	resolveManifest func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
@@ -116,6 +101,7 @@ func New(
 	}
 
 	return &graphService{
+		Placements:      edgeStore,
 		os:              os,
 		edgeStore:       edgeStore,
 		resolveManifest: resolveManifest,
@@ -129,6 +115,7 @@ func NewTestable(
 	resolveManifest func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error),
 ) Graph {
 	return &graphService{
+		Placements:      edgeStore,
 		os:              os,
 		edgeStore:       edgeStore,
 		resolveManifest: resolveManifest,
@@ -387,38 +374,6 @@ func declaredSelector(
 		return edge.Constraint
 	}
 	return edge.Namespace.Ref()
-}
-
-func (g *graphService) PlaceExtension(
-	ctx context.Context,
-	extension domain.Namespace,
-	parent domain.Namespace,
-) error {
-	if err := g.edgeStore.Place(ctx, extension, parent); err != nil {
-		return fmt.Errorf("place %s in %s: %w", extension, parent, err)
-	}
-	return nil
-}
-
-func (g *graphService) ReleaseExtension(
-	ctx context.Context,
-	extension domain.Namespace,
-) error {
-	if err := g.edgeStore.Release(ctx, extension); err != nil {
-		return fmt.Errorf("release %s: %w", extension, err)
-	}
-	return nil
-}
-
-func (g *graphService) ParentOf(
-	ctx context.Context,
-	extension domain.Namespace,
-) (parent domain.Namespace, isPlaced bool, err error) {
-	parent, isPlaced, err = g.edgeStore.ParentOf(ctx, extension)
-	if err != nil {
-		return "", false, fmt.Errorf("parent of %s: %w", extension, err)
-	}
-	return parent, isPlaced, nil
 }
 
 func (g *graphService) ExtensionsOf(

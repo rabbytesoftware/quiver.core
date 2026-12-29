@@ -10,10 +10,10 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	assemblerinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler/internal"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler/internal/parentfolder"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
@@ -24,7 +24,10 @@ type GetArrowFn = assemblerinternal.GetArrowFn
 // SocketProvider is re-exported for the same reason as GetArrowFn.
 type SocketProvider = assemblerinternal.SocketProvider
 
-type ParentOfFn = parentfolder.ParentOfFn
+type ParentOfFn func(
+	ctx context.Context,
+	extension domain.Namespace,
+) (parent domain.Namespace, isPlaced bool, err error)
 
 // ResolvedExecution carries everything needed to begin an execution.
 type ResolvedExecution struct {
@@ -67,7 +70,7 @@ type assemblerService struct {
 	netbridge   netbridge.Netbridge
 	surfaces    assemblerinternal.SocketProvider
 	os          domain.OS
-	parents     parentfolder.ParentFolder
+	parentOf    ParentOfFn
 }
 
 func New(
@@ -88,7 +91,7 @@ func New(
 		netbridge:   nb,
 		surfaces:    surfaces,
 		os:          os,
-		parents:     parentfolder.New(parentOf, getArrow, axRuntime, v, os),
+		parentOf:    parentOf,
 	}
 }
 
@@ -178,13 +181,48 @@ func (a *assemblerService) addParentFolder(
 	if arrow.Extends == nil {
 		return nil
 	}
-	extension := *arrow
-	extension.Namespace, extension.Resolved.Ref = ns, vars[domain.VarRef]
+	parent, isPlaced, err := a.parentOf(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("parent: %w", err)
+	}
 	leaves := method == domain.MethodStop || method == domain.MethodUninstall
-	folder, err := a.parents.Of(ctx, extension, leaves)
-	if err != nil || folder == "" {
+	if !leaves {
+		extension := *arrow
+		extension.Namespace, extension.Resolved.Ref = ns, vars[domain.VarRef]
+		err = a.requireAccepted(ctx, extension, parent)
+	}
+	if err != nil || !isPlaced {
 		return err
 	}
-	vars[domain.VarParentPath] = folder
+	vars[domain.VarParentPath], err = a.vault.WorkDir(ctx, parent)
+	if err != nil {
+		return assemblerinternal.WorkDirError(parent, err)
+	}
 	return nil
+}
+
+func (a *assemblerService) requireAccepted(
+	ctx context.Context,
+	extension domain.Arrow,
+	parent domain.Namespace,
+) error {
+	missing := apperrors.NewAffectedArrows(apperrors.ErrExtensionParentMissing, []domain.Namespace{extension.Extends.Arrow})
+	if parent == "" {
+		return missing
+	}
+	runtime, err := a.axRuntime.Get(ctx, parent.String())
+	if err != nil && !errors.Is(err, asynxModels.ErrNotFound) {
+		return fmt.Errorf("state of %s: %w", parent, err)
+	}
+	if !runtime.State.TakesExtensions() {
+		return missing
+	}
+	version, err := a.getArrow(ctx, parent)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", parent, err)
+	}
+	return apperrors.FromExtensionFit(
+		extension.Namespace,
+		manifold.ExtensionFit([]domain.Arrow{*version}, extension.Extends.Arrow, extension, a.os),
+	)
 }

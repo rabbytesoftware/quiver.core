@@ -193,7 +193,7 @@ func New(
 	parentOf ParentOfFn,
 ) (Runtime, error) {
 	planned := assembler.NewPlanned(
-		assembler.New(assembler.GetArrowFn(getArrow), assembler.GetArrowFn(getDepArrow), readfault.Reading(axRuntime), v, nb, surfaces, os, assembler.ParentOfFn(parentOf)),
+		assembler.New(assembler.GetArrowFn(getArrow), assembler.GetArrowFn(getDepArrow), readfault.Reading(axRuntime), v, nb, surfaces, os, parentOf),
 		assembler.GetArrowFn(getArrow),
 		os,
 	)

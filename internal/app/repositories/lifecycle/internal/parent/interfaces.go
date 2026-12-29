@@ -17,13 +17,6 @@ type Arrow interface {
 	) ([]domain.Arrow, error)
 }
 
-type Runtime interface {
-	GetState(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (domain.ArrowState, error)
-}
-
 type Graph interface {
 	PlaceExtension(
 		ctx context.Context,
@@ -34,11 +27,4 @@ type Graph interface {
 		ctx context.Context,
 		extension domain.Namespace,
 	) error
-}
-
-type Brackets interface {
-	Open(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (func(), error)
 }

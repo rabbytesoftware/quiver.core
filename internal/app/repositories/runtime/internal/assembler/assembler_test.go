@@ -303,13 +303,14 @@ type folders map[domain.Namespace]string
 type foldersVault struct {
 	*mocks.Vault
 	folders folders
+	broken  map[domain.Namespace]error
 }
 
 func (v foldersVault) WorkDir(
 	_ context.Context,
 	ns domain.Namespace,
 ) (string, error) {
-	return v.folders[ns], nil
+	return v.folders[ns], v.broken[ns]
 }
 
 func TestAssemble_Extension(
@@ -336,6 +337,9 @@ func TestAssemble_Extension(
 		methods    []string
 		notPlaced  bool
 		placeErr   error
+		stateErr   error
+		readErr    error
+		folderErr  error
 		state      domain.ArrowState
 		accepts    []domain.ExtensionType
 		targetRef  string
@@ -350,6 +354,9 @@ func TestAssemble_Extension(
 		{name: "it leaves a parent that refuses", methods: []string{domain.MethodStop, domain.MethodUninstall}, state: domain.ArrowStateReady, wantFolder: "/parent"},
 		{name: "it leaves a parent that is gone", methods: []string{domain.MethodStop, domain.MethodUninstall}, state: domain.ArrowStateAbsent, wantFolder: "/parent"},
 		{name: "it leaves without a parent", methods: []string{domain.MethodStop, domain.MethodUninstall}, notPlaced: true},
+		{name: "the state of the parent can't be read", methods: everyRun, stateErr: broken, want: broken},
+		{name: "the parent can't be read", methods: everyRun, state: domain.ArrowStateReady, readErr: broken, want: broken},
+		{name: "the folder of the parent can't be had", methods: everyMethod, state: domain.ArrowStateReady, accepts: accepting, folderErr: broken, want: broken},
 		{name: "the edge can't be read", methods: everyMethod, placeErr: broken, want: broken},
 	}
 	for _, tc := range testCases {
@@ -357,21 +364,27 @@ func TestAssemble_Extension(
 			t.Run(tc.name+"/"+method, func(t *testing.T) {
 				getArrow := func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
 					if ns == parentNs {
-						return &domain.Arrow{Namespace: ns, Extending: domain.Extending{Extensions: tc.accepts}}, nil
+						return &domain.Arrow{Namespace: ns, Extending: domain.Extending{Extensions: tc.accepts}}, tc.readErr
 					}
 					return extension, nil
 				}
 				parentOf := func(context.Context, domain.Namespace) (domain.Namespace, bool, error) {
-					return parentNs, !tc.notPlaced, tc.placeErr
+					if tc.notPlaced {
+						return "", false, nil
+					}
+					return parentNs, true, tc.placeErr
 				}
 				axRuntime := &appmocks.AsynxRuntime{GetFn: func(_ context.Context, id string) (domainRuntime.ArrowRuntime, error) {
+					if id == parentNs.String() && tc.stateErr != nil {
+						return domainRuntime.ArrowRuntime{}, tc.stateErr
+					}
 					if id == parentNs.String() && tc.state != domain.ArrowStateAbsent {
 						return domainRuntime.ArrowRuntime{State: tc.state}, nil
 					}
 					return domainRuntime.ArrowRuntime{}, asynxModels.ErrNotFound
 				}}
 				vault := folders{parentNs: "/parent"}
-				asm := assembler.New(getArrow, getArrow, axRuntime, foldersVault{Vault: &mocks.Vault{}, folders: vault}, nil, nil, testOs(), parentOf)
+				asm := assembler.New(getArrow, getArrow, axRuntime, foldersVault{Vault: &mocks.Vault{}, folders: vault, broken: map[domain.Namespace]error{parentNs: tc.folderErr}}, nil, nil, testOs(), parentOf)
 
 				resolved, err := asm.Assemble(context.Background(), testNs(), method, nil, assembler.WithTargetRef(tc.targetRef))
 

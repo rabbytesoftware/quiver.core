@@ -611,20 +611,3 @@ func TestValidateCollection_Valid_NoError(t *testing.T) {
 	err := r.ValidateCollection(manifest)
 	assert.NoError(t, err)
 }
-
-func TestExtensionFit_AsksTheParent(
-	t *testing.T,
-) {
-	parent := domain.Arrow{Namespace: "github.com/char2cs/crowbar@stable"}
-	extension := domain.Arrow{
-		Namespace: "github.com/a/b@stable",
-		Extending: domain.Extending{Extends: &domain.Extends{Arrow: "github.com/char2cs/crowbar", Type: "theme"}},
-		Resolved:  domain.Resolved{Ref: "v1"},
-	}
-
-	problems := ruleset.ExtensionFit([]domain.Arrow{parent}, "github.com/char2cs/crowbar", extension, domain.OSLinuxAMD64)
-
-	if len(problems) != 1 || problems[0].Rule != "unknown_extension_type" {
-		t.Fatalf("unexpected problems: %v", problems)
-	}
-}

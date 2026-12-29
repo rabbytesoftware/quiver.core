@@ -10,7 +10,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset/aerrors"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset/internal/extensionfit/internal/wildcard"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset/extensionfit/internal/wildcard"
 )
 
 var (

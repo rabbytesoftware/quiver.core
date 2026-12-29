@@ -51,13 +51,8 @@ type Config struct {
 	PerProviderLimit int
 	FetchConcurrency int
 	Unmarked         UnmarkedConfig
-	Library          LibraryFn
+	Library          func(ctx context.Context, ns domain.Namespace) ([]domain.Arrow, error)
 }
-
-type LibraryFn func(
-	ctx context.Context,
-	ns domain.Namespace,
-) ([]domain.Arrow, error)
 
 type UnmarkedConfig struct {
 	MinStars   int
@@ -74,7 +69,7 @@ type discovery struct {
 	limit       int
 	concurrency int
 	unmarked    UnmarkedConfig
-	library     LibraryFn
+	library     func(ctx context.Context, ns domain.Namespace) ([]domain.Arrow, error)
 }
 
 // New builds the pipeline. known may be nil, in which case nothing is ever

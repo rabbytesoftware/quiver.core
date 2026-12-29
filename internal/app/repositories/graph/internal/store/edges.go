@@ -63,12 +63,12 @@ type DepEdgeStore interface {
 }
 
 type Placements interface {
-	Place(
+	PlaceExtension(
 		ctx context.Context,
 		extension domain.Namespace,
 		parent domain.Namespace,
 	) error
-	Release(
+	ReleaseExtension(
 		ctx context.Context,
 		extension domain.Namespace,
 	) error
@@ -172,7 +172,7 @@ func (s *depEdgeStore) HasAnyDependents(
 	return count > 0, err
 }
 
-func (s *depEdgeStore) Place(
+func (s *depEdgeStore) PlaceExtension(
 	ctx context.Context,
 	extension domain.Namespace,
 	parent domain.Namespace,
@@ -188,7 +188,7 @@ func (s *depEdgeStore) Place(
 		}).Error
 }
 
-func (s *depEdgeStore) Release(
+func (s *depEdgeStore) ReleaseExtension(
 	ctx context.Context,
 	extension domain.Namespace,
 ) error {

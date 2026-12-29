@@ -8,6 +8,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/patience"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver/resolvers"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset/extensionfit"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/versioning"
 )
 
@@ -129,5 +130,5 @@ func ExtensionFit(
 	extension domain.Arrow,
 	platform domain.OS,
 ) RuleErrors {
-	return ruleset.ExtensionFit(versions, parent, extension, platform)
+	return extensionfit.ExtensionFit(versions, parent, extension, platform)
 }

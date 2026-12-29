@@ -94,7 +94,7 @@ func TestPlace(
 				placed = in
 				return nil
 			}}
-			parents := parent.New(arrow, &mocks.MockRuntime{GetStateFn: tc.states.of}, graph, bracket.NewTargets())
+			parents := parent.New(arrow, graph, tc.states.of, bracket.NewTargets().Open)
 
 			err := parents.Place(context.Background(), extensionNs)
 
@@ -129,7 +129,7 @@ func TestPlace_TheParentLeavesMeanwhile(
 		return nil
 	}}
 
-	err := parent.New(arrow, runtime, graph, bracket.NewTargets()).Place(context.Background(), extensionNs)
+	err := parent.New(arrow, graph, runtime.GetState, bracket.NewTargets().Open).Place(context.Background(), extensionNs)
 
 	assert.ErrorIs(t, err, apperrors.ErrExtensionParentMissing)
 }
@@ -171,7 +171,7 @@ func TestPlace_PassesOnErrors(
 			}
 			graph := &mocks.MockGraph{PlaceExtensionFn: func(context.Context, domain.Namespace, domain.Namespace) error { return tc.placeErr }}
 
-			err := parent.New(arrow, &mocks.MockRuntime{GetStateFn: tc.stateFn}, graph, bracket.NewTargets()).Place(context.Background(), extensionNs)
+			err := parent.New(arrow, graph, tc.stateFn, bracket.NewTargets().Open).Place(context.Background(), extensionNs)
 
 			assert.ErrorIs(t, err, boom)
 		})
@@ -194,7 +194,7 @@ func TestPlace_WaitsForTheParentsBracket(
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	err = parent.New(arrow, &mocks.MockRuntime{GetStateFn: states{stable: domain.ArrowStateReady}.of}, &mocks.MockGraph{}, brackets).Place(ctx, extensionNs)
+	err = parent.New(arrow, &mocks.MockGraph{}, states{stable: domain.ArrowStateReady}.of, brackets.Open).Place(ctx, extensionNs)
 
 	assert.ErrorIs(t, err, context.Canceled)
 }
@@ -226,7 +226,7 @@ func TestRelease(
 				return nil
 			}}
 
-			err := parent.New(&mocks.MockArrow{}, runtime, graph, bracket.NewTargets()).Release(context.Background(), extensionNs)
+			err := parent.New(&mocks.MockArrow{}, graph, runtime.GetState, bracket.NewTargets().Open).Release(context.Background(), extensionNs)
 
 			require.ErrorIs(t, err, tc.stateErr)
 			assert.Equal(t, tc.want, released)
@@ -244,7 +244,7 @@ func TestRelease_GivesUpWithItsCaller(
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	err = parent.New(&mocks.MockArrow{}, &mocks.MockRuntime{}, &mocks.MockGraph{}, brackets).Release(ctx, extensionNs)
+	err = parent.New(&mocks.MockArrow{}, &mocks.MockGraph{}, states{}.of, brackets.Open).Release(ctx, extensionNs)
 
 	assert.ErrorIs(t, err, context.Canceled)
 }

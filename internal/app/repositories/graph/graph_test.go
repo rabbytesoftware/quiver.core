@@ -43,9 +43,13 @@ func (e *errStore) HasAnyDependents(_ context.Context, _, _, _ string) (bool, er
 	return e.hasDependentsResult, e.hasDependentsErr
 }
 
-func (e *errStore) Place(_ context.Context, _, _ domain.Namespace) error { return e.placementErr }
+func (e *errStore) PlaceExtension(_ context.Context, _, _ domain.Namespace) error {
+	return e.placementErr
+}
 
-func (e *errStore) Release(_ context.Context, _ domain.Namespace) error { return e.placementErr }
+func (e *errStore) ReleaseExtension(_ context.Context, _ domain.Namespace) error {
+	return e.placementErr
+}
 
 func (e *errStore) ParentOf(_ context.Context, _ domain.Namespace) (domain.Namespace, bool, error) {
 	return "", false, e.placementErr

@@ -133,7 +133,7 @@ func TestUninstall_StopsAtTheFirstThatStays(
 	code, _, detail := apperrors.Describe(err)
 	assert.Equal(t, "extension_removal_failed", code)
 	assert.Equal(t, map[string]any{
-		"namespaces": []string{addonNs.String()}, "removed": []string{themeNs.String()}, "message": "cannot uninstall: arrow is ready",
+		"namespaces": []string{addonNs.String()}, "removed": []domain.Namespace{themeNs}, "message": "cannot uninstall: arrow is ready",
 	}, detail)
 	assert.Equal(t, []domain.Namespace{themeNs, addonNs}, f.uninstalled)
 }

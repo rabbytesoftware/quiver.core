@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset/internal/extensionfit/internal/wildcard"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset/extensionfit/internal/wildcard"
 )
 
 func TestFits(

@@ -186,7 +186,9 @@ func (d *deps) uninstallExtensions(
 	}
 	for i, extension := range extensions {
 		if err := d.uninstallAndWait(ctx, extension); err != nil {
-			return apperrors.NewExtensionRemoval(extension, extensions[:i], err)
+			_, reason, _ := apperrors.Describe(err)
+			stayed := apperrors.NewAffectedArrows(apperrors.ErrExtensionRemovalFailed, extensions[i:i+1])
+			return fmt.Errorf("%w: %w", stayed.With("removed", extensions[:i]).With("message", reason), err)
 		}
 	}
 	return nil
@@ -196,60 +198,45 @@ func (d *deps) uninstallAndWait(
 	ctx context.Context,
 	extension domain.Namespace,
 ) error {
-	isGone, err := d.isGone(ctx, extension)
+	state, err := d.runtime.GetState(ctx, extension)
+	if err != nil {
+		return fmt.Errorf("get state: %w", err)
+	}
+	if state.IsGone() {
+		return d.parents.Release(ctx, extension)
+	}
+	if err := d.StopIfRunning(ctx, extension); err != nil {
+		return err
+	}
+	ended, err := d.runToEnd(ctx, extension, func() error { return d.Uninstall(ctx, extension, nil) })
 	if err != nil {
 		return err
 	}
-	if !isGone {
-		err = d.uninstallInstalled(ctx, extension)
-	}
-	if err != nil {
-		return err
+	if !ended.State.IsGone() {
+		return apperrors.NewStateViolation("uninstall", string(ended.State))
 	}
 	return d.parents.Release(ctx, extension)
 }
 
-func (d *deps) uninstallInstalled(
+func (d *deps) runToEnd(
 	ctx context.Context,
-	extension domain.Namespace,
-) error {
-	if err := d.StopIfRunning(ctx, extension); err != nil {
-		return err
-	}
-	ended, unsubscribe, err := d.runtime.ListenEnded(ctx, extension)
+	ns domain.Namespace,
+	begin func() error,
+) (domainRuntime.ArrowRuntime, error) {
+	ended, unsubscribe, err := d.runtime.ListenEnded(ctx, ns)
 	if err != nil {
-		return fmt.Errorf("listen: %w", err)
+		return domainRuntime.ArrowRuntime{}, fmt.Errorf("listen: %w", err)
 	}
 	defer unsubscribe()
-	if err := d.Uninstall(ctx, extension, nil); err != nil {
-		return err
+	if err := begin(); err != nil {
+		return domainRuntime.ArrowRuntime{}, err
 	}
 	select {
 	case rt := <-ended:
-		return refuseIfStayed(rt)
+		return rt, nil
 	case <-ctx.Done():
-		return ctx.Err()
+		return domainRuntime.ArrowRuntime{}, ctx.Err()
 	}
-}
-
-func (d *deps) isGone(
-	ctx context.Context,
-	ns domain.Namespace,
-) (bool, error) {
-	state, err := d.runtime.GetState(ctx, ns)
-	if err != nil {
-		return false, fmt.Errorf("get state: %w", err)
-	}
-	return state == "" || state == domain.ArrowStateAbsent || state == domain.ArrowStateRemoved, nil
-}
-
-func refuseIfStayed(
-	ended domainRuntime.ArrowRuntime,
-) error {
-	if ended.State == domain.ArrowStateAbsent {
-		return nil
-	}
-	return apperrors.NewStateViolation("uninstall", string(ended.State))
 }
 
 func (d *deps) refuseUninstall(
@@ -296,20 +283,9 @@ func (d *deps) StopIfRunning(
 		return nil
 	}
 
-	ch, unsub, err := d.runtime.ListenEnded(ctx, ns)
+	ended, err := d.runToEnd(ctx, ns, func() error { return d.runtime.BeginStop(ctx, ns) })
 	if err != nil {
-		return fmt.Errorf("listen: %w", err)
+		return fmt.Errorf("stop: %w", err)
 	}
-	defer unsub()
-
-	if err := d.runtime.BeginStop(ctx, ns); err != nil {
-		return fmt.Errorf("begin stop: %w", err)
-	}
-
-	select {
-	case ended := <-ch:
-		return refuseIfRunning(ended)
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	return refuseIfRunning(ended)
 }

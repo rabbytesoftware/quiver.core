@@ -22,19 +22,19 @@ type Parents interface {
 }
 
 type parents struct {
-	arrow    Arrow
-	runtime  Runtime
-	graph    Graph
-	brackets Brackets
+	arrow   Arrow
+	graph   Graph
+	stateOf func(ctx context.Context, ns domain.Namespace) (domain.ArrowState, error)
+	open    func(ctx context.Context, ns domain.Namespace) (func(), error)
 }
 
 func New(
 	arrow Arrow,
-	runtime Runtime,
 	graph Graph,
-	brackets Brackets,
+	stateOf func(ctx context.Context, ns domain.Namespace) (domain.ArrowState, error),
+	open func(ctx context.Context, ns domain.Namespace) (func(), error),
 ) Parents {
-	return &parents{arrow: arrow, runtime: runtime, graph: graph, brackets: brackets}
+	return &parents{arrow: arrow, graph: graph, stateOf: stateOf, open: open}
 }
 
 func (p *parents) Place(
@@ -48,7 +48,7 @@ func (p *parents) Place(
 	if row == nil || row.Extends == nil {
 		return nil
 	}
-	state, err := p.runtime.GetState(ctx, extension)
+	state, err := p.stateOf(ctx, extension)
 	if err != nil {
 		return fmt.Errorf("get state: %w", err)
 	}
@@ -66,17 +66,16 @@ func (p *parents) Release(
 	ctx context.Context,
 	extension domain.Namespace,
 ) error {
-	closeBracket, err := p.brackets.Open(ctx, extension)
+	closeBracket, err := p.open(ctx, extension)
 	if err != nil {
 		return err
 	}
 	defer closeBracket()
-	state, err := p.runtime.GetState(ctx, extension)
+	state, err := p.stateOf(ctx, extension)
 	if err != nil {
 		return fmt.Errorf("get state: %w", err)
 	}
-	isGone := state == "" || state == domain.ArrowStateAbsent || state == domain.ArrowStateRemoved
-	if !isGone {
+	if !state.IsGone() {
 		return nil
 	}
 	return p.graph.ReleaseExtension(ctx, extension)
@@ -114,7 +113,7 @@ func (p *parents) installedVersions(
 		if row.Namespace.BareNamespace() != parent {
 			continue
 		}
-		state, err := p.runtime.GetState(ctx, row.Namespace)
+		state, err := p.stateOf(ctx, row.Namespace)
 		if err != nil {
 			return nil, fmt.Errorf("get state of %s: %w", row.Namespace, err)
 		}
@@ -133,12 +132,12 @@ func (p *parents) placeIn(
 	extension domain.Namespace,
 	parent domain.Namespace,
 ) error {
-	closeBracket, err := p.brackets.Open(ctx, parent)
+	closeBracket, err := p.open(ctx, parent)
 	if err != nil {
 		return err
 	}
 	defer closeBracket()
-	state, err := p.runtime.GetState(ctx, parent)
+	state, err := p.stateOf(ctx, parent)
 	if err != nil {
 		return fmt.Errorf("get state of %s: %w", parent, err)
 	}

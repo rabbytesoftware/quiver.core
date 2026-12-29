@@ -22,7 +22,7 @@ type harness struct {
 func newUC(a *mocks.MockArrow, rt *mocks.MockRuntime, g *mocks.MockGraph) *harness {
 	h := &harness{arrow: a}
 	targets := bracket.NewTargets()
-	h.deps = New(a, rt, g, targets, parent.New(a, rt, g, targets), func(_ context.Context, rt domainRuntime.ArrowRuntime) {
+	h.deps = New(a, rt, g, targets, parent.New(a, g, rt.GetState, targets.Open), func(_ context.Context, rt domainRuntime.ArrowRuntime) {
 		h.updatesEnded = append(h.updatesEnded, rt)
 	}).(*deps)
 	return h
