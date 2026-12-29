@@ -25,7 +25,6 @@ import (
 	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
 	runtimeRepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
@@ -1725,15 +1724,6 @@ type heldFolders struct {
 	letGo chan struct{}
 }
 
-func (h *heldFolders) Usage(
-	context.Context,
-	domain.Namespace,
-) (diskusage.Usage, error) {
-	h.asked <- struct{}{}
-	<-h.letGo
-	return diskusage.Usage{}, nil
-}
-
 func drainedAfter(
 	drained chan<- time.Duration,
 ) *arrowMocks.AsynxArrow {
@@ -1742,15 +1732,6 @@ func drainedAfter(
 		drained <- time.Until(deadline)
 		return ctx.Err()
 	}}
-}
-
-func holdAWalk(
-	folders *heldFolders,
-	axArrow *arrowMocks.AsynxArrow,
-) arrowRepo.Arrow {
-	cat := arrowRepo.NewTestable(&arrowStoreMocks.MockCQRS{}, axArrow, folders, nil)
-	go func() { _ = cat.RecordUsage(context.Background(), testNs()) }()
-	return cat
 }
 
 func holdAStarCheck(
@@ -1776,7 +1757,6 @@ func TestShutdown_WhatDoesNotEndLeavesHalfTheTimeToDrain(
 		folders *heldFolders,
 		axArrow *arrowMocks.AsynxArrow,
 	) arrowRepo.Arrow{
-		"a walk":       holdAWalk,
 		"a star check": holdAStarCheck,
 	}
 	for name, hold := range tests {

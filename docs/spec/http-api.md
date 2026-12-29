@@ -211,7 +211,7 @@ Response shape (query envelope, `data` is a list):
 
 Counts the arrow's own folder now and answers with `{bytes, files, measured_at}`. Its dependencies have their own numbers, and what the app wrote elsewhere isn't counted. A link counts as itself. On macOS an arrow that offers a desktop app has it moved to Applications, so its folder is nearly empty and the number is small.
 
-Asking stores nothing. `usage` on the detail changes after an install or an update that ended well and after an adoption, and a client shows it until this answer arrives. Two requests for the same arrow at once share one walk of the folder, and the walk stops when the last client that waits for it leaves. Errors: 400 (invalid namespace), 404 (not in the library), 422 (nothing is installed), 500.
+Asking stores nothing. `usage` on the detail changes after an install or an update that ended well and after an adoption, and a client shows it until this answer arrives. Every request counts by itself, and the count stops when its client leaves. Errors: 400 (invalid namespace), 404 (not in the library), 422 (nothing is installed), 500.
 
 #### GET /arrow/{ns} — Detail
 

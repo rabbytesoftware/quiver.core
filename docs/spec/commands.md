@@ -63,7 +63,6 @@ Removal is performed via `axArrow.Forget(namespace)`, not a dedicated command. T
 | `MarkLastUsed` | `arrow.last_used.<ns>` | yes | `current != nil` | namespace |
 | `RecordAvailable` | `arrow.available_checked.<ns>` | yes | `current != nil` and `current.Resolved` equals the `Resolved` the answer was judged against | namespace |
 | `RecordStars` | `arrow.stars_checked.<ns>` | yes | `current != nil` and the stars were not asked for later than by this one | namespace |
-| `RecordUsage` | `arrow.measured.<ns>` | yes | `current != nil`, installed, measured before this | namespace |
 | `RefreshManifest` | `arrow.manifest_refreshed.<ns>` | yes | `current != nil` | namespace |
 | `AdvanceArrow` | `arrow.advanced.<ns>` | yes | `current != nil` | namespace |
 
@@ -77,7 +76,7 @@ Promotes an existing arrow to user-installed status without mutating any other f
 
 ### `MarkInstalled` / `MarkUninstalled` (`arrow.installed` / `arrow.uninstalled`)
 
-Stamp and clear `InstalledAt`. (An adoption stamps it itself, with the `InstalledAt` of its `AddArrow` or `AdvanceArrow`.) Neither names a version: which version is on disk is `Resolved`. Fired from the post-execution hook after a successful `_install` or `_uninstall` run. Validation only requires the aggregate to exist; the lifecycle layer is responsible for ordering. An uninstall also forgets `Usage`, since there is nothing left to measure.
+Stamp and clear `InstalledAt`. (An adoption stamps it itself, with the `InstalledAt` of its `AddArrow` or `AdvanceArrow`.) Neither names a version: which version is on disk is `Resolved`. Fired from the post-execution hook after a successful `_install` or `_uninstall` run. Validation only requires the aggregate to exist; the lifecycle layer is responsible for ordering. `MarkInstalled` carries what the arrow's folder takes (`Usage`), as `AdvanceArrow` does after an update and either of an adoption's commands: the repository asks `vault.Usage` once, right before it sends the command. A count that fails is logged, and the command is sent without a number and leaves the one the row has. An advance of a row nothing is installed from saves none. An uninstall forgets `Usage`, since there is nothing left to measure.
 
 ### `MarkLastUsed` (`arrow.last_used`)
 
@@ -90,15 +89,6 @@ Records what a version check found ahead of the row (`Available`), or clears it 
 ### `RecordStars` (`arrow.stars_checked`)
 
 Records what a version check learned of the stars (`Stars`) and when (`StarsCheckedAt`). One is sent for each row of the repository, so every version shows the same number. A check that got no answer sends the old number with its own time, which is what keeps a host that refuses from being asked again the same day. Validation refuses an answer older than the one the row has.
-
-### `RecordUsage` (`arrow.measured`)
-
-Records how much space the arrow's own folder takes (`Usage`: bytes, files, and when they were counted). Sent after an install or an update that ended well, and after an adoption that stamped `InstalledAt`. Validation refuses two things, and a refusal is not an error for the sender:
-
-- A number whose count began before the one the row has, or at the same moment. A later one of the same size is recorded, so `measured_at` says when the folder was last counted.
-- A number for a row that isn't installed: the arrow may have been uninstalled while its folder was being counted.
-
-Every other command keeps the number, except `MarkUninstalled`.
 
 ### `RefreshManifest` (`arrow.manifest_refreshed`)
 

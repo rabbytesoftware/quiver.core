@@ -7,6 +7,7 @@ import (
 	asynxModels "github.com/char2cs/asynx/models"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 )
 
@@ -23,6 +24,7 @@ type AddArrow struct {
 	Stars          *int
 	StarsCheckedAt time.Time
 	InstalledAt    time.Time
+	Usage          *diskusage.Usage
 }
 
 func (c AddArrow) AggregateID() string {
@@ -62,5 +64,6 @@ func (c AddArrow) EmitEvent(
 		Stars:          c.Stars,
 		StarsCheckedAt: c.StarsCheckedAt,
 		InstalledAt:    c.InstalledAt,
+		Usage:          c.Usage,
 	}
 }

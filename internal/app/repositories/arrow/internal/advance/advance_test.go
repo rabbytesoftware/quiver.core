@@ -18,6 +18,7 @@ import (
 	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
@@ -589,7 +590,8 @@ func TestAdopt_StampsWhatWasPutThere(
 			ax, start := newTestAsynxArrow(t), time.Now()
 			ns := adoptBare.WithRef("stable")
 			seedEach(t, ax, ns, tc.known)
-			cat := newTestable(&arrowStoreMocks.MockCQRS{}, ax, &mocks.Vault{}, &mocks.Manifold{ParseArrowResult: adoptedManifest("Old")})
+			folders := &mocks.Vault{UsageResult: diskusage.Usage{Bytes: 10, Files: 1}}
+			cat := newTestable(&arrowStoreMocks.MockCQRS{}, ax, folders, &mocks.Manifold{ParseArrowResult: adoptedManifest("Old")})
 
 			require.NoError(t, cat.Adopt(t.Context(), ns, tc.kind, tc.adopted, []byte("raw"), "ARROW.md"))
 
@@ -597,6 +599,8 @@ func TestAdopt_StampsWhatWasPutThere(
 			require.NoError(t, err)
 			assert.Equal(t, tc.stamped, !row.InstalledAt.Before(start))
 			assert.Equal(t, tc.stamped, !row.InstalledAt.IsZero())
+			assert.Equal(t, tc.stamped, row.Usage != nil)
+			assert.Equal(t, tc.stamped, folders.UsageCalls == 1)
 		})
 	}
 }

@@ -13,7 +13,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	arrowinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/measuring"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/validation"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/versioncheck"
@@ -133,10 +132,6 @@ type Arrow interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (diskusage.Usage, error)
-	RecordUsage(
-		ctx context.Context,
-		ns domain.Namespace,
-	) error
 	CheckVersionNow(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -183,11 +178,11 @@ type arrowService struct {
 	advance.Advancer
 	versioncheck.VersionCheck
 	versioncheck.Badge
-	measuring.Measuring
 	arrowinternal.Hooks
 
 	store        arrowstore.Store
 	axArrow      asynx.Asynx[domain.Arrow]
+	vault        vault.Vault
 	manifold     manifold.Manifold
 	watch        watch.Watch
 	preinstalled preinstalledOpts
@@ -228,13 +223,13 @@ func newService(
 	s := &arrowService{
 		store:        r,
 		axArrow:      axArrow,
+		vault:        v,
 		manifold:     m,
 		preinstalled: o.preinstalled,
 	}
 	s.Badge = versioncheck.NewBadge(axArrow, o.versionOutdatedSync)
 	s.Advancer = advance.New(r, axArrow, v, m, s.markIfPreinstalled, s.Sync)
 	s.VersionCheck = versioncheck.New(r, axArrow, s.Advancer, s.Badge, m, time.Now)
-	s.Measuring = measuring.New(r, axArrow, v)
 	s.watch = watch.New(watch.Interval(o.versionCheckInterval), s.CheckInstalledVersions)
 	return s
 }
@@ -391,5 +386,4 @@ func (s *arrowService) stopChecks(
 	half, cancel := shutdown.Share(ctx, 2)
 	defer cancel()
 	s.StopChecking(half)
-	s.StopMeasuring(half)
 }

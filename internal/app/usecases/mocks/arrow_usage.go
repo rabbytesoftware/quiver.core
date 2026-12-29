@@ -13,10 +13,3 @@ func (m *MockArrow) MeasureUsage(
 ) (diskusage.Usage, error) {
 	return diskusage.Usage{}, nil
 }
-
-func (m *MockArrow) RecordUsage(
-	_ context.Context,
-	_ domain.Namespace,
-) error {
-	return nil
-}

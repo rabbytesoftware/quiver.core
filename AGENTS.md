@@ -312,9 +312,7 @@ repositories/<name>/
     mocks/               ← test doubles for this repository
 ```
 
-`repositories/lifecycle/` owns no aggregate: it orchestrates the runtime verbs over the arrow, runtime and graph repositories. `lifecycle.go` holds the interface, the consumer-side `Arrow`/`Runtime`/`Graph` interfaces it is handed and the constructor; `internal/bracket/` the per-row bracket (remembered targets, the update bracket, the catalog advance), `internal/commits/` the detached update commits a shutdown drains, `internal/settle/` the settling of an ended update (commit or restore, badge holds), `internal/deps/` installs with their dependencies, dependency sync and the stop/uninstall cascades. In the arrow repository, `internal/advance/` holds advancing, adoption and `Available` records, `internal/measuring/` the walks that count an arrow's folder, and `internal/watch/` the periodic version check.
-
-What serves one repository lies with it: `arrow/keep_usage.go` measures an arrow's folder after a run or an adoption that changed it.
+`repositories/lifecycle/` owns no aggregate: it orchestrates the runtime verbs over the arrow, runtime and graph repositories. `lifecycle.go` holds the interface, the consumer-side `Arrow`/`Runtime`/`Graph` interfaces it is handed and the constructor; `internal/bracket/` the per-row bracket (remembered targets, the update bracket, the catalog advance), `internal/commits/` the detached update commits a shutdown drains, `internal/settle/` the settling of an ended update (commit or restore, badge holds), `internal/deps/` installs with their dependencies, dependency sync and the stop/uninstall cascades. In the arrow repository, `internal/advance/` holds advancing, adoption and `Available` records, and `internal/watch/` the periodic version check.
 
 In the arrow repository, `internal/validation/` holds the answer about a manifest and `internal/versioncheck/` one version check with the outdated badge it leaves and the stars it asks for (`stars.go`); in `internal/store/`, `store.go` answers from the catalog and resolves what has no row, and `found.go` does it for what nobody named. In the runtime repository, `internal/launch/` holds the Begin* commands and the errors they answer with, `internal/readfault/` tells a row nobody can decode from a store that can't be read just now, and `refresh/` reads a row's manifest again before the one retry after a checksum mismatch. Beside the container, `repositories/lookup.go` holds the catalog questions other repositories ask and `arrow_options.go` what the arrow repository gets of the wizard and the runtime.
 
@@ -511,7 +509,7 @@ in §2).
 
 ### 15.5 File + HTTP I/O — `internal/core/fns`
 
-Single API for local files and HTTP/HTTPS. `fns.Read`, `fns.Write`, `fns.Fetch`, `fns.Download`, `fns.DownloadStream`, `fns.MkdirAll`, `fns.Remove`, `fns.Copy`, `fns.Rename`, `fns.List`, `fns.Footprint` (what a folder takes). Strategy dispatches automatically — file path → local strategy, `http://`/`https://` → remote strategy.
+Single API for local files and HTTP/HTTPS. `fns.Read`, `fns.Write`, `fns.Fetch`, `fns.Download`, `fns.DownloadStream`, `fns.MkdirAll`, `fns.Remove`, `fns.Copy`, `fns.Rename`, `fns.List`. Strategy dispatches automatically — file path → local strategy, `http://`/`https://` → remote strategy.
 
 **Do NOT:** use `os.ReadFile`, `os.WriteFile`, or `http.Get` directly.
 
@@ -527,7 +525,7 @@ Injected via DI. Use `manifold.ResolveArrow(ctx, ns)` for the full fetch+parse+c
 
 ### 15.7 Manifest cache + workdirs — `engine/vault`
 
-Injected via DI. Use vault to: store resolved manifests, retrieve cached manifests, allocate workdirs for executions, delete workdirs after uninstall, list cached versions. `vault.Start(ctx)` must be called (done by `engine.Container.Start`). Read the interface in `internal/engine/vault/` for current method signatures.
+Injected via DI. Use vault to: store resolved manifests, retrieve cached manifests, allocate workdirs for executions, delete workdirs after uninstall, list cached versions, count what an arrow's folder takes (`vault.Usage`). `vault.Start(ctx)` must be called (done by `engine.Container.Start`). Read the interface in `internal/engine/vault/` for current method signatures.
 
 **Do NOT:** write files to `~/.quiver/vault/` directly, create workdirs manually.
 
@@ -557,7 +555,7 @@ The shelf root (`shelf.go`) only orchestrates; each OS is a strategy composed on
 
 ### 15.12 Arrow catalog — `app/repositories/arrow`
 
-Injected into usecases. Methods include: `Get`, `Exists`, `List`, `GetDetail`, `ResolveManifest`, `ResolveFoundManifest` (for a member of a collection, never clones), `ResolveCatalogued`, `Add` (resolves the selector via manifold), `AddDependency`, `Adopt`, `AdoptInstalled` (declared installed state, admitted against the selector), `Remove`, `CheckAvailable`, `TargetUnmoved`, `RefreshToTarget`, `Advance`, `MarkInstalled` / `MarkUninstalled` / `MarkLastUsed`, `MeasureUsage` (counts the arrow's folder, stores nothing) / `RecordUsage` (counts and stores), `HoldBadgeWhile`, `CheckInstalledVersions`, `WatchVersions` / `StopWatchingVersions` (the periodic version check, `arrows.version_check_interval`, started by `app.Container.Start` and stopped first on shutdown), and event hooks (`OnArrowAdded`, `OnArrowUpdated`, `OnArrowRemoved`). Read the interface in `internal/app/repositories/arrow/arrow.go`.
+Injected into usecases. Methods include: `Get`, `Exists`, `List`, `GetDetail`, `ResolveManifest`, `ResolveFoundManifest` (for a member of a collection, never clones), `ResolveCatalogued`, `Add` (resolves the selector via manifold), `AddDependency`, `Adopt`, `AdoptInstalled` (declared installed state, admitted against the selector), `Remove`, `CheckAvailable`, `TargetUnmoved`, `RefreshToTarget`, `Advance`, `MarkInstalled` / `MarkUninstalled` / `MarkLastUsed`, `MeasureUsage` (the vault's count of an installed row's folder, stores nothing), `HoldBadgeWhile`, `CheckInstalledVersions`, `WatchVersions` / `StopWatchingVersions` (the periodic version check, `arrows.version_check_interval`, started by `app.Container.Start` and stopped first on shutdown), and event hooks (`OnArrowAdded`, `OnArrowUpdated`, `OnArrowRemoved`). Read the interface in `internal/app/repositories/arrow/arrow.go`.
 
 **Do NOT:** call `asynx.Send` directly from usecases, read `domain.Arrow` from Asynx directly.
 

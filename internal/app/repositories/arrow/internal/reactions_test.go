@@ -214,7 +214,7 @@ func shutDownAfter(
 func TestProject_WhatACheckLearnedIsWrittenAndAnnounced(
 	t *testing.T,
 ) {
-	for _, topic := range []string{"arrow.stars_checked.", "arrow.measured."} {
+	for _, topic := range []string{"arrow.stars_checked."} {
 		t.Run(topic, func(t *testing.T) {
 			ns := testNs()
 			axArrow := newTestAsynxArrow(t)

@@ -18,6 +18,7 @@ import (
 	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset/aerrors"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
@@ -107,6 +108,7 @@ func TestAdd_ANewRowStartsWithTheStarsKnown(
 	owned.UserInstalled = true
 	adopted := owned
 	adopted.SelectorKind, adopted.Resolved = domain.SelectorChannel, domain.Resolved{Ref: "v1.0.0", Commit: "c1"}
+	adopted.Usage = &diskusage.Usage{}
 	testCases := []struct {
 		name string
 		add  func(

@@ -9,6 +9,7 @@ import (
 	asynxModels "github.com/char2cs/asynx/models"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
@@ -21,6 +22,7 @@ func (s *arrowService) MarkInstalled(
 	_, err := s.axArrow.Send(ctx, arrowcmds.MarkInstalled{
 		Namespace:   ns,
 		InstalledAt: at,
+		Usage:       advance.UsageOf(ctx, s.vault, ns),
 	})
 	return err
 }

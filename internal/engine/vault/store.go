@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
-	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	"github.com/rabbytesoftware/quiver.core/internal/core/metadata"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
@@ -235,7 +234,7 @@ func (s *store) Usage(
 		return diskusage.Usage{}, err
 	}
 	begun := s.clock().UTC()
-	bytes, files, err := fns.Footprint(ctx, dir)
+	bytes, files, err := countFiles(ctx, dir)
 	if err != nil {
 		return diskusage.Usage{}, fmt.Errorf("workdir usage %s: %w", ns, err)
 	}

@@ -7,6 +7,7 @@ import (
 	asynxModels "github.com/char2cs/asynx/models"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 )
 
@@ -26,6 +27,7 @@ type AdvanceArrow struct {
 	Resolved           domain.Resolved
 	KeepNewerAvailable bool
 	InstalledAt        time.Time
+	Usage              *diskusage.Usage
 }
 
 func (c AdvanceArrow) AggregateID() string {
@@ -61,6 +63,9 @@ func (c AdvanceArrow) EmitEvent(
 	next.Resolved = c.Resolved
 	if !c.InstalledAt.IsZero() {
 		next.InstalledAt = c.InstalledAt
+	}
+	if c.Usage != nil && !next.InstalledAt.IsZero() {
+		next.Usage = c.Usage
 	}
 	if !c.KeepNewerAvailable || c.names(next.Available) {
 		next.Available = nil

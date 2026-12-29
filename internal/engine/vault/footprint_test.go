@@ -1,4 +1,4 @@
-package strategies
+package vault
 
 import (
 	"context"
@@ -69,12 +69,12 @@ func measure(
 	path string,
 ) size {
 	t.Helper()
-	bytes, files, err := Footprint(ctx, path)
+	bytes, files, err := countFiles(ctx, path)
 	require.NoError(t, err)
 	return size{bytes: bytes, files: files}
 }
 
-func TestFootprint_AddsUpEveryFile(
+func TestCountFiles_AddsUpEveryFile(
 	t *testing.T,
 ) {
 	testCases := []struct {
@@ -101,7 +101,7 @@ func TestFootprint_AddsUpEveryFile(
 	}
 }
 
-func TestFootprint_ALinkCountsAsItself(
+func TestCountFiles_ALinkCountsAsItself(
 	t *testing.T,
 ) {
 	testCases := []struct {
@@ -129,7 +129,7 @@ func TestFootprint_ALinkCountsAsItself(
 	}
 }
 
-func TestFootprint_LinksInACircleEnd(
+func TestCountFiles_LinksInACircleEnd(
 	t *testing.T,
 ) {
 	root := t.TempDir()
@@ -143,7 +143,7 @@ func TestFootprint_LinksInACircleEnd(
 	assert.Equal(t, size{bytes: 3 + linkSize(t, toA) + linkSize(t, toB), files: 4}, got)
 }
 
-func TestFootprint_AFolderThatIsItselfALinkIsMeasured(
+func TestCountFiles_AFolderThatIsItselfALinkIsMeasured(
 	t *testing.T,
 ) {
 	elsewhere := t.TempDir()
@@ -154,13 +154,13 @@ func TestFootprint_AFolderThatIsItselfALinkIsMeasured(
 	assert.Equal(t, size{bytes: 700, files: 1}, measure(t, context.Background(), moved))
 }
 
-func TestFootprint_AFolderThatDoesNotExistIsEmpty(
+func TestCountFiles_AFolderThatDoesNotExistIsEmpty(
 	t *testing.T,
 ) {
 	assert.Equal(t, size{}, measure(t, context.Background(), filepath.Join(t.TempDir(), "gone")))
 }
 
-func TestFootprint_AnUnreadableFolderIsSkipped(
+func TestCountFiles_AnUnreadableFolderIsSkipped(
 	t *testing.T,
 ) {
 	if runtime.GOOS == "windows" || os.Getuid() == 0 {
@@ -175,7 +175,7 @@ func TestFootprint_AnUnreadableFolderIsSkipped(
 	assert.Equal(t, size{bytes: 3, files: 2}, measure(t, context.Background(), root))
 }
 
-func TestFootprint_AFolderThatCannotBeReadItselfIsAnError(
+func TestCountFiles_AFolderThatCannotBeReadItselfIsAnError(
 	t *testing.T,
 ) {
 	if runtime.GOOS == "windows" || os.Getuid() == 0 {
@@ -186,23 +186,23 @@ func TestFootprint_AFolderThatCannotBeReadItselfIsAnError(
 	require.NoError(t, os.Chmod(root, 0o000))
 	t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
 
-	_, _, err := Footprint(context.Background(), root)
+	_, _, err := countFiles(context.Background(), root)
 
 	require.ErrorIs(t, err, os.ErrPermission)
 }
 
-func TestFootprint_AFolderThatIsALinkToNothingIsAnError(
+func TestCountFiles_AFolderThatIsALinkToNothingIsAnError(
 	t *testing.T,
 ) {
 	moved := filepath.Join(t.TempDir(), "moved")
 	link(t, filepath.Join(t.TempDir(), "unplugged"), moved)
 
-	_, _, err := Footprint(context.Background(), moved)
+	_, _, err := countFiles(context.Background(), moved)
 
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
-func TestFootprint_WhatDisappearsWhileCountingIsSkipped(
+func TestCountFiles_WhatDisappearsWhileCountingIsSkipped(
 	t *testing.T,
 ) {
 	testCases := []struct {
@@ -238,7 +238,7 @@ func removeOnCheck(
 	}
 }
 
-func TestFootprint_StopsWhenNobodyWaits(
+func TestCountFiles_StopsWhenNobodyWaits(
 	t *testing.T,
 ) {
 	root := t.TempDir()
@@ -250,7 +250,7 @@ func TestFootprint_StopsWhenNobodyWaits(
 		}
 	}}
 
-	bytes, files, err := Footprint(ctx, root)
+	bytes, files, err := countFiles(ctx, root)
 
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, size{}, size{bytes: bytes, files: files})

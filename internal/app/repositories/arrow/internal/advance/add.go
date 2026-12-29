@@ -98,6 +98,7 @@ func (a *advancer) create(
 		Stars:          stars,
 		StarsCheckedAt: checkedAt,
 		InstalledAt:    arrow.InstalledAt,
+		Usage:          arrow.Usage,
 	})
 	return err
 }

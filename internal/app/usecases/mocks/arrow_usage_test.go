@@ -20,5 +20,4 @@ func TestMockArrow_KnowsNoUsage(
 
 	require.NoError(t, err)
 	assert.Equal(t, diskusage.Usage{}, usage)
-	assert.NoError(t, arrow.RecordUsage(context.Background(), "github.com/u/r@stable"))
 }

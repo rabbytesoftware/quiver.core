@@ -25,10 +25,6 @@ func (c *Container) WireLifecycle() error {
 	return c.wireLifecycle()
 }
 
-func (c *Container) WireUsage() error {
-	return c.wireUsage()
-}
-
 func KnownTo(
 	cat arrow.Arrow,
 ) discovery.KnownFn {

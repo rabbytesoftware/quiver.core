@@ -156,7 +156,7 @@ func (a *advancer) Advance(
 
 	command := advanceTo(ns, m, domain.Resolved{Ref: target.Ref, Commit: target.Commit, Fingerprint: target.Commit})
 	command.KeepNewerAvailable = true
-	return mapSendErr("advance", ns, a.sendRetryingConflicts(ctx, command))
+	return a.sendAdvance(ctx, command)
 }
 
 // Adopt parses manifest locally and records it, with resolved, as what ns
@@ -192,7 +192,7 @@ func (a *advancer) Adopt(
 		return fmt.Errorf("adopt %s: %w", ns, err)
 	}
 	if !exists {
-		m.UserInstalled, m.SelectorKind, m.Resolved, m.InstalledAt = true, kind, resolved, adoptedAt(resolved)
+		m.UserInstalled, m.SelectorKind, m.Resolved = true, kind, resolved
 		return a.adoptNew(ctx, ns, m, cache)
 	}
 
@@ -233,6 +233,9 @@ func (a *advancer) adoptNew(
 	if err := a.replaceCachedManifest(ctx, ns, cache); err != nil {
 		return fmt.Errorf("adopt %s: %w", ns, err)
 	}
+	if arrow.Resolved.Commit != "" {
+		arrow.InstalledAt, arrow.Usage = time.Now().UTC(), UsageOf(ctx, a.vault, ns)
+	}
 	return mapCreateErr("adopt", ns, a.create(ctx, ns, arrow))
 }
 
@@ -261,7 +264,7 @@ func (a *advancer) adoptOnto(
 	if advance {
 		command := advanceTo(ns, m, resolved)
 		command.InstalledAt = time.Now().UTC()
-		return mapSendErr("advance", ns, a.sendRetryingConflicts(ctx, command))
+		return a.sendAdvance(ctx, command)
 	}
 	err := a.sendRetryingConflicts(ctx, arrowcmds.RefreshManifest{
 		Namespace: ns,
@@ -331,13 +334,12 @@ func advanceTo(
 	}
 }
 
-func adoptedAt(
-	resolved domain.Resolved,
-) time.Time {
-	if resolved.Commit == "" {
-		return time.Time{}
-	}
-	return time.Now().UTC()
+func (a *advancer) sendAdvance(
+	ctx context.Context,
+	command arrowcmds.AdvanceArrow,
+) error {
+	command.Usage = UsageOf(ctx, a.vault, command.Namespace)
+	return mapSendErr("advance", command.Namespace, a.sendRetryingConflicts(ctx, command))
 }
 
 // sendRetryingConflicts resends a write whose event depends only on the row

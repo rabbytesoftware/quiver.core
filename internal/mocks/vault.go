@@ -56,8 +56,12 @@ type Vault struct {
 	SearchArrowsQuery  vault.IndexQuery
 	FindStarsResult    *int
 	FindStarsErr       error
-	ForgetArrowErr     error
-	ForgetArrowCalls   int
+
+	UsageResult      diskusage.Usage
+	UsageErr         error
+	UsageCalls       int
+	ForgetArrowErr   error
+	ForgetArrowCalls int
 
 	CloseErr   error
 	CloseCalls int
@@ -170,7 +174,8 @@ func (m *Vault) Usage(
 	_ context.Context,
 	_ domain.Namespace,
 ) (diskusage.Usage, error) {
-	return diskusage.Usage{}, nil
+	m.UsageCalls++
+	return m.UsageResult, m.UsageErr
 }
 
 func (m *Vault) ForgetArrow(

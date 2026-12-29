@@ -40,7 +40,6 @@ func RegisterReactions(
 		{"arrow.uninstalled.*", r.projectInstallStamp},
 		{"arrow.available_checked.*", r.projectVersionCheck},
 		{"arrow.stars_checked.*", r.projectStars},
-		{"arrow.measured.*", r.projectUsage},
 		{"arrow.user_installed.*", r.projectUsage},
 		{"arrow.last_used.*", r.projectUsage},
 	}

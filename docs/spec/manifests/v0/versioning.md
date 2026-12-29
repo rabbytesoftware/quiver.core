@@ -706,7 +706,7 @@ a row installed it.
 
 An adoption that moves a row to another commit or version stamps `InstalledAt`, also when only the
 ref is known, and so does one with a commit that creates the row: what is on disk was put there now.
-The arrow's size is measured again, as after an install. The same version announced again changes nothing.
+The arrow's size is counted for the same record, as for an install. The same version announced again changes nothing.
 
 Two callers use it besides core registration:
 

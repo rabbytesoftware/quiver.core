@@ -1,13 +1,12 @@
-package strategies
+package vault
 
 import (
 	"context"
-	stderrors "errors"
+	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-
-	"github.com/rabbytesoftware/quiver.core/internal/core/fns/errors"
 )
 
 type footprint struct {
@@ -17,21 +16,21 @@ type footprint struct {
 	files   int
 }
 
-func Footprint(
+func countFiles(
 	ctx context.Context,
 	path string,
 ) (bytes int64, files int, err error) {
 	root := filepath.Clean(path)
-	if _, err := os.Lstat(root); stderrors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Lstat(root); errors.Is(err, fs.ErrNotExist) {
 		return 0, 0, ctx.Err()
 	}
 	target, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return 0, 0, errors.Op("Footprint", root, err)
+		return 0, 0, fmt.Errorf("count %s: %w", root, err)
 	}
 	f := &footprint{stopped: ctx.Err, root: target}
 	if err := filepath.WalkDir(target, f.visit); err != nil {
-		return 0, 0, errors.Op("Footprint", root, err)
+		return 0, 0, fmt.Errorf("count %s: %w", root, err)
 	}
 	return f.bytes, f.files, nil
 }

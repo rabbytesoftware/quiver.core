@@ -48,7 +48,6 @@ type Container struct {
 	Config         repoconfig.Config
 	PairingCode    pairingcode.PairingCode
 	Device         device.Device
-	usage          *repoarrow.KeepUsage
 }
 
 func New(
@@ -146,7 +145,12 @@ func New(
 		Device:         dev,
 	}
 
-	if err := c.wire(); err != nil {
+	if err := c.wireCallbacks(); err != nil {
+		discardCollection(coll)
+		return nil, err
+	}
+
+	if err := c.wireLifecycle(); err != nil {
 		discardCollection(coll)
 		return nil, err
 	}
@@ -277,7 +281,6 @@ func (c *Container) Shutdown(ctx context.Context) error {
 		{Name: "recommendation shutdown", Run: c.shutdownRecommendation},
 		{Name: "cascade shutdown", Run: c.Cascade.Shutdown},
 		{Name: "runtime shutdown", Run: c.Runtime.Shutdown},
-		{Name: "usage shutdown", Run: c.shutdownUsage},
 		{Name: "collection shutdown", Run: c.Collection.Shutdown},
 		{Name: "arrow shutdown", Run: c.Arrow.Shutdown},
 		{Name: "pairingcode shutdown", Run: c.PairingCode.Shutdown},
@@ -294,15 +297,6 @@ func (c *Container) shutdownRecommendation(
 		return nil
 	}
 	return c.Recommendation.Shutdown(ctx)
-}
-
-func (c *Container) shutdownUsage(
-	ctx context.Context,
-) error {
-	if c.usage == nil {
-		return nil
-	}
-	return c.usage.Shutdown(ctx)
 }
 
 // StartRecommendation launches the home refresh loop. It returns at once and the
@@ -367,30 +361,6 @@ func (c *Container) wireLifecycle() error {
 	}
 
 	return nil
-}
-
-func (c *Container) wireUsage() error {
-	c.usage = repoarrow.NewKeepUsage(c.Arrow)
-	if err := c.Runtime.OnRuntimeEnded(c.usage.AfterRun); err != nil {
-		return fmt.Errorf("repositories: wire usage: %w", err)
-	}
-	if err := c.Arrow.OnArrowAdded(c.usage.AfterAdding); err != nil {
-		return fmt.Errorf("repositories: wire usage: %w", err)
-	}
-	if err := c.Arrow.OnArrowUpdated(c.usage.AfterAdvancing); err != nil {
-		return fmt.Errorf("repositories: wire usage: %w", err)
-	}
-	return nil
-}
-
-func (c *Container) wire() error {
-	if err := c.wireCallbacks(); err != nil {
-		return err
-	}
-	if err := c.wireLifecycle(); err != nil {
-		return err
-	}
-	return c.wireUsage()
 }
 
 func (c *Container) RegisterHubProjections(hub apphub.WebSocketHub) error {
