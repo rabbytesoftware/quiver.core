@@ -10,6 +10,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/services"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/settle"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/switching"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -44,6 +45,12 @@ type Lifecycle interface {
 		ns domain.Namespace,
 		vars map[string]string,
 	) (bool, error)
+	Switch(
+		ctx context.Context,
+		ns domain.Namespace,
+		selector string,
+		vars map[string]string,
+	) (row domain.Namespace, updating bool, err error)
 	Stop(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -87,6 +94,7 @@ type Arrow interface {
 	bracket.Arrow
 	settle.Arrow
 	deps.Arrow
+	switching.Arrow
 }
 
 // Runtime is what the lifecycle needs from the runtime repository.
@@ -94,6 +102,7 @@ type Runtime interface {
 	bracket.Runtime
 	settle.Runtime
 	deps.Runtime
+	switching.Runtime
 	OnRuntimeEnded(fn func(
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
@@ -115,6 +124,7 @@ type lifecycle struct {
 	services services.Services
 	updater  bracket.Updater
 	advancer bracket.Advancer
+	switcher switching.Switcher
 }
 
 func New(
@@ -126,6 +136,7 @@ func New(
 	inFlight := commits.New()
 	settler := settle.New(arrow, runtime, targets, inFlight)
 	depsRunner := deps.New(arrow, runtime, graph, targets, settler.OnUpdateEnded)
+	updater := bracket.NewUpdater(arrow, runtime, targets, settler, depsRunner)
 
 	return &lifecycle{
 		runtime:  runtime,
@@ -134,8 +145,9 @@ func New(
 		settler:  settler,
 		deps:     depsRunner,
 		services: services.New(arrow, runtime, graph),
-		updater:  bracket.NewUpdater(arrow, runtime, targets, settler, depsRunner),
+		updater:  updater,
 		advancer: bracket.NewAdvancer(arrow, runtime, graph, targets),
+		switcher: switching.New(arrow, runtime, graph, targets, inFlight, updater),
 	}
 }
 
@@ -173,6 +185,15 @@ func (l *lifecycle) Update(
 	vars map[string]string,
 ) (bool, error) {
 	return l.updater.Update(ctx, ns, vars)
+}
+
+func (l *lifecycle) Switch(
+	ctx context.Context,
+	ns domain.Namespace,
+	selector string,
+	vars map[string]string,
+) (row domain.Namespace, updating bool, err error) {
+	return l.switcher.Switch(ctx, ns, selector, vars)
 }
 
 func (l *lifecycle) Stop(

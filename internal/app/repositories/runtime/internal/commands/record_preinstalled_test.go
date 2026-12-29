@@ -156,3 +156,13 @@ func TestRecordPreinstalled_ThroughAsynx_MidInstall_Rejected(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
 }
+
+func TestRecordPreinstalled_ALastRunThatIsHandedIn_Wins(
+	t *testing.T,
+) {
+	handedIn := &domainRuntime.Return{Method: domain.MethodExecute}
+	cmd := runtimecmds.RecordPreinstalled{Namespace: testNs(), LastReturn: handedIn}
+
+	assert.Equal(t, handedIn, cmd.EmitEvent(nil).LastReturn)
+	assert.Equal(t, handedIn, cmd.EmitEvent(&domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{}}).LastReturn)
+}

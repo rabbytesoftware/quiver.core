@@ -75,6 +75,7 @@ func TestRenewDraft_WhatIsLeftAlone(
 	}{
 		{name: "a draft by the rules of now", row: installedDraft("fletcher/2", "c100")},
 		{name: "a row without a commit", row: installedDraft("fletcher/1", "")},
+		{name: "a row that was switched and updates to its target", row: switchedDraft()},
 		{name: "a row with a release ahead", row: installedDraft("fletcher/1", "c100"), ahead: &domain.Available{Ref: "v2.0.0", Commit: "c200"}},
 	}
 	for _, tc := range testCases {
@@ -90,6 +91,12 @@ func TestRenewDraft_WhatIsLeftAlone(
 			assert.Empty(t, asked)
 		})
 	}
+}
+
+func switchedDraft() arrowcmds.AddArrow {
+	row := installedDraft("fletcher/1", "c100")
+	row.Available, row.Replaces = &domain.Available{Ref: "v2.0.0", Commit: "c200"}, true
+	return row
 }
 
 func recordAhead(

@@ -473,3 +473,33 @@ func squarePNG(
 	}
 	return buf.Bytes()
 }
+
+func (s *FletcherSuite) TestFletcher_ASwitchedArrowKeepsTheProjectsName() {
+	const key = "acme-switched/tool"
+	storer := s.releasedFixture(key, "v1.0.0")
+	s.Repos.Mutate(func() { kit.TagHead(s.T(), storer, "v1.1.0") })
+	host := kit.NewFakeHost(s.T(), map[string]kit.HostRepo{"quiver.test/" + key: {
+		Description: "A tool for integration tests",
+		Readme:      "# Tool\n",
+		Binary:      "tool",
+		Asset:       "tool_{tag}_{os}_{arch}.tar.gz",
+		Tags:        []string{"v1.0.0", "v1.1.0"},
+	}})
+	env := s.NewEnv(kit.WithFletcher(host.Lookup))
+	tc := env.TypedClient(s.T())
+	stable, older := kit.NSFor(key, "stable"), kit.NSFor(key, "v1.0.0")
+	s.Require().Equal(http.StatusCreated, tc.Add(stable))
+	s.Require().Equal(http.StatusAccepted, tc.Install(stable, nil))
+	env.WaitForState(s.T(), stable, domain.ArrowStateReady, waitTimeout)
+	s.exposedDir(env, "tool", "tool v1.1.0")
+
+	row, status := tc.Switch(stable, "v1.0.0", nil)
+
+	s.Require().Equal(http.StatusAccepted, status)
+	s.Equal(older, row)
+	switched := kit.WaitForDetail(s.T(), tc, older, "installed at v1.0.0", waitTimeout, func(d dto.ArrowDetailDTO, _ int) bool {
+		return d.ResolvedRef == "v1.0.0" && d.State == string(domain.ArrowStateReady)
+	})
+	s.Equal("Tool", switched.Name)
+	s.exposedDir(env, "tool", "tool v1.0.0")
+}

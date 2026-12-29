@@ -100,6 +100,7 @@ Clients read `code`. It never changes once released. `error` is for people and m
 | `deptree.ErrCyclicDependency` | 409 | `cyclic_dependency` | `"cyclic dependency"` |
 | `ErrInvalidPairingCode` | 400 | `invalid_pairing_code` | `"invalid or expired pairing code"` |
 | `ErrUnauthorized` | 401 | `unauthorized` | `"unauthorized"` |
+| `ErrFolderInUse` | 422 | `folder_in_use` | `"the folder of this arrow can't be moved; close every program that uses it and try again"` |
 | `ErrNoSurface` | 503 | `no_surface` | `"arrow has no open surface"` |
 | `ErrExecutionSuperseded` | 500 | `execution_superseded` | `"internal error"` |
 | `ErrStateUnreadable` | 500 | `state_unreadable` | `"the state of this arrow can't be read; remove the arrow and add it again"`; `detail.namespaces` names it |
@@ -158,6 +159,7 @@ The Arrow resource manages catalog entries: registration, version checks, manife
 | GET | `/arrow/{ns}/usage` | Measure the arrow's folder now | Sync |
 | POST | `/arrow/{ns}/manifest` | Adopt a raw manifest as a pin of `{ns}`'s own ref | Sync |
 | POST | `/arrow/{ns}/adopt` | Register `{ns}` as already installed at a declared ref | Sync |
+| POST | `/arrow/{ns}/switch` | Make the arrow follow another selector, keeping its folder | **Async** |
 | POST | `/arrow/{ns}/manifest/validate` | Validate a raw YAML manifest without writing it | Sync |
 
 #### POST /arrow/{ns} — Register
@@ -252,6 +254,31 @@ Accepts a raw manifest in the request body and adopts it as a **pin of `{ns}`'s 
 Registers `{ns}` under the identity `POST /arrow/{ns}` would file it under (the ref after `@` is the selector; a refless `{ns}` follows the repository's default channel), but as **already installed at `resolved_ref`** rather than at what the selector points at now. For a client that installed itself and announces the build it runs (Quiver Desktop's own arrow): the next version check then offers the update that build actually needs. Body: `{"resolved_ref": "<ref>"}` (JSON; unknown fields are ignored).
 
 `resolved_ref` is checked against a live ref snapshot. It must be a tag or branch the repository holds (else 404) and one the selector could resolve to (else 400): a member of the channel (a pointer channel, or the default-branch fallback, admits only its own ref), a tag the constraint's glob matches, the pin's own ref, or — for a commit selector — the selector itself or a ref at a commit it prefixes. The manifest is fetched at that ref's commit and written through the same adoption `quiver.core` uses for itself ([versioning.md §10](manifests/v0/versioning.md)): a new user-installed row, an in-place advance when the row stands elsewhere (the identity never changes), or nothing when it is already there. `/adopt` declares the catalog state only and leaves the runtime untouched: a client that also needs the arrow's installed state detected (the `preinstalled:` probe) must `POST /arrow/{ns}` first and then call `/adopt` — the order the tests cover. Returns **201 Created** with the mutation envelope, including when nothing changed. Errors: 400 (invalid namespace, a body that is not JSON, a missing `resolved_ref`, or a ref the selector could never resolve to), 404 (repository or ref not found), 409 (a concurrent registration of the same identity won the race, as for `POST /arrow/{ns}`), 422 (invalid manifest at the ref), 502 (fetch failed), 500.
+
+#### POST /arrow/{ns}/switch — Switch to another version
+
+Body: `{"selector": "nightly", "variables": {"PORT": "8080"}}`. `selector` is what the arrow follows from now on: a channel, a constraint, a tag, a branch or a commit of the same repository. `variables` are values for the update to the new version, and may be left out. What happens in which order is in [versioning.md §1.1](manifests/v0/versioning.md).
+
+| The arrow is | Answer |
+|---|---|
+| Installed | **202** once its update began. The run is on `/v0/runtime` under the new name |
+| Only in the library | **200**. The row was exchanged and nothing is installed |
+
+`namespace` in the answer is the row the arrow has now, **in an error too**. The request takes as long as the install of the new dependencies, not as long as the update, and it goes on when the client leaves.
+
+When the update can't begin or fails, the arrow keeps the new name with the old version installed and working. Asking for the same selector again tries the update again.
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `invalid_namespace` | `selector` names nothing the repository has. A body that isn't JSON or has no `selector`, and a reserved variable, are 400 too |
+| 404 | `not_found` | The arrow isn't in the library, or the version can't be found |
+| 409 | `already_exists` | The new version is installed already, or both versions have a folder with files. A new name that is only in the library is no reason to refuse, and neither is the selector the arrow has, as long as another release is installed |
+| 422 | `state_violation` | The arrow isn't at rest, or an update of it settles |
+| 422 | `dependents_exist` | Another arrow depends on it. `detail.namespaces` says who |
+| 422 | `platform_not_supported` | The new version has no target for this computer |
+| 422 | `missing_variable` | The update needs a value nobody gave. The arrow has the new name already: ask again with the value |
+| 422 | `folder_in_use` | The arrow's folder can't be renamed, on Windows because a program uses it as its current directory |
+| 502 | `fetch_failed` | The repository can't be read |
 
 #### POST /arrow/{ns}/manifest/validate — Validate
 
@@ -488,6 +515,7 @@ Returns **200 OK** with `{"platform": "linux/amd64"}`, the operating system and 
 | `GET /v0/arrow/{ns}/usage` | Sync | 200 |
 | `POST /v0/arrow/{ns}/manifest` | Sync | 201 |
 | `POST /v0/arrow/{ns}/adopt` | Sync | 201 |
+| `POST /v0/arrow/{ns}/switch` | **Async** | **202** (200 when nothing is installed) |
 | `POST /v0/arrow/{ns}/manifest/validate` | Sync | 200 (valid) / 422 (invalid) |
 | `POST /v0/collection/{ns}/follow` | Sync | 201 |
 | `DELETE /v0/collection/{ns}/follow` | Sync | 200 |

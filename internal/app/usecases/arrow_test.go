@@ -811,3 +811,59 @@ func TestArrowUsecase_MeasureUsage(
 	assert.Equal(t, diskusage.Usage{Bytes: 10, Files: 1}, got)
 	assert.ErrorIs(t, refused, apperrors.ErrStateViolation)
 }
+
+func TestArrowUsecase_Switch_GoesThroughTheLifecycle(
+	t *testing.T,
+) {
+	lc := &ucmocks.MockLifecycle{SwitchFn: func(
+		_ context.Context,
+		ns domain.Namespace,
+		selector string,
+		vars map[string]string,
+	) (domain.Namespace, bool, error) {
+		assert.Equal(t, map[string]string{"PORT": "1"}, vars)
+		return ns.WithRef(selector), true, nil
+	}}
+	uc := NewArrowUsecase(nil, nil, nil, lc)
+
+	row, installing, err := uc.Switch(t.Context(), "github.com/user/app@stable", "nightly", map[string]string{"PORT": "1"})
+
+	require.NoError(t, err)
+	assert.Equal(t, domain.Namespace("github.com/user/app@nightly"), row)
+	assert.True(t, installing)
+}
+
+func TestArrowUsecase_Switch_AReservedVariable_IsRefused(
+	t *testing.T,
+) {
+	uc := NewArrowUsecase(nil, nil, nil, &ucmocks.MockLifecycle{})
+
+	_, _, err := uc.Switch(t.Context(), "github.com/user/app@stable", "nightly", map[string]string{domain.VarRef: "v1"})
+
+	assert.ErrorIs(t, err, apperrors.ErrReservedVariable)
+}
+
+func TestArrowUsecase_Switch_OutlastsItsClientAndNotCore(
+	t *testing.T,
+) {
+	core, end := context.WithCancel(t.Context())
+	client, leave := context.WithCancel(t.Context())
+	lc := &ucmocks.MockLifecycle{SwitchFn: func(
+		ctx context.Context,
+		_ domain.Namespace,
+		_ string,
+		_ map[string]string,
+	) (domain.Namespace, bool, error) {
+		leave()
+		require.NoError(t, ctx.Err())
+		end()
+		<-ctx.Done()
+		return "", false, ctx.Err()
+	}}
+	uc := NewArrowUsecase(nil, nil, nil, lc)
+	uc.Start(core)
+
+	_, _, err := uc.Switch(client, "github.com/user/app@stable", "nightly", nil)
+
+	assert.ErrorIs(t, err, context.Canceled)
+}

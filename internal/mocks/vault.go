@@ -60,6 +60,8 @@ type Vault struct {
 	UsageResult      diskusage.Usage
 	UsageErr         error
 	UsageCalls       int
+	MovedWorkDirs    [][2]domain.Namespace
+	MoveWorkDirErr   error
 	ForgetArrowErr   error
 	ForgetArrowCalls int
 
@@ -191,4 +193,13 @@ func (m *Vault) Start(_ context.Context) {}
 func (m *Vault) Close() error {
 	m.CloseCalls++
 	return m.CloseErr
+}
+
+func (m *Vault) MoveWorkDir(
+	_ context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+) error {
+	m.MovedWorkDirs = append(m.MovedWorkDirs, [2]domain.Namespace{from, to})
+	return m.MoveWorkDirErr
 }
