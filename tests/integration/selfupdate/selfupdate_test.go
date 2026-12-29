@@ -118,7 +118,8 @@ func (s *SelfUpdateSuite) TestSelfUpdate_SupervisedProcessSurvives_AcrossRestart
 	require.Equal(s.T(), http.StatusAccepted, tc1.Install(selfNS, bootstrapVars))
 	env1.WaitForState(s.T(), selfNS, domain.ArrowStateReady, 120*time.Second)
 
-	v2Commit := kit.AddV2ToRepo(s.T(), storer, v2Content)
+	v2Commit := ""
+	s.Repos.Mutate(func() { v2Commit = kit.AddV2ToRepo(s.T(), storer, v2Content) })
 
 	// --- fixture HTTP server standing in for the resolved release asset,
 	// exercising Task 1.5's checksum verification rather than bypassing it ---

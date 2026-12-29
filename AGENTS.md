@@ -27,7 +27,7 @@ internal/api/        ← HTTP + WebSocket delivery (Gin)
 internal/app/        ← Orchestration: usecases, repositories, hub
 internal/engine/     ← Stateless business engines
 internal/adapter/    ← Storage backends (SQLite via Asynx + GORM)
-internal/core/       ← Process singletons: config, paths, logger, logring, fns, shutdown, throttle
+internal/core/       ← Process singletons: config, paths, logger, logring, fns, filelock, gateway, shutdown, starter, throttle, tick
 internal/domain/     ← Pure types and state machines (no I/O, no internal imports)
 ```
 
@@ -36,7 +36,7 @@ internal/domain/     ← Pure types and state machines (no I/O, no internal impo
 | Layer | Key rule |
 |-------|----------|
 | `domain/` | No I/O. No imports from other internal packages. Pure types + state machines. |
-| `core/` | Config, embedded metadata, path resolution, logger, `logring` (the log ring the logger tees into), FetchNShare I/O, `shutdown` (background work that is ended with Core), `throttle` (how long a host asks to be left alone, and the memory of it the engines use). |
+| `core/` | Config, embedded metadata, path resolution, logger, `logring` (the log ring the logger tees into), FetchNShare I/O, `filelock` (a lock on a file that one process holds at a time), `gateway` (the listener the API is served on), `shutdown` (background work that is ended with Core), `starter` (who started this Core, out of `QUIVER_STARTED_BY`), `throttle` (how long a host asks to be left alone, and the memory of it the engines use), `tick` (waiting for a length of time or the end of a context). |
 | `adapter/` | Asynx event store (SQLite) + generic `Store[T,K]` (sqlite/memory). |
 | `engine/` | Manifold, Vault, Wizard, DepTree, Netbridge, Surface. Each is independent — no engine imports another; manifold (and its Fletcher subengine) reaches `engine/provider` only through the `hosts.Host` interface wired in `engine/container.go`. |
 | `app/` | Owns Asynx aggregates, composes engines + adapters into usecases, owns `WebSocketHub`. |
@@ -57,7 +57,8 @@ a `run` of **the new binary** with the hidden `quiver self-update` command
 (`cmd/quiver/selfupdate.go`, logic in `internal/cli/selfupdate`). It detaches itself and exits,
 then the detached copy calls `POST /v0/system/shutdown`, waits for the old daemon to die, swaps
 the binary at the self path (the old one aside as `quiver.old-<n>`), starts the new daemon
-with the recorded arguments, health-checks it and rolls back on failure. The updater removes its own
+with the recorded arguments and the `QUIVER_STARTED_BY` id the old one had, health-checks it (one that
+answers `starting` is waited for as long as it says so) and rolls back on failure. The updater removes its own
 aside once the new daemon is healthy (never earlier: it is the rollback), and stale ones at the
 start of the next swap. Nothing else in the codebase is
 specific to core's update; do not add runtime-aggregate fields or lifecycle special cases
@@ -73,7 +74,7 @@ apiv0.New(appContainer)
 api.New(appContainer.Hub, buildInfo, v0Container)
 ```
 
-Read `internal/internal.go` for the current wiring.
+Read `internal/internal.go` for the current wiring. Before `engine.New` and until the API serves, it lends the listener to `api/v0/starting`, which answers `GET /v0/health` with `starting` and a reason and takes a local shutdown (`docs/spec/subscriptions.md` § What a starting Core says).
 
 ---
 
