@@ -110,7 +110,8 @@ of the home refresh (`discovery.verifyOne`), and the members of a collection tha
 repositories (`manifold.Found` wraps a manifold so that all its arrows are read this way).
 It reads raw files only and never takes git's way: such a pass goes over dozens of popular
 repositories at once, and a host that refuses its raw files for a while would turn it into as many
-clones. A version check reads no manifest at all, only the refs.
+clones. A version check reads only the refs, and the manifest again only of an arrow that was drafted
+by earlier rules (§4.1, **Name**).
 
 A namespace that carries a ref is settled by HTTP alone when HTTP can answer: if the host's raw
 URL at that exact ref returns 404 for every candidate, the HTTP fetcher reports
@@ -221,7 +222,7 @@ manifest, and double as a ready-to-PR `ARROW.md`.
 questions Fletcher asks manifold; `New`) and `errors.go` (`NotFletchableError`, its reasons,
 `ErrNotFletchable`). The implementation is in `fletcher/internal/`: `fallback` (when to run, ref
 selection, error mapping), `gather` (the per-tag build: sources, repo page, README, fetch bounds,
-draft), `confidence`, `picker`, `readme`, `forge`, `media` and `models`. Manifold builds its
+draft), `naming`, `confidence`, `picker`, `readme`, `forge`, `media` and `models`. Manifold builds its
 Fletcher itself when constructed with `manifold.WithFletcher(true)`, from its own host lookup and
 fetch timeout (0 means 30 s, as for the resolver). `Releases` is a struct of three functions
 Fletcher calls; manifold fills it with its own methods, each answering from its ref snapshot
@@ -306,6 +307,26 @@ name the slug and its sniffed dimensions (one capped fetch) are banner-shaped; i
 icon. A host with no repo page (`RepoPageURL` empty) contributes neither.
 
 URL templates live in `internal/core/metadata/metadata.yaml`.
+
+**Name.** `naming.Name` is the only place that decides what a drafted arrow is called. The first that applies:
+
+1. The title of the README, when the repository confirms it: without signs, spaces and case it is the
+   owner, the repository (each also without the generic words at its end) or the product a picked
+   release file is named after. A title that isn't confirmed is tried again without the generic
+   words at its end, so `Nextcloud Desktop Client` is `Nextcloud`.
+2. The owner with capitals, when the repository's name is made of generic words only (`desktop`,
+   `app`, a platform): `zen-browser/desktop` without a README is `Zen Browser`.
+3. The repository's name as it is.
+
+The title (`readme.Title`) is the first heading of the first three levels, in Markdown or HTML, without
+pictures, links, emoji and marks, and none when it is longer than 40 characters. A heading that is a
+sentence is confirmed by nothing, so it is no name. The command and the desktop entry an arrow exposes
+keep the repository's name.
+
+`generator.name` is `fletcher/2` since this rule. What `fletcher/1` drafted is `IsEarlierDraft`: the
+arrow store doesn't reuse such a copy of the vault for a row, and the version check drafts a row's
+manifest again at the release it has (`Advancer.RenewDraft`, the way of `RefreshToTarget`). A row with
+a release ahead is left alone, since the update brings the name.
 
 **Which ref a build lives under.** `Recover` reports the ref it actually drafted from, and
 `ResolveArrow` stamps it on the arrow's `Namespace` (bare namespace at that ref) whenever it
