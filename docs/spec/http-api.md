@@ -71,7 +71,7 @@ Error (any verb):
 
 Two endpoints break the envelope by design and are noted inline in the catalog:
 
-- `GET /health` returns `{"status":"ok"}` with no envelope.
+- `GET /health` returns `{"status":"ok"}`, or `{"status":"starting"}` with its reason, with no envelope. On the local socket both also say who started Core.
 - `GET /collection/{ns}/manifest` returns the raw cached manifest bytes with `Content-Type: application/json`.
 
 ---
@@ -434,6 +434,11 @@ A single liveness probe with no envelope. Used by container orchestrators and th
 | Method | Path | Response |
 |---|---|---|
 | GET | `/health` | **200 OK** with `{"status":"ok"}` (no envelope) |
+| GET | `/health`, until Core is ready | **503** with `{"status":"starting","reason":"its data is being prepared"}` (no envelope). The reason is `another Core still uses this folder` while it waits for its folder |
+
+Core listens before it does anything else, so from that moment on it answers instead of letting a client hang: while it waits for its folder and while it migrates its data ([subscriptions.md § What a starting Core says](subscriptions.md#what-a-starting-core-says)). Until it is ready every other path answers **503** too, with the usual envelope. The one exception is `POST /system/shutdown` over the local socket. A client that reads `starting` asks again, however long it takes; a Core that says nothing at all is the one that hangs.
+
+**`started_by`.** Whoever starts Core can give it an id in the environment variable `QUIVER_STARTED_BY`, at most 64 letters, digits and hyphens. Both answers then carry it as `started_by`, and so does the one of `POST /system/shutdown`, so the program that started Core can tell its own from another one. It is left out when there is none, and always over `tcp://`. Core takes the variable out of its environment before it does anything else, so nothing an arrow starts has it. Another shape is ignored, and the log says so. A self-update hands the id on to the new Core.
 
 ### 6.6 System
 
@@ -469,7 +474,9 @@ Errors: 500.
 
 #### POST /system/shutdown: graceful shutdown
 
-Asks the daemon to leave through the same graceful sequence a SIGTERM takes it through. Returns **200 OK** with a `ShutdownDTO` (`pid`, `exe`, `args`) naming the process that is going away, so the caller can wait for that pid and the socket to disappear and then start the same command again. It is what `quiver self-update` uses to replace the daemon's binary. Over `tcp://` it needs a bearer token like every other route.
+Asks the daemon to leave through the same graceful sequence a SIGTERM takes it through. Returns **200 OK** with a `ShutdownDTO` (`pid`, `exe`, `args`) naming the process that is going away, and with `started_by` when Core was given one, so the caller can wait for that pid and the socket to disappear and then start the same command again. It is what `quiver self-update` uses to replace the daemon's binary, and what the CLI uses to end an idle Core it started. Over `tcp://` it needs a bearer token like every other route.
+
+The local socket takes this from the moment it is bound. A Core that is still starting finishes a migration it has begun, never cuts it off, and leaves then. The request counts once Core has read it: nobody has to wait for the answer, and a sender that has already closed the connection is obeyed all the same.
 
 Errors: 422 (the daemon was built without a way to stop itself), 500.
 
@@ -513,7 +520,7 @@ Returns **200 OK** with `{"platform": "linux/amd64"}`, the operating system and 
 | `GET /v0/runtime` | WS only | 101 (Switching Protocols) |
 | `GET /v0/runtime/{ns}` | WS only | 101 |
 | `ANY /v0/ui/{ns}/*path` | Proxy | the arrow's own status; 404 / 502 / 503 as in §6.3.1 |
-| `GET /v0/health` | Sync | 200 |
+| `GET /v0/health` | Sync | 200, or 503 while Core is starting |
 | `GET /v0/system/path` | Sync | 200 |
 | `POST /v0/system/path` | Sync | 200 |
 | `POST /v0/system/shutdown` | Sync | 200 |

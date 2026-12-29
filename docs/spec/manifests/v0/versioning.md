@@ -819,7 +819,8 @@ The detached copy does the swap, the same on every OS:
 3. Moves the binary at the self path aside as `quiver.old-<n>` in the same directory, then
    puts the new one in its place.
 4. Starts the new daemon, detached, with the recorded arguments and its own environment, and
-   waits up to 30 s for `GET /v0/health`.
+   waits up to 30 s for `GET /v0/health`. A new daemon that answers `starting`, because it
+   migrates its data, is waited for as long as it says so.
 5. If any step after the shutdown fails, puts the previous binary back and starts it again.
    The row is left outdated, which is correct: the update did not take.
 

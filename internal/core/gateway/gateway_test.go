@@ -15,13 +15,13 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/gateway"
 )
 
-func TestNew_SocketScheme_AutoPath(t *testing.T) {
-	f, err := os.CreateTemp("", "qv-*.sock")
+func TestNew_SocketScheme_AutoPath(
+	t *testing.T,
+) {
+	dir, err := os.MkdirTemp("", "qv-")
 	require.NoError(t, err)
-	path := f.Name()
-	f.Close()
-	os.Remove(path)
-	t.Cleanup(func() { os.Remove(path) })
+	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(dir)) })
+	path := filepath.Join(dir, "s")
 
 	ln, err := gateway.New(config.API{Host: "unix://" + path})
 	require.NoError(t, err)
@@ -167,4 +167,18 @@ func TestDialURI_AcceptedAddress_ReturnsTheHostURIAClientDials(
 	for _, tc := range testCases {
 		assert.Equal(t, tc.want, gateway.DialURI(tc.addr), tc.want)
 	}
+}
+
+func TestNewLender_WhatItLendsIsTheSameAddress(
+	t *testing.T,
+) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	lender := gateway.NewLender(listener)
+
+	lent := lender.Lend()
+
+	assert.Equal(t, listener.Addr(), lent.Addr())
+	assert.NoError(t, lent.Close())
+	assert.NoError(t, lender.Close())
 }
