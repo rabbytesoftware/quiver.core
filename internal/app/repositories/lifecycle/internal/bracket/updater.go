@@ -7,7 +7,9 @@ import (
 	"time"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 // restoreTimeout bounds reading a row back after its caller gave up, which
@@ -159,13 +161,48 @@ func (u *updater) executeUpdate(
 		return false, nil
 	}
 
-	if err := u.deps.StopIfRunning(ctx, ns); err != nil {
-		return false, fmt.Errorf("update: stop: %w", err)
+	target, err := u.prepared(ctx, ns, *available, vars)
+	if err != nil {
+		return false, err
 	}
-	if err := u.stageAndBegin(ctx, ns, current, *available, vars); err != nil {
+	if err := u.stopAndBegin(ctx, ns, current, target, vars); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+func (u *updater) prepared(
+	ctx context.Context,
+	ns domain.Namespace,
+	available domain.Available,
+	vars map[string]string,
+) (manifest.Fetched, error) {
+	target, err := u.arrow.FetchTarget(ctx, ns, available)
+	if err != nil {
+		u.rejudge(ctx, ns)
+		return manifest.Fetched{}, fmt.Errorf("update: %w", err)
+	}
+	order := domainRuntime.RunOrder{Namespace: ns, Method: domain.MethodUpdate, Variables: vars, Manifest: target.Arrow}
+	if err := u.runtime.Prepare(ctx, order); err != nil {
+		return manifest.Fetched{}, fmt.Errorf("update: %w", err)
+	}
+	return target, nil
+}
+
+func (u *updater) stopAndBegin(
+	ctx context.Context,
+	ns domain.Namespace,
+	current *domain.Arrow,
+	target manifest.Fetched,
+	vars map[string]string,
+) error {
+	if err := u.deps.StopIfRunning(ctx, ns); err != nil {
+		return fmt.Errorf("update: stop: %w", err)
+	}
+	if err := u.runtime.SettlePorts(ctx, ns); err != nil {
+		return fmt.Errorf("update: close the ports: %w", err)
+	}
+	return u.stageAndBegin(ctx, ns, current, target, vars)
 }
 
 // stageAndBegin stages the target's manifest, syncs the dependencies it
@@ -177,33 +214,37 @@ func (u *updater) stageAndBegin(
 	ctx context.Context,
 	ns domain.Namespace,
 	current *domain.Arrow,
-	available domain.Available,
+	target manifest.Fetched,
 	vars map[string]string,
-) (err error) {
-	target, err := u.arrow.RefreshToTarget(ctx, ns, available)
-	if err != nil {
-		u.rejudge(ctx, ns)
-		return fmt.Errorf("update: %w", err)
-	}
-	began := false
-	defer func() {
-		if err == nil || began {
-			return
-		}
+) error {
+	began, err := u.tryStaged(ctx, ns, current, target, vars)
+	if !began {
 		u.settler.RestoreAbandoned(ctx, ns)
-	}()
+	}
+	return err
+}
 
-	if err := u.deps.SyncTargetDeps(ctx, ns, current, target); err != nil {
-		return fmt.Errorf("update: %w", err)
+func (u *updater) tryStaged(
+	ctx context.Context,
+	ns domain.Namespace,
+	current *domain.Arrow,
+	target manifest.Fetched,
+	vars map[string]string,
+) (bool, error) {
+	staged, err := u.arrow.StageTarget(ctx, ns, target)
+	if err != nil {
+		return false, fmt.Errorf("update: %w", err)
 	}
-	undo := u.targets.Put(ns, available)
-	if err := u.runtime.BeginUpdate(ctx, ns, vars, available.Ref); err != nil {
-		if began = ctx.Err() != nil && u.updateBegan(ctx, ns); !began {
-			undo()
-		}
-		return err
+	if err := u.deps.SyncTargetDeps(ctx, ns, current, staged); err != nil {
+		return false, fmt.Errorf("update: %w", err)
 	}
-	return nil
+	undo := u.targets.Put(ns, target.Release)
+	err = u.runtime.BeginUpdate(ctx, ns, vars, target.Release.Ref)
+	if err == nil || ctx.Err() != nil && u.updateBegan(ctx, ns) {
+		return true, err
+	}
+	undo()
+	return false, err
 }
 
 // rejudge checks ns again after its target could not be staged: a target the

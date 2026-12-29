@@ -18,6 +18,7 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	apphub "github.com/rabbytesoftware/quiver.core/internal/app/hub"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
@@ -99,6 +100,16 @@ type Arrow interface {
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
+	) (*domain.Arrow, error)
+	FetchTarget(
+		ctx context.Context,
+		ns domain.Namespace,
+		target domain.Available,
+	) (manifest.Fetched, error)
+	StageTarget(
+		ctx context.Context,
+		ns domain.Namespace,
+		target manifest.Fetched,
 	) (*domain.Arrow, error)
 	// AddDependency catalogues the row a dependency declaration installs, if
 	// it is not catalogued yet, and returns its identity.
@@ -688,6 +699,22 @@ func (s *arrowService) RefreshToTarget(
 	target domain.Available,
 ) (*domain.Arrow, error) {
 	return s.advance.RefreshToTarget(ctx, ns, target)
+}
+
+func (s *arrowService) FetchTarget(
+	ctx context.Context,
+	ns domain.Namespace,
+	target domain.Available,
+) (manifest.Fetched, error) {
+	return s.advance.FetchTarget(ctx, ns, target)
+}
+
+func (s *arrowService) StageTarget(
+	ctx context.Context,
+	ns domain.Namespace,
+	target manifest.Fetched,
+) (*domain.Arrow, error) {
+	return s.advance.StageTarget(ctx, ns, target)
 }
 
 func (s *arrowService) AddDependency(

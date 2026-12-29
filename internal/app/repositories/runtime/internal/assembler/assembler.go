@@ -40,6 +40,10 @@ type Assembler interface {
 		userVars map[string]string,
 		opts ...AssembleOption,
 	) (ResolvedExecution, error)
+	Preview(
+		ctx context.Context,
+		order domainRuntime.RunOrder,
+	) error
 }
 
 // AssembleOption adjusts a single Assemble call.
@@ -138,4 +142,20 @@ func (a *assemblerService) Assemble(
 		AvailableIn: availableIn,
 		WorkDir:     workDir,
 	}, nil
+}
+
+func (a *assemblerService) Preview(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) error {
+	target, err := assemblerinternal.ResolveTarget(order.Manifest, a.os)
+	if err != nil {
+		return err
+	}
+	steps, _, err := assemblerinternal.StepsForMethod(target, order.Method)
+	if err != nil {
+		return err
+	}
+	_, err = a.variables.Preview(ctx, order.Namespace, order.Manifest, order.Method, steps, order.Variables)
+	return err
 }

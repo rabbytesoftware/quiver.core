@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -57,6 +58,10 @@ func newBracketFixture(state domain.ArrowState, available *domain.Available) *br
 		RefreshToTargetFn: func(_ context.Context, ns domain.Namespace, target domain.Available) (*domain.Arrow, error) {
 			f.log.add("refresh to " + target.Commit)
 			return &domain.Arrow{Namespace: ns}, nil
+		},
+		StageTargetFn: func(_ context.Context, _ domain.Namespace, target manifest.Fetched) (*domain.Arrow, error) {
+			f.log.add("stage " + target.Release.Commit)
+			return target.Arrow, nil
 		},
 	}
 	f.runtime = &mocks.MockRuntime{

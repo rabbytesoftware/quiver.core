@@ -7,6 +7,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 // MockArrow is a test double for arrowrepo.Arrow.
@@ -216,6 +217,7 @@ type MockAssembler struct {
 		method string,
 		userVars map[string]string,
 	) (assembler.ResolvedExecution, error)
+	PreviewFn func(ctx context.Context, order domainRuntime.RunOrder) error
 }
 
 func (m *MockAssembler) Assemble(
@@ -229,4 +231,14 @@ func (m *MockAssembler) Assemble(
 		return m.AssembleFn(ctx, ns, method, userVars)
 	}
 	return assembler.ResolvedExecution{}, nil
+}
+
+func (m *MockAssembler) Preview(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) error {
+	if m.PreviewFn != nil {
+		return m.PreviewFn(ctx, order)
+	}
+	return nil
 }

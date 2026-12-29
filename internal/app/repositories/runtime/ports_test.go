@@ -429,6 +429,7 @@ func TestBegin_GivesUpWithItsCallerBeforeItsTurn(
 		"install":   func() error { return repo.BeginInstall(over, testNs(), nil) },
 		"execution": func() error { return repo.BeginExecution(over, testNs(), domain.MethodExecute, nil) },
 		"reserve":   func() error { return repo.ReserveExecution(over, testNs(), domain.MethodExecute, nil) },
+		"prepare":   func() error { return repo.Prepare(over, domainRuntime.RunOrder{Namespace: testNs()}) },
 		"service":   func() error { return repo.BeginService(over, testNs()) },
 		"stop":      func() error { return repo.BeginStop(over, testNs()) },
 		"uninstall": func() error { return repo.BeginUninstall(over, testNs(), nil) },

@@ -1,6 +1,7 @@
 package runtime_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -94,4 +95,39 @@ func TestServiceRuns_AreTheArrowsCoreStartedForAnother(
 
 	require.NoError(t, err)
 	assert.Equal(t, []domain.Namespace{gameServer}, runs)
+}
+
+func TestPrepare_AsksWhetherItCouldRunAndBeginsNothing(
+	t *testing.T,
+) {
+	axRuntime := newTestAsynxRuntime(t)
+	seedReadyRuntime(t, axRuntime, testNs())
+	var asked domainRuntime.RunOrder
+	repo := newRepoWithAssembler(t, axRuntime, &runtimeMocks.MockAssembler{
+		PreviewFn: func(_ context.Context, order domainRuntime.RunOrder) error {
+			asked = order
+			return apperrors.NewPortTaken("GAME_PORT", 25565)
+		},
+	})
+	order := domainRuntime.RunOrder{Namespace: testNs(), Method: domain.MethodUpdate, Manifest: &domain.Arrow{}}
+
+	err := repo.Prepare(t.Context(), order)
+
+	require.ErrorIs(t, err, apperrors.ErrPortTaken)
+	assert.EqualError(t, err, "prepare update: port 25565 is already in use")
+	assert.Equal(t, order, asked)
+	state, err := repo.GetState(t.Context(), testNs())
+	require.NoError(t, err)
+	assert.Equal(t, domain.ArrowStateReady, state)
+}
+
+func TestSettlePorts_ClosesWhatNoRunNeeds(
+	t *testing.T,
+) {
+	h := hostServer(t, &mocks.Netbridge{})
+	h.be(t, domain.ArrowStateReady, nil)
+
+	require.NoError(t, h.repo.SettlePorts(t.Context(), gameServer))
+
+	assert.Empty(t, <-h.exposed)
 }

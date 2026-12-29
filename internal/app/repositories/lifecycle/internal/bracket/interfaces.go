@@ -4,7 +4,9 @@ import (
 	"context"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type Arrow interface {
@@ -20,10 +22,15 @@ type Arrow interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Available, error)
-	RefreshToTarget(
+	FetchTarget(
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
+	) (manifest.Fetched, error)
+	StageTarget(
+		ctx context.Context,
+		ns domain.Namespace,
+		target manifest.Fetched,
 	) (*domain.Arrow, error)
 	Advance(
 		ctx context.Context,
@@ -42,6 +49,14 @@ type Runtime interface {
 		ns domain.Namespace,
 		method string,
 		vars map[string]string,
+	) error
+	Prepare(
+		ctx context.Context,
+		order domainRuntime.RunOrder,
+	) error
+	SettlePorts(
+		ctx context.Context,
+		ns domain.Namespace,
 	) error
 	BeginUpdate(
 		ctx context.Context,

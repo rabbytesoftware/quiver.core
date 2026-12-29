@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -159,4 +160,26 @@ func TestLifecycle_NothingSettling_HoldsNoBadgeAndDrainsAtOnce(t *testing.T) {
 	_, updating := lc.UpdateTarget(row)
 	assert.False(t, updating)
 	require.NoError(t, lc.Drain(context.Background()))
+}
+
+func TestLifecycle_Update_WaitsUntilTheRouterClosedThePorts(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		router := newSlowRouter()
+		s := servingBehind(t, router)
+		synctest.Wait()
+		updated := make(chan error, 1)
+		go func() { updated <- s.Execute(t.Context(), row, domain.MethodUpdate, nil) }()
+		synctest.Wait()
+
+		assert.Empty(t, updated, "the router hasn't answered yet")
+		close(router.answers)
+
+		require.NoError(t, <-updated)
+		synctest.Wait()
+		run, err := s.runtime.GetRuntime(t.Context(), row)
+		require.NoError(t, err)
+		assert.Equal(t, domain.MethodUpdate, run.LastReturn.Method)
+	})
 }

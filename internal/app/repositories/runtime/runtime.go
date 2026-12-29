@@ -34,6 +34,10 @@ import (
 type Runtime interface {
 	runlist.RunList
 
+	Prepare(
+		ctx context.Context,
+		order domainRuntime.RunOrder,
+	) error
 	BeginInstall(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -155,6 +159,10 @@ type Runtime interface {
 		ns domain.Namespace,
 	) (<-chan domainRuntime.ArrowRuntime, func(), error)
 	AwaitStopped(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
+	SettlePorts(
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
@@ -458,6 +466,23 @@ func (s *runtimeRepository) inTurn(
 	}
 	defer done()
 	return begin()
+}
+
+func (s *runtimeRepository) Prepare(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) error {
+	return s.inTurn(ctx, order.Namespace, "prepare "+methodOp(order.Method), func() error { return s.prepare(ctx, order) })
+}
+
+func (s *runtimeRepository) prepare(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) error {
+	if err := s.assembler.Preview(ctx, order); err != nil {
+		return fmt.Errorf("prepare %s: %w", methodOp(order.Method), err)
+	}
+	return nil
 }
 
 func (s *runtimeRepository) BeginInstall(
@@ -953,6 +978,13 @@ func (s *runtimeRepository) AwaitStopped(
 	ns domain.Namespace,
 ) error {
 	return s.stopping.Await(ctx, ns)
+}
+
+func (s *runtimeRepository) SettlePorts(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	return s.exposure.Settle(ctx, ns)
 }
 
 func (s *runtimeRepository) MarkOutdated(

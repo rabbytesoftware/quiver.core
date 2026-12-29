@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 func (m *MockRuntime) AwaitStopped(
@@ -24,6 +25,16 @@ func (m *MockRuntime) ReserveExecution(
 ) error {
 	if m.ReserveExecutionFn != nil {
 		return m.ReserveExecutionFn(ctx, ns, method, vars)
+	}
+	return nil
+}
+
+func (m *MockRuntime) SettlePorts(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if m.SettlePortsFn != nil {
+		return m.SettlePortsFn(ctx, ns)
 	}
 	return nil
 }
@@ -52,6 +63,16 @@ func (m *MockRuntime) Methods(
 ) []domain.MethodEntry {
 	if m.MethodsFn != nil {
 		return m.MethodsFn(arrow)
+	}
+	return nil
+}
+
+func (m *MockRuntime) Prepare(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) error {
+	if m.PrepareFn != nil {
+		return m.PrepareFn(ctx, order)
 	}
 	return nil
 }

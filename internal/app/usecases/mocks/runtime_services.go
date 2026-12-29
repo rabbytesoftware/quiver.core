@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 func (m *MockRuntime) AwaitStopped(
@@ -18,6 +19,13 @@ func (m *MockRuntime) ReserveExecution(
 	_ domain.Namespace,
 	_ string,
 	_ map[string]string,
+) error {
+	return nil
+}
+
+func (m *MockRuntime) SettlePorts(
+	_ context.Context,
+	_ domain.Namespace,
 ) error {
 	return nil
 }
@@ -47,5 +55,12 @@ func (m *MockRuntime) StopRenewal(
 	if m.StopRenewalFn != nil {
 		return m.StopRenewalFn(ctx)
 	}
+	return nil
+}
+
+func (m *MockRuntime) Prepare(
+	_ context.Context,
+	_ domainRuntime.RunOrder,
+) error {
 	return nil
 }
