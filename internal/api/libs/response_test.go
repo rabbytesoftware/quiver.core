@@ -2,6 +2,7 @@ package libs_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/libs"
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 )
 
 func TestMain(m *testing.M) {
@@ -115,4 +117,30 @@ func TestWriteErr_NoNamespace(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &env))
 	_, hasNs := env["namespace"]
 	assert.False(t, hasNs, "namespace should be omitted when empty")
+}
+
+func TestWriteErr_ACauseWithACode_IsNamedWithItsDetail(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name  string
+		cause error
+		want  string
+	}{
+		{
+			"a port that is taken",
+			fmt.Errorf("begin execution: %w", apperrors.NewPortTaken("GAME_PORT", 25565)),
+			`{"success":false,"error":"refused","code":"port_taken","detail":{"name":"GAME_PORT","port":25565}}`,
+		},
+		{"an error without a code", apperrors.ErrNotFound, `{"success":false,"error":"refused"}`},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, w := newContext(http.MethodPost, "/")
+
+			libs.WriteErr(c, http.StatusUnprocessableEntity, "refused", "", tc.cause)
+
+			assert.JSONEq(t, tc.want, w.Body.String())
+		})
+	}
 }

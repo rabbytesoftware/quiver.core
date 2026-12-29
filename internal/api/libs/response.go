@@ -1,17 +1,22 @@
 package libs
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 )
 
 type apiResponse struct {
-	Success   bool    `json:"success"`
-	Error     *string `json:"error"`
-	Namespace string  `json:"namespace,omitempty"`
-	Data      any     `json:"data,omitempty"`
+	Success   bool           `json:"success"`
+	Error     *string        `json:"error"`
+	Code      string         `json:"code,omitempty"`
+	Detail    map[string]any `json:"detail,omitempty"`
+	Namespace string         `json:"namespace,omitempty"`
+	Data      any            `json:"data,omitempty"`
 }
 
 func WriteMutationOK(
@@ -65,9 +70,12 @@ func WriteErr(
 		)
 	}
 
+	code, _, detail := apperrors.Describe(errors.Join(cause...))
 	c.JSON(status, apiResponse{
 		Success:   false,
 		Error:     &message,
+		Code:      code,
+		Detail:    detail,
 		Namespace: namespace,
 	})
 }

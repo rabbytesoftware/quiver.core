@@ -11,6 +11,10 @@ import (
 // StatusAndMessage maps app-layer sentinel errors to an HTTP status code and
 // human-readable message. Supports wrapped errors via errors.Is.
 func StatusAndMessage(err error) (int, string) {
+	code, sentence, _ := apperrors.Describe(err)
+	if status, isNamed := statuses()[code]; isNamed {
+		return status, sentence
+	}
 	switch {
 	case errors.Is(err, apperrors.ErrNotFound):
 		return http.StatusNotFound, "not found"
@@ -43,6 +47,12 @@ func StatusAndMessage(err error) (int, string) {
 		return http.StatusUnprocessableEntity, err.Error()
 	default:
 		return manifestStatusAndMessage(err)
+	}
+}
+
+func statuses() map[string]int {
+	return map[string]int{
+		apperrors.CodePortTaken: http.StatusUnprocessableEntity,
 	}
 }
 

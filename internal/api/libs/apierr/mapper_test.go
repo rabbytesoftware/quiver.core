@@ -28,6 +28,7 @@ func TestStatusAndMessage(t *testing.T) {
 		{apperrors.ErrDependentsExist, http.StatusUnprocessableEntity, "other arrows depend on this arrow"},
 		{apperrors.ErrPlatformNotSupported, http.StatusUnprocessableEntity, "no target for the current platform"},
 		{apperrors.ErrMissingVariable, http.StatusUnprocessableEntity, "required variable not provided"},
+		{apperrors.NewPortTaken("GAME_PORT", 25565), http.StatusUnprocessableEntity, "port 25565 is already in use"},
 		{apperrors.ErrInvalidManifest, http.StatusUnprocessableEntity, "invalid manifest"},
 		{apperrors.ErrChannelNotFound, http.StatusBadRequest, "channel not found"},
 		{deptree.ErrCyclicDependency, http.StatusConflict, "cyclic dependency"},
