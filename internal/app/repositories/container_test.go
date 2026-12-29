@@ -1053,6 +1053,8 @@ func TestRegisterHubProjections_PropagatesRegistrationErrors(t *testing.T) {
 			m.OnRuntimeOutdatedClearedFn = fail
 		case "step advanced":
 			m.OnRuntimeStepAdvancedFn = fail
+		case "side changed":
+			m.OnSideChangedFn = fail
 		case "preinstalled":
 			m.OnRuntimePreinstalledFn = fail
 		}
@@ -1072,6 +1074,7 @@ func TestRegisterHubProjections_PropagatesRegistrationErrors(t *testing.T) {
 		{name: "outdated"},
 		{name: "outdated cleared"},
 		{name: "step advanced"},
+		{name: "side changed"},
 		{name: "preinstalled"},
 		{
 			name: "collection followed",
@@ -1135,6 +1138,7 @@ func TestRegisterHubProjections_RegisteredHooksBroadcast(t *testing.T) {
 		OnRuntimeOutdatedClearedFn: captureRuntime,
 		OnRuntimeStepAdvancedFn:    captureRuntime,
 		OnRuntimePreinstalledFn:    captureRuntime,
+		MockRunning:                ucmocks.MockRunning{OnSideChangedFn: captureRuntime},
 	}
 	collectionMock := &ucmocks.MockCollection{
 		OnCollectionFollowedFn: func(fn func(context.Context, domain.Collection)) error {
@@ -1151,11 +1155,11 @@ func TestRegisterHubProjections_RegisteredHooksBroadcast(t *testing.T) {
 	hub := &stubHub{}
 	require.NoError(t, c.RegisterHubProjections(hub))
 
-	require.Len(t, runtimeHooks, 10)
+	require.Len(t, runtimeHooks, 11)
 	for _, fn := range runtimeHooks {
 		fn(context.Background(), domainRuntime.ArrowRuntime{})
 	}
-	assert.Equal(t, int32(10), hub.runtimeBroadcasts.Load())
+	assert.Equal(t, int32(11), hub.runtimeBroadcasts.Load())
 
 	require.NotNil(t, followedHook)
 	require.NotNil(t, unfollowedHook)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/char2cs/asynx"
@@ -122,8 +123,38 @@ func (l *launch) BeginExecution(
 		AvailableIn: resolved.AvailableIn,
 		WorkDir:     resolved.WorkDir,
 	}
+	if l.goesBeside(ctx, ns, run.AvailableIn) {
+		return l.beginSide(ctx, run)
+	}
 	_, err = l.axRuntime.Send(ctx, run)
 	return l.answerSendError(ctx, ns, "begin execution", methodOp(method), err)
+}
+
+func (l *launch) goesBeside(
+	ctx context.Context,
+	ns domain.Namespace,
+	availableIn []domain.ArrowState,
+) bool {
+	if !slices.Contains(availableIn, domain.ArrowStateRunning) {
+		return false
+	}
+	rt, err := l.runtimeOf(ctx, ns)
+	return err == nil && rt != nil && rt.State == domain.ArrowStateRunning
+}
+
+func (l *launch) beginSide(
+	ctx context.Context,
+	run runtimecmds.BeginExecution,
+) error {
+	err := l.sendAgain(ctx, runtimecmds.BeginSide{
+		Namespace:   run.Namespace,
+		ExecutionID: run.ExecutionID,
+		Method:      run.Method,
+		Steps:       run.Steps,
+		Variables:   run.Variables,
+		WorkDir:     run.WorkDir,
+	})
+	return l.answerSendError(ctx, run.Namespace, "begin side", methodOp(run.Method), err)
 }
 
 func (l *launch) BeginStop(

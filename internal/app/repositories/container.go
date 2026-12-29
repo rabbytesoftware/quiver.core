@@ -635,6 +635,15 @@ func (c *Container) RegisterHubProjections(hub apphub.WebSocketHub) error {
 		return fmt.Errorf("repositories: hub OnRuntimeStepAdvanced: %w", err)
 	}
 
+	if err := c.Runtime.OnSideChanged(func(
+		_ context.Context,
+		rt domainRuntime.ArrowRuntime,
+	) {
+		hub.BroadcastArrowRuntime(rt)
+	}); err != nil {
+		return fmt.Errorf("repositories: hub OnSideChanged: %w", err)
+	}
+
 	if err := c.Runtime.OnRuntimePreinstalled(func(_ context.Context, rt domainRuntime.ArrowRuntime) {
 		hub.BroadcastArrowRuntime(rt)
 	}); err != nil {

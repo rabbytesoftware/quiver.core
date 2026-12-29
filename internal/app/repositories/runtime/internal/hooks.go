@@ -2,6 +2,7 @@ package runtimeinternal
 
 import (
 	"context"
+	"errors"
 
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
@@ -72,6 +73,12 @@ type Hooks interface {
 		),
 	) error
 	OnRuntimePreinstalled(
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
+	) error
+	OnSideChanged(
 		fn func(
 			ctx context.Context,
 			rt domainRuntime.ArrowRuntime,
@@ -192,6 +199,19 @@ func (h *hooks) OnRuntimePreinstalled(
 	),
 ) error {
 	return h.onDurable("runtime.preinstalled.*", fn)
+}
+
+func (h *hooks) OnSideChanged(
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
+) error {
+	return errors.Join(
+		h.onDurable("runtime.side_begun.*", fn),
+		h.onDurable("runtime.side_advanced.*", fn),
+		h.onDurable("runtime.side_ended.*", fn),
+	)
 }
 
 func (h *hooks) onDurable(

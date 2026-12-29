@@ -13,6 +13,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/siderun"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -121,6 +122,12 @@ type Runtime interface {
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
 	)) error
+	OnSideChanged(
+		fn func(
+			ctx context.Context,
+			rt domainRuntime.ArrowRuntime,
+		),
+	) error
 	GetState(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -230,7 +237,10 @@ func New(
 }
 
 func (s *runtimeRepository) react() error {
-	return runtimeinternal.RegisterReactions(s.axRuntime, s.reactions, s.wizard)
+	return errors.Join(
+		runtimeinternal.RegisterReactions(s.axRuntime, s.reactions, s.wizard),
+		siderun.SideRun(s.axRuntime, s.wizard, s.drains),
+	)
 }
 
 // withSurface lets the drain probe and release the surfaces executions open.

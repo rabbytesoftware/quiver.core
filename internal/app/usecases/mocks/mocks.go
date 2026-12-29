@@ -475,6 +475,8 @@ func (m *MockArrow) OnArrowRemoved(
 }
 
 type MockRuntime struct {
+	MockRunning
+
 	BeginInstallFn func(
 		ctx context.Context,
 		ns domain.Namespace,
