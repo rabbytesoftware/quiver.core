@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"slices"
 	"sync"
 
 	"github.com/char2cs/asynx"
@@ -15,8 +17,10 @@ import (
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/readfault"
+	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/surface"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
@@ -112,6 +116,17 @@ type Runtime interface {
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
 	)) error
+	OnRuntimeProgressed(fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	))
+	ChangeDownload(
+		ns domain.Namespace,
+		change domainRuntime.DownloadChange,
+	) error
+	CancelDownload(
+		ns domain.Namespace,
+	) error
 	GetState(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -174,6 +189,7 @@ type runtimeRepository struct {
 	drainWg               sync.WaitGroup // tracks only one-shot-method drains; see waitDrains
 	drainMu               sync.Mutex
 	drainClosed           bool
+	onProgressed          []func(ctx context.Context, rt domainRuntime.ArrowRuntime)
 }
 
 func New(
@@ -220,6 +236,7 @@ func New(
 		Reassemble:            repo.Reassemble,
 		SurfaceReady:          surfaceReady,
 		CloseSurface:          closeSurface,
+		Progressed:            repo.progressed,
 	}
 
 	if err := runtimeinternal.RegisterReactions(axRuntime, repo.hooks, w, repo.tryAddDrain); err != nil {
@@ -323,6 +340,7 @@ func (s *runtimeRepository) GetRuntime(
 		}
 		return nil, readfault.Of(ns, err)
 	}
+	s.showDownload(&got)
 	return &got, nil
 }
 
@@ -375,4 +393,93 @@ func (s *runtimeRepository) MarkReady(ctx context.Context, ns domain.Namespace) 
 		return fmt.Errorf("mark ready %s: %w", ns, apperrors.ErrStateViolation)
 	}
 	return fmt.Errorf("mark ready %s: %w", ns, err)
+}
+
+func (s *runtimeRepository) OnRuntimeProgressed(
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
+) {
+	s.onProgressed = append(s.onProgressed, fn)
+}
+
+func (s *runtimeRepository) progressed(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	rt, err := s.GetRuntime(ctx, ns)
+	if err != nil || rt == nil {
+		slog.DebugContext(ctx, "runtime: progress of a run that can't be read", "ns", ns, "err", err)
+		return
+	}
+	for _, fn := range s.onProgressed {
+		fn(ctx, *rt)
+	}
+}
+
+func (s *runtimeRepository) showDownload(
+	rt *domainRuntime.ArrowRuntime,
+) {
+	if s.wizard == nil || rt.Execution == nil {
+		return
+	}
+	turn, isInLine := s.wizard.Downloads().TurnOf(rt.Ref.String())
+	if !isInLine {
+		return
+	}
+	rt.Execution = withDownload(rt.Execution, &domainRuntime.Download{
+		State:    string(turn.State),
+		Place:    turn.Place,
+		Received: turn.Received,
+		Total:    turn.Total,
+	})
+}
+
+func withDownload(
+	run *domainRuntime.Execution,
+	download *domainRuntime.Download,
+) *domainRuntime.Execution {
+	if run == nil {
+		return nil
+	}
+	shown := *run
+	fetching := slices.IndexFunc(run.Steps, isFetching)
+	if fetching < 0 {
+		shown.Beside = withDownload(run.Beside, download)
+		return &shown
+	}
+	shown.Steps = slices.Clone(run.Steps)
+	shown.Steps[fetching].Download = download
+	return &shown
+}
+
+func isFetching(
+	step domainRuntime.StepProgress,
+) bool {
+	_, isFetch := step.Step.(domainStep.FetchStep)
+	return isFetch && step.Status == domainRuntime.StepStatusRunning
+}
+
+func (s *runtimeRepository) ChangeDownload(
+	ns domain.Namespace,
+	change domainRuntime.DownloadChange,
+) error {
+	return downloadFailure(ns, s.wizard.Downloads().Change(ns.String(), fns.Change(change)))
+}
+
+func (s *runtimeRepository) CancelDownload(
+	ns domain.Namespace,
+) error {
+	return downloadFailure(ns, s.wizard.Downloads().Cancel(ns.String()))
+}
+
+func downloadFailure(
+	ns domain.Namespace,
+	err error,
+) error {
+	if errors.Is(err, fns.ErrNotInLine) {
+		return fmt.Errorf("download of %s: %w: %w", ns, apperrors.ErrNotFound, err)
+	}
+	return err
 }

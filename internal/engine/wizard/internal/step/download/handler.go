@@ -1,12 +1,14 @@
 package download
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/url"
 	"os"
 	"path"
@@ -17,7 +19,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns/config"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
 	wizstep "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/download/internal/halves"
 )
 
 // ErrChecksumMismatch means a fetch step's downloaded content did not match
@@ -51,12 +55,27 @@ var ErrUnsupportedURL = errors.New("download: only http and https urls can be fe
 const (
 	checksumAlgorithmSHA256 = "sha256"
 	sha256SumsPrefix        = "sha256sums:"
+	progressInterval        = 250 * time.Millisecond
 )
 
-type handler struct{}
+type Handler interface {
+	wizstep.Handler[domainstep.FetchStep]
 
-func NewHandler() wizstep.Handler[domainstep.FetchStep] {
-	return &handler{}
+	Sweep(
+		req wizstep.Request,
+		steps []domainstep.Step,
+	)
+}
+
+type handler struct {
+	halves halves.Halves
+	line   fns.Line
+}
+
+func NewHandler(
+	line fns.Line,
+) Handler {
+	return &handler{halves: halves.New(), line: line}
 }
 
 func (h *handler) Execute(
@@ -64,46 +83,30 @@ func (h *handler) Execute(
 	req wizstep.Request,
 	s domainstep.FetchStep,
 ) error {
-	stepCtx := ctx
-	var cancel context.CancelFunc
-
-	var downloadOpts []config.Option
-
-	if ts := s.Timeout.Resolve(req.OSArch.String()); ts != "" {
-		d, err := time.ParseDuration(ts)
-		if err != nil {
-			return fmt.Errorf("invalid timeout %q: %w", ts, err)
-		}
-
-		stepCtx, cancel = context.WithTimeout(ctx, d)
-		defer cancel()
-
-		// Disable the HTTP client's own Timeout so the context deadline is the
-		// sole authority. Without this, the default 30s client timeout fires
-		// before any step timeout longer than 30s can take effect.
-		downloadOpts = append(downloadOpts, config.WithTimeout(0))
+	limit, err := timeoutOf(req, s)
+	if err != nil {
+		return err
 	}
-
-	dst := req.Expand(s.To.Resolve(req.OSArch.String()))
-	if !filepath.IsAbs(dst) {
-		dst = filepath.Join(req.WorkDir, dst)
-	}
-
+	dst := destination(req, s)
 	src := req.Expand(s.URL.Resolve(req.OSArch.String()))
 	if err := requireHTTP(src); err != nil {
 		return err
 	}
 
-	staged, err := stagingPath(dst)
+	spare, err := stagingPath(dst)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(staged) //nolint:errcheck // gone already once it replaced dst
+	staged, release := h.halves.Claim(dst, spare)
+	defer release()
 
-	if err := fns.Download(stepCtx, src, staged, nil, downloadOpts...); err != nil {
+	if err := h.download(ctx, req, src, staged, limit); err != nil {
 		return err
 	}
-	if err := h.verify(stepCtx, req, s, src, staged); err != nil {
+	defer func() { _ = os.Remove(staged) }()
+	checkCtx, cancel := context.WithTimeout(ctx, cmp.Or(limit, time.Duration(math.MaxInt64)))
+	defer cancel()
+	if err := h.verify(checkCtx, req, s, src, staged); err != nil {
 		return err
 	}
 	keepMode(staged, dst)
@@ -112,6 +115,72 @@ func (h *handler) Execute(
 	}
 	sweepStale(dst)
 	return nil
+}
+
+func (h *handler) download(
+	ctx context.Context,
+	req wizstep.Request,
+	src string,
+	staged string,
+	limit time.Duration,
+) error {
+	opts := []config.Option{fns.InLine(h.line, req.NSKey)}
+	if limit > 0 {
+		opts = append(opts, config.WithTurnTimeout(limit))
+	}
+	return fns.Download(ctx, src, staged, reporting(req), opts...)
+}
+
+func reporting(
+	req wizstep.Request,
+) func(received int) {
+	seen, saidAt := 0, time.Time{}
+	return func(received int) {
+		isMoreOnly := received != seen
+		seen = received
+		if req.Emit == nil || isMoreOnly && time.Since(saidAt) < progressInterval {
+			return
+		}
+		saidAt = time.Now()
+		req.Emit(models.Event{Kind: models.EventKindStepProgress})
+	}
+}
+
+func timeoutOf(
+	req wizstep.Request,
+	s domainstep.FetchStep,
+) (time.Duration, error) {
+	stated := s.Timeout.Resolve(req.OSArch.String())
+	if stated == "" {
+		return 0, nil
+	}
+	limit, err := time.ParseDuration(stated)
+	if err != nil {
+		return 0, fmt.Errorf("invalid timeout %q: %w", stated, err)
+	}
+	return limit, nil
+}
+
+func (h *handler) Sweep(
+	req wizstep.Request,
+	steps []domainstep.Step,
+) {
+	for _, s := range steps {
+		if fetch, isFetch := s.(domainstep.FetchStep); isFetch {
+			h.halves.Sweep(filepath.Dir(destination(req, fetch)))
+		}
+	}
+}
+
+func destination(
+	req wizstep.Request,
+	s domainstep.FetchStep,
+) string {
+	dst := req.Expand(s.To.Resolve(req.OSArch.String()))
+	if filepath.IsAbs(dst) {
+		return dst
+	}
+	return filepath.Join(req.WorkDir, dst)
 }
 
 // verify checks the staged download against the step's checksum, if it

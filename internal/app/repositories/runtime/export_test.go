@@ -44,6 +44,7 @@ func NewTestable(
 		MarkInstalled:   markInstalled,
 		MarkUninstalled: markUninstalled,
 		MarkLastUsed:    markLastUsed,
+		Progressed:      repo.progressed,
 	}
 	if len(reconcileVersionBadge) > 0 {
 		repo.hooks.ReconcileVersionBadge = reconcileVersionBadge[0]
