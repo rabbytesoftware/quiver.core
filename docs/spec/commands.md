@@ -157,7 +157,7 @@ Replaces the active execution's steps with fresh ones, all `pending`, and clears
 
 ### `RecordPID` (`runtime.pid_recorded`)
 
-Captures the OS process ID that the wizard launched and the start time it reported with it. Stored on the active `Execution` so a later `BeginStop` can recover it.
+Captures the OS process ID that the wizard launched and the start time it reported with it. Stored on the active `Execution` so a later `BeginStop` can recover it. With `OfStopped` the active execution is a stop, and the program is stored on the run it stops (`Execution.Stopping`) too.
 
 ### `RecordDetached` (`runtime.detached`)
 

@@ -18,9 +18,12 @@ func (l *launch) BeginStop(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodStop, nil)
+	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodStop, nil, refusedBy(runtimecmds.BeginStop{}.Validate))
 	if errors.Is(err, apperrors.ErrMethodNotFound) {
 		resolved, err = assembler.ResolvedExecution{}, nil
+	}
+	if errors.Is(err, asynxModels.ErrValidation) {
+		return l.stateViolation(ctx, "stop", ns)
 	}
 	if err != nil {
 		return fmt.Errorf("begin stop: %w", err)

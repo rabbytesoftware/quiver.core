@@ -302,11 +302,15 @@ The assembler builds the variable map in six priority layers (later layers win):
 | 1 | Built-ins | `INSTALL_PATH` and `WORKDIR` from `vault.WorkDir(ns)`; `ARROW_NAMESPACE` from the namespace; `REF` from the target ref during `_update`, else `Resolved.Ref`, else the namespace ref; `PLATFORM` from the configured `domain.OS`. |
 | 2 | Dep built-ins + named exports | For each `Tool` and `Service` edge in the OS target: `<dep>.INSTALL_PATH` from `vault.WorkDir(depNs)`, plus every entry in the dep target's `Exports` map (relative paths anchored to the dep's `INSTALL_PATH`). |
 | 3 | Manifest defaults | `arrow.Variables[].Default`. |
-| 4 | Netbridge ports | `netbridge.Allocate(ns, protocol, default)` per `arrow.Netbridge` entry the previous execution did not already run with; the allocated port number is stored as a string under the port name. A held port (present in the previous execution's stored variables) is not allocated again. Required ports abort the assembly on failure; optional ports are skipped. `runtime.Forget` releases them with `DeallocateByOwner`. |
+| 4 | Netbridge ports | `netbridge.Allocate(ns, protocol, default)` per `arrow.Netbridge` entry that the steps of the method use and the arrow does not hold yet; the allocated port number is stored as a string under the port name. A held port (present in the variables of the previous execution or of the running one) is not allocated again. It is asked for last, after everything else that can refuse the run, but keeps this place in the order of values. Required ports abort the assembly on failure; optional ports are skipped. `runtime.Forget` releases them with `DeallocateByOwner`. |
 | 5 | Stored vars | `runtime.LastReturn.Variables` from the previous execution — never a built-in or a dependency's `<namespace>.<name>` value, which are computed for each run, and never a declared variable without a default. |
 | 6 | User overrides | `userVars` passed by the API caller. |
 
-After all layers merge, `variables.go` enforces that every manifest variable without a `Default` has been resolved by some later layer; otherwise it returns `ErrMissingVariable`.
+`variables.go` enforces that every manifest variable without a `Default` that the steps of the method use has been resolved by some later layer; otherwise it returns `ErrMissingVariable`. The scope is the method and not the arrow: an uninstall is not asked for the asset URL only an install reads.
+
+What the steps use is `ReferencedVariables` (`references.go`): the `${NAME}` references in a `run` command, in the folder its `ui` serves (`static`), in the `url`, `to` and `checksum` of a `fetch` and in the `from` and `to` of an `extract` or `portable`, each in the text for every platform. The checksum counts because a download is refused when its checksum is empty. There is no other way in: the wizard replaces references once, so a `${NAME}` inside the default of a variable or inside a dependency's export stays text, and Quiver adds no variable to the environment of a process.
+
+A row that doesn't allow the method now is refused with `ErrStateViolation` after that check and before a port is asked for; the `Begin*` command checks it again when it is saved.
 
 The resolved map is attached to the `Begin*` command and flows through to the wizard via the runtime aggregate's `Execution.Variables`.
 

@@ -124,7 +124,7 @@ type DispatchFn = func(context.Context, wizstep.Request, domainstep.Step) error
 
 type wizard struct {
 	dispatch     map[domainstep.StepType]DispatchFn
-	runtime      wizrt.Runtime
+	supervision  supervision.Supervision
 	shelf        shelf.Shelf
 	exposer      stepexpose.Handler
 	shutdownCtx  context.Context
@@ -171,7 +171,7 @@ func New(
 	shutdownCtx, cancel := context.WithCancel(context.Background()) // #nosec G118 -- cancel is stored in w.cancel and called in Shutdown
 
 	w := &wizard{
-		runtime:     rt,
+		supervision: supervision.New(rt),
 		shelf:       sh,
 		exposer:     stepexpose.NewHandler(sh),
 		shutdownCtx: shutdownCtx,
@@ -195,14 +195,14 @@ func (w *wizard) Start(
 	ctx context.Context,
 	req RunRequest,
 ) Execution {
-	exec := models.NewExecution()
-
 	w.mu.Lock()
 	if w.shutting {
 		w.mu.Unlock()
+		exec := models.NewExecution()
 		exec.Finish(domainRuntime.ExecutionOutcomeCancelled)
 		return exec
 	}
+	exec := w.supervision.Begin(req)
 	oneShot := IsOneShotMethod(req.Method) || opensSurface(req.Steps)
 	if oneShot {
 		w.wg.Add(1)
@@ -220,7 +220,7 @@ func (w *wizard) Start(
 			defer stop()
 		}
 
-		outcome := supervision.Run(runCtx, w.runtime, req, exec, w.runSteps)
+		outcome := w.supervision.Run(runCtx, req, exec, w.runSteps)
 		exec.Finish(outcome)
 	}()
 	w.mu.Unlock()
@@ -395,7 +395,7 @@ func (w *wizard) Resume(
 	ctx context.Context,
 	req RunRequest,
 ) Execution {
-	return supervision.Resume(ctx, w.runtime, req, opensSurface)
+	return w.supervision.Resume(ctx, req, opensSurface)
 }
 
 func (w *wizard) runSteps(
@@ -408,7 +408,7 @@ func (w *wizard) runSteps(
 	stepReq.Program = program
 
 	for i := 0; i < len(req.Steps); i++ {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || exec.IsHalted() {
 			return domainRuntime.ExecutionOutcomeCancelled
 		}
 
