@@ -496,6 +496,5 @@ func TestStopUnneeded_ThePlanCannotBeTold_StopsNothing(
 	q.planErr = errBroken
 
 	New(q, q, q).StopUnneeded(context.Background(), endOf(domain.MethodStop, ready))
-
 	assert.Empty(t, q.stopped)
 }
