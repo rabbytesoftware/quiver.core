@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
@@ -55,8 +56,12 @@ type Vault struct {
 	SearchArrowsQuery  vault.IndexQuery
 	FindStarsResult    *int
 	FindStarsErr       error
-	ForgetArrowErr     error
-	ForgetArrowCalls   int
+
+	UsageResult      diskusage.Usage
+	UsageErr         error
+	UsageCalls       int
+	ForgetArrowErr   error
+	ForgetArrowCalls int
 
 	CloseErr   error
 	CloseCalls int
@@ -163,6 +168,14 @@ func (m *Vault) FindStars(
 	_ domain.Namespace,
 ) (*int, error) {
 	return m.FindStarsResult, m.FindStarsErr
+}
+
+func (m *Vault) Usage(
+	_ context.Context,
+	_ domain.Namespace,
+) (diskusage.Usage, error) {
+	m.UsageCalls++
+	return m.UsageResult, m.UsageErr
 }
 
 func (m *Vault) ForgetArrow(

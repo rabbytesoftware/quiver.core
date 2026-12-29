@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"time"
 
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
@@ -14,6 +16,7 @@ import (
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	manifoldresolver "github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
@@ -82,6 +85,10 @@ type Advancer interface {
 		ns domain.Namespace,
 		judge Judge,
 	) (*domain.Available, bool, error)
+	CountUsage(
+		ctx context.Context,
+		ns domain.Namespace,
+	) *diskusage.Usage
 }
 
 type advancer struct {
@@ -123,10 +130,6 @@ func New(
 	}
 }
 
-// Advance fetches the manifest at target's commit, replaces the cached one —
-// the cache is keyed by the row's identity, which a rolling selector keeps
-// across commits — and moves the row to target. A git-only advance has no
-// asset checksum, so its fingerprint is the commit.
 func (a *advancer) Advance(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -136,12 +139,9 @@ func (a *advancer) Advance(
 		return fmt.Errorf("advance %s: target has no commit: %w", ns, apperrors.ErrInvalidNamespace)
 	}
 
-	exists, err := a.axArrow.Exists(ctx, ns.String())
+	current, err := a.axArrow.Get(ctx, ns.String())
 	if err != nil {
-		return fmt.Errorf("advance %s: %w", ns, err)
-	}
-	if !exists {
-		return fmt.Errorf("advance %s: %w", ns, apperrors.ErrNotFound)
+		return fmt.Errorf("advance %s: %w", ns, apperrors.FromRead(err))
 	}
 
 	m, raw, filename, err := a.manifestAt(ctx, ns, target, true)
@@ -153,11 +153,12 @@ func (a *advancer) Advance(
 		return fmt.Errorf("advance %s: %w", ns, err)
 	}
 
-	return a.sendAdvance(ctx, ns, m, domain.Resolved{
-		Ref:         target.Ref,
-		Commit:      target.Commit,
-		Fingerprint: target.Commit,
-	}, true)
+	command := advanceTo(ns, m, domain.Resolved{Ref: target.Ref, Commit: target.Commit, Fingerprint: target.Commit})
+	command.KeepNewerAvailable = true
+	if !current.InstalledAt.IsZero() {
+		command.Usage = a.CountUsage(ctx, ns)
+	}
+	return mapSendErr("advance", ns, a.sendRetryingConflicts(ctx, command))
 }
 
 // Adopt parses manifest locally and records it, with resolved, as what ns
@@ -234,13 +235,12 @@ func (a *advancer) adoptNew(
 	if err := a.replaceCachedManifest(ctx, ns, cache); err != nil {
 		return fmt.Errorf("adopt %s: %w", ns, err)
 	}
+	if arrow.Resolved.Commit != "" {
+		arrow.InstalledAt, arrow.Usage = time.Now().UTC(), a.CountUsage(ctx, ns)
+	}
 	return mapCreateErr("adopt", ns, a.create(ctx, ns, arrow))
 }
 
-// adoptOnto writes m and resolved onto the existing row current, replacing
-// the cache first, or writes nothing when the row already holds both. A
-// resolved with no commit naming the row's own ref is no advance: the row
-// keeps the commit it learned.
 func (a *advancer) adoptOnto(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -260,7 +260,9 @@ func (a *advancer) adoptOnto(
 		return fmt.Errorf("adopt %s: %w", ns, err)
 	}
 	if advance {
-		return a.sendAdvance(ctx, ns, m, resolved, false)
+		command := advanceTo(ns, m, resolved)
+		command.InstalledAt, command.Usage = time.Now().UTC(), a.CountUsage(ctx, ns)
+		return mapSendErr("advance", ns, a.sendRetryingConflicts(ctx, command))
 	}
 	err := a.sendRetryingConflicts(ctx, arrowcmds.RefreshManifest{
 		Namespace: ns,
@@ -314,29 +316,32 @@ func (a *advancer) replaceCachedManifest(
 	return nil
 }
 
-// sendAdvance waits for the projections: an advance can change the
-// dependency edges, and the caller reads them back. keepNewer keeps an
-// Available that names something other than resolved, for an advance onto a
-// target a check judged; an adoption declares state nobody judged, and clears
-// it for the next check to judge.
-func (a *advancer) sendAdvance(
+func (a *advancer) CountUsage(
 	ctx context.Context,
+	ns domain.Namespace,
+) *diskusage.Usage {
+	usage, err := a.vault.Usage(ctx, ns)
+	if err != nil {
+		slog.WarnContext(ctx, "arrow: disk usage not counted", "ns", ns, "err", err)
+		return nil
+	}
+	return &usage
+}
+
+func advanceTo(
 	ns domain.Namespace,
 	m *domain.Arrow,
 	resolved domain.Resolved,
-	keepNewer bool,
-) error {
-	err := a.sendRetryingConflicts(ctx, arrowcmds.AdvanceArrow{
-		Namespace:          ns,
-		ArrowMeta:          m.ArrowMeta,
-		Variables:          m.Variables,
-		Netbridge:          m.Netbridge,
-		Targets:            m.Targets,
-		Readme:             m.Readme,
-		Resolved:           resolved,
-		KeepNewerAvailable: keepNewer,
-	})
-	return mapSendErr("advance", ns, err)
+) arrowcmds.AdvanceArrow {
+	return arrowcmds.AdvanceArrow{
+		Namespace: ns,
+		ArrowMeta: m.ArrowMeta,
+		Variables: m.Variables,
+		Netbridge: m.Netbridge,
+		Targets:   m.Targets,
+		Readme:    m.Readme,
+		Resolved:  resolved,
+	}
 }
 
 // sendRetryingConflicts resends a write whose event depends only on the row

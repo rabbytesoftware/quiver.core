@@ -14,6 +14,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -782,4 +783,31 @@ func TestArrowRemove_StateThatNobodyCanDecode_IsRemoved(
 	require.NoError(t, newArrowUC(arrows, &ucmocks.MockGraph{}, runtimes).Remove(t.Context(), "test/arrow@v1"))
 
 	assert.Equal(t, domain.Namespace("test/arrow@v1"), removed)
+}
+
+type measuredArrow struct {
+	ucmocks.MockArrow
+}
+
+func (m *measuredArrow) MeasureUsage(
+	_ context.Context,
+	ns domain.Namespace,
+) (diskusage.Usage, error) {
+	if ns != "github.com/user/repo@stable" {
+		return diskusage.Usage{}, apperrors.ErrStateViolation
+	}
+	return diskusage.Usage{Bytes: 10, Files: 1}, nil
+}
+
+func TestArrowUsecase_MeasureUsage(
+	t *testing.T,
+) {
+	uc := NewArrowUsecase(&measuredArrow{}, nil, nil, nil)
+
+	got, err := uc.MeasureUsage(context.Background(), "github.com/user/repo@stable")
+	_, refused := uc.MeasureUsage(context.Background(), "github.com/user/other@stable")
+
+	require.NoError(t, err)
+	assert.Equal(t, diskusage.Usage{Bytes: 10, Files: 1}, got)
+	assert.ErrorIs(t, refused, apperrors.ErrStateViolation)
 }

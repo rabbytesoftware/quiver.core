@@ -66,7 +66,7 @@ Pushes an `ArrowDTO` whenever the catalog mutates: an arrow is added, advanced t
 
 It also pushes an `upserted` frame with `user_installed: false` when a cached manifest that had expired is served and then refreshed from its host in the background, or when a view of a refless namespace answered from the vault is re-checked behind the answer and the namespace now stands at another commit, for an arrow that has no catalog row. The frame is the signal to re-read `GET /v0/arrow/{ns}` and any collection that lists it.
 
-The payload carries no version or row state: a client that needs `resolved_ref` or `available` re-reads `GET /v0/arrow/{ns}`. `stars` is left out while the number is unknown.
+The payload carries no version or row state: a client that needs `resolved_ref`, `available` or `usage` re-reads `GET /v0/arrow/{ns}`. `stars` is left out while the number is unknown.
 
 ```json
 // upserted (add, advance, refresh, install, version check, ...)

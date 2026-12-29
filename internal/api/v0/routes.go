@@ -15,13 +15,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/endpoints/ui"
 )
 
-// Register mounts every v0 route. Everything except health and the pairing
-// endpoints themselves sits behind AuthGate.RequireBearer — a no-op when the
-// daemon is bound to unix://, enforced once it is bound to tcp:// (set by
-// internal.Container.Start). The pairing group gates itself per-route
-// instead: generate/list/revoke are loopback-only, and redeem carries no
-// token at all since the whole point is to mint one.
-func (c *Container) Register(rg *gin.RouterGroup) {
+func (c *Container) Register(
+	rg *gin.RouterGroup,
+) {
 	protected := rg.Group("")
 	protected.Use(c.AuthGate.RequireBearer())
 
@@ -35,6 +31,6 @@ func (c *Container) Register(rg *gin.RouterGroup) {
 	if c.ConsoleLogs != nil {
 		consoleendpoint.Register(protected, c.ConsoleLogs, c.ConsoleVersion)
 	}
-	health.Register(rg)
+	health.Register(rg, c.StartedBy)
 	authendpoint.Register(rg, c.authSvc, c.AuthGate, c.rateLimiter)
 }
