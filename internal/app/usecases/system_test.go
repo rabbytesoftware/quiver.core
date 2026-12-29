@@ -42,7 +42,7 @@ func TestSystemUsecase_Shutdown_NoStopFuncIsStateViolation(
 func TestSystemUsecase_Platform(
 	t *testing.T,
 ) {
-	uc := usecases.NewSystemUsecase(nil)
+	uc := usecases.NewSystemUsecase(nil, "")
 
 	assert.Equal(t, domain.CurrentOS(), uc.Platform(context.Background()))
 }
