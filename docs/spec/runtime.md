@@ -231,7 +231,7 @@ A program prints into a file, both kinds of output alike, and Core holds no end 
 
 Beside it lies a note, `<namespace>.<method>.json`: which file is the newest run's, the offset it begins at, and the values that are secret in it. The offset goes on from run to run and over a cut, so an offset a client has means one place or none. The secrets are the run's own, so they are known as long as its text is, whatever the row says by then: a stop or a crash of Core changes nothing. If the manifest can't be read when a run begins, the values of all its variables are taken for secrets.
 
-A method that runs beside its arrow has an output of its own, with the secrets of both runs. When it is the very method the arrow runs, the newer run is the one that is read. The older one's file is kept while it prints, emptied whenever it is above the limit, and removed by a later run.
+A method that runs beside its arrow has an output of its own, with the secrets of both runs. When it is the very method the arrow runs, the newer run is the one that is read. The older one's file is kept while it prints, emptied whenever it is above the limit, and removed by a later run. After a restart of Core only the newer file is known: it is taken for that of the program that is taken back, and nobody limits the older one.
 
 Files are 0600 in a folder of 0700: what a program prints is kept as it is, and `events.db` holds the same values.
 
