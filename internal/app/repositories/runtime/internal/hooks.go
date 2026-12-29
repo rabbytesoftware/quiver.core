@@ -7,43 +7,15 @@ import (
 	"time"
 
 	"github.com/char2cs/asynx"
+	asynxModels "github.com/char2cs/asynx/models"
 
+	"github.com/rabbytesoftware/quiver.core/internal/app/bind"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
-
-// CatalogHooks are the arrow-repository calls the runtime makes as an execution
-// ends. They are handed over as closures rather than reached through the arrow
-// repository directly because runtime.New itself is constructed with the arrow
-// repository's own functions — neither repository can be built first.
-//
-// Every one of them runs on the drain goroutine (see onBegun), which belongs to
-// no asynx worker pool. That is what makes it safe for them to block on the
-// arrow aggregate: the cross-instance circular wait documented on
-// internal/app/container.go's newAsynx needs an asynx worker blocked on a send
-// into another instance, and this deliberately is not one.
-type CatalogHooks struct {
-	MarkInstalled   func(ctx context.Context, ns domain.Namespace, at time.Time) error
-	MarkUninstalled func(ctx context.Context, ns domain.Namespace) error
-	MarkLastUsed    func(ctx context.Context, ns domain.Namespace, at time.Time) error
-	// ReconcileVersionBadge re-derives the runtime state the badge is read
-	// from out of the catalog fact it projects. See reconcileVersionBadge.
-	ReconcileVersionBadge func(ctx context.Context, ns domain.Namespace) error
-	// RefreshManifest resolves the manifest again from its host, at the release
-	// method is running, and stages the result on the arrow.
-	RefreshManifest func(ctx context.Context, ns domain.Namespace, method string) error
-	// Reassemble rebuilds a method's steps from the arrow as it now stands.
-	Reassemble func(
-		ctx context.Context,
-		ns domain.Namespace,
-		method string,
-		vars map[string]string,
-	) ([]domainStep.Step, error)
-}
 
 // drainExecution translates one wizard execution's events into commands on the
 // runtime aggregate and then ends it. It writes only while the aggregate is still
@@ -60,7 +32,7 @@ func drainExecution(
 	hooks CatalogHooks,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 ) {
-	report := drainEvents(ctx, exec, ns, executionID, axRuntime)
+	report := drainEvents(ctx, exec, ns, executionID, hooks, axRuntime)
 	finishExecution(ctx, exec, report, ns, executionID, method, hooks, axRuntime)
 }
 
@@ -69,6 +41,7 @@ func drainEvents(
 	exec wizardPkg.Execution,
 	ns string,
 	executionID string,
+	hooks CatalogHooks,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 ) drainReport {
 	var report drainReport
@@ -86,6 +59,19 @@ func drainEvents(
 			report.superseded = sendStep(ctx, axRuntime, ns, executionID, evt.StepIndex, domainRuntime.StepStatusFailed, evt.Err, "")
 		case wizardPkg.EventKindPID:
 			report.superseded = sendPID(ctx, axRuntime, ns, executionID, evt.PID)
+		case wizardPkg.EventKindSurface:
+			if evt.Surface == nil {
+				continue
+			}
+			report.superseded = sendSurface(ctx, axRuntime, ns, executionID, *evt.Surface)
+			report.surfaceReleased = false
+			if !report.superseded {
+				go probeSurface(ctx, hooks, axRuntime, ns, executionID, *evt.Surface,
+					surfaceProbeInterval, surfaceProbeMaxInterval)
+			}
+		case wizardPkg.EventKindSurfaceClosed:
+			report.superseded = closeSurface(ctx, hooks, axRuntime, ns, executionID)
+			report.surfaceReleased = !report.superseded
 		case wizardPkg.EventKindEnded:
 		}
 	}
@@ -109,6 +95,9 @@ func finishExecution(
 	outcome := exec.Outcome()
 	if !onEnd(ctx, hooks, axRuntime, ns, executionID, method, outcome) {
 		return
+	}
+	if hooks.CloseSurface != nil && !report.surfaceReleased {
+		hooks.CloseSurface(domain.Namespace(ns))
 	}
 	if method == domain.MethodUpdate {
 		return
@@ -166,7 +155,7 @@ func sendStep(
 	if note != "" {
 		noteStr = &note
 	}
-	_, err := axRuntime.Send(ctx, runtimecmds.AdvanceStep{
+	err := sendRetryingConflicts(ctx, axRuntime, runtimecmds.AdvanceStep{
 		Namespace:   domain.Namespace(ns),
 		ExecutionID: executionID,
 		StepIndex:   stepIndex,
@@ -193,7 +182,7 @@ func sendPID(
 	executionID string,
 	pid int,
 ) bool {
-	_, err := axRuntime.Send(ctx, runtimecmds.RecordPID{
+	err := sendRetryingConflicts(ctx, axRuntime, runtimecmds.RecordPID{
 		Namespace:   domain.Namespace(ns),
 		ExecutionID: executionID,
 		PID:         pid,
@@ -220,7 +209,7 @@ func sendEndExecution(
 	executionID string,
 	outcome domainRuntime.ExecutionOutcome,
 ) bool {
-	_, err := axRuntime.Send(ctx, runtimecmds.EndExecution{
+	err := sendRetryingConflicts(ctx, axRuntime, runtimecmds.EndExecution{
 		Namespace:   domain.Namespace(ns),
 		ExecutionID: executionID,
 		Outcome:     outcome,
@@ -278,4 +267,135 @@ func stampCatalog(
 			slog.ErrorContext(ctx, "runtime: MarkLastUsed failed", "ns", ns, "err", err)
 		}
 	}
+}
+
+type Hooks interface {
+	OnRuntimeEnded(
+		fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	) error
+	OnRuntimeEndedDurable(
+		fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	) error
+	OnRuntimeBegun(
+		fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	) error
+	OnRuntimeRecovered(
+		fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	) error
+	OnRuntimeDetached(
+		fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	) error
+	OnRuntimePIDRecorded(
+		fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	) error
+	OnRuntimeSurfaceSet(
+		fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	) error
+	OnRuntimeOutdated(
+		fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	) error
+	OnRuntimeOutdatedCleared(
+		fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	) error
+	OnRuntimeStepAdvanced(
+		fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	) error
+	OnRuntimePreinstalled(
+		fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	) error
+}
+
+type hooks struct {
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime]
+}
+
+func NewHooks(
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
+) Hooks {
+	return &hooks{axRuntime: axRuntime}
+}
+
+func (h *hooks) OnRuntimeEnded(
+	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+) error {
+	_, err := h.axRuntime.Subscribe(asynx.Topic("runtime.ended.*"), func(
+		ctx context.Context,
+		evt asynxModels.Event[domainRuntime.ArrowRuntime],
+	) {
+		fn(ctx, evt.Aggregate)
+	})
+	return err
+}
+
+func (h *hooks) OnRuntimeEndedDurable(
+	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+) error {
+	return h.onDurable("runtime.ended.*", fn)
+}
+
+func (h *hooks) OnRuntimeBegun(
+	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+) error {
+	return h.onDurable("runtime.begun.*", fn)
+}
+
+func (h *hooks) OnRuntimeRecovered(
+	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+) error {
+	return h.onDurable("runtime.recovered.*", fn)
+}
+
+func (h *hooks) OnRuntimeDetached(
+	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+) error {
+	return h.onDurable("runtime.detached.*", fn)
+}
+
+func (h *hooks) OnRuntimePIDRecorded(
+	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+) error {
+	return h.onDurable("runtime.pid_recorded.*", fn)
+}
+
+func (h *hooks) OnRuntimeSurfaceSet(
+	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+) error {
+	return h.onDurable("runtime.surface_set.*", fn)
+}
+
+func (h *hooks) OnRuntimeOutdated(
+	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+) error {
+	return h.onDurable("runtime.outdated.*", fn)
+}
+
+func (h *hooks) OnRuntimeOutdatedCleared(
+	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+) error {
+	return h.onDurable("runtime.outdated_cleared.*", fn)
+}
+
+func (h *hooks) OnRuntimeStepAdvanced(
+	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+) error {
+	return h.onDurable("runtime.step_advanced.*", fn)
+}
+
+func (h *hooks) OnRuntimePreinstalled(
+	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+) error {
+	return h.onDurable("runtime.preinstalled.*", fn)
+}
+
+func (h *hooks) onDurable(
+	topic string,
+	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+) error {
+	return bind.OnEvent(h.axRuntime, asynx.Topic(topic), func(
+		ctx context.Context,
+		evt asynxModels.Event[domainRuntime.ArrowRuntime],
+	) error {
+		fn(ctx, evt.Aggregate)
+		return nil
+	})
 }

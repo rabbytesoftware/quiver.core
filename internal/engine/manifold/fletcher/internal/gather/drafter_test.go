@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/assessment"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/fletcher/internal/confidence"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/fletcher/internal/gather"
@@ -55,12 +56,10 @@ type stubHost struct {
 	fileStatus map[string]int
 	images     map[string][]byte
 	onRequest  func(r *http.Request) bool
-	assetsWait chan struct{}
 	assetCall  int
 	pageCall   int
 	rawCalls   []string
 	meta       domain.RepoMetadata
-	metaErr    error
 	metaCall   int
 	avatarPath string
 }
@@ -175,7 +174,7 @@ func (s *stubHost) RepoMetadata(
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.metaCall++
-	return s.meta, s.metaErr
+	return s.meta, nil
 }
 
 func (s *stubHost) ReleaseAssets(
@@ -183,9 +182,6 @@ func (s *stubHost) ReleaseAssets(
 	_ domain.Namespace,
 	_ string,
 ) ([]domain.ReleaseAsset, error) {
-	if s.assetsWait != nil {
-		<-s.assetsWait
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.assetCall++
@@ -220,6 +216,17 @@ func isIconProbe(
 	return false
 }
 
+func branchedAt(
+	branch string,
+) models.Releases {
+	return models.Releases{DefaultBranch: func(
+		context.Context,
+		domain.Namespace,
+	) (string, string, error) {
+		return branch, "", nil
+	}}
+}
+
 func newDrafter(
 	t *testing.T,
 	host *stubHost,
@@ -227,7 +234,7 @@ func newDrafter(
 ) gather.Drafter {
 	t.Helper()
 	host.start(t)
-	return gather.New(lookupOf(host), pk, testTimeout)
+	return gather.New(lookupOf(host), pk, branchedAt("main"), testTimeout)
 }
 
 func pageWith(
@@ -359,26 +366,29 @@ func TestDrafter_Draft_RendersParseableManifest(t *testing.T) {
 	assert.Equal(t, 1, host.pageCall)
 }
 
-func TestDrafter_Draft_RepoMetadataFillsDescriptionAndAvatarIcon(t *testing.T) {
+// The description comes from the repository page and the icon from the
+// unmetered avatar: the host's metered metadata API is never asked.
+func TestDrafter_Draft_NeverAsksTheMeteredMetadataAPI(t *testing.T) {
 	host := &stubHost{
-		assets: realAssets(),
-		page:   pageWith("og:description", "Scraped description."),
-		meta:   domain.RepoMetadata{Description: "Authored description.", AvatarURL: "https://avatars.example.test/u/9?v=4"},
+		assets:     realAssets(),
+		page:       pageWith("og:description", "Scraped description."),
+		meta:       domain.RepoMetadata{Description: "Authored description.", AvatarURL: "https://avatars.example.test/u/9?v=4"},
+		avatarPath: "/acme.png",
+		images:     map[string][]byte{"/acme.png": encodePNG(t, 460, 460)},
 	}
 
 	manifest, err := newDrafter(t, host, picker.New()).Draft(context.Background(), testNS, testTag)
 	require.NoError(t, err)
 
 	arrow := parse(t, manifest)
-	assert.Equal(t, "Authored description.", arrow.Description)
-	assert.Equal(t, "https://avatars.example.test/u/9?v=4", arrow.Media.Icon)
-	assert.Equal(t, 1, host.metaCall)
+	assert.Equal(t, "Scraped description.", arrow.Description)
+	assert.Equal(t, host.server.URL+"/acme.png", arrow.Media.Icon)
+	assert.Zero(t, host.metaCall)
 }
 
 func TestDrafter_Draft_RepoIconBeatsTheAvatar(t *testing.T) {
 	host := &stubHost{
 		assets: realAssets(),
-		meta:   domain.RepoMetadata{AvatarURL: "https://avatars.example.test/u/9?v=4"},
 		files:  map[string][]byte{"assets/logo.png": encodePNG(t, 256, 256)},
 	}
 
@@ -388,24 +398,9 @@ func TestDrafter_Draft_RepoIconBeatsTheAvatar(t *testing.T) {
 	assert.Equal(t, host.server.URL+"/raw/v1.0.0/assets/logo.png", parse(t, manifest).Media.Icon)
 }
 
-func TestDrafter_Draft_UnmeteredAvatarIsTheIconWhenMetadataFails(t *testing.T) {
+func TestDrafter_Draft_UnmeteredAvatarIsTheIcon(t *testing.T) {
 	host := &stubHost{
 		assets:     realAssets(),
-		metaErr:    errors.New("rate limited"),
-		avatarPath: "/acme.png",
-		images:     map[string][]byte{"/acme.png": encodePNG(t, 460, 460)},
-	}
-
-	manifest, err := newDrafter(t, host, picker.New()).Draft(context.Background(), testNS, testTag)
-	require.NoError(t, err)
-
-	assert.Equal(t, host.server.URL+"/acme.png", parse(t, manifest).Media.Icon)
-}
-
-func TestDrafter_Draft_UnmeteredAvatarBeatsTheMeteredOne(t *testing.T) {
-	host := &stubHost{
-		assets:     realAssets(),
-		meta:       domain.RepoMetadata{AvatarURL: "https://avatars.example.test/u/9?v=4"},
 		avatarPath: "/acme.png",
 		images:     map[string][]byte{"/acme.png": encodePNG(t, 460, 460)},
 	}
@@ -430,10 +425,9 @@ func TestDrafter_Draft_RepoIconBeatsTheUnmeteredAvatar(t *testing.T) {
 	assert.Equal(t, host.server.URL+"/raw/v1.0.0/assets/logo.png", parse(t, manifest).Media.Icon)
 }
 
-func TestDrafter_Draft_UnmeteredAvatarThatIsNotAnImageFallsBackToTheMeteredOne(t *testing.T) {
+func TestDrafter_Draft_UnmeteredAvatarThatIsNotAnImageIsNoIcon(t *testing.T) {
 	host := &stubHost{
 		assets:     realAssets(),
-		meta:       domain.RepoMetadata{AvatarURL: "https://avatars.example.test/u/9?v=4"},
 		avatarPath: "/acme.png",
 		images:     map[string][]byte{"/acme.png": []byte("<html>sign in</html>")},
 	}
@@ -441,22 +435,7 @@ func TestDrafter_Draft_UnmeteredAvatarThatIsNotAnImageFallsBackToTheMeteredOne(t
 	manifest, err := newDrafter(t, host, picker.New()).Draft(context.Background(), testNS, testTag)
 	require.NoError(t, err)
 
-	assert.Equal(t, "https://avatars.example.test/u/9?v=4", parse(t, manifest).Media.Icon)
-}
-
-func TestDrafter_Draft_RepoMetadataFailureDegradesToThePage(t *testing.T) {
-	host := &stubHost{
-		assets:  realAssets(),
-		page:    pageWith("og:description", "Scraped description."),
-		metaErr: errors.New("rate limited"),
-	}
-
-	manifest, err := newDrafter(t, host, picker.New()).Draft(context.Background(), testNS, testTag)
-	require.NoError(t, err)
-
-	arrow := parse(t, manifest)
-	assert.Equal(t, "Scraped description.", arrow.Description)
-	assert.Empty(t, arrow.Media.Icon)
+	assert.Empty(t, parse(t, manifest).Media.Icon)
 }
 
 func TestDrafter_Draft_HostWithoutARepoPageHasNoDescription(t *testing.T) {
@@ -489,7 +468,7 @@ func TestDrafter_Draft_PassesRepoNameToPicker(t *testing.T) {
 }
 
 func TestDrafter_NotFletchable_UnknownHost(t *testing.T) {
-	f := gather.New(hosts.None, picker.New(), testTimeout)
+	f := gather.New(hosts.None, picker.New(), branchedAt("main"), testTimeout)
 
 	_, err := f.Draft(context.Background(), testNS, testTag)
 
@@ -637,7 +616,7 @@ func TestDrafter_Draft_UnnamableReadmeFails(t *testing.T) {
 	host := &unnamableHost{stubHost: &stubHost{assets: realAssets()}}
 	host.start(t)
 
-	_, err := gather.New(lookupOf(host), picker.New(), testTimeout).Draft(context.Background(), testNS, testTag)
+	_, err := gather.New(lookupOf(host), picker.New(), branchedAt("main"), testTimeout).Draft(context.Background(), testNS, testTag)
 
 	require.ErrorIs(t, err, errBoom)
 }
@@ -733,7 +712,9 @@ func TestDrafter_LowConfidenceIsNotFletchable(t *testing.T) {
 	}
 }
 
-func TestDrafter_Draft_MediumConfidenceWarningsReachTheGenerator(t *testing.T) {
+func TestDrafter_Draft_MediumConfidenceWarningsReachTheGenerator(
+	t *testing.T,
+) {
 	pk := &stubPicker{picks: map[domain.OS]picker.Pick{
 		domain.OSLinuxAMD64:  withMatch(exactPick("tool-linux.tar.gz", picker.FormatArchive), picker.MatchAssumed, true),
 		domain.OSDarwinARM64: withMatch(exactPick("tool-mac.zip", picker.FormatArchive), picker.MatchEmulated, true),
@@ -743,9 +724,15 @@ func TestDrafter_Draft_MediumConfidenceWarningsReachTheGenerator(t *testing.T) {
 	require.NoError(t, err)
 
 	arrow := parse(t, manifest)
-	wantWarnings := []string{confidence.WarningAssumedArch, confidence.WarningEmulated}
-	assert.Equal(t, string(confidence.ConfidenceMedium), arrow.Generator.Confidence)
-	assert.Equal(t, wantWarnings, arrow.Generator.Warnings)
+	assert.Equal(t, &domain.ArrowGenerator{
+		Name:       "fletcher/1",
+		Confidence: string(confidence.ConfidenceMedium),
+		Warnings:   []string{confidence.WarningAssumedArch, confidence.WarningEmulated},
+		Platforms: map[domain.OS]assessment.Assessment{
+			domain.OSLinuxAMD64:  {Confidence: "medium", Warnings: []string{confidence.WarningAssumedArch}},
+			domain.OSDarwinARM64: {Confidence: "medium", Warnings: []string{confidence.WarningEmulated}},
+		},
+	}, arrow.Generator)
 }
 
 func TestDrafter_Draft_AnInconsistentPlatformIsDroppedNotTheWholeDraft(t *testing.T) {
@@ -916,4 +903,23 @@ func TestDrafter_Draft_LabelledAssetsResolveTheOSFromTheLabelAndTheFormatFromThe
 		assert.Equal(t, want, target.Expose.CLI, os)
 		assert.Equal(t, want, target.Expose.Desktop, os)
 	}
+}
+
+func TestDrafter_Draft_ARollingTagWarnsAboutTheWholeArrow(
+	t *testing.T,
+) {
+	pk := &stubPicker{picks: map[domain.OS]picker.Pick{
+		domain.OSLinuxAMD64: exactPick("tool-linux.tar.gz", picker.FormatArchive),
+	}}
+
+	manifest, err := newDrafter(t, &stubHost{assets: realAssets()}, pk).Draft(context.Background(), testNS, "nightly")
+
+	require.NoError(t, err)
+	assert.Equal(t, &domain.ArrowGenerator{
+		Name:            "fletcher/1",
+		Confidence:      string(confidence.ConfidenceMedium),
+		Warnings:        []string{confidence.WarningUnpinnedRollingTag},
+		Platforms:       map[domain.OS]assessment.Assessment{domain.OSLinuxAMD64: {Confidence: "medium"}},
+		GeneralWarnings: []string{confidence.WarningUnpinnedRollingTag},
+	}, parse(t, manifest).Generator)
 }

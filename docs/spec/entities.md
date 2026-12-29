@@ -77,7 +77,7 @@ The platform records each execution as it runs: the method name, the work direct
 
 An installed Arrow's identity has two parts. The **namespace** identifies what is followed (which package, at which `@selector` — a channel, a constraint, a pinned ref, or a commit). The **runtime** identifies the running record (state, current execution, last return). They are kept separate so that the catalog can talk about Arrows the user has merely added (manifest known, no runtime yet), the runtime can talk about Arrows that exist as records (e.g. `absent` after a failed install) but are not functional, and dependency-resolution can talk about Arrows that exist as transitive dependencies installed implicitly by another Arrow's install.
 
-Several facts about an Arrow are recorded on the catalog aggregate alongside its manifest: `UserInstalled` (true if a human asked for it directly, false if it was pulled in as a dependency); the **selector kind** (how the `@selector` in its namespace is followed, decided once when the record is created); **what is installed** (`Resolved`: the ref, its commit, and a fingerprint); and **what is ahead** (`Available`, empty when the Arrow is current). The selector never changes; an update moves `Resolved` forward on the same record.
+Several facts about an Arrow are recorded on the catalog aggregate alongside its manifest: `UserInstalled` (true if a human asked for it directly, false if it was pulled in as a dependency); the **selector kind** (how the `@selector` in its namespace is followed, decided once when the record is created); **what is installed** (`Resolved`: the ref, its commit, and a fingerprint); and **what is ahead** (`Available`, empty when the Arrow is current). It also keeps how many **stars** its repository has and when that was last asked; the number is absent until it was learned. The selector never changes; an update moves `Resolved` forward on the same record.
 
 ---
 
@@ -105,7 +105,7 @@ The same Arrow may appear in many Collections without any identity conflict: eac
 
 ### Collection lifecycle
 
-A Collection has two states from the user's perspective: **followed** or **not followed**. Following a Collection emits a `collection.followed` event that creates a Collection aggregate in the event store, snapshots the manifest, caches every referenced Arrow's manifest (local Arrows are seeded directly from the Collection repo; external Arrows are resolved through the regular fetch path), and records which arrows could not be cached. Unfollowing forgets the aggregate and removes the cached manifest. Not-yet-followed Collections may still appear in the catalog if their manifests were previously fetched and cached; reading one of those goes through the cache, optionally re-resolving when the cache is stale.
+A Collection has two states from the user's perspective: **followed** or **not followed**. Following a Collection emits a `collection.followed` event that creates a Collection aggregate in the event store, snapshots the manifest, warms the manifest cache of every referenced Arrow without writing the catalog, and records which arrows could not be resolved. A member enters the catalog only when the user adds or installs it. Unfollowing forgets the aggregate and removes the cached manifest. Not-yet-followed Collections may still appear in the catalog if their manifests were previously fetched and cached; reading one of those goes through the cache, optionally re-resolving when the cache is stale.
 
 Following and unfollowing are independent of any Arrow's install/uninstall. Following a Collection installs nothing; unfollowing a Collection does not uninstall any Arrow that was installed from it.
 
@@ -146,7 +146,7 @@ For an arrow namespace, the resolver derives:
 
 For a Collection namespace (always three segments), the resolver tries `COLLECTION.md` then `collection.yaml`.
 
-The platform supports multiple fetch strategies — direct HTTP for known platforms (currently github.com, gitlab.com, bitbucket.org), and Git clone as a fallback. Custom domains are supported by the resolver chain even though there is no special discovery mechanism for them today.
+The platform supports multiple fetch strategies — direct HTTP for known platforms (currently github.com, gitlab.com, bitbucket.org), and a fetch through git as a fallback for what a person names. Custom domains are supported by the resolver chain even though there is no special discovery mechanism for them today.
 
 ### Identity rules
 
@@ -181,6 +181,7 @@ classDiagram
       +SelectorKind selectorKind
       +Resolved resolved
       +Available? available
+      +int? stars
     }
 
     class Resolved {

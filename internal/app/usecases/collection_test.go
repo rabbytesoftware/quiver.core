@@ -4,13 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset"
@@ -70,25 +74,22 @@ func (m *mockQuiverRepo) OnCollectionUnfollowed(_ func(context.Context, domain.N
 // --- arrow cache mock ---
 
 type mockArrowCache struct {
-	adoptCalls    int
+	mu            sync.Mutex
 	resolveErr    error
 	resolveCalls  int
 	resolveResult *domain.Arrow
 }
 
-func (m *mockArrowCache) Adopt(
-	_ context.Context,
-	_ domain.Namespace,
-	_ domain.SelectorKind,
-	_ domain.Resolved,
-	_ []byte,
-	_ string,
-) error {
-	m.adoptCalls++
-	return nil
+func (m *mockArrowCache) ResolveFoundManifest(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	return m.ResolveManifest(ctx, ns)
 }
 
 func (m *mockArrowCache) ResolveManifest(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.resolveCalls++
 	return m.resolveResult, m.resolveErr
 }
@@ -110,41 +111,6 @@ func newTestUsecase(
 }
 
 func boolPtr(b bool) *bool { return &b }
-
-// --- withRetry unit tests ---
-
-func TestWithRetry_SucceedsOnFirstAttempt(t *testing.T) {
-	calls := 0
-	err := withRetry(3, func() error {
-		calls++
-		return nil
-	})
-	assert.NoError(t, err)
-	assert.Equal(t, 1, calls)
-}
-
-func TestWithRetry_RetriesUntilSuccess(t *testing.T) {
-	calls := 0
-	err := withRetry(2, func() error {
-		calls++
-		if calls < 3 {
-			return errors.New("fail")
-		}
-		return nil
-	})
-	assert.NoError(t, err)
-	assert.Equal(t, 3, calls)
-}
-
-func TestWithRetry_ExhaustsRetries(t *testing.T) {
-	calls := 0
-	err := withRetry(2, func() error {
-		calls++
-		return errors.New("fail")
-	})
-	assert.Error(t, err)
-	assert.Equal(t, 3, calls)
-}
 
 // --- Follow ---
 
@@ -192,17 +158,6 @@ func TestFollow_PartialArrowFailure_StoresFailedArrows(t *testing.T) {
 	assert.Equal(t, 1, repo.followCalls)
 }
 
-func TestFollow_AutoRetry_RetriesBeforeFailure(t *testing.T) {
-	// Direct retry count test: withRetry(3, always-fail) calls fn 4 times (initial + 3 retries)
-	calls := 0
-	err := withRetry(3, func() error {
-		calls++
-		return errors.New("fail")
-	})
-	assert.Error(t, err)
-	assert.Equal(t, 4, calls)
-}
-
 // --- Get ---
 
 func TestGet_EnrichesArrows_WithArrowManifests(t *testing.T) {
@@ -226,6 +181,7 @@ func TestGet_EnrichesArrows_WithArrowManifests(t *testing.T) {
 			ArrowMeta: domain.ArrowMeta{
 				Name:        "test-arrow",
 				Description: "A test arrow",
+				Media:       domain.ArrowMedia{Icon: "https://example.com/icon.svg", Banner: "https://example.com/banner.png"},
 			},
 		},
 	}
@@ -240,6 +196,8 @@ func TestGet_EnrichesArrows_WithArrowManifests(t *testing.T) {
 	assert.Len(t, dto.Arrows, 2)
 	assert.True(t, dto.Arrows[0].Resolved)
 	assert.Equal(t, "test-arrow", dto.Arrows[0].Name)
+	assert.Equal(t, "https://example.com/icon.svg", dto.Arrows[0].Media.Icon)
+	assert.Equal(t, "https://example.com/banner.png", dto.Arrows[0].Media.Banner)
 	assert.Equal(t, ns1, dto.Arrows[0].Namespace, "the ref a collection pins a member at reaches the client on the member's namespace, not beside it")
 	assert.Equal(t, "v1.2.3", dto.Arrows[0].Namespace.Ref())
 	assert.True(t, dto.Arrows[1].Resolved)
@@ -484,155 +442,20 @@ func TestValidateManifest_Invalid_ParseError(t *testing.T) {
 	assert.Equal(t, "parse_error", result.Errors[0].Rule)
 }
 
-func TestGet_FailedArrows_NotEnriched(t *testing.T) {
-	failedNS := domain.Namespace("owner/repo@v1/arrow-a")
-	var getManifestCalled bool
-
-	arrows := &ucmocks.MockArrow{
-		GetManifestFn: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
-			getManifestCalled = true
-			return nil, nil
-		},
-	}
-	repo := &ucmocks.MockCollection{
-		GetFn: func(_ context.Context, _ domain.Namespace) (*domain.Collection, error) {
-			return &domain.Collection{
-				Arrows:       []domain.CollectionArrow{{Namespace: failedNS}},
-				FailedArrows: []domain.Namespace{failedNS},
-			}, nil
-		},
-	}
-
-	uc := NewCollectionUsecase(repo, arrows, nil, nil)
-	dto, err := uc.Get(context.Background(), "owner/my-collection@v1")
-	require.NoError(t, err)
-	assert.False(t, getManifestCalled, "GetManifest must not be called for failed arrows")
-	assert.False(t, dto.Arrows[0].Resolved)
-}
-
-func TestGet_Enrichment_UsesResolveManifest(t *testing.T) {
-	ns := domain.Namespace("owner/repo@v1/arrow-a")
-	var resolveManifestCalled bool
-
-	arrows := &ucmocks.MockArrow{
-		ResolveManifestFn: func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) {
-			resolveManifestCalled = true
-			return &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: "tool-a"}}, nil
-		},
-	}
-	repo := &ucmocks.MockCollection{
-		GetFn: func(_ context.Context, _ domain.Namespace) (*domain.Collection, error) {
-			return &domain.Collection{
-				Arrows: []domain.CollectionArrow{{Namespace: ns}},
-			}, nil
-		},
-	}
-
-	uc := NewCollectionUsecase(repo, arrows, nil, nil)
-	dto, err := uc.Get(context.Background(), "owner/my-collection@v1")
-	require.NoError(t, err)
-	assert.True(t, resolveManifestCalled)
-	assert.True(t, dto.Arrows[0].Resolved)
-}
-
-func TestFollow_LocalArrow_CallsSeed(t *testing.T) {
+// A member that cannot be resolved joins FailedArrows and the follow still
+// completes, local or not.
+func TestFollow_LocalArrowResolveFails_RecordsFailure(t *testing.T) {
 	localNS := domain.Namespace("owner/my-collection@v1/cs2")
-	sourcePath := "servers/cs2"
-	rawBytes := []byte("schema: \"arrow@v0\"\n...")
-
-	var seededNS domain.Namespace
-	var seededBytes []byte
-	var seededKind domain.SelectorKind
-	var seededResolved domain.Resolved
-	var seededFilename string
-	var resolveManifestCalled bool
-	var resolveArrowAtCalledWith string
-
-	arrows := &ucmocks.MockArrow{
-		AdoptFn: func(
-			_ context.Context,
-			ns domain.Namespace,
-			kind domain.SelectorKind,
-			resolved domain.Resolved,
-			data []byte,
-			filename string,
-		) error {
-			seededNS, seededKind, seededResolved, seededBytes, seededFilename = ns, kind, resolved, data, filename
-			return nil
-		},
-		ResolveManifestFn: func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) {
-			resolveManifestCalled = true
-			return nil, nil
+	repo := &mockQuiverRepo{
+		getResult: &domain.Collection{
+			Arrows: []domain.CollectionArrow{{Namespace: localNS, IsLocal: true, SourcePath: "servers/cs2"}},
 		},
 	}
-	manifoldMock := &mocks.Manifold{
-		ResolveArrowAtFunc: func(_ context.Context, _ domain.Namespace, path string) (*domain.Arrow, []byte, string, error) {
-			resolveArrowAtCalledWith = path
-			return &domain.Arrow{}, rawBytes, "arrow.yaml", nil
-		},
-	}
-	repo := &ucmocks.MockCollection{
-		GetFn: func(_ context.Context, _ domain.Namespace) (*domain.Collection, error) {
-			return &domain.Collection{
-				Arrows: []domain.CollectionArrow{
-					{Namespace: localNS, IsLocal: true, SourcePath: sourcePath},
-				},
-			}, nil
-		},
-	}
+	arrows := &mockArrowCache{resolveErr: errors.New("clone failed")}
+	uc := newTestUsecase(repo, arrows, &mocks.Manifold{}, &mocks.Vault{})
 
-	uc := NewCollectionUsecase(repo, arrows, manifoldMock, nil)
-	err := uc.Follow(context.Background(), "owner/my-collection@v1")
-	require.NoError(t, err)
-	assert.Equal(t, localNS, seededNS)
-	assert.Equal(t, rawBytes, seededBytes)
-	assert.Equal(t, domain.SelectorPin, seededKind)
-	assert.Equal(t, domain.Resolved{Ref: localNS.Ref()}, seededResolved)
-	assert.Equal(t, "arrow.yaml", seededFilename)
-	assert.Equal(t, sourcePath, resolveArrowAtCalledWith, "ResolveArrowAt must be called with the arrow's SourcePath")
-	assert.False(t, resolveManifestCalled, "ResolveManifest must not be called for local arrows")
-}
-
-func TestFollow_RefLessLocalArrow_AdoptsAtDefaultBranch(t *testing.T) {
-	localNS := domain.Namespace("owner/my-collection/cs2")
-
-	var adoptedNS domain.Namespace
-	var adoptedResolved domain.Resolved
-	arrows := &ucmocks.MockArrow{
-		AdoptFn: func(
-			_ context.Context,
-			ns domain.Namespace,
-			_ domain.SelectorKind,
-			resolved domain.Resolved,
-			_ []byte,
-			_ string,
-		) error {
-			adoptedNS, adoptedResolved = ns, resolved
-			return nil
-		},
-	}
-	manifoldMock := &mocks.Manifold{
-		ResolveArrowAtFunc: func(_ context.Context, _ domain.Namespace, _ string) (*domain.Arrow, []byte, string, error) {
-			return &domain.Arrow{}, []byte("raw"), "arrow.yaml", nil
-		},
-		SnapshotResult: domain.RefSnapshot{Head: "master"},
-	}
-	repo := &ucmocks.MockCollection{
-		GetFn: func(_ context.Context, _ domain.Namespace) (*domain.Collection, error) {
-			return &domain.Collection{
-				Arrows: []domain.CollectionArrow{{Namespace: localNS, IsLocal: true, SourcePath: "servers/cs2"}},
-			}, nil
-		},
-		FollowFn: func(_ context.Context, _ domain.Namespace, _ *domain.Collection, failures []domain.Namespace) error {
-			assert.Empty(t, failures)
-			return nil
-		},
-	}
-
-	uc := NewCollectionUsecase(repo, arrows, manifoldMock, nil)
-	require.NoError(t, uc.Follow(context.Background(), "owner/my-collection"))
-	assert.Equal(t, domain.Namespace("owner/my-collection/cs2@master"), adoptedNS)
-	assert.Equal(t, domain.Resolved{Ref: "master"}, adoptedResolved)
+	require.NoError(t, uc.Follow(context.Background(), "owner/my-collection@v1"))
+	assert.Equal(t, []domain.Namespace{localNS}, repo.followFailedArrows)
 }
 
 // --- not-found and dependency-failure paths ---
@@ -653,76 +476,6 @@ func TestFollow_UnknownCollection_ReturnsNotFound(t *testing.T) {
 	err := uc.Follow(context.Background(), "github.com/user/quiver")
 	assert.ErrorIs(t, err, apperrors.ErrNotFound)
 	assert.Zero(t, repo.followCalls)
-}
-
-// A local member is read out of the collection's own repo. When that read fails
-// there is nothing to seed, so the member joins FailedArrows and the follow
-// still completes — the same best-effort contract external members get.
-func TestFollow_LocalArrowResolveFails_RecordsFailure(t *testing.T) {
-	localNS := domain.Namespace("owner/my-collection@v1/cs2")
-	repo := &mockQuiverRepo{
-		getResult: &domain.Collection{
-			Arrows: []domain.CollectionArrow{{Namespace: localNS, IsLocal: true, SourcePath: "servers/cs2"}},
-		},
-	}
-	arrows := &mockArrowCache{}
-	manifoldMock := &mocks.Manifold{ResolveArrowAtErr: errors.New("clone failed")}
-	uc := newTestUsecase(repo, arrows, manifoldMock, &mocks.Vault{})
-
-	require.NoError(t, uc.Follow(context.Background(), "owner/my-collection@v1"))
-	assert.Equal(t, []domain.Namespace{localNS}, repo.followFailedArrows)
-	assert.Zero(t, arrows.adoptCalls, "a member that never resolved has nothing to seed")
-}
-
-// The whole point of ResolveArrowAt is to replace N re-resolutions of the
-// owning collection with N direct fetches. A collection with several local
-// arrows must never touch the generic ResolveArrow — only ResolveArrowAt,
-// once per arrow, each with that arrow's own SourcePath.
-func TestFollow_MultipleLocalArrows_UsesResolveArrowAtNotResolveArrow(t *testing.T) {
-	ns1 := domain.Namespace("owner/my-collection@v1/cs2")
-	ns2 := domain.Namespace("owner/my-collection@v1/valheim")
-
-	var resolveArrowCalled bool
-	var pathsCalledWith []string
-
-	arrows := &ucmocks.MockArrow{
-		AdoptFn: func(
-			_ context.Context,
-			_ domain.Namespace,
-			_ domain.SelectorKind,
-			_ domain.Resolved,
-			_ []byte,
-			_ string,
-		) error {
-			return nil
-		},
-	}
-	manifoldMock := &mocks.Manifold{
-		ResolveArrowFunc: func(_ context.Context, _ domain.Namespace) (*domain.Arrow, []byte, string, error) {
-			resolveArrowCalled = true
-			return nil, nil, "", nil
-		},
-		ResolveArrowAtFunc: func(_ context.Context, _ domain.Namespace, path string) (*domain.Arrow, []byte, string, error) {
-			pathsCalledWith = append(pathsCalledWith, path)
-			return &domain.Arrow{}, []byte("data"), "arrow.yaml", nil
-		},
-	}
-	repo := &ucmocks.MockCollection{
-		GetFn: func(_ context.Context, _ domain.Namespace) (*domain.Collection, error) {
-			return &domain.Collection{
-				Arrows: []domain.CollectionArrow{
-					{Namespace: ns1, IsLocal: true, SourcePath: "servers/cs2"},
-					{Namespace: ns2, IsLocal: true, SourcePath: "servers/valheim"},
-				},
-			}, nil
-		},
-	}
-
-	uc := NewCollectionUsecase(repo, arrows, manifoldMock, nil)
-	err := uc.Follow(context.Background(), "owner/my-collection@v1")
-	require.NoError(t, err)
-	assert.False(t, resolveArrowCalled, "Follow must never re-resolve the owning collection via ResolveArrow for local arrows")
-	assert.ElementsMatch(t, []string{"servers/cs2", "servers/valheim"}, pathsCalledWith)
 }
 
 func TestUnfollow_DelegatesToRepo(t *testing.T) {
@@ -784,4 +537,144 @@ func TestGetManifest_UnknownCollection_ReturnsNotFound(t *testing.T) {
 
 	_, err := uc.GetManifest(context.Background(), "github.com/user/quiver")
 	assert.ErrorIs(t, err, apperrors.ErrNotFound)
+}
+
+type memberReads struct {
+	mu     sync.Mutex
+	local  []domain.Namespace
+	found  []domain.Namespace
+	broken domain.Namespace
+}
+
+func (r *memberReads) ResolveManifest(
+	_ context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.local = append(r.local, ns)
+	return named(ns), nil
+}
+
+func (r *memberReads) ResolveFoundManifest(
+	_ context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.found = append(r.found, ns)
+	if ns == r.broken {
+		return nil, apperrors.ErrFetchFailed
+	}
+	return named(ns), nil
+}
+
+func named(
+	ns domain.Namespace,
+) *domain.Arrow {
+	return &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: ns.String()}}
+}
+
+const (
+	brokenMember = domain.Namespace("github.com/user/broken@v1")
+	wholeMember  = domain.Namespace("github.com/user/whole@v1")
+	localMember  = domain.Namespace("github.com/user/collection/local@v1")
+)
+
+func mixedCollection() *domain.Collection {
+	return &domain.Collection{
+		Arrows:       []domain.CollectionArrow{{Namespace: brokenMember}, {Namespace: wholeMember}, {Namespace: localMember, IsLocal: true}},
+		FailedArrows: []domain.Namespace{wholeMember},
+	}
+}
+
+func TestFollow_AMemberThatFails_IsAskedOnceAndLeavesTheRest(
+	t *testing.T,
+) {
+	repo := &mockQuiverRepo{getResult: mixedCollection()}
+	reads := &memberReads{broken: brokenMember}
+	uc := &quiverUsecase{repo: repo, arrows: reads}
+
+	require.NoError(t, uc.Follow(context.Background(), "github.com/user/collection"))
+
+	assert.Equal(t, []domain.Namespace{brokenMember}, repo.followFailedArrows)
+	assert.Equal(t, []domain.Namespace{brokenMember, wholeMember}, reads.found)
+	assert.Equal(t, []domain.Namespace{localMember}, reads.local)
+}
+
+func TestGet_AMemberThatFailedBefore_IsAskedAgain(
+	t *testing.T,
+) {
+	uc := &quiverUsecase{repo: &mockQuiverRepo{getResult: mixedCollection()}, arrows: &memberReads{broken: brokenMember}}
+
+	collection, err := uc.Get(context.Background(), "github.com/user/collection")
+
+	require.NoError(t, err)
+	assert.Equal(t, []models.CollectionArrowDTO{
+		{Namespace: brokenMember},
+		{Namespace: wholeMember, Resolved: true, Name: wholeMember.String(), Origin: "declared"},
+		{Namespace: localMember, Resolved: true, Name: localMember.String(), Origin: "declared"},
+	}, collection.Arrows)
+}
+
+func TestGet_NobodyWaitsAnyMore_AsksNothing(
+	t *testing.T,
+) {
+	left, leave := context.WithCancel(context.Background())
+	leave()
+	reads := &memberReads{}
+	uc := &quiverUsecase{repo: &mockQuiverRepo{getResult: mixedCollection()}, arrows: reads}
+
+	collection, err := uc.Get(left, "github.com/user/collection")
+
+	require.NoError(t, err)
+	assert.Equal(t, []models.CollectionArrowDTO{{Namespace: brokenMember}, {Namespace: wholeMember}, {Namespace: localMember}}, collection.Arrows)
+	assert.Empty(t, append(reads.found, reads.local...))
+}
+
+type heldReads struct {
+	asked chan domain.Namespace
+	letGo chan struct{}
+}
+
+func (r *heldReads) ResolveManifest(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	return r.ResolveFoundManifest(ctx, ns)
+}
+
+func (r *heldReads) ResolveFoundManifest(
+	_ context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	r.asked <- ns
+	<-r.letGo
+	return named(ns), nil
+}
+
+func TestGet_MembersAreReadSideBySideInTheirOrder(
+	t *testing.T,
+) {
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		members := make([]domain.CollectionArrow, 2*memberResolveConcurrency)
+		want := make([]models.CollectionArrowDTO, len(members))
+		for i := range members {
+			ns := domain.Namespace(fmt.Sprintf("github.com/user/arrow%d@v1", i))
+			members[i], want[i] = domain.CollectionArrow{Namespace: ns}, models.CollectionArrowDTO{Namespace: ns, Resolved: true, Name: ns.String(), Origin: "declared"}
+		}
+		reads := &heldReads{asked: make(chan domain.Namespace, len(members)), letGo: make(chan struct{})}
+		uc := &quiverUsecase{arrows: reads}
+		described := make(chan []models.CollectionArrowDTO, 1)
+		go func() { described <- uc.describeMembers(t.Context(), members) }()
+
+		synctest.Wait()
+		atOnce := len(reads.asked)
+		close(reads.letGo)
+
+		assert.Equal(t, memberResolveConcurrency, atOnce)
+		assert.Equal(t, want, <-described)
+	})
 }

@@ -57,6 +57,8 @@ type Paths struct {
 	Vault      string          `yaml:"vault"`
 	Self       string          `yaml:"self"`
 	Bin        string          `yaml:"bin"`
+	Run        string          `yaml:"run"`
+	Clones     string          `yaml:"clones"`
 }
 
 // Kind names the host a platform is, which is what decides how its answers are
@@ -248,6 +250,26 @@ func GetBinPathAt(
 	return resolvePath(Get().Paths.Bin, homeDir)
 }
 
+func GetRunPath() string {
+	return resolvePath(Get().Paths.Run, resolveHome())
+}
+
+func GetRunPathAt(
+	homeDir string,
+) string {
+	return resolvePath(Get().Paths.Run, homeDir)
+}
+
+func GetClonesPath() string {
+	return resolvePath(Get().Paths.Clones, resolveHome())
+}
+
+func GetClonesPathAt(
+	homeDir string,
+) string {
+	return resolvePath(Get().Paths.Clones, homeDir)
+}
+
 // resolvePath replaces {{home}} in a path template with the resolved home,
 // then normalizes separators to the OS-native form.
 func resolvePath(tmpl, home string) string {
@@ -295,6 +317,8 @@ func defaultMetadata() *Metadata {
 			Vault:      "{{home}}/vault",
 			Self:       "{{home}}/self",
 			Bin:        "{{home}}/bin",
+			Run:        "{{home}}/run",
+			Clones:     "{{home}}/clones",
 		},
 		Namespaces: Namespaces{
 			Core:    "github.com/rabbytesoftware/quiver.core",

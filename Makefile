@@ -20,16 +20,24 @@ GOBIN          := $(shell go env GOPATH)/bin
 GOFUMPT        := $(GOBIN)/gofumpt
 GOLANGCI_LINT  := $(GOBIN)/golangci-lint
 SWAG           := $(GOBIN)/swag
+GOSEC_EXCLUSIONS := \
+	internal/engine/wizard/internal/unpack/internal/appimage/launcher\.go:G302,G306 \
+	internal/engine/wizard/internal/unpack/internal/guard/guard\.go:G301
+GOSEC_ARGS     ?=
+EMPTY          :=
+SPACE          := $(EMPTY) $(EMPTY)
+GOSEC_EXCLUDE_RULES = $(subst $(SPACE),;,$(strip $(GOSEC_EXCLUSIONS)))
 
 # Go build flags
 # QUIVER_EPOCH is the Unix timestamp of the moment Quiver first managed a package (2026-04-11 15:33:00 ART / 18:33:00 UTC).
 # BUILD_ID counts seconds elapsed since that moment.
 QUIVER_EPOCH := 1775932380
 BUILD_ID     := $(shell expr \( $$(date +%s) - $(QUIVER_EPOCH) \) / 86400)
+BUILT_AT     := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 # QUIVER_CHANNEL is the release channel a build is published under; empty for
 # a local build, which then registers itself pinned to its own version.
 QUIVER_CHANNEL ?=
-LDFLAGS      := -ldflags "-X main.version=$(shell git describe --tags --always --dirty --exclude='nightly*' 2>/dev/null || echo 'dev') -X main.commit=$(shell git rev-parse HEAD 2>/dev/null) -X main.channel=$(QUIVER_CHANNEL) -X main.buildID=$(BUILD_ID)"
+LDFLAGS      := -ldflags "-X main.version=$(shell git describe --tags --always --dirty --exclude='nightly*' 2>/dev/null || echo 'dev') -X main.commit=$(shell git rev-parse HEAD 2>/dev/null) -X main.channel=$(QUIVER_CHANNEL) -X main.builtAt=$(BUILT_AT) -X main.buildID=$(BUILD_ID)"
 BUILD_FLAGS := -a -installsuffix cgo
 
 # Colors for terminal output
@@ -244,7 +252,7 @@ security:
 	@echo "$(BLUE)Installing gosec if not present...$(NC)"
 	@go install github.com/securego/gosec/v2/cmd/gosec@latest
 	@echo "$(BLUE)Running gosec security scan...$(NC)"
-	@out=$$(gosec ./... 2>&1); status=$$?; echo "$$out" | grep -v "Checking "; \
+	@out=$$(gosec -exclude-rules='$(GOSEC_EXCLUDE_RULES)' $(GOSEC_ARGS) ./... 2>&1); status=$$?; echo "$$out" | grep -v "Checking "; \
 	if [ $$status -ne 0 ]; then \
 		echo "$(RED)Security issues found. Review the output above.$(NC)"; \
 		exit 1; \

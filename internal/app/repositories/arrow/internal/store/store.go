@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
 	gormdb "gorm.io/gorm"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
@@ -24,6 +26,10 @@ const defaultVersionCheckTTL = time.Hour
 type ResolveFunc func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
 
 type Store interface {
+	Found
+	Rows
+	Stars
+
 	List(
 		ctx context.Context,
 		userInstalled *bool,
@@ -132,24 +138,63 @@ type Store interface {
 		ns domain.Namespace,
 		lastCheckedAt time.Time,
 	) (bool, error)
+
+	// Wait blocks until the background rechecks started by earlier views have
+	// finished, so a shutdown does not leave one writing to the vault.
+	Wait()
+
+	// HeldChannels answers ns's channel list from what the vault filed with
+	// its default manifest, whatever the age, and asks the host behind it.
+	HeldChannels(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]manifold.ChannelInfo, bool)
+
+	// Stop cancels the background rechecks and waits for them, so a shutdown
+	// neither lingers on a slow git host nor leaves one writing to the vault.
+	Stop()
 }
 
 type storeService struct {
 	db              storage.Store
 	projector       projections.Projector
 	resolveManifest ResolveFunc
+	onRefreshed     func(domain.Arrow)
+	rechecking      sync.WaitGroup
+	recheckStop     context.Context
+	stopRechecks    context.CancelFunc
+	flights         singleflight.Group
 	vault           vault.Vault
 	manifold        manifold.Manifold
 	clock           func() time.Time
 	versionCheckTTL time.Duration
+	found           *storeService
+}
+
+// Option configures a Store.
+type Option func(*storeOptions)
+
+type storeOptions struct {
+	onRefreshed func(domain.Arrow)
+}
+
+// WithRefreshed reports each expired manifest the store has refreshed in the
+// background, as the arrow it now holds.
+func WithRefreshed(
+	fn func(domain.Arrow),
+) Option {
+	return func(o *storeOptions) {
+		o.onRefreshed = fn
+	}
 }
 
 func New(
 	db *gormdb.DB,
 	v vault.Vault,
 	m manifold.Manifold,
+	opts ...Option,
 ) (Store, error) {
-	return newStore(db, v, m, time.Now)
+	return newStore(db, v, m, time.Now, opts...)
 }
 
 // NewWithClock builds a Store whose version-check TTL gating reads the clock
@@ -169,20 +214,31 @@ func newStore(
 	v vault.Vault,
 	m manifold.Manifold,
 	clock func() time.Time,
+	opts ...Option,
 ) (Store, error) {
+	var o storeOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
 	st, err := storage.New(db)
 	if err != nil {
 		return nil, fmt.Errorf("store: storage: %w", err)
 	}
-	return &storeService{
+	recheckStop, stopRechecks := context.WithCancel(context.Background())
+	r := &storeService{
+		recheckStop:     recheckStop,
+		stopRechecks:    stopRechecks,
 		db:              st,
 		projector:       projections.New(st),
-		resolveManifest: newResolver(v, m),
+		resolveManifest: newResolver(v, m, o.onRefreshed),
+		onRefreshed:     o.onRefreshed,
 		vault:           v,
 		manifold:        m,
 		clock:           clock,
 		versionCheckTTL: resolveVersionCheckTTL(),
-	}, nil
+	}
+	r.found = r.unattended()
+	return r, nil
 }
 
 func resolveVersionCheckTTL() time.Duration {
@@ -191,6 +247,16 @@ func resolveVersionCheckTTL() time.Duration {
 		ttl = d
 	}
 	return ttl
+}
+
+func (r *storeService) Stop() {
+	r.stopRechecks()
+	r.Wait()
+}
+
+func (r *storeService) Wait() {
+	r.rechecking.Wait()
+	r.found.rechecking.Wait()
 }
 
 func (r *storeService) NeedsVersionCheck(
@@ -400,12 +466,6 @@ func (r *storeService) GetManifest(
 	return &vr.Metadata, nil
 }
 
-// ResolveManifest answers a catalogued identity from its row: the manifest
-// the row installed, never one fetched at wherever its selector points now.
-// A ref-less namespace answers from the row it is catalogued at. Only a
-// namespace with no row is resolved live, through the vault cache, the way
-// Add would install it. A manifest declares no version of its own, so the
-// returned arrow's Namespace is stamped with the identity it resolved.
 func (r *storeService) ResolveManifest(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -418,13 +478,26 @@ func (r *storeService) ResolveManifest(
 		return row, nil
 	}
 
+	flight := r.flights.DoChan(ns.String(), func() (any, error) {
+		return r.resolveUncatalogued(context.WithoutCancel(ctx), ns)
+	})
+	select {
+	case landed := <-flight:
+		return ownCopy(landed)
+	case <-ctx.Done():
+		return nil, fmt.Errorf("reader resolve manifest: %w", ctx.Err())
+	}
+}
+
+// resolveUncatalogued is what every concurrent resolution of one namespace
+// shares: a page opens its detail, manifest, readme and dependencies at once,
+// and each would otherwise resolve the same repository from scratch.
+func (r *storeService) resolveUncatalogued(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
 	if ns.Ref() == "" {
-		identity, arrow, err := r.ResolveInstall(ctx, ns, Preview())
-		if err != nil {
-			return nil, fmt.Errorf("reader resolve manifest: %w", err)
-		}
-		arrow.Namespace = identity
-		return arrow, nil
+		return r.resolveRefless(ctx, ns)
 	}
 
 	arrow, err := r.resolveAtRef(ctx, ns)

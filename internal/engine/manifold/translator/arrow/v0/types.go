@@ -4,6 +4,9 @@ import (
 	"fmt"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/assessment"
 )
 
 // overrideableV0 is the v0 manifest representation of a value that can be
@@ -64,9 +67,11 @@ type metadataV0 struct {
 }
 
 type generatorV0 struct {
-	Name       string   `yaml:"name"`
-	Confidence string   `yaml:"confidence"`
-	Warnings   []string `yaml:"warnings"`
+	Name            string                              `yaml:"name"`
+	Confidence      string                              `yaml:"confidence"`
+	Warnings        []string                            `yaml:"warnings"`
+	Platforms       map[domain.OS]assessment.Assessment `yaml:"platforms"`
+	GeneralWarnings []string                            `yaml:"general_warnings"`
 }
 
 type creditV0 struct {
@@ -153,5 +158,13 @@ type stepV0 struct {
 	Checksum      overrideableV0[string] `yaml:"checksum"`
 	Timeout       overrideableV0[string] `yaml:"timeout"`
 	Name          string                 `yaml:"name"`
+	UI            *uiV0                  `yaml:"ui"`
 	ExitOnFailure *bool                  `yaml:"exit_on_failure"`
+}
+
+type uiV0 struct {
+	Title  string   `yaml:"title"`
+	Path   string   `yaml:"path"`
+	Listen []string `yaml:"listen"`
+	Static string   `yaml:"static"`
 }

@@ -80,7 +80,24 @@ channels:
       runtime:
         $ref: '#/components/messages/ArrowRuntimeMessage'
 
+  consoleLogs:
+    address: /v0/console/logs
+    description: >
+      The daemon's own log records. The server replays the last 500 records
+      (or those after the since query), sends one ready frame, then streams new
+      records. A client that falls behind is disconnected and reconnects with
+      since. Sensitive values are redacted before a record is stored.
+    messages:
+      consoleLog:
+        $ref: '#/components/messages/ConsoleLogMessage'
+
 operations:
+  receiveConsoleLogs:
+    action: receive
+    channel:
+      $ref: '#/channels/consoleLogs'
+    summary: Daemon log records, replay then live
+
   receiveArrow:
     action: receive
     channel:
@@ -137,6 +154,12 @@ components:
       payload:
         $ref: '#/components/schemas/CollectionEvent'
 
+    ConsoleLogMessage:
+      name: ConsoleLog
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/ConsoleFrame'
+
     ArrowRuntimeMessage:
       name: ArrowRuntime
       contentType: application/json
@@ -144,6 +167,34 @@ components:
         $ref: '#/components/schemas/ArrowRuntime'
 
   schemas:
+    ConsoleFrame:
+      type: object
+      required:
+        - type
+      properties:
+        type:
+          type: string
+          enum: [log, ready]
+        seq:
+          type: integer
+          description: Per-process sequence number of a log record; on ready, the last one sent.
+        time:
+          type: string
+          format: date-time
+        level:
+          type: string
+          enum: [debug, info, warn, error]
+        component:
+          type: string
+        msg:
+          type: string
+        fields:
+          type: object
+          additionalProperties: true
+        reset:
+          type: boolean
+          description: On ready, set when since is newer than the daemon's newest record, which means it restarted.
+
     ArrowEvent:
       type: object
       required:
@@ -157,7 +208,7 @@ components:
             - removed
           description: >
             Discriminant for the catalog operation.
-            "upserted" — arrow was added, advanced, had its manifest refreshed, was marked installed or uninstalled, or had a version check recorded.
+            "upserted" — arrow was added, advanced, had its manifest refreshed, was marked installed or uninstalled, had a version check recorded, or learned another number of stars.
             "removed"  — arrow was deleted; only namespace is meaningful.
         namespace:
           type: string
@@ -193,6 +244,9 @@ components:
           allOf:
             - $ref: '#/components/schemas/Inference'
           description: Present only when origin is "inferred".
+        stars:
+          type: integer
+          description: Stars of the repository on its host; omitted while unknown, never 0 in its place.
 
     Inference:
       type: object
@@ -202,6 +256,33 @@ components:
       properties:
         generator:
           type: string
+        confidence:
+          type: string
+          enum:
+            - high
+            - medium
+            - low
+        warnings:
+          type: array
+          items:
+            type: string
+        platforms:
+          type: object
+          description: By os/arch, the level and the warnings of that platform alone; omitted on a manifest made before platforms were kept apart.
+          additionalProperties:
+            $ref: '#/components/schemas/PlatformInference'
+        general_warnings:
+          type: array
+          description: Warnings that belong to the whole arrow; omitted when empty.
+          items:
+            type: string
+
+    PlatformInference:
+      type: object
+      required:
+        - confidence
+        - warnings
+      properties:
         confidence:
           type: string
           enum:
@@ -257,6 +338,28 @@ components:
           type: object
           additionalProperties:
             type: string
+        surface:
+          type: object
+          description: The interface opened by the ui node of the run step currently running. Absent until that run opens one and again once it exits.
+          required:
+            - mode
+            - path
+            - ready
+          properties:
+            title:
+              type: string
+              description: Name the shell shows for the interface. Omitted when the manifest sets none.
+            mode:
+              type: string
+              enum:
+                - listen
+                - static
+            path:
+              type: string
+              description: Initial path, served under /v0/ui/{ns}.
+            ready:
+              type: boolean
+              description: True once the surface answers requests.
 
     LastReturn:
       type: object

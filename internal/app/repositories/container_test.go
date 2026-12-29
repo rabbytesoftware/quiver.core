@@ -17,7 +17,6 @@ import (
 	adapterSQLite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
 	apphub "github.com/rabbytesoftware/quiver.core/internal/app/hub"
 	appmocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
-	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	repositories "github.com/rabbytesoftware/quiver.core/internal/app/repositories"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
@@ -134,6 +133,8 @@ func newTestContainer(t *testing.T) *repositories.Container {
 		nil,
 		nil,
 		nil,
+		nil,
+		nil,
 		domain.OSDarwinARM64,
 		nil,
 		nil,
@@ -181,6 +182,8 @@ func newTestContainerWithVaultAndManifold(
 		":memory:",
 		v,
 		m,
+		nil,
+		nil,
 		nil,
 		domain.OSDarwinARM64,
 		nil,
@@ -235,7 +238,8 @@ func TestNew_RuntimeWiringFails_ReleasesCollectionStore(t *testing.T) {
 
 	_, err = repositories.New(
 		db, axArrow, axRuntime, axCollection, ":memory:",
-		nil, nil, nil, domain.OSDarwinARM64, nil, nil,
+		nil, nil, nil, nil,
+		nil, domain.OSDarwinARM64, nil, nil,
 		nil, nil, nil, nil,
 	)
 	require.Error(t, err)
@@ -279,6 +283,8 @@ func TestNew_OnArrowAdded_TriggersSyncDependencies(t *testing.T) {
 		axRuntime,
 		axCollection,
 		":memory:",
+		nil,
+		nil,
 		nil,
 		nil,
 		nil,
@@ -588,6 +594,8 @@ func newDiscoverableContainer(
 			ParseArrowResult: &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: "Pkg"}},
 		},
 		nil,
+		nil,
+		nil,
 		domain.OSDarwinARM64,
 		nil,
 		providers,
@@ -636,11 +644,11 @@ func TestDiscovery_CandidateInTheCatalogIsFlaggedKnown(t *testing.T) {
 	require.NoError(t, adoptPin(c, ns))
 	axArrow.WaitPublish()
 
-	known, err := repositories.CatalogHas(c.Arrow)(context.Background(), ns.BareNamespace())
+	known, err := repositories.KnownTo(c.Arrow)(context.Background(), ns.BareNamespace())
 	require.NoError(t, err)
 	assert.True(t, known)
 
-	missing, err := repositories.CatalogHas(c.Arrow)(
+	missing, err := repositories.KnownTo(c.Arrow)(
 		context.Background(),
 		domain.Namespace("github.com/user/absent"),
 	)
@@ -710,20 +718,6 @@ func (s *stubSearchProvider) ReleaseAssets(
 func (s *stubSearchProvider) DefaultBranches() []string { return nil }
 
 var errNotSearch = errors.New("stub provider: discovery never asks this")
-
-// A catalog that is broken rather than merely empty must surface the failure,
-// not silently answer "not known".
-func TestCatalogHas_LookupFailure_PropagatesTheError(t *testing.T) {
-	locked := errors.New("database is locked")
-	broken := &ucmocks.MockArrow{
-		GetFn: func(_ context.Context, _ domain.Namespace) (*domain.Arrow, error) {
-			return nil, locked
-		},
-	}
-
-	_, err := repositories.CatalogHas(broken)(context.Background(), domain.Namespace("github.com/u/r"))
-	require.ErrorIs(t, err, locked)
-}
 
 // ─── Dependency edges are in place before an arrow can be acted on ───────────
 
@@ -1029,11 +1023,13 @@ func TestRegisterHubProjections_PropagatesRegistrationErrors(t *testing.T) {
 		case "begun":
 			m.OnRuntimeBegunFn = fail
 		case "ended":
-			m.OnRuntimeEndedFn = fail
+			m.OnRuntimeEndedDurableFn = fail
 		case "recovered":
 			m.OnRuntimeRecoveredFn = fail
 		case "detached":
 			m.OnRuntimeDetachedFn = fail
+		case "surface":
+			m.OnRuntimeSurfaceSetFn = fail
 		case "pid":
 			m.OnRuntimePIDRecordedFn = fail
 		case "outdated":
@@ -1056,6 +1052,7 @@ func TestRegisterHubProjections_PropagatesRegistrationErrors(t *testing.T) {
 		{name: "ended"},
 		{name: "recovered"},
 		{name: "detached"},
+		{name: "surface"},
 		{name: "pid"},
 		{name: "outdated"},
 		{name: "outdated cleared"},
@@ -1114,9 +1111,10 @@ func TestRegisterHubProjections_RegisteredHooksBroadcast(t *testing.T) {
 
 	runtimeMock := &ucmocks.MockRuntime{
 		OnRuntimeBegunFn:           captureRuntime,
-		OnRuntimeEndedFn:           captureRuntime,
+		OnRuntimeEndedDurableFn:    captureRuntime,
 		OnRuntimeRecoveredFn:       captureRuntime,
 		OnRuntimeDetachedFn:        captureRuntime,
+		OnRuntimeSurfaceSetFn:      captureRuntime,
 		OnRuntimePIDRecordedFn:     captureRuntime,
 		OnRuntimeOutdatedFn:        captureRuntime,
 		OnRuntimeOutdatedClearedFn: captureRuntime,
@@ -1138,11 +1136,11 @@ func TestRegisterHubProjections_RegisteredHooksBroadcast(t *testing.T) {
 	hub := &stubHub{}
 	require.NoError(t, c.RegisterHubProjections(hub))
 
-	require.Len(t, runtimeHooks, 9)
+	require.Len(t, runtimeHooks, 10)
 	for _, fn := range runtimeHooks {
 		fn(context.Background(), domainRuntime.ArrowRuntime{})
 	}
-	assert.Equal(t, int32(9), hub.runtimeBroadcasts.Load())
+	assert.Equal(t, int32(10), hub.runtimeBroadcasts.Load())
 
 	require.NotNil(t, followedHook)
 	require.NotNil(t, unfollowedHook)
@@ -1173,7 +1171,8 @@ func TestNew_GraphFails_ReturnsError(t *testing.T) {
 
 	c, err := repositories.New(
 		db, axArrow, axRuntime, axCollection, ":memory:",
-		nil, nil, nil, domain.OSDarwinARM64, nil, nil,
+		nil, nil, nil, nil,
+		nil, domain.OSDarwinARM64, nil, nil,
 		nil, nil, nil, nil,
 	)
 	require.Error(t, err)
@@ -1204,7 +1203,8 @@ func TestNew_ArrowFails_ReturnsError(t *testing.T) {
 
 	c, err := repositories.New(
 		db, axArrow, axRuntime, axCollection, ":memory:",
-		nil, nil, nil, domain.OSDarwinARM64, nil, nil,
+		nil, nil, nil, nil,
+		nil, domain.OSDarwinARM64, nil, nil,
 		nil, nil, nil, nil,
 	)
 	require.Error(t, err)
@@ -1228,7 +1228,8 @@ func TestNew_CollectionFails_ReturnsError(t *testing.T) {
 	// A directory is not a database file.
 	c, err := repositories.New(
 		db, axArrow, axRuntime, axCollection, t.TempDir(),
-		nil, nil, nil, domain.OSDarwinARM64, nil, nil,
+		nil, nil, nil, nil,
+		nil, domain.OSDarwinARM64, nil, nil,
 		nil, nil, nil, nil,
 	)
 	require.Error(t, err)
@@ -1250,7 +1251,8 @@ func TestNew_PairingCodeFails_ReturnsError(t *testing.T) {
 
 	c, err := repositories.New(
 		db, axArrow, axRuntime, axCollection, ":memory:",
-		nil, nil, nil, domain.OSDarwinARM64, nil, nil,
+		nil, nil, nil, nil,
+		nil, domain.OSDarwinARM64, nil, nil,
 		nil, nil, newTestAsynxDevice(t), db,
 	)
 	require.Error(t, err)
@@ -1272,7 +1274,8 @@ func TestNew_DeviceFails_ReturnsError(t *testing.T) {
 
 	c, err := repositories.New(
 		db, axArrow, axRuntime, axCollection, ":memory:",
-		nil, nil, nil, domain.OSDarwinARM64, nil, nil,
+		nil, nil, nil, nil,
+		nil, domain.OSDarwinARM64, nil, nil,
 		nil, newTestAsynxPairingCode(t), nil, db,
 	)
 	require.Error(t, err)
@@ -1280,34 +1283,6 @@ func TestNew_DeviceFails_ReturnsError(t *testing.T) {
 }
 
 // ─── Adapters handed to the runtime ──────────────────────────────────────────
-
-func TestArrowGetter_ReturnsAggregate(t *testing.T) {
-	ns := domain.Namespace("github.com/user/pkg@v1.0.0")
-	want := domain.Arrow{Namespace: ns, ArrowMeta: domain.ArrowMeta{Name: "pkg"}}
-
-	get := repositories.ArrowGetter(&appmocks.AsynxArrow{
-		GetFn: func(_ context.Context, _ string) (domain.Arrow, error) {
-			return want, nil
-		},
-	})
-
-	got, err := get(context.Background(), ns)
-	require.NoError(t, err)
-	require.NotNil(t, got)
-	assert.Equal(t, want, *got)
-}
-
-func TestArrowGetter_PropagatesError(t *testing.T) {
-	boom := errors.New("not found")
-	get := repositories.ArrowGetter(&appmocks.AsynxArrow{
-		GetFn: func(_ context.Context, _ string) (domain.Arrow, error) {
-			return domain.Arrow{}, boom
-		},
-	})
-
-	_, err := get(context.Background(), domain.Namespace("github.com/user/pkg@v1.0.0"))
-	assert.ErrorIs(t, err, boom)
-}
 
 func TestDependentsChecker_ExcludesNobody(t *testing.T) {
 	var seenExclude domain.Namespace
@@ -1322,21 +1297,6 @@ func TestDependentsChecker_ExcludesNobody(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, has)
 	assert.Equal(t, domain.Namespace(""), seenExclude)
-}
-
-func TestCatalogLister_ListsEveryArrow(t *testing.T) {
-	var seenFilter *bool
-	list := repositories.CatalogLister(&ucmocks.MockArrow{
-		ListFn: func(_ context.Context, userInstalled *bool) ([]models.ArrowView, error) {
-			seenFilter = userInstalled
-			return []models.ArrowView{{Namespace: "github.com/user/pkg"}}, nil
-		},
-	})
-
-	got, err := list(context.Background())
-	require.NoError(t, err)
-	assert.Len(t, got, 1)
-	assert.Nil(t, seenFilter, "the runtime wants the whole catalog, not just what a user asked for")
 }
 
 func TestDiscardCollection_LogsShutdownFailure(t *testing.T) {

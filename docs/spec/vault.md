@@ -36,7 +36,7 @@ The engine container (`internal/engine/container.go`) constructs Vault via `vaul
 | Method | Purpose |
 |--------|---------|
 | `GetArrow(ctx, ns) (ManifestFile, error)` | Read cached raw manifest. Returns `ErrNotCached` if absent. Returns `ErrStale` *with* the file content when TTL expired. Returns `ErrConfirmedAbsent` for a fresh not-found marker, with only the marker's `Commit` set. |
-| `PutArrowNotFound(ctx, ns, commit) error` | Record that `ns` definitively has no manifest (at `commit`, when known), for one TTL. |
+| `PutArrowNotFound(ctx, ns, commit) error` | Record that `ns` definitively has no manifest (at `commit`, when known), for one TTL. Only for a fetch that reached the repository and found none: recording a network failure would turn it into a false "not found" for a whole TTL. |
 | `PutArrow(ctx, ns, file) error` | Write raw manifest verbatim, write meta sidecar, ensure namespace workdir exists. |
 | `DeleteArrow(ctx, ns) error` | Idempotent delete of the manifest + meta files. Staging a manifest (`arrow.RefreshToTarget`: an update's target, a restore, or the one-shot retry after a fetch checksum mismatch) deletes before it writes, so the next read never serves the replaced copy. |
 | `ListVersions(ctx, ns) ([]string, error)` | List all `@ref` suffixes (catalog selectors) cached under the same bare namespace. |
@@ -46,7 +46,11 @@ The engine container (`internal/engine/container.go`) constructs Vault via `vaul
 | `ListCachedCollections(ctx) ([]Namespace, error)` | Walk `namespacesPath` and list every namespace that contains a `collection.json`. |
 | `WorkDir(ctx, ns) (string, error)` | Return the namespace workdir path, creating it on first call. Single source of truth — callers must not compute paths themselves. |
 | `DeleteWorkDir(ctx, ns) error` | Remove the workdir tree. The cache (manifest + meta) is preserved. Prunes empty parent directories up to (but not including) `namespacesPath`, clearing macOS Finder metadata as needed. |
+| `FindStars(ctx, ns) (*int, error)` | The stars the newest indexed find of `ns`'s repository carries, whatever ref or path `ns` names. Nil when no search learned them: the index keeps 0 for "never learned", so 0 is never an answer. |
+| `SearchArrows(ctx, query) ([]IndexRow, error)` | Search the index built from every manifest that was cached. A row outlives the manifest it was built from, so a hit doesn't mean `GetArrow` succeeds. |
+| `ForgetArrow(ctx, ns) error` | Drop every indexed ref of the namespace. The cached manifests stay. |
 | `Start(ctx)` | Launch the sweep goroutine. Sweeps every `vault.sweep_interval` (default 5 min); exits when `ctx` is cancelled. |
+| `Close() error` | Release the index database that `New` opened. Idempotent; every method that uses the index answers `ErrClosed` afterwards. |
 
 All method signatures take `context.Context` for cancellation propagation, even for operations that perform purely synchronous filesystem work — this is consistent with the engine's envelope-typed interfaces introduced alongside the manifold port.
 
@@ -173,6 +177,7 @@ any namespace whose bare segments would resolve outside `namespacesPath`.
 | `Content` | `[]byte` | Raw manifest bytes — written verbatim, returned verbatim. |
 | `Filename` | `string` | Source filename, used to pick the on-disk extension (`.yaml`, `.md`). Stored in the meta sidecar so the matching content file can be re-located on read. |
 | `Ref`, `Commit` | `string` | The release the manifest was read at, when the writer knew it: an add, advance, staging or adoption records the target it read; discovery records the tag it filed a build under and, from the ref snapshot it reads first, that tag's commit (a branch build records no commit, since a branch moves under it). A reader reuses the bytes for that exact release only — same ref, same commit — so a moved tag, or another tag of the same commit, is read from the host again. |
+| `Default` | `bool` | Set by a preview of a refless namespace on the manifest it settled on (`pkg@stable` for `pkg`). A later view of that namespace is answered from the entry carrying it, whatever its age, and re-checked behind the answer; entries without it (a build discovery filed under a tag) are not, since they name no channel. |
 
 ### 5.2 `VaultMetadata`
 
@@ -181,6 +186,7 @@ any namespace whose bare segments would resolve outside `namespacesPath`.
 | `CachedAt` | `time.Time` | Wall-clock time at which `PutArrow` was called. Used to compute staleness against the configured TTL. |
 | `Filename` | `string` | Original filename — required to reconstruct the manifest path on `Get`. |
 | `Ref`, `Commit` | `string` | The release a manifest was read at (see `ManifestFile`); on a confirmed-absent marker, the commit the fetch found no manifest at. |
+| `Default` | `bool` | See `ManifestFile`. |
 
 `Source`, `EvictionTTL`, `OS` from the previous design are *not* present. TTL is a single global value from config, not per-entry. Source URL is reconstructible from the namespace via `Namespace.CloneURL()`.
 
@@ -293,7 +299,7 @@ Sweep ignores read errors silently. The sweep goroutine has no retry — the nex
 - `assembler/internal/variables.go` — sets the `WORKDIR` and per-dependency workdir variables for execution.
 - `PutArrow` — creates the workdir as a side effect of caching a manifest.
 
-`DeleteWorkDir(ctx, ns)` is wired to the arrow `OnForget` projection (`internal/app/repositories/arrow/arrow.go`) so unfollowing an arrow tears down build artifacts. The cache files in `vaultPath` survive — re-installation does not need to re-fetch the manifest if the TTL has not expired.
+`DeleteWorkDir(ctx, ns)` is wired to the arrow `OnForget` projection (`internal/app/repositories/arrow/internal/reactions.go`) so unfollowing an arrow tears down build artifacts. The cache files in `vaultPath` survive — re-installation does not need to re-fetch the manifest if the TTL has not expired.
 
 `acquireNamespace` (used by collection methods) resolves the workdir path through `filepath.Clean` and rejects results that escape `namespacesPath`, returning `ErrInvalidNamespace`. `WorkDir` itself uses the simpler path validation in `Namespace.Validate()` and trusts the namespace format check; the join is still safe because `filepath.FromSlash` does not collapse `..` segments and the validator rejects empty or wrongly-segmented namespaces.
 
@@ -337,6 +343,14 @@ Every `Put*` writes to a temp file in the destination directory and `os.Rename`s
 | Engine startup | `Start(ctx)` to begin sweeping | `engine.Container.Start` |
 
 Forget-as-a-Service (asynx v0.4.0) supplies the `OnForget` event that the arrow repository wires to `DeleteWorkDir`. The collection repository wires its own `OnForget` to `DeleteCollection` symmetrically. Vault has no Asynx import — all reaction wiring happens in the app layer.
+
+**Confidence in the index.** The row of an auto-made arrow keeps its generator's name, its level, and the level on this machine (`host_confidence`), read from the generator's platforms when the row is written. Results show the same level as the arrow's page without reading the manifest again. The column is empty for a manifest made before Fletcher kept platforms apart.
+
+**Columns of the index.** `AutoMigrate` only adds columns, so renaming one leaves the cached rows behind in the old name without an error. `TestOpenIndex_ColumnsAreStable` pins every column and its position, and only a deliberate change of the schema may edit its list.
+
+**Searching the index.** Every word of the query is tested as a substring of the arrow's identity and texts. The full-text table takes part only when a word is long enough for a trigram, and then only ranks: it never leaves a row out. Its subquery is `MATERIALIZED`, or SQLite would scan and score it again for every row.
+
+**Stars in the index.** Only a search learns stars, and its row expires with the index TTL. Caching the same `namespace@ref` again without a number (a manifest read, an install) keeps the newest number any ref of that namespace has, so a later write never forgets what a search found.
 
 ---
 

@@ -12,6 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/assessment"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	v0 "github.com/rabbytesoftware/quiver.core/internal/engine/manifold/translator/arrow/v0"
@@ -1013,7 +1014,9 @@ targets:
 	}
 }
 
-func TestMap_Generator(t *testing.T) {
+func TestMap_Generator(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name     string
 		metadata string
@@ -1033,6 +1036,22 @@ func TestMap_Generator(t *testing.T) {
 				Warnings:   []string{"assumed_arch", "emulated"},
 			},
 		},
+		{
+			name: "generator with the warnings of each platform",
+			metadata: "  name: forged\n  generator:\n    name: fletcher/1\n    confidence: medium\n    warnings: [emulated]\n" +
+				"    platforms:\n      darwin/arm64: {confidence: high}\n      windows/arm64: {confidence: medium, warnings: [emulated]}\n" +
+				"    general_warnings: [name_mismatch]\n",
+			want: &domain.ArrowGenerator{
+				Name:       "fletcher/1",
+				Confidence: "medium",
+				Warnings:   []string{"emulated"},
+				Platforms: map[domain.OS]assessment.Assessment{
+					domain.OSDarwinARM64:  {Confidence: "high"},
+					domain.OSWindowsARM64: {Confidence: "medium", Warnings: []string{"emulated"}},
+				},
+				GeneralWarnings: []string{"name_mismatch"},
+			},
+		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1048,7 +1067,9 @@ func TestMap_Generator(t *testing.T) {
 	}
 }
 
-func TestMap_Generator_SchemaRejectsInvalidShapes(t *testing.T) {
+func TestMap_Generator_SchemaRejectsInvalidShapes(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name      string
 		generator string
@@ -1056,6 +1077,9 @@ func TestMap_Generator_SchemaRejectsInvalidShapes(t *testing.T) {
 		{name: "unknown confidence", generator: "    name: fletcher/1\n    confidence: certain\n"},
 		{name: "missing name", generator: "    confidence: high\n"},
 		{name: "non-string warning", generator: "    name: fletcher/1\n    confidence: low\n    warnings: [{a: b}]\n"},
+		{name: "platform without a confidence", generator: "    name: fletcher/1\n    confidence: low\n    platforms:\n      darwin/arm64: {warnings: []}\n"},
+		{name: "platform with an unknown confidence", generator: "    name: fletcher/1\n    confidence: low\n    platforms:\n      darwin/arm64: {confidence: certain}\n"},
+		{name: "non-string general warning", generator: "    name: fletcher/1\n    confidence: low\n    general_warnings: [{a: b}]\n"},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1065,4 +1089,106 @@ func TestMap_Generator_SchemaRejectsInvalidShapes(t *testing.T) {
 			assert.Error(t, validateAgainstSchema(t, v0.New().Schema(), data))
 		})
 	}
+}
+
+const uiManifestHead = `
+schema: "arrow@v0"
+metadata:
+  name: ui-test
+targets:
+  "*":
+    lifecycle:
+      execute:
+        - type: run
+          command: ./chat
+`
+
+func TestMap_RunUI_ListenCompilesToRunUI(t *testing.T) {
+	data := []byte(uiManifestHead + `          ui:
+            title: Chat
+            listen: [unix]
+            path: /
+`)
+	require.NoError(t, validateAgainstSchema(t, v0.New().Schema(), data))
+
+	_, precompiled, err := v0.New().Parse(data)
+	require.NoError(t, err)
+
+	execute := precompiled["*"].Lifecycle.Execute
+	require.Len(t, execute, 1)
+	got, ok := execute[0].(step.RunStep)
+	require.True(t, ok, "execute[0] is %T, want RunStep", execute[0])
+	require.NotNil(t, got.UI)
+	require.Equal(t, step.UIOptions{Title: "Chat", Path: "/", Listen: []string{"unix"}}, *got.UI)
+}
+
+func TestMap_RunUI_AbsentLeavesNoUI(t *testing.T) {
+	_, precompiled, err := v0.New().Parse([]byte(uiManifestHead))
+	require.NoError(t, err)
+
+	got := precompiled["*"].Lifecycle.Execute[0].(step.RunStep)
+	require.Nil(t, got.UI)
+}
+
+func TestMap_RunUI_UnknownFieldRejectedBySchema(t *testing.T) {
+	data := []byte(uiManifestHead + `          ui:
+            listen: [unix]
+            upstream: x
+`)
+	require.Error(t, validateAgainstSchema(t, v0.New().Schema(), data))
+}
+
+func TestMap_RunUI_UnknownListenKindRejectedBySchema(t *testing.T) {
+	data := []byte(uiManifestHead + `          ui:
+            listen: [tcp]
+`)
+	require.Error(t, validateAgainstSchema(t, v0.New().Schema(), data))
+}
+
+func TestMap_RunUI_StaticCompilesToRunUI(t *testing.T) {
+	data := []byte(uiManifestHead + `          ui:
+            title: Docs
+            static: ./dist
+`)
+	require.NoError(t, validateAgainstSchema(t, v0.New().Schema(), data))
+
+	_, precompiled, err := v0.New().Parse(data)
+	require.NoError(t, err)
+
+	got := precompiled["*"].Lifecycle.Execute[0].(step.RunStep)
+	require.NotNil(t, got.UI)
+	require.Equal(t, step.UIOptions{Title: "Docs", Static: "./dist"}, *got.UI)
+}
+
+func TestMap_RunUI_StandaloneUIStepRejectedBySchema(t *testing.T) {
+	data := []byte(`
+schema: "arrow@v0"
+metadata:
+  name: ui-test
+targets:
+  "*":
+    lifecycle:
+      execute:
+        - type: ui
+          listen: [unix]
+`)
+	require.Error(t, validateAgainstSchema(t, v0.New().Schema(), data))
+}
+
+func TestMap_RunUI_OnNonRunStepRejectedBySchema(t *testing.T) {
+	data := []byte(`
+schema: "arrow@v0"
+metadata:
+  name: ui-test
+targets:
+  "*":
+    lifecycle:
+      execute:
+        - type: fetch
+          url: https://example.com/a
+          to: ./a
+          ui:
+            listen: [unix]
+`)
+	require.Error(t, validateAgainstSchema(t, v0.New().Schema(), data))
 }

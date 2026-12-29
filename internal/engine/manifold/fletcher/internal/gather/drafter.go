@@ -30,20 +30,23 @@ const (
 )
 
 type drafter struct {
-	lookup hosts.Lookup
-	picker picker.Picker
-	fetch  fetcher
+	lookup   hosts.Lookup
+	picker   picker.Picker
+	releases models.Releases
+	fetch    fetcher
 }
 
 func New(
 	lookup hosts.Lookup,
 	pk picker.Picker,
+	releases models.Releases,
 	timeout time.Duration,
 ) Drafter {
 	return &drafter{
-		lookup: lookup,
-		picker: pk,
-		fetch:  fetcher{timeout: timeout},
+		lookup:   lookup,
+		picker:   pk,
+		releases: releases,
+		fetch:    fetcher{timeout: timeout},
 	}
 }
 
@@ -64,9 +67,9 @@ func (d *drafter) Draft(
 	return draft(forge.Input{
 		Repo:        repo,
 		Name:        repo,
-		Description: src.description(),
+		Description: src.page.description,
 		URL:         host.RepoPageURL(ns),
-		Media:       media.Resolve(ctx, d.fetch.prefixOf(maxProbeBytes), src.page.socialImage, src.icon, src.ownerAvatar()),
+		Media:       media.Resolve(ctx, d.fetch.prefixOf(maxProbeBytes), src.page.socialImage, src.icon, src.avatar),
 		Readme:      readme.Transform(src.readme, readmeBase(host, ns, tag)),
 		Picks:       src.picks,
 		Unpinned:    isRolling(tag),
@@ -161,9 +164,11 @@ func draft(
 	}
 	in.Picks = assessment.Picks
 	in.Generator = domain.ArrowGenerator{
-		Name:       heuristics,
-		Confidence: string(assessment.Level),
-		Warnings:   assessment.Warnings,
+		Name:            heuristics,
+		Confidence:      string(assessment.Level),
+		Warnings:        assessment.Warnings,
+		Platforms:       assessment.Platforms,
+		GeneralWarnings: assessment.GeneralWarnings,
 	}
 	manifest, err := forge.Render(in)
 	if err != nil {

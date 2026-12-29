@@ -42,6 +42,16 @@ func TestNew_Success_PopulatesContainer(t *testing.T) {
 	assert.NotNil(t, c.DepTree)
 }
 
+func TestNew_ProvidesSurfaceEngine(t *testing.T) {
+	home := t.TempDir()
+	c, err := New(context.Background(), WithHomeDir(home))
+	require.NoError(t, err)
+	release(t, c)
+
+	require.NotNil(t, c.Surface)
+	assert.Equal(t, metadata.GetRunPathAt(home), filepath.Dir(c.Surface.SocketPath("a/b")))
+}
+
 func TestNew_WizardUsesTheContainerHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", t.TempDir())
@@ -349,4 +359,51 @@ func TestHostLookup_PlatformHosts_AnswerThroughTheHostContract(t *testing.T) {
 			assert.Equal(t, tc.wantPage, host.RepoPageURL(tc.ns))
 		})
 	}
+}
+
+// A later step of New failing must not strand what Netbridge opened: on Windows
+// the read model database it holds could not be removed with the home directory.
+func TestAbandonNetbridge_ShutsItDownAndClosesTheStores(t *testing.T) {
+	nb := &mocks.Netbridge{}
+	es, ss := &countingCloser{}, &countingCloser{}
+
+	abandonNetbridge(context.Background(), nb, es, ss)
+
+	assert.Equal(t, 1, nb.ShutdownCalls)
+	assert.Equal(t, 1, es.calls)
+	assert.Equal(t, 1, ss.calls)
+}
+
+func TestNew_RemovesTheClonesAnEarlierCoreLeft(
+	t *testing.T,
+) {
+	home := t.TempDir()
+	clones, err := paths.ClonesAt(home)
+	require.NoError(t, err)
+	left := filepath.Join(clones, "repository-1", "objects")
+	require.NoError(t, os.MkdirAll(left, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(left, "pack"), []byte("half"), 0o400))
+
+	c, err := New(context.Background(), WithHomeDir(home))
+	require.NoError(t, err)
+	release(t, c)
+
+	entries, err := os.ReadDir(clones)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+}
+
+func TestNew_WhatGoesThroughGitGoesToTheFolderOfCore(
+	t *testing.T,
+) {
+	home := t.TempDir()
+	c, err := New(context.Background(), WithHomeDir(home))
+	require.NoError(t, err)
+	release(t, c)
+	clones := metadata.GetClonesPathAt(home)
+	require.NoError(t, os.RemoveAll(clones))
+
+	_, _, _, err = c.Manifold.ResolveArrow(context.Background(), "127.0.0.1:1/user/repo")
+
+	assert.ErrorContains(t, err, clones)
 }

@@ -2,27 +2,28 @@ basePath: /v0
 consumes:
 - application/json
 definitions:
+  assessment.Assessment:
+    properties:
+      confidence:
+        type: string
+      warnings:
+        items:
+          type: string
+        type: array
+    type: object
   config.API:
     properties:
       host:
         type: string
     type: object
-  config.ArrowAutoRetry:
-    properties:
-      enabled:
-        type: boolean
-      retries:
-        minimum: 0
-        type: integer
-    type: object
   config.Arrows:
     properties:
-      auto_retry:
-        $ref: '#/definitions/config.ArrowAutoRetry'
       extract_max_bytes:
         minimum: 1
         type: integer
       self_update_channel:
+        type: string
+      star_ttl:
         type: string
       version_check_interval:
         type: string
@@ -149,8 +150,16 @@ definitions:
     properties:
       confidence:
         type: string
+      general_warnings:
+        items:
+          type: string
+        type: array
       name:
         type: string
+      platforms:
+        additionalProperties:
+          $ref: '#/definitions/assessment.Assessment'
+        type: object
       warnings:
         items:
           type: string
@@ -426,18 +435,18 @@ definitions:
       origin:
         type: string
       outdated:
-        description: Outdated is true exactly when Available is set.
         type: boolean
       resolved_ref:
         type: string
       selector_kind:
-        description: SelectorKind is one of "pin", "channel", "constraint" or "commit".
         enum:
         - pin
         - channel
         - constraint
         - commit
         type: string
+      stars:
+        type: integer
       state:
         type: string
       tags:
@@ -449,9 +458,15 @@ definitions:
     type: object
   dto.ArrowListItemDTO:
     properties:
+      compatible_os:
+        items:
+          type: string
+        type: array
       confidence:
         type: string
       description:
+        type: string
+      host_confidence:
         type: string
       media:
         $ref: '#/definitions/domain.ArrowMedia'
@@ -461,6 +476,8 @@ definitions:
         type: string
       origin:
         type: string
+      stars:
+        type: integer
       tags:
         items:
           type: string
@@ -548,11 +565,19 @@ definitions:
     type: object
   dto.CollectionArrowDTO:
     properties:
+      confidence:
+        type: string
       description:
         type: string
+      host_confidence:
+        type: string
+      media:
+        $ref: '#/definitions/domain.ArrowMedia'
       name:
         type: string
       namespace:
+        type: string
+      origin:
         type: string
       resolved:
         type: boolean
@@ -641,6 +666,29 @@ definitions:
       key:
         type: string
       message:
+        type: string
+    type: object
+  dto.ConsoleCommandDTO:
+    properties:
+      path:
+        items:
+          type: string
+        type: array
+      short:
+        type: string
+      usage:
+        type: string
+    type: object
+  dto.ConsoleCommandsDTO:
+    properties:
+      commands:
+        items:
+          $ref: '#/definitions/dto.ConsoleCommandDTO'
+        type: array
+    type: object
+  dto.ConsoleExecRequestDTO:
+    properties:
+      line:
         type: string
     type: object
   dto.ConstrainedDepDTO:
@@ -756,8 +804,16 @@ definitions:
     properties:
       confidence:
         type: string
+      general_warnings:
+        items:
+          type: string
+        type: array
       generator:
         type: string
+      platforms:
+        additionalProperties:
+          $ref: '#/definitions/platform.InferenceDTO'
+        type: object
       warnings:
         items:
           type: string
@@ -858,6 +914,8 @@ definitions:
         items:
           $ref: '#/definitions/dto.StepProgressDTO'
         type: array
+      surface:
+        $ref: '#/definitions/dto.SurfaceDTO'
       variables:
         additionalProperties:
           type: string
@@ -866,9 +924,6 @@ definitions:
   dto.SearchResultDTO:
     properties:
       compatible_os:
-        description: |-
-          CompatibleOS is a denormalised projection of the last compile and is
-          advisory: install-time re-resolution is authoritative.
         items:
           type: string
         type: array
@@ -876,25 +931,14 @@ definitions:
         type: string
       description:
         type: string
+      host_confidence:
+        type: string
       installed:
-        description: |-
-          Installed says the catalog holds the arrow, which is the only thing that
-          separates what you have from what you could have. It is narrower than
-          Known and never follows from it: an arrow can be on this machine because
-          a search once cached its manifest, which installs nothing.
         type: boolean
       known:
-        description: |-
-          Known says the arrow is already on this machine by either route — the
-          catalog holds it, or the vault index cached its manifest. Every GET
-          /v0/search result is known by construction. A client merging streamed
-          results over an already-rendered list must keep its own row when this is
-          true, or it will overwrite a correct provenance with a less specific one.
         type: boolean
       media:
-        allOf:
-        - $ref: '#/definitions/domain.ArrowMedia'
-        description: Media is the icon/banner pair declared by the manifest.
+        $ref: '#/definitions/domain.ArrowMedia'
       name:
         type: string
       namespace:
@@ -902,10 +946,6 @@ definitions:
       origin:
         type: string
       provenance:
-        description: |-
-          Provenance is empty when the server cannot say: a streamed result the
-          catalog already holds is known to be yours, but discovery does not know
-          which provenance your catalog recorded for it.
         type: string
       source:
         type: string
@@ -916,8 +956,6 @@ definitions:
           type: string
         type: array
       versions:
-        description: Versions are the refs known locally, not every ref that exists
-          upstream.
         items:
           type: string
         type: array
@@ -951,6 +989,17 @@ definitions:
       title:
         type: string
       type:
+        type: string
+    type: object
+  dto.SurfaceDTO:
+    properties:
+      mode:
+        type: string
+      path:
+        type: string
+      ready:
+        type: boolean
+      title:
         type: string
     type: object
   dto.UpdateResultDTO:
@@ -1023,6 +1072,11 @@ definitions:
     type: object
   libs.ErrResponse:
     properties:
+      code:
+        type: string
+      detail:
+        additionalProperties: {}
+        type: object
       error:
         type: string
       namespace:
@@ -1072,6 +1126,20 @@ definitions:
     - ProtocolTCP
     - ProtocolUDP
     - ProtocolTCPUDP
+  platform.DTO:
+    properties:
+      platform:
+        type: string
+    type: object
+  platform.InferenceDTO:
+    properties:
+      confidence:
+        type: string
+      warnings:
+        items:
+          type: string
+        type: array
+    type: object
   usecases.Config:
     properties:
       api:
@@ -1180,6 +1248,10 @@ paths:
                 data:
                   $ref: '#/definitions/dto.ArrowDetailDTO'
               type: object
+        "400":
+          description: Invalid namespace
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
         "404":
           description: Not Found
           schema:
@@ -1362,6 +1434,10 @@ paths:
                 data:
                   $ref: '#/definitions/dto.ChannelListDTO'
               type: object
+        "400":
+          description: Invalid namespace
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
         "404":
           description: Arrow not found
           schema:
@@ -1395,6 +1471,10 @@ paths:
                 data:
                   $ref: '#/definitions/dto.ArrowDependenciesDTO'
               type: object
+        "400":
+          description: Invalid namespace
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
         "404":
           description: Not Found
           schema:
@@ -1462,6 +1542,10 @@ paths:
                 data:
                   $ref: '#/definitions/dto.ArrowManifestDTO'
               type: object
+        "400":
+          description: Invalid namespace
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
         "404":
           description: Not Found
           schema:
@@ -1597,6 +1681,10 @@ paths:
                 data:
                   $ref: '#/definitions/dto.ArrowReadmeDTO'
               type: object
+        "400":
+          description: Invalid namespace
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
         "404":
           description: Not Found
           schema:
@@ -2025,6 +2113,86 @@ paths:
       summary: Change the daemon configuration
       tags:
       - system
+  /console/commands:
+    get:
+      description: Returns the runnable commands that carry the console annotation
+        along with all their ancestors.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/libs.QueryResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/dto.ConsoleCommandsDTO'
+              type: object
+      summary: List the commands the console may run
+      tags:
+      - console
+  /console/exec:
+    post:
+      consumes:
+      - application/json
+      description: 'Runs a line against the daemon''s own CLI tree and streams newline-delimited
+        JSON: `out` frames, then exactly one `exit` frame. Only commands marked for
+        the console run (403 otherwise). The line is split on spaces and never reaches
+        a shell; quoting is not supported. At most 4 commands run at once (429), each
+        limited to 10 minutes and 256 KiB of output.'
+      parameters:
+      - description: The command line, without the leading quiver
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/dto.ConsoleExecRequestDTO'
+      produces:
+      - application/x-ndjson
+      responses:
+        "200":
+          description: Stream of out and exit frames
+        "400":
+          description: The line is empty, too long or has forbidden characters
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "403":
+          description: The command is not available in the console
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "429":
+          description: Too many commands are running
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Run a console command
+      tags:
+      - console
+  /console/logs:
+    get:
+      description: Upgrades to a WebSocket. Replays the last 500 records (or those
+        after `since`), sends one `ready` frame, then every new record. A client that
+        falls behind is disconnected; reconnect with since=<last seq>.
+      parameters:
+      - default: info
+        description: 'Minimum level: debug, info, warn or error'
+        in: query
+        name: level
+        type: string
+      - description: Replay only records with a sequence number above this
+        in: query
+        name: since
+        type: integer
+      responses:
+        "101":
+          description: Switching Protocols
+        "400":
+          description: level or since is invalid
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Stream the daemon's logs
+      tags:
+      - console
   /health:
     get:
       description: Returns {"status":"ok"} when the daemon is running.
@@ -2393,6 +2561,29 @@ paths:
       summary: Set up PATH
       tags:
       - system
+  /system/platform:
+    get:
+      description: Names the machine this daemon runs on as os/architecture, the same
+        names a manifest's targets and compatible_os use.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/libs.QueryResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/platform.DTO'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Read the daemon's platform
+      tags:
+      - system
   /system/shutdown:
     post:
       description: |-
@@ -2422,6 +2613,46 @@ paths:
       summary: Shut the daemon down
       tags:
       - system
+  /ui/{ns}/{path}:
+    get:
+      description: Reverse-proxies any method and path under the namespace to the
+        arrow's open interface, with the /v0/ui/{ns} prefix stripped and the query
+        string forwarded as net/http sanitises it (unparsable parameters are dropped).
+        WebSocket upgrades ride the same route. Authorization and Cookie headers are
+        never forwarded to the arrow.
+      parameters:
+      - description: Arrow namespace
+        in: path
+        name: ns
+        required: true
+        type: string
+      - description: Path inside the arrow interface
+        in: path
+        name: path
+        required: true
+        type: string
+      responses:
+        "200":
+          description: Whatever the arrow answers
+        "404":
+          description: Arrow not found
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "502":
+          description: The arrow interface did not answer
+          schema:
+            type: string
+        "503":
+          description: Arrow has no open interface
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Serve arrow interface
+      tags:
+      - ui
 produces:
 - application/json
 swagger: "2.0"

@@ -8,18 +8,16 @@ import (
 
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
 // Re-export for tests.
 type ResolvedExecution = assembler.ResolvedExecution
 
-// NewTestable creates a Runtime with an injected Assembler, for unit testing.
-// The badge reconcile is variadic so the tests that predate it — every test
-// that does not care what an execution's end does to the outdated badge — read
-// the same as they always did.
 func NewTestable(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	w wizardPkg.Wizard,
@@ -33,13 +31,14 @@ func NewTestable(
 	reconcileVersionBadge ...func(ctx context.Context, ns domain.Namespace) error,
 ) (Runtime, error) {
 	repo := &runtimeRepository{
+		Hooks:                 runtimeinternal.NewHooks(axRuntime),
 		axRuntime:             axRuntime,
 		wizard:                w,
-		assembler:             asm,
 		hasDependents:         hasDependents,
 		listArrows:            listArrows,
 		listRuntimeAggregates: listRuntimeAggregates,
 	}
+	repo.Launch = launch.New(axRuntime, asm, repo.GetRuntime)
 
 	hooks := runtimeinternal.CatalogHooks{
 		MarkInstalled:   markInstalled,
@@ -58,4 +57,10 @@ func NewTestable(
 	}
 
 	return repo, nil
+}
+
+// WithNetbridge hands a test repository the Netbridge New would have been given.
+func WithNetbridge(rt Runtime, nb netbridge.Netbridge) Runtime {
+	rt.(*runtimeRepository).netbridge = nb
+	return rt
 }

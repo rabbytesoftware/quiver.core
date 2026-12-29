@@ -754,3 +754,48 @@ func TestCheckDrift_ReadsTheRemoteLive(t *testing.T) {
 	assert.Equal(t, &domain.Available{Ref: "nightly", Commit: "cnew"}, available)
 	assert.Zero(t, m.SnapshotCalls)
 }
+
+// A refless preview files what it had to fetch, so the next one reuses it and
+// fetches nothing, however long ago the first was.
+func TestResolveManifest_Refless_SecondPreviewReusesTheFiledManifest(t *testing.T) {
+	v := realVault(t)
+	fetches := 0
+	r := newTestReaderWithVaultManifold(t, v, countingFetches(selectorSnapshot(), nil, &fetches))
+
+	first, err := r.ResolveManifest(context.Background(), selectorBare)
+	require.NoError(t, err)
+	require.Equal(t, 1, fetches)
+
+	second, err := r.ResolveManifest(context.Background(), selectorBare)
+	r.Wait()
+
+	require.NoError(t, err)
+	assert.Equal(t, 1, fetches, "the filed manifest is served, not fetched again")
+	assert.Equal(t, first.Namespace, second.Namespace)
+	assert.Equal(t, first.Resolved, second.Resolved)
+}
+
+func TestResolveInstall_ReflessReadsRefsLive(t *testing.T) {
+	testCases := []struct {
+		name      string
+		ns        domain.Namespace
+		wantFresh int
+		wantCache int
+	}{
+		{"refless follows the live refs", selectorBare, 1, 0},
+		{"a pinned ref reads the cached list", selectorBare.WithRef("v1.2.0"), 0, 1},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var fetched []commitFetch
+			m := selectorManifold(selectorSnapshot(), &fetched)
+			r := newTestReaderWithVaultManifold(t, nil, m)
+
+			_, _, err := r.ResolveInstall(context.Background(), tc.ns)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantFresh, m.FreshSnapshotCalls)
+			assert.Equal(t, tc.wantCache, m.SnapshotCalls)
+		})
+	}
+}

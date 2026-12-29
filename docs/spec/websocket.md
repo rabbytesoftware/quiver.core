@@ -43,13 +43,14 @@ The `{namespace}` placeholder in all endpoint definitions below refers to the **
 
 | Endpoint | DTO Pushed | Scope |
 |---|---|---|
-| `ws://host/v0/arrow` | `arrowEventDTO` | All arrows — catalog changes |
-| `ws://host/v0/arrow/{namespace}` | `arrowEventDTO` | Single arrow (or glob) — catalog changes |
+| `ws://host/v0/arrow` | `ArrowEventDTO` | All arrows — catalog changes |
+| `ws://host/v0/arrow/{namespace}` | `ArrowEventDTO` | Single arrow (or glob) — catalog changes |
 | `ws://host/v0/runtime` | `ArrowRuntimeDTO` | All arrows — runtime/execution events |
 | `ws://host/v0/runtime/{namespace}` | `ArrowRuntimeDTO` | Single arrow (or glob) — runtime/execution events |
 | `ws://host/v0/collection` | `collectionEventDTO` | All collections — follow/unfollow events |
 | `ws://host/v0/collection/{namespace}` | `collectionEventDTO` | Single collection (or glob) — follow/unfollow events |
 | `ws://host/v0/search/discover/{job}` | `SearchResultDTO` | One discovery job — verified search results |
+| `ws://host/v0/console/logs` | log frames | The daemon's own log records — see [console.md](console.md) |
 
 Every arrow and collection message carries an `event` field (`"upserted"` or `"removed"`) so clients can act without re-fetching. Runtime messages carry no `event` field — the `state` field already communicates what happened.
 
@@ -59,18 +60,20 @@ The Arrow channel additionally honours a `user_installed` query filter (see § 4
 
 ### 3.1 Arrow Channel — `/v0/arrow` and `/v0/arrow/{namespace}`
 
-Pushes an `ArrowDTO` whenever the catalog mutates: an arrow is added, advanced to a new version, has its manifest refreshed, is marked installed or uninstalled, has a version check recorded, is promoted to user-installed, is used, or is forgotten. Routes are registered in `internal/api/v0/endpoints/arrows/routes.go` via the `dispatch` helper, which forwards to the WS broadcaster when the request carries `Upgrade: websocket`.
+Pushes an `ArrowDTO` whenever the catalog mutates: an arrow is added, advanced to a new version, has its manifest refreshed, is marked installed or uninstalled, has a version check recorded, learns another number of stars, is promoted to user-installed, is used, or is forgotten. Routes are registered in `internal/api/v0/endpoints/arrows/routes.go` via the `dispatch` helper, which forwards to the WS broadcaster when the request carries `Upgrade: websocket`.
 
-**Triggers:** `arrow.added.*`, `arrow.advanced.*`, `arrow.manifest_refreshed.*`, `arrow.installed.*`, `arrow.uninstalled.*`, `arrow.available_checked.*`, `arrow.user_installed.*`, `arrow.last_used.*`, plus the asynx `OnForget` hook when an arrow is deleted.
+**Triggers:** `arrow.added.*`, `arrow.advanced.*`, `arrow.manifest_refreshed.*`, `arrow.installed.*`, `arrow.uninstalled.*`, `arrow.available_checked.*`, `arrow.stars_checked.*`, `arrow.user_installed.*`, `arrow.last_used.*`, plus the asynx `OnForget` hook when an arrow is deleted.
 
-The payload carries no version or row state: a client that needs `resolved_ref` or `available` re-reads `GET /v0/arrow/{ns}`.
+It also pushes an `upserted` frame with `user_installed: false` when a cached manifest that had expired is served and then refreshed from its host in the background, or when a view of a refless namespace answered from the vault is re-checked behind the answer and the namespace now stands at another commit, for an arrow that has no catalog row. The frame is the signal to re-read `GET /v0/arrow/{ns}` and any collection that lists it.
+
+The payload carries no version or row state: a client that needs `resolved_ref` or `available` re-reads `GET /v0/arrow/{ns}`. `stars` is left out while the number is unknown.
 
 ```json
 // upserted (add, advance, refresh, install, version check, ...)
 { "event": "upserted", "namespace": "github.com/char2cs/gaming.collection/cs2@v1.0.0",
   "name": "CS2 Server", "description": "...", "tags": ["fps"],
   "media": { "icon": "", "banner": "" }, "user_installed": true,
-  "last_used_at": "2026-08-01T09:30:00Z" }
+  "last_used_at": "2026-08-01T09:30:00Z", "stars": 1240 }
 
 // removed (OnForget)
 { "event": "removed", "namespace": "github.com/char2cs/gaming.collection/cs2@v1.0.0",
@@ -154,9 +157,9 @@ Streams the verified results of one discovery pass (`POST /v0/search/discover` r
 
 DTOs are produced by the `From()` mappers in `internal/api/v0/dto/`. The same DTOs are reused by REST list/detail endpoints where applicable — but the WS variants are the bare aggregate views and do not include the cross-aggregate fields some REST detail responses synthesise.
 
-### 4.1 `arrowEventDTO`
+### 4.1 `ArrowEventDTO`
 
-Every arrow channel message is an `arrowEventDTO` — a single struct that wraps `ArrowDTO` with an `event` discriminant.
+Every arrow channel message is an `ArrowEventDTO` — a single struct that wraps `ArrowDTO` with an `event` discriminant.
 
 | Field | JSON | Type | Notes |
 |---|---|---|---|
@@ -191,6 +194,7 @@ Clients should branch on `event` first. For `"upserted"`, upsert the payload int
 | PID | `pid` | `int` | `omitempty` — set after `runtime.pid_recorded`. |
 | Variables | `variables` | `map[string]string` | `omitempty` — resolved variables for this run. |
 | Steps | `steps` | `StepProgressDTO[]` | `omitempty` — current step progress. |
+| Surface | `surface` | `SurfaceDTO \| null` | `omitempty`, `{mode, path, ready}` of the interface the run opened; the served directory is never exposed. See [surface.md](surface.md). |
 
 **`ReturnDTO`** (last completed execution):
 
@@ -231,18 +235,18 @@ The underlying Go type wrapping the WS payload is named `collectionEventDTO` (em
 
 ## 5. Event-to-Push Mapping
 
-The mapping is implemented in two places: the arrow repository's own subscribers (`registerProjections` in `internal/app/repositories/arrow/arrow.go`), and runtime + collection projections in `internal/app/repositories/container.go`'s `RegisterHubProjections`.
+The mapping is implemented in two places: the arrow repository's own subscribers (`RegisterReactions` in `internal/app/repositories/arrow/internal/reactions.go`), and runtime + collection projections in `internal/app/repositories/container.go`'s `RegisterHubProjections`.
 
 ### Arrow catalog feed — `Asynx[Arrow]`
 
 | Event topic | Where wired | Push | `event` field |
 |---|---|---|---|
-| `arrow.added.*` | catalog projection | `arrowEventDTO` | `"upserted"` |
-| `arrow.advanced.*` | catalog projection | `arrowEventDTO` | `"upserted"` |
-| `arrow.manifest_refreshed.*` | catalog projection | `arrowEventDTO` | `"upserted"` |
-| `arrow.installed.*`, `arrow.uninstalled.*` | catalog projection | `arrowEventDTO` | `"upserted"` |
-| `arrow.available_checked.*`, `arrow.user_installed.*`, `arrow.last_used.*` | catalog projection | `arrowEventDTO` | `"upserted"` |
-| `OnForget(Arrow)` | catalog projection | `arrowEventDTO` | `"removed"` |
+| `arrow.added.*` | catalog projection | `ArrowEventDTO` | `"upserted"` |
+| `arrow.advanced.*` | catalog projection | `ArrowEventDTO` | `"upserted"` |
+| `arrow.manifest_refreshed.*` | catalog projection | `ArrowEventDTO` | `"upserted"` |
+| `arrow.installed.*`, `arrow.uninstalled.*` | catalog projection | `ArrowEventDTO` | `"upserted"` |
+| `arrow.available_checked.*`, `arrow.stars_checked.*`, `arrow.user_installed.*`, `arrow.last_used.*` | catalog projection | `ArrowEventDTO` | `"upserted"` |
+| `OnForget(Arrow)` | catalog projection | `ArrowEventDTO` | `"removed"` |
 
 The broadcast is gated on the read-model write — if it fails, no broadcast fires.
 
@@ -363,7 +367,7 @@ The hub is split across two packages so the app layer can broadcast without impo
 | `apphub.CollectionEvent` | `internal/app/hub/hub.go` | Embeds `domain.Collection` with a `CatalogEventKind`. Same pattern as `ArrowEvent`. |
 | `api.Hub` / `api.WSVersion` | `internal/api/hub.go` | Type aliases for `apphub.Hub` and `apphub.Subscriber` so api-layer wiring code can refer to them by their api-layer names. `api.NewHub()` returns an `*apphub.Hub`. |
 
-Fan-out: when a projection calls `hub.BroadcastArrow(ArrowEvent{Kind: CatalogUpserted, Arrow: ...})`, the hub iterates its subscribers under `RLock` and invokes `PushArrow(evt)` on each. `v0/ws.Handler.PushArrow` forwards to the underlying `apiws.Broadcaster[apphub.ArrowEvent]`, which serializes to `arrowEventDTO` and routes per-channel.
+Fan-out: when a projection calls `hub.BroadcastArrow(ArrowEvent{Kind: CatalogUpserted, Arrow: ...})`, the hub iterates its subscribers under `RLock` and invokes `PushArrow(evt)` on each. `v0/ws.Handler.PushArrow` forwards to the underlying `apiws.Broadcaster[apphub.ArrowEvent]`, which serializes to `ArrowEventDTO` and routes per-channel.
 
 ### 7.2 Per-version broadcaster
 
@@ -375,7 +379,7 @@ Each version's `Handler` (today only `v0/ws.Handler`) wraps three `apiws.Broadca
 | `Serialize(T) ([]byte, error)` | Marshals the event to its versioned DTO via `dto.ArrowEventDTOFrom` / `dto.CollectionEventDTOFrom`. |
 | `Filters []FilterDef[T]` | Optional query-parameter filters (only Arrow has one — `user_installed`). |
 
-The Arrow broadcaster is `Broadcaster[apphub.ArrowEvent]` and the Collection broadcaster is `Broadcaster[apphub.CollectionEvent]`. The `Serialize` function for each switches on `Kind` to produce the correct `arrowEventDTO` or `collectionEventDTO`.
+The Arrow broadcaster is `Broadcaster[apphub.ArrowEvent]` and the Collection broadcaster is `Broadcaster[apphub.CollectionEvent]`. The `Serialize` function for each switches on `Kind` to produce the correct `ArrowEventDTO` or `collectionEventDTO`.
 
 `BuildPredicate` composes the path-glob test (`path.Match` over `c.Param("ns")`) with the active filters into a single predicate. Each connected client carries its own predicate; on every push, the broadcaster evaluates each client's predicate and writes the serialized payload only to those that match.
 
@@ -396,7 +400,7 @@ The broadcaster never blocks on a slow client. Drop suits streams whose next eve
 
 Connections survive arbitrary domain-state changes:
 
-- **Namespace deletion (Arrow forgotten)** — the `OnForget` hook fires a broadcast with `Kind: CatalogRemoved`, producing an `arrowEventDTO` with `event: "removed"`. Clients use this to remove the entry from their local store without re-fetching. Clients connected to the now-defunct namespace channel keep the connection open; they simply receive no further messages until a new aggregate matching the glob appears.
+- **Namespace deletion (Arrow forgotten)** — the `OnForget` hook fires a broadcast with `Kind: CatalogRemoved`, producing an `ArrowEventDTO` with `event: "removed"`. Clients use this to remove the entry from their local store without re-fetching. Clients connected to the now-defunct namespace channel keep the connection open; they simply receive no further messages until a new aggregate matching the glob appears.
 - **Namespace creation** — clients already connected to a glob (e.g. `/v0/arrow/github.com/user/*`) automatically begin receiving pushes for newly-added matching arrows; no reconnect needed.
 - **Slow consumer** — see § 7.3. Connection stays alive; messages drop.
 - **Server shutdown** — connections close at the TCP level; clients re-fetch via REST and reconnect.

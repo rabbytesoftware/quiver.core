@@ -71,6 +71,13 @@ func (s *stubStore) ClaimVersionCheck(
 	return false, nil
 }
 
+func (s *stubStore) FindRepository(
+	_ context.Context,
+	_ string,
+) ([]domain.Arrow, error) {
+	return nil, nil
+}
+
 func (s *stubStore) Delete(
 	ctx context.Context,
 	ns string,

@@ -78,7 +78,8 @@ Netbridge is constructed via the builder in `builder.go`.
 | Method | Required | Default if omitted |
 |---|---|---|
 | `WithEventStore(asynx/models.Store)` | Yes | Build returns `ErrBuildFailed`. |
-| `WithStore(PortStore)` | No | In-memory `PortStore` (`store.NewPortMemory()`). |
+| `WithStore(PortStore)` | No | In-memory `PortStore` (`store.NewPortMemory()`), unless `WithDatabasePath` is set. Takes precedence over it; the caller owns a store it injects. |
+| `WithDatabasePath(path)` | No | SQLite read model at `path` (`store.NewPortSQLite`), opened by `Build` and closed by `Shutdown`. The engine container sets it to `netbridge_ports.db` in the store directory. |
 | `WithStrategies([]Strategy)` | No | Auto-discovered: UPnP probed first, NAT-PMP probed second; only those whose `Available(ctx)` returned `true` are retained. |
 | `WithEphemeralPortRange(start, end)` | No | `config.GetNetbridge().EphemeralPortStart` / `EphemeralPortEnd` (defaults to `49152` / `65535` from embedded `default.yaml`). |
 
@@ -86,13 +87,13 @@ Netbridge is constructed via the builder in `builder.go`.
 
 1. Validates `eventStore` is non-nil → wraps `ErrBuildFailed` if missing.
 2. Constructs an Asynx instance for the `ports.PortAllocation` aggregate with sharding `{Shards: 8, QueueDepth: 1000}`.
-3. Resolves the read model (injected or in-memory).
+3. Resolves the read model (injected, SQLite at `WithDatabasePath`, or in-memory).
 4. Resolves the ephemeral port range.
 5. Kicks off **strategy discovery** in a background goroutine (or, if `WithStrategies` was set, ships the injected slice through the channel synchronously). The result is delivered through a buffered channel of size 1.
 6. Calls the internal `newNetbridge` constructor, which subscribes the projection handler (`projections.HandlePortEvent`) to the `port.*` event family.
 7. Returns the wired `Netbridge` implementation.
 
-The strategy channel is **lazily** read on first call to `Allocate` or `DeallocateByOwner` via a `sync.Once`. The probe goroutine is launched at `Build()` time so it can run concurrently with whatever the caller does next; the receive only blocks the first allocation if discovery has not yet completed. Subsequent calls reuse the cached slice.
+The strategy channel is read lazily, on the first `Allocate` or `DeallocateByOwner`. The probe goroutine is launched at `Build()` time so it can run concurrently with whatever the caller does next, and each strategy's probe is bounded (5 s; NAT-PMP's own exchanges 3 s). Forwarding is best-effort, so a call waits at most 3 s for a discovery that has not finished and otherwise proceeds without strategies (nothing is forwarded or reversed by that call); the result is picked up by the first call after it arrives. Without these bounds a gateway that ignores NAT-PMP stalled the first allocation for about two minutes (go-nat-pmp's default retry schedule).
 
 ---
 
@@ -287,7 +288,7 @@ Save/Delete errors are silently ignored — the read model is best-effort. The A
 | `FindByPort(ctx, port int)` | `*PortAllocation, error` (alias for `FindByKey`) |
 | `FindByOwner(ctx, ownerKey)` | `[]PortAllocation, error` |
 
-The package ships two implementations: in-memory (`memory.go`, default) and SQLite-backed (`sqlite.go`, used in production via `NewPortSQLite`). Both delegate to the generic adapter store. `FindByOwner` is implemented as a linear scan of `FindAll()` — not indexed.
+The package ships two implementations: in-memory (`memory.go`, the builder default, for tests) and SQLite-backed (`sqlite.go`, used by the engine container through `WithDatabasePath`). Both delegate to the generic adapter store. The production read model must be durable: the event store it is projected from is, and an in-memory read model starts empty over existing port aggregates on every process start. `FindByOwner` is implemented as a linear scan of `FindAll()` — not indexed.
 
 ---
 
@@ -298,12 +299,12 @@ Netbridge has no concept of "arrow" or "execution"; it just sees `ownerKey` stri
 | Arrow lifecycle event | Netbridge interaction |
 |---|---|
 | Manifest validation | `manifold/ruleset/arrow/netbridge.go` runs `PortDef.Validate()` per entry and rejects duplicate names. No allocation yet. |
-| Variable assembly (any method execution) | For each `arrow.Netbridge` entry, `Allocate(ctx, namespace, port.Protocol, port.Default)` is called. Result `→ vars[port.Name] = strconv.Itoa(allocated)`. On error: abort if `Required`, skip otherwise. This is **layer 4** of the 6-layer variable resolution pipeline (between manifest defaults and stored vars from last execution). |
-| Method execution begins | Already allocated — no extra Netbridge work. |
-| Method execution ends | App layer calls `DeallocateByOwner(ctx, namespace)` to release everything for that namespace. See [usecases.md § Port deallocation](usecases.md) for the exact timing relative to `_install` / `_execute` / `_stop` / `_uninstall`. |
-| Arrow uninstall | Same as method end — `DeallocateByOwner` is called once `_uninstall` finishes. |
+| Variable assembly (any method execution) | For each `arrow.Netbridge` entry the runtime does not already hold a port for, `Allocate(ctx, namespace, port.Protocol, port.Default)` is called. Result `→ vars[port.Name] = strconv.Itoa(allocated)`. On error: abort if `Required`, skip otherwise. This is **layer 4** of the 6-layer variable resolution pipeline (between manifest defaults and stored vars from last execution). A port named in the stored variables of the previous execution is **held**: it is not allocated again, and layer 5 supplies its number. |
+| Method execution begins / ends | No Netbridge work. The ports stay with the arrow, so a method run beside a live server sees the number that server is bound to. |
+| Arrow uninstall | No Netbridge work: the ports stay held with the arrow's runtime, and a reinstall runs on the same numbers. |
+| Runtime forgotten (arrow removed from the catalogue) | `runtime.Forget` calls `DeallocateByOwner(ctx, namespace)` before forgetting the aggregate, whether or not a runtime aggregate exists (an install that failed after allocating leaves ports but no runtime). A failed release stops the forget so it can be retried. |
 
-The assembler currently uses the **bare namespace string** as the owner key. Two simultaneous executions of the same arrow would share the key — and the second `Allocate` for the same `preferred` port would fall back to the ephemeral range because the first execution's allocation is already in the read model. There is no per-execution scoping.
+The assembler uses the **bare namespace string** as the owner key. Netbridge serializes `Allocate` and `DeallocateByOwner` and waits for each command's projection before returning, so back-to-back allocations (the assembler allocates every declared port in a row) and concurrent assemblies never pick a port whose allocation is still being projected.
 
 ---
 
@@ -389,11 +390,12 @@ Note: `domain/netbridge.Protocol` and `domain/netbridge.PortDef` come from the *
 
 - **Owner-scoped**, not arrow-scoped. Netbridge does not import from `internal/domain/arrow`-style packages — only `domain/netbridge` for the manifest types.
 - **Best-effort forwarding.** Allocation succeeds even when both UPnP and NAT-PMP fail; the caller observes external reachability through the `Forwarded` field on the persisted aggregate.
-- **Concurrent strategy discovery.** Probing starts in a goroutine at `Build()` time but the caller never blocks on it; the first allocation receives the result through a buffered channel guarded by `sync.Once`.
+- **Concurrent, bounded strategy discovery.** Probing starts in a goroutine at `Build()` time. A call never waits more than the discovery wait (3 s) for it; the result arrives through a buffered channel and is read under the allocation mutex by the first call that finds it.
 - **No interface-leak of strategies.** UPnP, NAT-PMP, and IGD types are confined to `internal/strategies`. The public `Netbridge` interface mentions ports and protocols only.
 - **Event log is the source of truth.** The read model is rebuildable from the asynx stream. Read-model writes during projection are silently ignored if they fail.
-- **Sequential allocation.** Each `Allocate` call is independent. The assembler rolls back partial allocations on a `Required` failure by calling `DeallocateByOwner` (or the next execution's deallocation will pick up orphans, since the owner key is the namespace).
-- **No port stability across executions.** A new execution may receive a different number than the previous one if the preferred port has been claimed elsewhere in the meantime.
+- **A read model behind the event store heals.** Before claiming a port `Allocate` reads its aggregate; one that is already live (the read model missed it: allocations made before the database existed, a lost projection, an in-memory model after a restart) is saved into the read model and the search moves on, so `AllocatePort`'s `ErrValidation` is never how a stale port is discovered and `DeallocateByOwner` can later release it. At most 64 such ports are adopted per call; beyond that `Allocate` returns `ErrNoPortAvailable`.
+- **Serialized allocation.** `Allocate` and `DeallocateByOwner` hold one mutex and wait for the read model to reflect their commands before returning. The read model is projected asynchronously: without the wait, a second allocation could pick the port the first just took and its `AllocatePort` would be rejected with `ErrValidation`.
+- **Port stability.** An arrow keeps the numbers of its first execution for as long as its runtime lives (see §9). A partial allocation left by a `Required` failure stays held under the owner key and is released with the rest by `DeallocateByOwner` when the runtime is forgotten.
 
 ---
 

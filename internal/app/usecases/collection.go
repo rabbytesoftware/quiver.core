@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"sync"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	arrowrepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow"
 	quiverrepo "github.com/rabbytesoftware/quiver.core/internal/app/repositories/collection"
-	"github.com/rabbytesoftware/quiver.core/internal/core/config"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset"
@@ -18,15 +19,11 @@ import (
 )
 
 type arrowCache interface {
-	Adopt(
+	ResolveManifest(
 		ctx context.Context,
 		ns domain.Namespace,
-		kind domain.SelectorKind,
-		resolved domain.Resolved,
-		manifest []byte,
-		filename string,
-	) error
-	ResolveManifest(
+	) (*domain.Arrow, error)
+	ResolveFoundManifest(
 		ctx context.Context,
 		ns domain.Namespace,
 	) (*domain.Arrow, error)
@@ -86,22 +83,14 @@ func NewCollectionUsecase(
 	}
 }
 
-func withRetry(retries int, fn func() error) error {
-	var err error
-	for i := 0; i <= retries; i++ {
-		if err = fn(); err == nil {
-			return nil
-		}
+func (u *quiverUsecase) memberManifest(
+	ctx context.Context,
+	member domain.CollectionArrow,
+) (*domain.Arrow, error) {
+	if member.IsLocal {
+		return u.arrows.ResolveManifest(ctx, member.Namespace)
 	}
-	return err
-}
-
-func retryCount() int {
-	cfg := config.GetArrows()
-	if !cfg.AutoRetry.Enabled {
-		return 0
-	}
-	return cfg.AutoRetry.Retries
+	return u.arrows.ResolveFoundManifest(ctx, member.Namespace)
 }
 
 func (u *quiverUsecase) Follow(
@@ -116,57 +105,23 @@ func (u *quiverUsecase) Follow(
 		return apperrors.ErrNotFound
 	}
 
-	retries := retryCount()
-	var failures []domain.Namespace
-	for _, arrow := range coll.Arrows {
-		arrowNS := arrow.Namespace
-		seedLocal := func() error {
-			_, b, filename, e := u.manifold.ResolveArrowAt(ctx, arrowNS, arrow.SourcePath)
-			if e != nil {
-				return e
-			}
-			seedNS, e := u.refBearing(ctx, arrowNS)
-			if e != nil {
-				return e
-			}
-			return u.arrows.Adopt(ctx, seedNS, domain.SelectorPin, domain.Resolved{Ref: seedNS.Ref()}, b, filename)
-		}
-		resolveRemote := func() error {
-			_, e := u.arrows.ResolveManifest(ctx, arrowNS)
-			return e
-		}
-		var cacheErr error
-		if arrow.IsLocal {
-			cacheErr = withRetry(retries, seedLocal)
-		} else {
-			cacheErr = withRetry(retries, resolveRemote)
-		}
-		if cacheErr != nil {
-			failures = append(failures, arrowNS)
-		}
-	}
-
-	return u.repo.Follow(ctx, ns, coll, failures)
+	return u.repo.Follow(ctx, ns, coll, u.warmMembers(ctx, coll.Arrows))
 }
 
-// refBearing returns ns carrying a ref. A collection followed without one has
-// ref-less local arrows, whose manifests were fetched from the repository's
-// default branch, so that branch is the ref the bytes are adopted at.
-func (u *quiverUsecase) refBearing(
+func (u *quiverUsecase) warmMembers(
 	ctx context.Context,
-	ns domain.Namespace,
-) (domain.Namespace, error) {
-	if ns.Ref() != "" {
-		return ns, nil
+	members []domain.CollectionArrow,
+) []domain.Namespace {
+	var failures []domain.Namespace
+	for _, member := range members {
+		_, err := u.memberManifest(ctx, member)
+		if err == nil {
+			continue
+		}
+		slog.WarnContext(ctx, "follow: read a member of the collection", "ns", member.Namespace, "err", err)
+		failures = append(failures, member.Namespace)
 	}
-	snap, err := u.manifold.Snapshot(ctx, ns)
-	if err != nil {
-		return "", fmt.Errorf("resolve default branch of %s: %w", ns, err)
-	}
-	if snap.Head == "" {
-		return "", fmt.Errorf("resolve default branch of %s: repository reports no default branch", ns)
-	}
-	return ns.WithRef(snap.Head), nil
+	return failures
 }
 
 func (u *quiverUsecase) Unfollow(
@@ -188,24 +143,7 @@ func (u *quiverUsecase) Get(
 		return nil, apperrors.ErrNotFound
 	}
 
-	failedSet := make(map[domain.Namespace]struct{}, len(coll.FailedArrows))
-	for _, failedNS := range coll.FailedArrows {
-		failedSet[failedNS] = struct{}{}
-	}
-
-	arrows := make([]models.CollectionArrowDTO, len(coll.Arrows))
-	for i, a := range coll.Arrows {
-		dto := models.CollectionArrowDTO{Namespace: a.Namespace}
-		if _, isFailed := failedSet[a.Namespace]; !isFailed {
-			arrowManifest, _ := u.arrows.ResolveManifest(ctx, a.Namespace)
-			if arrowManifest != nil {
-				dto.Resolved = true
-				dto.Name = arrowManifest.Name
-				dto.Description = arrowManifest.Description
-			}
-		}
-		arrows[i] = dto
-	}
+	arrows := u.describeMembers(ctx, coll.Arrows)
 
 	followed, _ := u.repo.IsFollowed(ctx, ns)
 
@@ -220,6 +158,66 @@ func (u *quiverUsecase) Get(
 		Arrows:      arrows,
 		Followed:    followed,
 	}, nil
+}
+
+const memberResolveConcurrency = 8
+
+func (u *quiverUsecase) describeMembers(
+	ctx context.Context,
+	members []domain.CollectionArrow,
+) []models.CollectionArrowDTO {
+	dtos := make([]models.CollectionArrowDTO, len(members))
+	next := make(chan int)
+	var describing sync.WaitGroup
+	describe := func() { u.describeEach(ctx, members, dtos, next) }
+	for range min(memberResolveConcurrency, len(members)) {
+		describing.Go(describe)
+	}
+	for i := range members {
+		next <- i
+	}
+	close(next)
+	describing.Wait()
+	return dtos
+}
+
+func (u *quiverUsecase) describeEach(
+	ctx context.Context,
+	members []domain.CollectionArrow,
+	dtos []models.CollectionArrowDTO,
+	next <-chan int,
+) {
+	for i := range next {
+		dtos[i] = u.describeMember(ctx, members[i])
+	}
+}
+
+func (u *quiverUsecase) describeMember(
+	ctx context.Context,
+	member domain.CollectionArrow,
+) models.CollectionArrowDTO {
+	unread := models.CollectionArrowDTO{Namespace: member.Namespace}
+	if ctx.Err() != nil {
+		return unread
+	}
+	manifest, err := u.memberManifest(ctx, member)
+	if err != nil {
+		slog.WarnContext(ctx, "collection: read a member", "ns", member.Namespace, "err", err)
+	}
+	if manifest == nil {
+		return unread
+	}
+	return models.CollectionArrowDTO{
+		Namespace:   member.Namespace,
+		Resolved:    true,
+		Name:        manifest.Name,
+		Description: manifest.Description,
+		Media:       manifest.Media,
+
+		Origin:         manifest.Origin(),
+		Confidence:     manifest.Confidence(),
+		HostConfidence: manifest.HostConfidence(domain.CurrentOS()),
+	}
 }
 
 func (u *quiverUsecase) List(

@@ -7,8 +7,10 @@ import (
 	"github.com/char2cs/asynx"
 	"github.com/char2cs/asynx/models"
 
+	eventstore "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/ports"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/projections"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/strategies"
 )
@@ -16,6 +18,7 @@ import (
 // Builder constructs a Netbridge instance.
 type Builder struct {
 	readModel     store.PortStore
+	dbPath        string
 	eventStore    models.Store
 	snapshotStore models.SnapshotStore
 	strategies    []strategies.Strategy
@@ -34,6 +37,18 @@ func (b *Builder) WithStore(
 	s store.PortStore,
 ) *Builder {
 	b.readModel = s
+	return b
+}
+
+// WithDatabasePath keeps the port read model in a SQLite database at path, so
+// it survives a restart alongside the event store it is projected from. Without
+// it (or WithStore) the read model is in memory and starts empty on every
+// process start while the port aggregates persist. Netbridge owns the opened
+// database and closes it in Shutdown.
+func (b *Builder) WithDatabasePath(
+	path string,
+) *Builder {
+	b.dbPath = path
 	return b
 }
 
@@ -97,26 +112,40 @@ func (b *Builder) Build(
 		return nil, fmt.Errorf("%w: %s", ErrBuildFailed, "missing SnapshotStore")
 	}
 
-	ax, err := asynx.New[ports.PortAllocation]().
+	rm, owned, err := b.resolveStore()
+	if err != nil {
+		return nil, err
+	}
+
+	ab := asynx.New[ports.PortAllocation]().
 		WithEventStore(b.eventStore).
 		WithSnapshotStore(b.snapshotStore).
 		WithShardingOpts(asynx.ShardingOpts{
 			Shards:     8,
 			QueueDepth: 1000,
-		}).
-		Build()
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrBuildFailed, err)
+		})
+	hosted, isHosted := rm.(store.HostedPortStore)
+	if isHosted {
+		ab = ab.WithSyncProjection("port.*", projections.SyncPortEvent(hosted))
 	}
-
-	rm, err := b.resolveStore()
+	ax, err := ab.Build()
 	if err != nil {
-		return nil, err
+		closeIfOwned(rm, owned)
+		return nil, fmt.Errorf("%w: %w", ErrBuildFailed, err)
 	}
 
 	portStart, portEnd := b.resolvePortRange()
 
-	return newNetbridge(ax, rm, b.discoverStrategies(ctx), portStart, portEnd)
+	nb, err := newNetbridge(ax, rm, b.discoverStrategies(ctx), portStart, portEnd, !isHosted)
+	if err != nil {
+		closeIfOwned(rm, owned)
+		return nil, err
+	}
+	if svc, ok := nb.(*netbridgeService); ok {
+		svc.ownsReadModel = owned
+	}
+
+	return nb, nil
 }
 
 func (b *Builder) discoverStrategies(
@@ -143,7 +172,7 @@ func (b *Builder) discoverStrategies(
 		}
 		active := make([]strategies.Strategy, 0, len(all))
 		for _, s := range all {
-			if s.Available(ctx) {
+			if probeStrategy(ctx, s) {
 				active = append(active, s)
 			}
 		}
@@ -154,12 +183,54 @@ func (b *Builder) discoverStrategies(
 	return ch
 }
 
-func (b *Builder) resolveStore() (store.PortStore, error) {
+// probeStrategy asks s whether the router speaks its protocol, giving up after
+// strategyProbeTimeout so one silent protocol cannot hold up the next.
+func probeStrategy(ctx context.Context, s strategies.Strategy) bool {
+	ctx, cancel := context.WithTimeout(ctx, strategyProbeTimeout)
+	defer cancel()
+
+	return s.Available(ctx)
+}
+
+// resolveStore returns the read model and whether Build opened it (and so
+// Netbridge must close it).
+func (b *Builder) resolveStore() (store.PortStore, bool, error) {
 	if b.readModel != nil {
-		return b.readModel, nil
+		return b.readModel, false, nil
+	}
+	if b.dbPath == "" {
+		return store.NewPortMemory(), false, nil
 	}
 
-	return store.NewPortMemory(), nil
+	hosted, ok := b.eventStore.(eventstore.Hosted)
+	if ok {
+		return b.openHostedStore(hosted)
+	}
+
+	rm, err := store.NewPortSQLite(b.dbPath)
+	if err != nil {
+		return nil, false, fmt.Errorf("%w: %w", ErrBuildFailed, err)
+	}
+	return rm, true, nil
+}
+
+func (b *Builder) openHostedStore(
+	hosted eventstore.Hosted,
+) (store.PortStore, bool, error) {
+	rm, err := store.NewPortHosted(hosted.DB(), b.dbPath)
+	if err != nil {
+		return nil, false, fmt.Errorf("%w: %w", ErrBuildFailed, err)
+	}
+	return rm, false, nil
+}
+
+func closeIfOwned(
+	rm store.PortStore,
+	owned bool,
+) {
+	if owned {
+		_ = rm.Close()
+	}
 }
 
 func (b *Builder) resolveForwarding() bool {

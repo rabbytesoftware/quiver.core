@@ -30,6 +30,8 @@ type Query struct {
 }
 
 type Store interface {
+	Listing
+
 	Save(
 		ctx context.Context,
 		vm ViewModel,
@@ -179,12 +181,14 @@ func (s *storageService) FindAll(
 		return nil, fmt.Errorf("storage: find all: %w", err)
 	}
 
-	versions, err := s.loadVersions(ctx, nil)
+	rows, err := s.loadVersionRows(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 
-	return assemble(parents, versions), nil
+	versions := readableVersions(ctx, rows)
+	isUnreadable := func(parent arrowRow) bool { return len(versions[parent.Namespace]) == 0 }
+	return assemble(slices.DeleteFunc(parents, isUnreadable), versions), nil
 }
 
 // Search matches catalog entries by trigram FTS, ranked by bm25 with the name
@@ -256,33 +260,22 @@ func namespacesOf(
 	return keys
 }
 
-// loadVersions groups every version row by bare namespace, preferred first.
-// A nil namespaces slice loads the whole table.
 func (s *storageService) loadVersions(
 	ctx context.Context,
 	namespaces []string,
 ) (map[string][]VersionRef, error) {
-	q := s.db.WithContext(ctx).Order("namespace").Order(versionOrder)
-	if namespaces != nil {
-		q = q.Where("namespace IN ?", namespaces)
-	}
-
-	var rows []arrowVersionRow
-	if err := q.Find(&rows).Error; err != nil {
-		return nil, fmt.Errorf("storage: load versions: %w", err)
+	rows, err := s.loadVersionRows(ctx, namespaces)
+	if err != nil {
+		return nil, err
 	}
 
 	grouped := make(map[string][]VersionRef, len(rows))
 	for _, row := range rows {
-		arrow, err := unmarshalArrow(row.Manifest)
+		version, err := versionOf(row)
 		if err != nil {
 			return nil, err
 		}
-		grouped[row.Namespace] = append(grouped[row.Namespace], VersionRef{
-			Namespace:          arrow.Namespace,
-			Metadata:           *arrow,
-			LastVersionCheckAt: time.Unix(row.LastVersionCheckAt, 0).UTC(),
-		})
+		grouped[row.Namespace] = append(grouped[row.Namespace], version)
 	}
 	return grouped, nil
 }

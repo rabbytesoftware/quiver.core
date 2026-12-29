@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/platform"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -34,7 +35,6 @@ const (
 	brandedFixture   = "acme/branded"
 	plainFixture     = "acme/plain"
 	rollingFixture   = "acme/rolling"
-	avatarURL        = "https://avatars.example.test/u/7?v=4"
 	waitTimeout      = 120 * time.Second
 )
 
@@ -46,8 +46,6 @@ func TestFletcherIntegration(t *testing.T) {
 	suite.Run(t, new(FletcherSuite))
 }
 
-// A stable-channel row of a repository with no ARROW.md installs the drafted
-// manifest, follows a new release in place, and uninstalls cleanly.
 func (s *FletcherSuite) TestFletcher_InferredArrowLifecycle() {
 	storer := s.releasedFixture(releasingFixture, "v1.0.0")
 	host := s.newHost()
@@ -64,12 +62,14 @@ func (s *FletcherSuite) TestFletcher_InferredArrowLifecycle() {
 	s.Require().Equal(string(domain.ArrowOriginInferred), detail.Origin)
 	s.Require().NotNil(detail.Inference)
 	s.Require().Equal("high", detail.Inference.Confidence)
+	s.Equal(platform.InferenceDTO{Confidence: "high", Warnings: []string{}}, detail.Inference.Platforms[string(domain.CurrentOS())])
 	s.Equal("v1.0.0", detail.ResolvedRef)
 	arrows, listStatus := tc.List()
 	s.Require().Equal(http.StatusOK, listStatus)
 	s.Require().Len(arrows, 1)
 	s.Require().Equal(string(domain.ArrowOriginInferred), arrows[0].Origin)
 	s.Require().Equal("high", arrows[0].Confidence)
+	s.Equal("high", arrows[0].HostConfidence)
 	workdir := s.exposedDir(env, "tool", "tool v1.0.0")
 
 	var released string
@@ -187,11 +187,12 @@ func (s *FletcherSuite) TestFletcher_AddedArrowCarriesMetadataLikeAHandWrittenOn
 		byName[item.Name] = item
 	}
 	s.Require().Len(byName, 2)
-	s.Equal("Authored by the maintainers", byName["branded"].Description)
+	s.Equal("Described on the repository page", byName["branded"].Description)
 	s.Contains(byName["branded"].Media.Icon, "/assets/logo.png")
 	s.Equal("Plain description", byName["plain"].Description)
-	s.Equal(avatarURL, byName["plain"].Media.Icon)
+	s.Empty(byName["plain"].Media.Icon, "the fake host offers no unmetered avatar, and no metered one is asked")
 	s.Empty(byName["plain"].Media.Banner)
+	s.Zero(host.MetadataCalls(), "a build never asks the host's metered metadata API")
 }
 
 func (s *FletcherSuite) TestFletcher_RollingPointerRefInstallsDespiteUnreleasedStableTag() {
@@ -343,18 +344,15 @@ func (s *FletcherSuite) newHost() kit.FakeHost {
 			Tags:        []string{"v1.0.0"},
 		},
 		"quiver.test/" + brandedFixture: {
-			Description:    "Scraped, never used",
-			APIDescription: "Authored by the maintainers",
-			AvatarURL:      avatarURL,
-			Readme:         "# branded\n",
-			Binary:         "branded",
-			Asset:          "branded_{tag}_{os}_{arch}.tar.gz",
-			Tags:           []string{"v1.0.0"},
-			Files:          map[string][]byte{"assets/logo.png": squarePNG(s.T(), 256)},
+			Description: "Described on the repository page",
+			Readme:      "# branded\n",
+			Binary:      "branded",
+			Asset:       "branded_{tag}_{os}_{arch}.tar.gz",
+			Tags:        []string{"v1.0.0"},
+			Files:       map[string][]byte{"assets/logo.png": squarePNG(s.T(), 256)},
 		},
 		"quiver.test/" + plainFixture: {
 			Description: "Plain description",
-			AvatarURL:   avatarURL,
 			Readme:      "# plain\n",
 			Binary:      "plain",
 			Asset:       "plain_{tag}_{os}_{arch}.tar.gz",

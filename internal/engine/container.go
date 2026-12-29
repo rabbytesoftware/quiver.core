@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/provider"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/surface"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
@@ -29,6 +32,7 @@ type Container struct {
 	Wizard    wizard.Wizard
 	Netbridge netbridge.Netbridge
 	DepTree   deptree.DepTree
+	Surface   surface.Surface
 	// Providers holds one entry per platform. Search is a capability, not an
 	// entry requirement: a platform without a search API still answers where it
 	// serves a raw file and which refs it defaults to, and discovery skips it.
@@ -38,7 +42,10 @@ type Container struct {
 	netbridgeSnapshots io.Closer
 }
 
-const defaultProviderTimeout = 10 * time.Second
+const (
+	defaultProviderTimeout = 10 * time.Second
+	clonesMode             = 0o750
+)
 
 // closeTimeout bounds one handle release. Nothing is in flight by the time the
 // releases run, so it guards against a wedged close rather than being a budget
@@ -110,19 +117,18 @@ func New(ctx context.Context, opts ...Option) (*Container, error) {
 		o(&cfg)
 	}
 
-	var eventsPath string
-	var err error
-	if cfg.homeDir != "" {
-		eventsPath, err = paths.EventsAt(cfg.homeDir)
-	} else {
-		eventsPath, err = paths.Events()
-	}
+	// Resolved before any store opens, so a failure here owes nothing a close.
+	dirs, err := resolveDirs(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("engine container: %w", err)
 	}
 
+	if err := errors.Join(os.RemoveAll(dirs.clones), os.MkdirAll(dirs.clones, clonesMode)); err != nil {
+		slog.WarnContext(ctx, "engine container: remove the clones an earlier Core left", "err", err)
+	}
+
 	es, err := sqlite.NewEventStore(filepath.Join(
-		eventsPath,
+		dirs.events,
 		"netbridge.db",
 	))
 	if err != nil {
@@ -130,7 +136,7 @@ func New(ctx context.Context, opts ...Option) (*Container, error) {
 	}
 
 	ss, err := sqlite.NewSnapshotStore(filepath.Join(
-		eventsPath,
+		dirs.events,
 		"netbridge_snapshots.db",
 	))
 	if err != nil {
@@ -138,7 +144,11 @@ func New(ctx context.Context, opts ...Option) (*Container, error) {
 		return nil, fmt.Errorf("engine container: %w", err)
 	}
 
-	nb, err := netbridge.New().WithEventStore(es).WithSnapshotStore(ss).Build(ctx)
+	nb, err := netbridge.New().
+		WithEventStore(es).
+		WithSnapshotStore(ss).
+		WithDatabasePath(filepath.Join(dirs.store, "netbridge_ports.db")).
+		Build(ctx)
 	if err != nil {
 		shutdown.CloseAll(es, ss)
 		return nil, fmt.Errorf("engine container: netbridge: %w", err)
@@ -146,7 +156,7 @@ func New(ctx context.Context, opts ...Option) (*Container, error) {
 
 	wiz, err := wizard.New(nil, config.GetArrows().ExtractMaxBytes, wizardOptions(cfg)...)
 	if err != nil {
-		shutdown.CloseAll(es, ss)
+		abandonNetbridge(ctx, nb, es, ss)
 		return nil, fmt.Errorf("engine container: wizard: %w", err)
 	}
 
@@ -183,7 +193,7 @@ func New(ctx context.Context, opts ...Option) (*Container, error) {
 
 	providers, err := newProviders(metadata.GetPlatforms(), config.GetSearch())
 	if err != nil {
-		shutdown.CloseAll(es, ss)
+		abandonNetbridge(ctx, nb, es, ss)
 		return nil, fmt.Errorf("engine container: providers: %w", err)
 	}
 
@@ -192,21 +202,84 @@ func New(ctx context.Context, opts ...Option) (*Container, error) {
 	// failure paths owes it a close.
 	v, err := vault.New(vaultPath, namespacesPath, 0)
 	if err != nil {
-		shutdown.CloseAll(es, ss)
+		abandonNetbridge(ctx, nb, es, ss)
 		return nil, fmt.Errorf("engine container: vault: %w", err)
 	}
 
 	return &Container{
 		Vault:     v,
-		Manifold:  manifold.New(fetchTimeout, hostLookup(providers), manifoldCacheTTL, manifold.WithFletcher(config.GetManifold().Fletcher.Enabled)),
+		Manifold:  manifold.New(fetchTimeout, hostLookup(providers), manifoldCacheTTL, manifold.WithCloneFolder(dirs.clones), manifold.WithFletcher(config.GetManifold().Fletcher.Enabled)),
 		Wizard:    wiz,
 		Netbridge: nb,
 		DepTree:   deptree.New(),
+		Surface:   surface.New(dirs.run),
 		Providers: providers,
 
 		netbridgeEvents:    es,
 		netbridgeSnapshots: ss,
 	}, nil
+}
+
+// abandonNetbridge releases what a Netbridge that was built holds when a later
+// step of New fails: its drain, the read model database it opened, and the
+// event and snapshot stores it was given.
+func abandonNetbridge(
+	ctx context.Context,
+	nb netbridge.Netbridge,
+	es io.Closer,
+	ss io.Closer,
+) {
+	_ = nb.Shutdown(ctx)
+	shutdown.CloseAll(es, ss)
+}
+
+// engineDirs are the directories the engines keep their state in.
+type engineDirs struct {
+	events string
+	store  string
+	run    string
+	clones string
+}
+
+func resolveDirs(
+	cfg engineOpts,
+) (engineDirs, error) {
+	events, store, run := paths.Events, paths.Store, paths.Run
+	if cfg.homeDir != "" {
+		events = func() (string, error) { return paths.EventsAt(cfg.homeDir) }
+		store = func() (string, error) { return paths.StoreAt(cfg.homeDir) }
+		run = func() (string, error) { return paths.RunAt(cfg.homeDir) }
+	}
+
+	var dirs engineDirs
+	var err error
+	if dirs.events, err = events(); err != nil {
+		return dirs, fmt.Errorf("events dir: %w", err)
+	}
+	if dirs.store, err = store(); err != nil {
+		return dirs, fmt.Errorf("store dir: %w", err)
+	}
+	if dirs.run, err = run(); err != nil {
+		return dirs, fmt.Errorf("run dir: %w", err)
+	}
+	if dirs.clones, err = dirIn(cfg.homeDir, paths.Clones, paths.ClonesAt); err != nil {
+		return dirs, fmt.Errorf("clones dir: %w", err)
+	}
+
+	return dirs, nil
+}
+
+func dirIn(
+	homeDir string,
+	usual func() (string, error),
+	at func(
+		homeDir string,
+	) (string, error),
+) (string, error) {
+	if homeDir == "" {
+		return usual()
+	}
+	return at(homeDir)
 }
 
 func wizardOptions(

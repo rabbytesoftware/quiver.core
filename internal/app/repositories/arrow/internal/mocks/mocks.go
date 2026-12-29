@@ -7,27 +7,31 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
-// MockCQRS is a test double for arrowstore.Store.
 type MockCQRS struct {
-	ListFn              func(ctx context.Context, userInstalled *bool) ([]models.ArrowView, error)
-	GetFn               func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
-	GetDetailFn         func(ctx context.Context, ns domain.Namespace) (*models.ArrowDetailView, error)
-	GetManifestFn       func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
-	ResolveManifestFn   func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
-	ResolveCataloguedFn func(ctx context.Context, ns domain.Namespace) (domain.Namespace, error)
-	SearchFn            func(ctx context.Context, q models.SearchQuery) ([]models.CatalogHit, error)
-	ProjectFn           func(ctx context.Context, arrow domain.Arrow) error
-	ProjectForgetFn     func(ctx context.Context, arrow domain.Arrow) error
-	NeedsVersionCheckFn func(ctx context.Context, ns domain.Namespace, lastCheckedAt time.Time) (bool, error)
-	ResolveInstallFn    func(ctx context.Context, ns domain.Namespace) (domain.Namespace, *domain.Arrow, error)
-	ResolveAdoptionFn   func(ctx context.Context, ns domain.Namespace, resolvedRef string) (arrowstore.Adoption, error)
-	CheckDriftFn        func(ctx context.Context, arrow domain.Arrow) (*domain.Available, bool)
-	CachedAtCommitFn    func(ctx context.Context, identity domain.Namespace, target domain.Available) (*domain.Arrow, vault.ManifestFile, bool)
-	RecordAbsentCalls   []domain.Available
-	KnownAbsentFn       func(ctx context.Context, identity domain.Namespace, target domain.Available) bool
+	ListFn                 func(ctx context.Context, userInstalled *bool) ([]models.ArrowView, error)
+	GetFn                  func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
+	GetDetailFn            func(ctx context.Context, ns domain.Namespace) (*models.ArrowDetailView, error)
+	GetManifestFn          func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
+	ResolveManifestFn      func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
+	KnownStarsFn           func(ctx context.Context, ns domain.Namespace) (*int, time.Time)
+	ListRepositoryFn       func(ctx context.Context, ns domain.Namespace) ([]domain.Arrow, error)
+	ResolveFoundManifestFn func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
+	ResolveCataloguedFn    func(ctx context.Context, ns domain.Namespace) (domain.Namespace, error)
+	SearchFn               func(ctx context.Context, q models.SearchQuery) ([]models.CatalogHit, error)
+	ProjectFn              func(ctx context.Context, arrow domain.Arrow) error
+	ProjectForgetFn        func(ctx context.Context, arrow domain.Arrow) error
+	HeldChannelsFn         func(ctx context.Context, ns domain.Namespace) ([]manifold.ChannelInfo, bool)
+	NeedsVersionCheckFn    func(ctx context.Context, ns domain.Namespace, lastCheckedAt time.Time) (bool, error)
+	ResolveInstallFn       func(ctx context.Context, ns domain.Namespace) (domain.Namespace, *domain.Arrow, error)
+	ResolveAdoptionFn      func(ctx context.Context, ns domain.Namespace, resolvedRef string) (arrowstore.Adoption, error)
+	CheckDriftFn           func(ctx context.Context, arrow domain.Arrow) (*domain.Available, bool)
+	CachedAtCommitFn       func(ctx context.Context, identity domain.Namespace, target domain.Available) (*domain.Arrow, vault.ManifestFile, bool)
+	RecordAbsentCalls      []domain.Available
+	KnownAbsentFn          func(ctx context.Context, identity domain.Namespace, target domain.Available) bool
 }
 
 func (m *MockCQRS) List(
@@ -80,6 +84,16 @@ func (m *MockCQRS) ResolveManifest(
 	return nil, nil
 }
 
+func (m *MockCQRS) ResolveFoundManifest(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	if m.ResolveFoundManifestFn != nil {
+		return m.ResolveFoundManifestFn(ctx, ns)
+	}
+	return nil, nil
+}
+
 func (m *MockCQRS) ResolveCatalogued(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -118,6 +132,20 @@ func (m *MockCQRS) ProjectForget(
 		return m.ProjectForgetFn(ctx, arrow)
 	}
 	return nil
+}
+
+func (m *MockCQRS) Wait() {}
+
+func (m *MockCQRS) Stop() {}
+
+func (m *MockCQRS) HeldChannels(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]manifold.ChannelInfo, bool) {
+	if m.HeldChannelsFn != nil {
+		return m.HeldChannelsFn(ctx, ns)
+	}
+	return nil, false
 }
 
 func (m *MockCQRS) NeedsVersionCheck(
@@ -191,4 +219,24 @@ func (m *MockCQRS) RecordAbsent(
 	target domain.Available,
 ) {
 	m.RecordAbsentCalls = append(m.RecordAbsentCalls, target)
+}
+
+func (m *MockCQRS) KnownStars(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*int, time.Time) {
+	if m.KnownStarsFn != nil {
+		return m.KnownStarsFn(ctx, ns)
+	}
+	return nil, time.Time{}
+}
+
+func (m *MockCQRS) ListRepository(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domain.Arrow, error) {
+	if m.ListRepositoryFn != nil {
+		return m.ListRepositoryFn(ctx, ns)
+	}
+	return nil, nil
 }

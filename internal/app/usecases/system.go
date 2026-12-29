@@ -7,12 +7,17 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
 type SystemUsecase interface {
 	Shutdown(
 		ctx context.Context,
 	) (models.ShutdownInfo, error)
+
+	Platform(
+		ctx context.Context,
+	) domain.OS
 }
 
 type systemUsecase struct {
@@ -43,4 +48,10 @@ func (u *systemUsecase) Shutdown(
 	u.stop()
 
 	return info, nil
+}
+
+func (u *systemUsecase) Platform(
+	_ context.Context,
+) domain.OS {
+	return domain.CurrentOS()
 }

@@ -45,6 +45,8 @@ All JSON responses share a single envelope. The same struct serialises mutation,
 | `success` | bool | `true` | `true` | `false` |
 | `error` | string\|null | omitted | omitted | error message |
 | `namespace` | string | resource ns | omitted | resource ns (if known) |
+| `code` | string | omitted | omitted | stable name of the error (if it has one) |
+| `detail` | object | omitted | omitted | what the error is about (if it says) |
 | `data` | any | omitted | result body | omitted |
 
 Examples:
@@ -64,7 +66,7 @@ Query (read success):
 Error (any verb):
 
 ```json
-{ "success": false, "error": "not found", "namespace": "github.com/valve/steamcmd" }
+{ "success": false, "error": "not found", "code": "not_found", "namespace": "github.com/valve/steamcmd" }
 ```
 
 Two endpoints break the envelope by design and are noted inline in the catalog:
@@ -76,22 +78,40 @@ Two endpoints break the envelope by design and are noted inline in the catalog:
 
 ## 4. Error Format
 
-The HTTP layer maps app-layer sentinel errors to status codes via `apierr.StatusAndMessage`. The use case layer returns wrapped sentinels (`errors.Is`-friendly); the API layer translates them.
+`libs.WriteFailure` answers an error a use case returned. `apperrors.Describe` finds its row in one table, in `internal/app/errors/describe.go`, and gives the code, the sentence and the detail. `apierr.FailureOf` adds the HTTP status of that code. Both name a code by its constant in `internal/app/errors/codes.go`. The use case layer returns wrapped sentinels (`errors.Is`-friendly); the first row of the table that matches wins.
 
-| Sentinel | HTTP Status | `error` field |
-|---|---|---|
-| `ErrNotFound` | 404 | `"not found"` |
-| `ErrAlreadyExists` | 409 | `"already exists"` |
-| `ErrStateViolation` | 422 | `"state violation"` |
-| `ErrMethodNotFound` | 404 | `"method not found"` |
-| `ErrFetchFailed` | 502 | `"fetch failed"` |
-| `ErrInvalidNamespace` | 400 | `"invalid namespace"` |
-| `ErrDependentsExist` | 422 | `"other arrows depend on this arrow"` |
-| `ErrPlatformNotSupported` | 422 | `"no target for the current platform"` |
-| `ErrMissingVariable` | 422 | `"required variable not provided"` |
-| `ErrInvalidManifest` | 422 | `"invalid manifest"` |
-| `deptree.ErrCyclicDependency` | 409 | `"cyclic dependency"` |
-| anything else | 500 | `"internal error"` |
+Clients read `code`. It never changes once released. `error` is for people and may change.
+
+| Sentinel | HTTP status | `code` | `error` |
+|---|---|---|---|
+| `ErrNotFound` | 404 | `not_found` | `"not found"` |
+| `ErrAlreadyExists` | 409 | `already_exists` | `"already exists"` |
+| `ErrStateViolation` | 422 | `state_violation` | what was refused and the state, as `"cannot stop: arrow is ready"`, or `"state violation"` |
+| `ErrMethodNotFound` | 404 | `method_not_found` | `"method not found"` |
+| `ErrFetchFailed` | 502 | `fetch_failed` | `"fetch failed"`, `"fetch failed: the repository is too large"` or `"fetch failed: the manifest is too large"` |
+| `ErrInvalidNamespace` | 400 | `invalid_namespace` | `"invalid namespace"` |
+| `ErrDependentsExist` | 422 | `dependents_exist` | `"other arrows depend on this arrow"` |
+| `ErrPlatformNotSupported` | 422 | `platform_not_supported` | `"no target for the current platform"` |
+| `ErrMissingVariable` | 422 | `missing_variable` | the whole error text, which names the variable |
+| `ErrReservedVariable` | 400 | `reserved_variable` | the whole error text, which names the variable, setting or channel |
+| `ErrInvalidConfig` | 422 | `invalid_config` | the whole error text, which names the variable, setting or channel |
+| `ErrInvalidManifest` | 422 | `invalid_manifest` | `"invalid manifest"` |
+| `ErrChannelNotFound` | 400 | `channel_not_found` | the whole error text, which names the variable, setting or channel |
+| `deptree.ErrCyclicDependency` | 409 | `cyclic_dependency` | `"cyclic dependency"` |
+| `ErrInvalidPairingCode` | 400 | `invalid_pairing_code` | `"invalid or expired pairing code"` |
+| `ErrUnauthorized` | 401 | `unauthorized` | `"unauthorized"` |
+| `ErrNoSurface` | 503 | `no_surface` | `"arrow has no open surface"` |
+| `ErrExecutionSuperseded` | 500 | `execution_superseded` | `"internal error"` |
+| `ErrStateUnreadable` | 500 | `state_unreadable` | `"the state of this arrow can't be read; remove the arrow and add it again"`; `detail.namespaces` names it |
+| anything else | 500 | `internal` | `"internal error"` |
+
+`detail` is present when the error says what it is about: any error with a `Detail()` method fills it. `dependents_exist` has `{"namespaces": [...]}`, the arrows that need this one.
+
+A 5xx is logged with its whole chain, because the answer holds only a constant sentence. `no_surface` is a 503 but its chain isn't logged: an arrow without an open window is an expected state. The request log (§5) still has its line for every request. A 4xx already tells the caller what was wrong and isn't logged. When the client gave its request up, a failure with `context canceled` is no fault either: nobody reads the answer, so it has the status 499 and no body, and its chain isn't logged. The same failure while the client still waits is `internal`.
+
+A request the handler refuses by itself, such as a malformed body, is answered with `libs.WriteErr` and has no `code`. Neither has the 404 of a route that doesn't exist, which is how a client tells an older Core from a missing arrow. A missing or malformed bearer token does have one: `unauthorized`, like a token Core doesn't know, with a sentence of its own.
+
+The provider and manifold layers have sentinels of their own. The arrow repository turns them into app-layer ones where it resolves a manifest, so a repository without a manifest answers `not_found`, an invalid one `invalid_manifest`, and a remote that can't be read `fetch_failed`. Where a row's next version is resolved, an unknown failure is `fetch_failed` too, because reading a manifest is a request to a remote.
 
 Validation endpoints (`POST /arrow/{ns}/manifest/validate`, `POST /collection/{ns}/manifest/validate`) are special: when the manifest is structurally parseable but fails rule validation, the response is **422** with the **query envelope** (`success: false`, `data: ValidationResult`) — not the error envelope. Callers read `data.errors[]` for the field-level rule failures.
 
@@ -107,7 +127,7 @@ The `apierr` package additionally exposes constructors for the full 4xx/5xx rang
 |---|---|
 | `RequestLogger` | Wraps the handler chain, logs method/path/status/latency/client IP at info (2xx/3xx), warn (4xx), or error (5xx). Emits structured slog records with `type=http_request`. |
 | `RequestTimer` | Stashes `time.Now()` in the gin context under `request_start_time` for downstream consumers (currently informational). |
-| `RequestRecovery` | Catches panics, logs them with `type=panic_recovery`, and aborts with 500. |
+| `RequestRecovery` | Catches panics, logs them with `type=panic_recovery`, and aborts with 500. `http.ErrAbortHandler` is re-panicked so net/http drops the connection: a proxied body cut off mid-copy (an arrow dying mid-response under `/v0/ui`) reaches the client as a transport error, never as a complete-looking truncated body. |
 
 A shared `middleware.Upgrader` (gorilla/websocket) is exposed for WS handlers; in v0 it accepts all origins (no auth).
 
@@ -199,8 +219,10 @@ The DTO (`ArrowDetailDTO`) carries: `namespace`, `name`, `description`, `license
 | `generator` | Heuristics that produced the manifest, e.g. `fletcher/1` |
 | `confidence` | `high` \| `medium` \| `low` |
 | `warnings` | Omitted when empty; any of `assumed_arch`, `emulated`, `windows_exe_unverified`, `name_mismatch`, `unpinned_rolling_tag` |
+| `platforms` | By `os/arch`: the `confidence` on that platform and its own `warnings`, always a list. Omitted for a manifest made before platforms were kept apart |
+| `general_warnings` | The warnings that belong to the whole arrow (`name_mismatch`, `unpinned_rolling_tag`), omitted when empty |
 
-The arrow list items (`GET /arrow`) carry `origin` (always present) and `confidence` (omitted unless the arrow is inferred); discovery search results carry both, each omitted when empty. Search results from the vault lane (arrows Quiver has cached but not catalogued) report them too: the vault index stores the generator name and confidence.
+The arrow list items (`GET /arrow`) carry `origin` (always present) and `confidence` (omitted unless the arrow is inferred); discovery search results carry both, each omitted when empty. All of them also carry `host_confidence`, the level on the machine the daemon runs on, omitted when it isn't known, so a card and the arrow's page say the same. Search results from the vault lane (arrows Quiver has cached but not catalogued) report them too: the vault index stores the generator name and both levels.
 
 **Expose results.** Exposure is reported as ordinary steps of the run. An `_install` or `_update` of an arrow that declares `expose` entries ends with one step of type `expose` per entry (title `Expose <kind> <name>`): `completed` when the entry was placed; `completed` with a `note` (for example `nothing exposed: no executable found`) and no `error` when an `auto` entry resolved to nothing — expected when a manifest declares both a `cli` and a `desktop` `auto` entry and the archive holds only one; `failed`, with the reason in `error`, when Quiver declined it — for example a name owned by another arrow or by the user. A failed `expose` step never fails the run. An `_uninstall` of such an arrow starts with one step of type `unexpose` (`Remove exposed entries`).
 
@@ -236,7 +258,7 @@ Status code: **200 OK** if `valid`, **422 Unprocessable Entity** if not. The 422
 
 ### 6.2 Collection
 
-The Collection resource (formerly named "Quiver" in earlier specs — renamed in PR #168) manages remote arrow catalogs that users can follow. Following a collection caches all of its arrows locally and arranges them under that collection's umbrella. Internally the route group is registered under a package aliased as `quivers`, but the URL prefix and the public spec name are both `collection`.
+The Collection resource (formerly named "Quiver" in earlier specs — renamed in PR #168) manages remote arrow catalogs that users can follow. Following a collection warms the manifest cache of all of its arrows but does not add them to the catalog (the user's library); an arrow enters the catalog only when the user adds or installs it. Internally the route group is registered under a package aliased as `quivers`, but the URL prefix and the public spec name are both `collection`.
 
 | Method | Path | Summary | Async? |
 |---|---|---|---|
@@ -250,11 +272,11 @@ The Collection resource (formerly named "Quiver" in earlier specs — renamed in
 
 #### POST /collection/{ns}/follow — Follow
 
-Follows the collection identified by `{ns}`. The use case layer fetches the collection manifest, then iterates its arrow list — local arrows are seeded into the registry, remote arrows are resolved against their upstream. Per-arrow failures are recorded in the collection's `failed_arrows` list (visible in the detail response) but do not abort the follow operation. `Content-Type` is unused — no request body. Returns **201 Created**. Errors: 404 (collection manifest not found), 409 (already followed), 500.
+Follows the collection identified by `{ns}`. The use case layer fetches the collection manifest, then iterates its arrow list — each arrow's manifest is resolved into the vault cache; none is written to the arrow catalog. Per-arrow failures are recorded in the collection's `failed_arrows` list (visible in the detail response) but do not abort the follow operation. `Content-Type` is unused — no request body. Returns **201 Created**. Errors: 404 (collection manifest not found), 409 (already followed), 500.
 
 #### DELETE /collection/{ns}/follow — Unfollow
 
-Stops following the collection. The cached arrows remain in the registry; only the follow relationship is removed. Returns **200 OK**. Errors: 404 (not followed), 500.
+Stops following the collection; only the follow relationship is removed. Returns **200 OK**. Errors: 404 (not followed), 500.
 
 #### GET /collection — List
 
@@ -305,6 +327,24 @@ Returns **202 Accepted** with the mutation envelope as soon as the use case laye
 
 Pure WebSocket endpoints — `dispatch` is not used because there is no REST equivalent. The handler upgrades unconditionally and pushes `ArrowRuntimeDTO` for matching events. The namespace path acts as a **glob filter** — `*` and `?` patterns are honoured by the broadcaster's filter system (see `internal/api/ws/filter.go`). The DTO carries `namespace`, `state`, `active_run`, and `last_return`. A plain (non-upgraded) `GET` answers the same DTO as a snapshot, and adds `settling: true` for a row whose update has not committed yet ([manifests/v0/versioning.md §8](manifests/v0/versioning.md)). `settling` is a REST-only field: WebSocket events never carry it, so an idle decision (such as the CLI stopping a daemon it booted) must use the REST runtime read. See [websocket.md](websocket.md) for connection semantics, ping/pong, and DTO field details.
 
+### 6.3.1 UI
+
+Registered from `internal/api/v0/endpoints/ui/routes.go`. Serves the interface an arrow opened with the `ui` node of a `run` step ([surface.md](surface.md)).
+
+| Method | Path | Summary |
+|---|---|---|
+| ANY | `/ui/{ns}/*path` | Proxy the arrow's open surface |
+
+Behind the same bearer gate as the rest of `/v0`: enforced when the daemon is bound to `tcp://`, a no-op on `unix://`. No extra TCP listener exists for the interface; it rides the daemon's own. Any method is accepted. The `/v0/ui/{ns}` prefix is stripped before the request reaches the surface and the query string is forwarded as net/http sanitises it (parameters it cannot parse, such as ones containing a semicolon, are dropped). WebSocket upgrades ride the same route. `Authorization` and `Cookie` headers are removed before the request reaches the arrow. `{ns}` is resolved through the runtime (`GetRuntime`), so a refless namespace reaches the preferred row like the other routes. A `static` surface answers only `GET` and `HEAD` (405 otherwise).
+
+| Status | When |
+|---|---|
+| (the arrow's own) | Surface open and answering |
+| 404 | Unknown arrow |
+| 502 | The arrow's socket does not answer (`arrow surface unavailable`) |
+| 503 | The arrow has no open surface (no run opened one, or the run that did has exited) |
+| 500 | Any other failure opening the surface |
+
 ### 6.4 Search
 
 Registered from `internal/api/v0/endpoints/search/routes.go`.
@@ -321,7 +361,11 @@ Registered from `internal/api/v0/endpoints/search/routes.go`.
 
 **OS filter.** `os` selects arrows whose compiled targets include that platform, in both lanes. The discovery stream applies the same rule to its own results through `?os=` on the WebSocket, so passing the same value to both keeps them consistent.
 
-**Stream vs. re-query.** Every result a discovery pass streams has been written to the vault index before it is emitted, so the re-query for the same text (same `os`, `limit` large enough for the result set) returns it, keyed by the same bare `namespace`. The stream is unranked and its rows describe only what the pass knew; clients replace it with the re-query once the stream closes. A contract test (`internal/api/v0/dto/search_contract_test.go`) pins the shared key.
+**Stream vs. re-query.** Every result a discovery pass streams has been written to the vault index before it is emitted, so the re-query for the same text (same `os`, `limit` large enough for the result set) returns it, keyed by the same bare `namespace`. The stream is unranked and its rows describe only what the pass knew; clients replace it with the re-query once the stream closes. `known` is true when the arrow is already on this machine, in the catalog or as a manifest in the vault index, so every `GET /search` result has it. A client that shows a streamed row over its own list keeps its own row when `known` is true. `installed` is narrower: the catalog holds the arrow. `provenance` is empty when the pass doesn't know it, and `compatible_os` is what the last compile found; the install resolves it again. A contract test (`internal/api/v0/dto/search_contract_test.go`) pins the shared key.
+
+**One shape for both.** A streamed result is built as the same `models.SearchResult` the search builds and goes through the same mapper, so the two cannot drift apart. In a streamed result `installed` follows the catalog alone, never `known`: every pass indexes what it proves, so an arrow somebody only looked at last week is known and still not installed. An arrow the catalog holds is `installed` with no `provenance`, because the pass cannot tell whether it was installed directly, as a dependency or through a followed collection; `seen` there would be a downgrade no client could notice. Every other streamed arrow is `seen`, an arrow of a followed collection included: following one caches its arrows in the vault without catalog rows, and only the search compares them with the followed collections. The home shelves follow the same rule.
+
+**Stars.** `stars` is the number of stars the repository has on its host. It is left out when nobody has learned it, and never sent as 0 in its place. An arrow in the catalog answers with the number on its own row, every other one with the number the search that found it reported. The number adds a small boost to the ranking, never enough to pass an exact name.
 
 #### 6.4.1 Home
 
@@ -372,6 +416,7 @@ Registered from `internal/api/v0/endpoints/system/routes.go`.
 | GET | `/system/path` | Report whether `~/.quiver/bin` is on `PATH` | Sync |
 | POST | `/system/path` | Put `~/.quiver/bin` on `PATH` (explicit user action) | Sync |
 | POST | `/system/shutdown` | Ask the daemon to shut down gracefully and return the process to wait for | Sync |
+| GET | `/system/platform` | Name the machine the daemon runs on | Sync |
 
 #### GET /system/path — PATH status
 
@@ -397,6 +442,14 @@ Errors: 500.
 Asks the daemon to leave through the same graceful sequence a SIGTERM takes it through. Returns **200 OK** with a `ShutdownDTO` (`pid`, `exe`, `args`) naming the process that is going away, so the caller can wait for that pid and the socket to disappear and then start the same command again. It is what `quiver self-update` uses to replace the daemon's binary. Over `tcp://` it needs a bearer token like every other route.
 
 Errors: 422 (the daemon was built without a way to stop itself), 500.
+
+#### GET /system/platform: the daemon's machine
+
+Returns **200 OK** with `{"platform": "linux/amd64"}`, the operating system and architecture the daemon runs on, in the names a manifest's targets, `compatible_os` and `inference.platforms` use. A client on another machine reads it to know which of an arrow's platforms is the one that counts.
+
+### 6.7 Console
+
+`GET /console/logs` (WebSocket), `GET /console/commands` and `POST /console/exec` (NDJSON stream), behind the same bearer gate as every other route. See [console.md](console.md). `GET /versions` also reports `commit`, `built_at`, `channel` and `features` (`console.v1`).
 
 ---
 
@@ -427,10 +480,12 @@ Errors: 422 (the daemon was built without a way to stop itself), 500.
 | `POST /v0/runtime/{ns}/{method}` | **Async** | **202** (200 when there is nothing to do: `install` of an installed arrow, `update` with nothing newer) |
 | `GET /v0/runtime` | WS only | 101 (Switching Protocols) |
 | `GET /v0/runtime/{ns}` | WS only | 101 |
+| `ANY /v0/ui/{ns}/*path` | Proxy | the arrow's own status; 404 / 502 / 503 as in §6.3.1 |
 | `GET /v0/health` | Sync | 200 |
 | `GET /v0/system/path` | Sync | 200 |
 | `POST /v0/system/path` | Sync | 200 |
 | `POST /v0/system/shutdown` | Sync | 200 |
+| `GET /v0/system/platform` | Sync | 200 |
 
 Async endpoints return immediately after the use case layer accepts the command. The client observes execution progress by connecting to the WebSocket feed at `/v0/runtime` or `/v0/runtime/{ns}` ([websocket.md](websocket.md)).
 
@@ -462,8 +517,8 @@ sequenceDiagram
         Domain-->>UC: result or sentinel error
         UC-->>H: result or sentinel error
         alt error
-            H->>H: apierr.StatusAndMessage(err)
-            H-->>Client: libs.WriteErr(status, msg, ns)
+            H->>H: libs.WriteFailure(err, ns)
+            H-->>Client: status, code, error, detail
         else mutation success
             H-->>Client: libs.WriteMutationOK(status, ns)
         else query success
@@ -478,7 +533,7 @@ For async lifecycle methods, the response is decoupled from the actual execution
 flowchart LR
     A[Client: POST /v0/runtime/ns/install] --> B[Handler dispatches to UsecaseRuntime]
     B --> C{Sentinel error?}
-    C -- yes --> E[apierr.StatusAndMessage<br/>libs.WriteErr]
+    C -- yes --> E[libs.WriteFailure]
     C -- no --> S{Work started?}
     S -- no --> N[200 OK<br/>idempotent no-op,<br/>no runtime event]
     S -- yes --> D[202 Accepted<br/>mutation envelope]

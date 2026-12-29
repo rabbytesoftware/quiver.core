@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	goruntime "runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -51,6 +52,8 @@ const (
 	EventKindStepFailed    = models.EventKindStepFailed
 	EventKindPID           = models.EventKindPID
 	EventKindEnded         = models.EventKindEnded
+	EventKindSurface       = models.EventKindSurface
+	EventKindSurfaceClosed = models.EventKindSurfaceClosed
 )
 
 var (
@@ -205,7 +208,14 @@ func (w *wizard) Start(
 	// survives by default. A surviving execution is counted in neither w.wg
 	// nor w.shutdownCtx's cancellation, so Shutdown neither waits for it nor
 	// asks it to exit.
-	oneShot := IsOneShotMethod(req.Method)
+	//
+	// An execution that holds a ui surface is the exception: its interface is
+	// reached only through this daemon's proxy and crash recovery cannot hand
+	// the surface to the next daemon (RecordDetached drops the execution, and
+	// with it the surface and the pid a stop would signal). Surviving would
+	// leave an arrow app running that nothing can reach or stop, so it ends
+	// with the daemon, like a one-shot method.
+	oneShot := IsOneShotMethod(req.Method) || opensSurface(req.Steps)
 	if oneShot {
 		w.wg.Add(1)
 	}
@@ -318,6 +328,16 @@ func (w *wizard) enterProbe() error {
 	w.wg.Add(1)
 
 	return nil
+}
+
+// opensSurface reports whether any of steps gives its run an interface.
+func opensSurface(steps []domainstep.Step) bool {
+	for _, s := range steps {
+		if run, ok := s.(domainstep.RunStep); ok && run.UI != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // IsOneShotMethod reports whether method is one of the four one-shot
@@ -444,7 +464,36 @@ func (w *wizard) executeStep(
 		return ErrUnknownStepType
 	}
 
-	return fn(ctx, stepRequest(req, emit), s)
+	sr := stepRequest(req, emit)
+	if err := w.provisionApp(ctx, &sr, s); err != nil {
+		return err
+	}
+	return fn(ctx, sr, s)
+}
+
+// provisionApp gives a run step that names ${ARROW_APP} the executable of the
+// app the arrow exposed. It fails the step, with a message saying why, when
+// there is none, instead of starting a command with an empty path.
+func (w *wizard) provisionApp(
+	ctx context.Context,
+	sr *wizstep.Request,
+	s domainstep.Step,
+) error {
+	run, ok := s.(domainstep.RunStep)
+	if !ok || !strings.Contains(run.Command.Resolve(sr.OSArch.String()), "${"+domain.VarArrowApp+"}") {
+		return nil
+	}
+	app, err := w.shelf.AppEntry(ctx, sr.WorkDir)
+	if err != nil {
+		return fmt.Errorf("start: %w", err)
+	}
+	vars := make(map[string]string, len(sr.Vars)+1)
+	for k, v := range sr.Vars {
+		vars[k] = v
+	}
+	vars[domain.VarArrowApp] = app
+	sr.Vars = vars
+	return nil
 }
 
 func stepRequest(

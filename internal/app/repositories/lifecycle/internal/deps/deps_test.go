@@ -2009,3 +2009,76 @@ func TestStopIfRunning(t *testing.T) {
 		})
 	}
 }
+
+func TestRuntimeInstall_MarksTheArrowUserInstalledFirst(t *testing.T) {
+	var marked domain.Namespace
+	a := &mocks.MockArrow{
+		ExistsFn: func(_ context.Context, _ domain.Namespace) (bool, error) { return true, nil },
+		MarkUserInstalledFn: func(_ context.Context, ns domain.Namespace) error {
+			marked = ns
+			return nil
+		},
+	}
+	uc := newUC(a, &mocks.MockRuntime{}, &mocks.MockGraph{})
+
+	_, _ = uc.Install(context.Background(), "test/arrow@v1", nil)
+
+	if marked != "test/arrow@v1" {
+		t.Fatalf("expected test/arrow@v1 to be marked user-installed, got %q", marked)
+	}
+}
+
+func TestRuntimeInstall_MarkUserInstalledError(t *testing.T) {
+	expected := errors.New("mark error")
+	a := &mocks.MockArrow{
+		ExistsFn:            func(_ context.Context, _ domain.Namespace) (bool, error) { return true, nil },
+		MarkUserInstalledFn: func(_ context.Context, _ domain.Namespace) error { return expected },
+	}
+	uc := newUC(a, &mocks.MockRuntime{}, &mocks.MockGraph{})
+
+	if _, err := uc.Install(context.Background(), "test/arrow@v1", nil); !errors.Is(err, expected) {
+		t.Fatalf("expected %v, got %v", expected, err)
+	}
+}
+
+func TestUninstall_NamesTheDependents(
+	t *testing.T,
+) {
+	dependents := []domain.Namespace{"github.com/acme/site@stable", "github.com/acme/shop@stable"}
+	g := &mocks.MockGraph{
+		HasDependentsFn: func(context.Context, domain.Namespace, domain.Namespace) (bool, error) {
+			return true, nil
+		},
+		GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
+			return dependents, nil
+		},
+	}
+
+	err := newUC(&mocks.MockArrow{}, &mocks.MockRuntime{}, g).Uninstall(t.Context(), "test/arrow@v1", nil)
+
+	require.ErrorIs(t, err, apperrors.ErrDependentsExist)
+	var affected *apperrors.AffectedArrowsError
+	require.ErrorAs(t, err, &affected)
+	assert.Equal(t, map[string]any{
+		"namespaces": []string{"github.com/acme/site@stable", "github.com/acme/shop@stable"},
+	}, affected.Detail())
+}
+
+func TestUninstall_DependentsUnreadable(
+	t *testing.T,
+) {
+	broken := errors.New("store error")
+	g := &mocks.MockGraph{
+		HasDependentsFn: func(context.Context, domain.Namespace, domain.Namespace) (bool, error) {
+			return true, nil
+		},
+		GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
+			return nil, broken
+		},
+	}
+
+	err := newUC(&mocks.MockArrow{}, &mocks.MockRuntime{}, g).Uninstall(t.Context(), "test/arrow@v1", nil)
+
+	assert.ErrorIs(t, err, broken)
+	assert.NotErrorIs(t, err, apperrors.ErrDependentsExist)
+}

@@ -5,11 +5,15 @@ package process
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/windows"
 
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 )
@@ -205,6 +209,53 @@ func TestWindowsProcess_WithoutShellWrap_LeavesCmdLineEmpty(t *testing.T) {
 	}
 }
 
+// A step's shell must not get a console window of its own: with a daemon that
+// has no console (started detached, as self-update starts one) Windows gives
+// every console child a new, visible one.
+func TestWindowsProcess_StepsAreCreatedWithoutAConsoleWindow(t *testing.T) {
+	testCases := []struct {
+		name      string
+		shellWrap bool
+		command   []string
+	}{
+		{name: "shell wrapped", shellWrap: true, command: []string{"exit 0"}},
+		{name: "direct", command: []string{"cmd.exe", "/C", "exit 0"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			config := models.NewConfig(tc.command)
+			config.ShellWrap = tc.shellWrap
+
+			proc, err := newProcess(context.Background(), config)
+			if err != nil {
+				t.Fatalf("newProcess() error = %v", err)
+			}
+			t.Cleanup(func() { _ = proc.Close() })
+
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			if err := proc.Wait(ctx); err != nil {
+				t.Fatalf("Wait() error = %v", err)
+			}
+
+			attrs := proc.(*windowsProcess).cmd.SysProcAttr
+			if attrs == nil || attrs.CreationFlags&windows.CREATE_NO_WINDOW == 0 {
+				t.Errorf("SysProcAttr = %+v, want CREATE_NO_WINDOW set", attrs)
+			}
+			if attrs != nil && attrs.HideWindow {
+				t.Error("HideWindow is set, which would hide the window of a GUI program a step starts")
+			}
+		})
+	}
+}
+
+func TestNoWindowAttrs_AreNeverShared(t *testing.T) {
+	if noWindowAttrs() == noWindowAttrs() {
+		t.Fatal("two calls returned the same *SysProcAttr, so one step could change another's")
+	}
+}
+
 // Pinned against the real escaper rather than a copy of it: this is the
 // transformation the fix exists to avoid, and the backslashes it inserts are
 // exactly what ends up inside the path cmd then fails to find.
@@ -216,5 +267,86 @@ func TestWindowsShellCommandLine_GoEscapingWouldMangleTheProbe(t *testing.T) {
 	}
 	if got := windowsShellCommandLine([]string{desktopProbe}); strings.Contains(got, `\"`) {
 		t.Errorf("windowsShellCommandLine() = %s, want the command's own quotes left alone", got)
+	}
+}
+
+// childOf returns the PID of a direct child of parent, or 0 when it has none.
+func childOf(t *testing.T, parent int) int {
+	t.Helper()
+
+	script := "(Get-CimInstance Win32_Process -Filter 'ParentProcessId=" + strconv.Itoa(parent) + "' | Select-Object -First 1).ProcessId"
+	out, err := exec.Command("powershell", "-NoProfile", "-Command", script).Output()
+	if err != nil {
+		t.Fatalf("listing children of %d: %v", parent, err)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(out)))
+	return pid
+}
+
+func pidRunning(t *testing.T, pid int) bool {
+	t.Helper()
+
+	out, err := exec.Command("tasklist", "/FI", "PID eq "+strconv.Itoa(pid), "/NH").Output()
+	if err != nil {
+		t.Fatalf("tasklist: %v", err)
+	}
+	return strings.Contains(string(out), " "+strconv.Itoa(pid)+" ")
+}
+
+// A shell-wrapped step is cmd.exe /C <command>, so the program the step runs
+// is a child of cmd. Stopping the step has to take that child with it, or it
+// outlives its run: an arrow's ui server would keep running, unreachable.
+func TestWindowsProcess_Stop_KillsTheWholeTree(t *testing.T) {
+	config := models.NewConfig([]string{"ping -n 120 127.0.0.1 >nul"})
+	config.ShellWrap = true
+
+	proc, err := newProcess(context.Background(), config)
+	if err != nil {
+		t.Fatalf("newProcess() error = %v", err)
+	}
+	t.Cleanup(func() { _ = proc.Close() })
+
+	var child int
+	deadline := time.Now().Add(15 * time.Second)
+	for child == 0 && time.Now().Before(deadline) {
+		child = childOf(t, proc.PID())
+		time.Sleep(200 * time.Millisecond)
+	}
+	if child == 0 {
+		t.Fatal("the shell never started its child")
+	}
+	t.Cleanup(func() { _ = exec.Command("taskkill", "/F", "/PID", strconv.Itoa(child)).Run() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := proc.Stop(ctx); err != nil {
+		t.Fatalf("Stop() error = %v", err)
+	}
+
+	deadline = time.Now().Add(10 * time.Second)
+	for pidRunning(t, child) && time.Now().Before(deadline) {
+		time.Sleep(200 * time.Millisecond)
+	}
+	if pidRunning(t, child) {
+		t.Errorf("child %d outlived Stop: only the shell was killed", child)
+	}
+}
+
+func TestIsAlive_FollowsTheProcess(t *testing.T) {
+	cmd := exec.Command("ping", "-n", "120", "127.0.0.1")
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	pid := cmd.Process.Pid
+	if !isAlive(pid) {
+		t.Errorf("isAlive(%d) = false for a running process", pid)
+	}
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	if isAlive(pid) {
+		t.Errorf("isAlive(%d) = true after the process ended", pid)
+	}
+	if isAlive(0) || isAlive(-1) {
+		t.Error("isAlive must refuse a non positive pid")
 	}
 }

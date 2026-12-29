@@ -110,6 +110,12 @@ const docTemplate = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "Invalid namespace",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
                     "404": {
                         "description": "Not Found",
                         "schema": {
@@ -396,6 +402,12 @@ const docTemplate = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "Invalid namespace",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
                     "404": {
                         "description": "Arrow not found",
                         "schema": {
@@ -447,6 +459,12 @@ const docTemplate = `{
                                     }
                                 }
                             ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid namespace",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
                         }
                     },
                     "404": {
@@ -553,6 +571,12 @@ const docTemplate = `{
                                     }
                                 }
                             ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid namespace",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
                         }
                     },
                     "404": {
@@ -761,6 +785,12 @@ const docTemplate = `{
                                     }
                                 }
                             ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid namespace",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
                         }
                     },
                     "404": {
@@ -1425,6 +1455,122 @@ const docTemplate = `{
                 }
             }
         },
+        "/console/commands": {
+            "get": {
+                "description": "Returns the runnable commands that carry the console annotation along with all their ancestors.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "console"
+                ],
+                "summary": "List the commands the console may run",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/libs.QueryResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/dto.ConsoleCommandsDTO"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        "/console/exec": {
+            "post": {
+                "description": "Runs a line against the daemon's own CLI tree and streams newline-delimited JSON: ` + "`" + `out` + "`" + ` frames, then exactly one ` + "`" + `exit` + "`" + ` frame. Only commands marked for the console run (403 otherwise). The line is split on spaces and never reaches a shell; quoting is not supported. At most 4 commands run at once (429), each limited to 10 minutes and 256 KiB of output.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/x-ndjson"
+                ],
+                "tags": [
+                    "console"
+                ],
+                "summary": "Run a console command",
+                "parameters": [
+                    {
+                        "description": "The command line, without the leading quiver",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.ConsoleExecRequestDTO"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Stream of out and exit frames"
+                    },
+                    "400": {
+                        "description": "The line is empty, too long or has forbidden characters",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "The command is not available in the console",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "Too many commands are running",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/console/logs": {
+            "get": {
+                "description": "Upgrades to a WebSocket. Replays the last 500 records (or those after ` + "`" + `since` + "`" + `), sends one ` + "`" + `ready` + "`" + ` frame, then every new record. A client that falls behind is disconnected; reconnect with since=\u003clast seq\u003e.",
+                "tags": [
+                    "console"
+                ],
+                "summary": "Stream the daemon's logs",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "default": "info",
+                        "description": "Minimum level: debug, info, warn or error",
+                        "name": "level",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Replay only records with a sequence number above this",
+                        "name": "since",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "101": {
+                        "description": "Switching Protocols"
+                    },
+                    "400": {
+                        "description": "level or since is invalid",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/health": {
             "get": {
                 "description": "Returns {\"status\":\"ok\"} when the daemon is running.",
@@ -1947,6 +2093,44 @@ const docTemplate = `{
                 }
             }
         },
+        "/system/platform": {
+            "get": {
+                "description": "Names the machine this daemon runs on as os/architecture, the same names a manifest's targets and compatible_os use.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "system"
+                ],
+                "summary": "Read the daemon's platform",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/libs.QueryResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/platform.DTO"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/system/shutdown": {
             "post": {
                 "description": "Asks the daemon to leave through its graceful shutdown sequence, the same one a SIGTERM takes it through, and answers before it is gone with the process to wait for: its pid, executable and arguments. A caller that wants to replace the daemon waits for that pid and the socket to disappear, then starts the same command again.\n\nMeant for a local caller (quiver self-update). Over tcp:// it needs a bearer token like every other route.",
@@ -1990,9 +2174,77 @@ const docTemplate = `{
                     }
                 }
             }
+        },
+        "/ui/{ns}/{path}": {
+            "get": {
+                "description": "Reverse-proxies any method and path under the namespace to the arrow's open interface, with the /v0/ui/{ns} prefix stripped and the query string forwarded as net/http sanitises it (unparsable parameters are dropped). WebSocket upgrades ride the same route. Authorization and Cookie headers are never forwarded to the arrow.",
+                "tags": [
+                    "ui"
+                ],
+                "summary": "Serve arrow interface",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Arrow namespace",
+                        "name": "ns",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Path inside the arrow interface",
+                        "name": "path",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Whatever the arrow answers"
+                    },
+                    "404": {
+                        "description": "Arrow not found",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "The arrow interface did not answer",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "503": {
+                        "description": "Arrow has no open interface",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
         }
     },
     "definitions": {
+        "assessment.Assessment": {
+            "type": "object",
+            "properties": {
+                "confidence": {
+                    "type": "string"
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "config.API": {
             "type": "object",
             "properties": {
@@ -2001,29 +2253,17 @@ const docTemplate = `{
                 }
             }
         },
-        "config.ArrowAutoRetry": {
-            "type": "object",
-            "properties": {
-                "enabled": {
-                    "type": "boolean"
-                },
-                "retries": {
-                    "type": "integer",
-                    "minimum": 0
-                }
-            }
-        },
         "config.Arrows": {
             "type": "object",
             "properties": {
-                "auto_retry": {
-                    "$ref": "#/definitions/config.ArrowAutoRetry"
-                },
                 "extract_max_bytes": {
                     "type": "integer",
                     "minimum": 1
                 },
                 "self_update_channel": {
+                    "type": "string"
+                },
+                "star_ttl": {
                     "type": "string"
                 },
                 "version_check_interval": {
@@ -2214,8 +2454,20 @@ const docTemplate = `{
                 "confidence": {
                     "type": "string"
                 },
+                "general_warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "name": {
                     "type": "string"
+                },
+                "platforms": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/assessment.Assessment"
+                    }
                 },
                 "warnings": {
                     "type": "array",
@@ -2614,14 +2866,12 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "outdated": {
-                    "description": "Outdated is true exactly when Available is set.",
                     "type": "boolean"
                 },
                 "resolved_ref": {
                     "type": "string"
                 },
                 "selector_kind": {
-                    "description": "SelectorKind is one of \"pin\", \"channel\", \"constraint\" or \"commit\".",
                     "type": "string",
                     "enum": [
                         "pin",
@@ -2629,6 +2879,9 @@ const docTemplate = `{
                         "constraint",
                         "commit"
                     ]
+                },
+                "stars": {
+                    "type": "integer"
                 },
                 "state": {
                     "type": "string"
@@ -2647,10 +2900,19 @@ const docTemplate = `{
         "dto.ArrowListItemDTO": {
             "type": "object",
             "properties": {
+                "compatible_os": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "confidence": {
                     "type": "string"
                 },
                 "description": {
+                    "type": "string"
+                },
+                "host_confidence": {
                     "type": "string"
                 },
                 "media": {
@@ -2664,6 +2926,9 @@ const docTemplate = `{
                 },
                 "origin": {
                     "type": "string"
+                },
+                "stars": {
+                    "type": "integer"
                 },
                 "tags": {
                     "type": "array",
@@ -2794,13 +3059,25 @@ const docTemplate = `{
         "dto.CollectionArrowDTO": {
             "type": "object",
             "properties": {
+                "confidence": {
+                    "type": "string"
+                },
                 "description": {
                     "type": "string"
+                },
+                "host_confidence": {
+                    "type": "string"
+                },
+                "media": {
+                    "$ref": "#/definitions/domain.ArrowMedia"
                 },
                 "name": {
                     "type": "string"
                 },
                 "namespace": {
+                    "type": "string"
+                },
+                "origin": {
                     "type": "string"
                 },
                 "resolved": {
@@ -2936,6 +3213,42 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "message": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.ConsoleCommandDTO": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "short": {
+                    "type": "string"
+                },
+                "usage": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.ConsoleCommandsDTO": {
+            "type": "object",
+            "properties": {
+                "commands": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.ConsoleCommandDTO"
+                    }
+                }
+            }
+        },
+        "dto.ConsoleExecRequestDTO": {
+            "type": "object",
+            "properties": {
+                "line": {
                     "type": "string"
                 }
             }
@@ -3102,8 +3415,20 @@ const docTemplate = `{
                 "confidence": {
                     "type": "string"
                 },
+                "general_warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "generator": {
                     "type": "string"
+                },
+                "platforms": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/platform.InferenceDTO"
+                    }
                 },
                 "warnings": {
                     "type": "array",
@@ -3254,6 +3579,9 @@ const docTemplate = `{
                         "$ref": "#/definitions/dto.StepProgressDTO"
                     }
                 },
+                "surface": {
+                    "$ref": "#/definitions/dto.SurfaceDTO"
+                },
                 "variables": {
                     "type": "object",
                     "additionalProperties": {
@@ -3266,7 +3594,6 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "compatible_os": {
-                    "description": "CompatibleOS is a denormalised projection of the last compile and is\nadvisory: install-time re-resolution is authoritative.",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -3278,21 +3605,17 @@ const docTemplate = `{
                 "description": {
                     "type": "string"
                 },
+                "host_confidence": {
+                    "type": "string"
+                },
                 "installed": {
-                    "description": "Installed says the catalog holds the arrow, which is the only thing that\nseparates what you have from what you could have. It is narrower than\nKnown and never follows from it: an arrow can be on this machine because\na search once cached its manifest, which installs nothing.",
                     "type": "boolean"
                 },
                 "known": {
-                    "description": "Known says the arrow is already on this machine by either route — the\ncatalog holds it, or the vault index cached its manifest. Every GET\n/v0/search result is known by construction. A client merging streamed\nresults over an already-rendered list must keep its own row when this is\ntrue, or it will overwrite a correct provenance with a less specific one.",
                     "type": "boolean"
                 },
                 "media": {
-                    "description": "Media is the icon/banner pair declared by the manifest.",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/domain.ArrowMedia"
-                        }
-                    ]
+                    "$ref": "#/definitions/domain.ArrowMedia"
                 },
                 "name": {
                     "type": "string"
@@ -3304,7 +3627,6 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "provenance": {
-                    "description": "Provenance is empty when the server cannot say: a streamed result the\ncatalog already holds is known to be yours, but discovery does not know\nwhich provenance your catalog recorded for it.",
                     "type": "string"
                 },
                 "source": {
@@ -3320,7 +3642,6 @@ const docTemplate = `{
                     }
                 },
                 "versions": {
-                    "description": "Versions are the refs known locally, not every ref that exists upstream.",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -3372,6 +3693,23 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.SurfaceDTO": {
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "type": "string"
+                },
+                "path": {
+                    "type": "string"
+                },
+                "ready": {
+                    "type": "boolean"
+                },
+                "title": {
                     "type": "string"
                 }
             }
@@ -3483,6 +3821,13 @@ const docTemplate = `{
         "libs.ErrResponse": {
             "type": "object",
             "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "detail": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
                 "error": {
                     "type": "string"
                 },
@@ -3555,6 +3900,28 @@ const docTemplate = `{
                 "ProtocolUDP",
                 "ProtocolTCPUDP"
             ]
+        },
+        "platform.DTO": {
+            "type": "object",
+            "properties": {
+                "platform": {
+                    "type": "string"
+                }
+            }
+        },
+        "platform.InferenceDTO": {
+            "type": "object",
+            "properties": {
+                "confidence": {
+                    "type": "string"
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
         },
         "usecases.Config": {
             "type": "object",

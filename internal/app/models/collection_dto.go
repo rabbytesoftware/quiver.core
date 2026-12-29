@@ -23,11 +23,14 @@ type CollectionDetailDTO struct {
 	Followed    bool                   `json:"followed"`
 }
 
-// CollectionArrowDTO is one member of a collection. Namespace carries the member's
-// ref, so no field beside it restates which revision the collection points at.
 type CollectionArrowDTO struct {
-	Namespace   domain.Namespace `json:"namespace"`
-	Resolved    bool             `json:"resolved"`
-	Name        string           `json:"name"`
-	Description string           `json:"description"`
+	Namespace   domain.Namespace  `json:"namespace"`
+	Resolved    bool              `json:"resolved"`
+	Name        string            `json:"name"`
+	Description string            `json:"description"`
+	Media       domain.ArrowMedia `json:"media"`
+
+	Origin         string `json:"origin,omitempty"`
+	Confidence     string `json:"confidence,omitempty"`
+	HostConfidence string `json:"host_confidence,omitempty"`
 }

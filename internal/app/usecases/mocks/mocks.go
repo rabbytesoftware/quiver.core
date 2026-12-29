@@ -38,6 +38,10 @@ type MockArrow struct {
 		ns domain.Namespace,
 	) (*domain.Arrow, error)
 
+	ResolveFoundManifestFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error)
 	ResolveCataloguedFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -67,6 +71,10 @@ type MockArrow struct {
 		ctx context.Context,
 		ns domain.Namespace,
 		at time.Time,
+	) error
+	MarkUserInstalledFn func(
+		ctx context.Context,
+		ns domain.Namespace,
 	) error
 	CheckInstalledVersionsFn func(
 		ctx context.Context,
@@ -207,6 +215,16 @@ func (m *MockArrow) ResolveManifest(
 
 // ResolveCatalogued defaults to the identity so tests that predate namespace
 // resolution keep exercising the namespace they passed in.
+func (m *MockArrow) ResolveFoundManifest(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	if m.ResolveFoundManifestFn != nil {
+		return m.ResolveFoundManifestFn(ctx, ns)
+	}
+	return nil, nil
+}
+
 func (m *MockArrow) ResolveCatalogued(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -285,6 +303,16 @@ func (m *MockArrow) MarkLastUsed(
 ) error {
 	if m.MarkLastUsedFn != nil {
 		return m.MarkLastUsedFn(ctx, ns, at)
+	}
+	return nil
+}
+
+func (m *MockArrow) MarkUserInstalled(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if m.MarkUserInstalledFn != nil {
+		return m.MarkUserInstalledFn(ctx, ns)
 	}
 	return nil
 }
@@ -497,6 +525,10 @@ type MockRuntime struct {
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
 	)) error
+	OnRuntimeEndedDurableFn func(fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	)) error
 	OnRuntimeBegunFn func(fn func(
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
@@ -510,6 +542,10 @@ type MockRuntime struct {
 		rt domainRuntime.ArrowRuntime,
 	)) error
 	OnRuntimePIDRecordedFn func(fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	)) error
+	OnRuntimeSurfaceSetFn func(fn func(
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
 	)) error
@@ -639,6 +675,15 @@ func (m *MockRuntime) OnRuntimeEnded(
 	return nil
 }
 
+func (m *MockRuntime) OnRuntimeEndedDurable(
+	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+) error {
+	if m.OnRuntimeEndedDurableFn != nil {
+		return m.OnRuntimeEndedDurableFn(fn)
+	}
+	return nil
+}
+
 func (m *MockRuntime) OnRuntimeBegun(
 	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
 ) error {
@@ -671,6 +716,15 @@ func (m *MockRuntime) OnRuntimePIDRecorded(
 ) error {
 	if m.OnRuntimePIDRecordedFn != nil {
 		return m.OnRuntimePIDRecordedFn(fn)
+	}
+	return nil
+}
+
+func (m *MockRuntime) OnRuntimeSurfaceSet(
+	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+) error {
+	if m.OnRuntimeSurfaceSetFn != nil {
+		return m.OnRuntimeSurfaceSetFn(fn)
 	}
 	return nil
 }

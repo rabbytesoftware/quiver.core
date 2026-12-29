@@ -11,6 +11,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/tests/contractexample"
 )
 
 func TestCollectionDetailDTOFrom(t *testing.T) {
@@ -28,6 +29,7 @@ func TestCollectionDetailDTOFrom(t *testing.T) {
 				Resolved:    true,
 				Name:        "My Arrow",
 				Description: "Arrow desc",
+				Media:       domain.ArrowMedia{Icon: "arrow-icon.png", Banner: "arrow-banner.png"},
 			},
 		},
 		Followed: true,
@@ -49,6 +51,8 @@ func TestCollectionDetailDTOFrom(t *testing.T) {
 	assert.True(t, d.Arrows[0].Resolved)
 	assert.Equal(t, "My Arrow", d.Arrows[0].Name)
 	assert.Equal(t, "Arrow desc", d.Arrows[0].Description)
+	assert.Equal(t, "arrow-icon.png", d.Arrows[0].Media.Icon)
+	assert.Equal(t, "arrow-banner.png", d.Arrows[0].Media.Banner)
 }
 
 // A collection is a curated list; the list names no artifact, so the detail
@@ -146,4 +150,29 @@ func TestCollectionListItemDTOFrom(t *testing.T) {
 	assert.Equal(t, []string{"tag1"}, d.Tags)
 	assert.Equal(t, 5, d.ArrowCount)
 	assert.True(t, d.Followed)
+}
+
+func TestCollectionDetailDTO_Members_MatchesContract(
+	t *testing.T,
+) {
+	contractexample.ContractExample(t, "testdata/contract/collection_detail.json", dto.CollectionDetailDTO{
+		Namespace: "github.com/acme/collection", Name: "Acme", Description: "Everything Acme makes",
+		URL: "https://acme.example", Maintainers: []string{"acme"}, Tags: []string{"acme"},
+		Arrows: []dto.CollectionArrowDTO{
+			{
+				Namespace: "github.com/char2cs/crowbar@stable", Resolved: true, Name: "Crowbar", Description: "Many coding agents, one window",
+				Origin: "declared",
+			},
+			{
+				Namespace: "github.com/acme/crowbar-jira@stable", Resolved: true, Name: "Jira", Description: "Jira issues beside every chat",
+				Origin: "declared",
+			},
+			{
+				Namespace: "github.com/acme/found@stable", Resolved: true, Name: "Found", Description: "Has no manifest of its own",
+				Origin: "inferred", Confidence: "medium", HostConfidence: "high",
+			},
+			{Namespace: "github.com/acme/gone@stable", Resolved: false},
+		},
+		Followed: true,
+	})
 }
