@@ -19,3 +19,9 @@ var ErrManifestNotFound = resolvers.ErrManifestNotFound
 // ErrFetchFailed is returned when the remote git repository cannot be cloned,
 // HTTP request fails, or the file cannot be read from the in-memory worktree.
 var ErrFetchFailed = resolvers.ErrFetchFailed
+
+var ErrRepositoryTooLarge = resolvers.ErrRepositoryTooLarge
+
+type HostBusyError = resolvers.HostBusyError
+
+var ErrManifestTooLarge = resolvers.ErrManifestTooLarge

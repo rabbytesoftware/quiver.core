@@ -112,12 +112,12 @@ func applyBoosts(
 }
 
 func starBoost(
-	stars int,
+	stars *int,
 ) float64 {
-	if stars <= 0 {
+	if stars == nil {
 		return 0
 	}
-	return starBoostMax * math.Min(1, math.Log10(1+float64(stars))/starBoostDecades)
+	return starBoostMax * math.Min(1, math.Log10(1+float64(*stars))/starBoostDecades)
 }
 
 // sortScored orders by descending score, breaking ties on namespace so the

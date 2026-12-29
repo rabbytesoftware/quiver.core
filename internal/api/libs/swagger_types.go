@@ -20,7 +20,6 @@ type QueryResponse struct {
 	Data    any  `json:"data,omitempty"`
 }
 
-// ErrResponse is the envelope returned on errors.
 type ErrResponse struct {
 	Success   bool           `json:"success"`
 	Error     string         `json:"error"`

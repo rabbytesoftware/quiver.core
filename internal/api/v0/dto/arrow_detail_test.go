@@ -10,6 +10,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/method"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/platform"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -264,9 +265,24 @@ func TestArrowDetailDTO_InstalledArrow_MatchesContract(
 		Origin: "inferred",
 		Inference: &dto.InferenceDTO{
 			Generator: "fletcher/1", Confidence: "medium", Warnings: []string{"emulated"},
+			Platforms: map[string]platform.InferenceDTO{
+				"darwin/arm64":  {Confidence: "high", Warnings: []string{}},
+				"windows/arm64": {Confidence: "medium", Warnings: []string{"emulated"}},
+			},
 		},
+		Stars:   new(1240),
 		Methods: gameMethods(),
 	})
+}
+
+func TestArrowDetailDTOFrom_Stars(
+	t *testing.T,
+) {
+	known := detailWire(t, &models.ArrowDetailDTO{Stars: new(1240)})
+	unknown := detailWire(t, &models.ArrowDetailDTO{})
+
+	assert.InDelta(t, 1240, known["stars"], 0)
+	assert.NotContains(t, unknown, "stars")
 }
 
 func gameMethods() []method.DTO {

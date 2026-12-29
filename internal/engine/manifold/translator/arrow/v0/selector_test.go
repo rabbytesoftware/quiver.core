@@ -2,8 +2,13 @@ package v0_test
 
 import (
 	"errors"
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -1006,5 +1011,113 @@ func TestSelectTarget_BuildResolvedTarget_Expose(t *testing.T) {
 	}
 	if len(rt.Expose.Desktop) != 1 || rt.Expose.Desktop[0].Icon != "${INSTALL_PATH}/icon.png" {
 		t.Fatalf("Expose.Desktop = %v, want one entry with icon", rt.Expose.Desktop)
+	}
+}
+
+func installOn(
+	steps step.StepList,
+) (step.StepList, error) {
+	targets := map[string]models.PrecompiledTarget{"*": {Lifecycle: domain.TargetLifecycle{Install: steps}}}
+	target, err := v0.SelectTarget(targets, domain.OSLinuxAMD64)
+	return target.Lifecycle.Install, err
+}
+
+func TestSelectTarget_Steps_EveryField_AmbiguousOSArch_NamesTheField(
+	t *testing.T,
+) {
+	tied := step.Overrideable[string]{OSArch: map[string]string{"linux/*": "a", "*/amd64": "b"}}
+	tiedSignal := step.Overrideable[step.SignalKind]{OSArch: map[string]step.SignalKind{"linux/*": "TERM", "*/amd64": "KILL"}}
+	tiedFlag := step.Overrideable[bool]{OSArch: map[string]bool{"linux/*": true, "*/amd64": false}}
+
+	testCases := []struct {
+		name string
+		step step.Step
+	}{
+		{name: "command", step: &step.RunStep{Command: tied}},
+		{name: "elevated", step: &step.RunStep{Elevated: tiedFlag}},
+		{name: "timeout", step: &step.RunStep{Timeout: tied}},
+		{name: "url", step: &step.FetchStep{URL: tied}},
+		{name: "to", step: &step.FetchStep{To: tied}},
+		{name: "checksum", step: &step.FetchStep{Checksum: tied}},
+		{name: "timeout", step: &step.FetchStep{Timeout: tied}},
+		{name: "from", step: &step.ExtractStep{From: tied}},
+		{name: "timeout", step: &step.PortableStep{Timeout: tied}},
+		{name: "signal", step: &step.SignalStep{Signal: tiedSignal}},
+		{name: "timeout", step: &step.SignalStep{Timeout: tied}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(fmt.Sprintf("%T %s", tc.step, tc.name), func(t *testing.T) {
+			_, err := installOn(step.StepList{tc.step})
+			require.ErrorContains(t, err, ": "+tc.name+": ")
+		})
+	}
+}
+
+func TestSelectTarget_Steps_ResolvedFieldsKeepOnlyTheChosenValue(
+	t *testing.T,
+) {
+	perOS := func(value string) step.Overrideable[string] {
+		return step.Overrideable[string]{Default: "default", OSArch: map[string]string{"linux/*": value}}
+	}
+	chosen := func(value string) step.Overrideable[string] {
+		return step.Overrideable[string]{Default: value}
+	}
+
+	signalPerOS := step.Overrideable[step.SignalKind]{Default: "KILL", OSArch: map[string]step.SignalKind{"linux/*": "TERM"}}
+
+	resolved, err := installOn(step.StepList{
+		step.FetchStep{URL: perOS("url"), To: perOS("to"), Checksum: perOS("sum"), Timeout: perOS("1s")},
+		step.SignalStep{Signal: signalPerOS, Timeout: perOS("2s")},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	want := step.StepList{
+		step.FetchStep{URL: chosen("url"), To: chosen("to"), Checksum: chosen("sum"), Timeout: chosen("1s")},
+		step.SignalStep{Signal: step.Overrideable[step.SignalKind]{Default: "TERM"}, Timeout: chosen("2s")},
+	}
+	if !reflect.DeepEqual(resolved, want) {
+		t.Fatalf("resolved = %+v, want %+v", resolved, want)
+	}
+}
+
+func TestSelectTarget_Steps_NotDeclared_StaysNil(
+	t *testing.T,
+) {
+	resolved, err := installOn(nil)
+	if err != nil || resolved != nil {
+		t.Fatalf("steps = %v, %v, want nil, nil", resolved, err)
+	}
+}
+
+func TestSelectTarget_Export_TheMostSpecificKeyWins(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name   string
+		osArch map[string]string
+		want   string
+	}{
+		{name: "no keys falls back to the default", want: "default"},
+		{name: "no match falls back to the default", osArch: map[string]string{"darwin/*": "mac"}, want: "default"},
+		{name: "glob", osArch: map[string]string{"linux/*": "linux"}, want: "linux"},
+		{
+			name:   "exact beats every tie below it",
+			osArch: map[string]string{"*": "any", "linux/*": "linux", "*/amd64": "amd64", "linux/amd64": "exact"},
+			want:   "exact",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			exports := map[string]step.Overrideable[string]{"NAME": {Default: "default", OSArch: tc.osArch}}
+
+			target, err := v0.SelectTarget(map[string]models.PrecompiledTarget{"*": {Exports: exports}}, domain.OSLinuxAMD64)
+
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"NAME": tc.want}, target.Exports)
+		})
 	}
 }

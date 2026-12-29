@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
 	runtimeMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -130,4 +131,14 @@ func TestSettlePorts_ClosesWhatNoRunNeeds(
 	require.NoError(t, h.repo.SettlePorts(t.Context(), gameServer))
 
 	assert.Empty(t, <-h.exposed)
+}
+
+func errorAssembler(
+	err error,
+) *runtimeMocks.MockAssembler {
+	return &runtimeMocks.MockAssembler{
+		AssembleFn: func(context.Context, domain.Namespace, string, map[string]string) (runtime.ResolvedExecution, error) {
+			return runtime.ResolvedExecution{}, err
+		},
+	}
 }

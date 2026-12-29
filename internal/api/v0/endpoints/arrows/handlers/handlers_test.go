@@ -680,3 +680,32 @@ func TestUpdate_ReturnsTheResult(t *testing.T) {
 	assert.Equal(t, "v1.1.0", env.Data.Available.Ref)
 	assert.Equal(t, "c2", env.Data.Available.Commit)
 }
+
+func TestReading_ANameThatCanBeNoNamespace_IsRefusedAsOne(
+	t *testing.T,
+) {
+	names := []string{"nonsense", "a%2Fb", "nonsense@stable", "github.com%2F%2Frepo"}
+	for _, part := range []string{"", "/manifest", "/readme", "/dependencies", "/channels"} {
+		t.Run("arrow"+part, func(
+			t *testing.T,
+		) {
+			assert.Equal(t, []int{400, 400, 400, 400}, refusalsOf(t, names, part))
+		})
+	}
+}
+
+func refusalsOf(
+	t *testing.T,
+	names []string,
+	part string,
+) (statuses []int) {
+	t.Helper()
+	_, r := setup(nil)
+	for _, name := range names {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v0/arrow/"+name+part, nil))
+		assert.Contains(t, w.Body.String(), apperrors.CodeInvalidNamespace)
+		statuses = append(statuses, w.Code)
+	}
+	return statuses
+}

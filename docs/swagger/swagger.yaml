@@ -2,27 +2,28 @@ basePath: /v0
 consumes:
 - application/json
 definitions:
+  assessment.Assessment:
+    properties:
+      confidence:
+        type: string
+      warnings:
+        items:
+          type: string
+        type: array
+    type: object
   config.API:
     properties:
       host:
         type: string
     type: object
-  config.ArrowAutoRetry:
-    properties:
-      enabled:
-        type: boolean
-      retries:
-        minimum: 0
-        type: integer
-    type: object
   config.Arrows:
     properties:
-      auto_retry:
-        $ref: '#/definitions/config.ArrowAutoRetry'
       extract_max_bytes:
         minimum: 1
         type: integer
       self_update_channel:
+        type: string
+      star_ttl:
         type: string
       version_check_interval:
         type: string
@@ -151,8 +152,16 @@ definitions:
     properties:
       confidence:
         type: string
+      general_warnings:
+        items:
+          type: string
+        type: array
       name:
         type: string
+      platforms:
+        additionalProperties:
+          $ref: '#/definitions/assessment.Assessment'
+        type: object
       warnings:
         items:
           type: string
@@ -436,18 +445,18 @@ definitions:
       origin:
         type: string
       outdated:
-        description: Outdated is true exactly when Available is set.
         type: boolean
       resolved_ref:
         type: string
       selector_kind:
-        description: SelectorKind is one of "pin", "channel", "constraint" or "commit".
         enum:
         - pin
         - channel
         - constraint
         - commit
         type: string
+      stars:
+        type: integer
       state:
         type: string
       tags:
@@ -459,9 +468,15 @@ definitions:
     type: object
   dto.ArrowListItemDTO:
     properties:
+      compatible_os:
+        items:
+          type: string
+        type: array
       confidence:
         type: string
       description:
+        type: string
+      host_confidence:
         type: string
       media:
         $ref: '#/definitions/domain.ArrowMedia'
@@ -471,6 +486,8 @@ definitions:
         type: string
       origin:
         type: string
+      stars:
+        type: integer
       tags:
         items:
           type: string
@@ -558,13 +575,19 @@ definitions:
     type: object
   dto.CollectionArrowDTO:
     properties:
+      confidence:
+        type: string
       description:
+        type: string
+      host_confidence:
         type: string
       media:
         $ref: '#/definitions/domain.ArrowMedia'
       name:
         type: string
       namespace:
+        type: string
+      origin:
         type: string
       resolved:
         type: boolean
@@ -791,8 +814,16 @@ definitions:
     properties:
       confidence:
         type: string
+      general_warnings:
+        items:
+          type: string
+        type: array
       generator:
         type: string
+      platforms:
+        additionalProperties:
+          $ref: '#/definitions/platform.InferenceDTO'
+        type: object
       warnings:
         items:
           type: string
@@ -903,9 +934,6 @@ definitions:
   dto.SearchResultDTO:
     properties:
       compatible_os:
-        description: |-
-          CompatibleOS is a denormalised projection of the last compile and is
-          advisory: install-time re-resolution is authoritative.
         items:
           type: string
         type: array
@@ -913,25 +941,14 @@ definitions:
         type: string
       description:
         type: string
+      host_confidence:
+        type: string
       installed:
-        description: |-
-          Installed says the catalog holds the arrow, which is the only thing that
-          separates what you have from what you could have. It is narrower than
-          Known and never follows from it: an arrow can be on this machine because
-          a search once cached its manifest, which installs nothing.
         type: boolean
       known:
-        description: |-
-          Known says the arrow is already on this machine by either route — the
-          catalog holds it, or the vault index cached its manifest. Every GET
-          /v0/search result is known by construction. A client merging streamed
-          results over an already-rendered list must keep its own row when this is
-          true, or it will overwrite a correct provenance with a less specific one.
         type: boolean
       media:
-        allOf:
-        - $ref: '#/definitions/domain.ArrowMedia'
-        description: Media is the icon/banner pair declared by the manifest.
+        $ref: '#/definitions/domain.ArrowMedia'
       name:
         type: string
       namespace:
@@ -939,10 +956,6 @@ definitions:
       origin:
         type: string
       provenance:
-        description: |-
-          Provenance is empty when the server cannot say: a streamed result the
-          catalog already holds is known to be yours, but discovery does not know
-          which provenance your catalog recorded for it.
         type: string
       source:
         type: string
@@ -953,8 +966,6 @@ definitions:
           type: string
         type: array
       versions:
-        description: Versions are the refs known locally, not every ref that exists
-          upstream.
         items:
           type: string
         type: array
@@ -1163,6 +1174,20 @@ definitions:
     - ProtocolTCP
     - ProtocolUDP
     - ProtocolTCPUDP
+  platform.DTO:
+    properties:
+      platform:
+        type: string
+    type: object
+  platform.InferenceDTO:
+    properties:
+      confidence:
+        type: string
+      warnings:
+        items:
+          type: string
+        type: array
+    type: object
   usecases.Config:
     properties:
       api:
@@ -1271,6 +1296,10 @@ paths:
                 data:
                   $ref: '#/definitions/dto.ArrowDetailDTO'
               type: object
+        "400":
+          description: Invalid namespace
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
         "404":
           description: Not Found
           schema:
@@ -1453,6 +1482,10 @@ paths:
                 data:
                   $ref: '#/definitions/dto.ChannelListDTO'
               type: object
+        "400":
+          description: Invalid namespace
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
         "404":
           description: Arrow not found
           schema:
@@ -1486,6 +1519,10 @@ paths:
                 data:
                   $ref: '#/definitions/dto.ArrowDependenciesDTO'
               type: object
+        "400":
+          description: Invalid namespace
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
         "404":
           description: Not Found
           schema:
@@ -1553,6 +1590,10 @@ paths:
                 data:
                   $ref: '#/definitions/dto.ArrowManifestDTO'
               type: object
+        "400":
+          description: Invalid namespace
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
         "404":
           description: Not Found
           schema:
@@ -1688,6 +1729,10 @@ paths:
                 data:
                   $ref: '#/definitions/dto.ArrowReadmeDTO'
               type: object
+        "400":
+          description: Invalid namespace
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
         "404":
           description: Not Found
           schema:
@@ -2562,6 +2607,29 @@ paths:
           schema:
             $ref: '#/definitions/libs.ErrResponse'
       summary: Set up PATH
+      tags:
+      - system
+  /system/platform:
+    get:
+      description: Names the machine this daemon runs on as os/architecture, the same
+        names a manifest's targets and compatible_os use.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/libs.QueryResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/platform.DTO'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Read the daemon's platform
       tags:
       - system
   /system/shutdown:

@@ -3,7 +3,6 @@ package advance
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	asynxModels "github.com/char2cs/asynx/models"
 
@@ -34,7 +33,7 @@ func (a *advancer) RecordAvailable(
 	for attempt := 1; ; attempt++ {
 		current, err := a.axArrow.Get(ctx, ns.String())
 		if err != nil {
-			return nil, false, MapGetErr(err)
+			return nil, false, apperrors.FromRead(err)
 		}
 		available, answered, err := judge(current)
 		if err != nil || !answered {
@@ -56,15 +55,6 @@ func (a *advancer) RecordAvailable(
 			return available, true, err
 		}
 	}
-}
-
-// MapGetErr classifies a failed read of a row found moments earlier: one
-// forgotten in between is not found.
-func MapGetErr(err error) error {
-	if errors.Is(err, asynxModels.ErrNotFound) {
-		return fmt.Errorf("row forgotten: %w", apperrors.ErrNotFound)
-	}
-	return err
 }
 
 // retryableWrite reports whether a rejected write is worth judging again:

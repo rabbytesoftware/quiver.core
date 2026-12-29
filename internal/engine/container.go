@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -40,7 +42,10 @@ type Container struct {
 	netbridgeSnapshots io.Closer
 }
 
-const defaultProviderTimeout = 10 * time.Second
+const (
+	defaultProviderTimeout = 10 * time.Second
+	clonesMode             = 0o750
+)
 
 // closeTimeout bounds one handle release. Nothing is in flight by the time the
 // releases run, so it guards against a wedged close rather than being a budget
@@ -116,6 +121,10 @@ func New(ctx context.Context, opts ...Option) (*Container, error) {
 	dirs, err := resolveDirs(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("engine container: %w", err)
+	}
+
+	if err := errors.Join(os.RemoveAll(dirs.clones), os.MkdirAll(dirs.clones, clonesMode)); err != nil {
+		slog.WarnContext(ctx, "engine container: remove the clones an earlier Core left", "err", err)
 	}
 
 	es, err := sqlite.NewEventStore(filepath.Join(
@@ -199,7 +208,7 @@ func New(ctx context.Context, opts ...Option) (*Container, error) {
 
 	return &Container{
 		Vault:     v,
-		Manifold:  manifold.New(fetchTimeout, hostLookup(providers), manifoldCacheTTL, manifold.WithFletcher(config.GetManifold().Fletcher.Enabled)),
+		Manifold:  manifold.New(fetchTimeout, hostLookup(providers), manifoldCacheTTL, manifold.WithCloneFolder(dirs.clones), manifold.WithFletcher(config.GetManifold().Fletcher.Enabled)),
 		Wizard:    wiz,
 		Netbridge: nb,
 		DepTree:   deptree.New(),
@@ -229,6 +238,7 @@ type engineDirs struct {
 	events string
 	store  string
 	run    string
+	clones string
 }
 
 func resolveDirs(
@@ -252,8 +262,24 @@ func resolveDirs(
 	if dirs.run, err = run(); err != nil {
 		return dirs, fmt.Errorf("run dir: %w", err)
 	}
+	if dirs.clones, err = dirIn(cfg.homeDir, paths.Clones, paths.ClonesAt); err != nil {
+		return dirs, fmt.Errorf("clones dir: %w", err)
+	}
 
 	return dirs, nil
+}
+
+func dirIn(
+	homeDir string,
+	usual func() (string, error),
+	at func(
+		homeDir string,
+	) (string, error),
+) (string, error) {
+	if homeDir == "" {
+		return usual()
+	}
+	return at(homeDir)
 }
 
 func wizardOptions(

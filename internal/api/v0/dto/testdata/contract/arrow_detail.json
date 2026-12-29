@@ -24,8 +24,21 @@
     "confidence": "medium",
     "warnings": [
       "emulated"
-    ]
+    ],
+    "platforms": {
+      "darwin/arm64": {
+        "confidence": "high",
+        "warnings": []
+      },
+      "windows/arm64": {
+        "confidence": "medium",
+        "warnings": [
+          "emulated"
+        ]
+      }
+    }
   },
+  "stars": 1240,
   "methods": [
     {
       "name": "install",

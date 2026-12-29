@@ -17,13 +17,13 @@ func changedConfig() ConfigData {
 		Logger:    Logger{Enabled: false, Level: "debug"},
 		Manifold: Manifold{
 			FetchTimeout: "1s",
-			Fletcher:     ManifoldFletcher{Enabled: true},
+			Fletcher:     ManifoldFletcher{Enabled: false},
 		},
 		Vault: Vault{SweepInterval: "1s", TTL: "1s", IndexTTL: "1s"},
 		Arrows: Arrows{
-			AutoRetry:            ArrowAutoRetry{Enabled: false, Retries: 99},
 			VersionCheckTTL:      "1s",
 			VersionCheckInterval: "1s",
+			StarTTL:              "1s",
 			SelfUpdateChannel:    "rc",
 			ExtractMaxBytes:      1,
 		},
@@ -57,10 +57,9 @@ func TestKeys_CoverEveryDocumentedSetting(t *testing.T) {
 		"vault.sweep_interval",
 		"vault.ttl",
 		"vault.index_ttl",
-		"arrows.auto_retry.enabled",
-		"arrows.auto_retry.retries",
 		"arrows.version_check_ttl",
 		"arrows.version_check_interval",
+		"arrows.star_ttl",
 		"arrows.self_update_channel",
 		"arrows.extract_max_bytes",
 		"search.per_provider_limit",
@@ -111,7 +110,9 @@ func TestValidate_DefaultsAreValid(t *testing.T) {
 	assert.Empty(t, Validate(Defaults()))
 }
 
-func TestSetField_DecodesEveryType(t *testing.T) {
+func TestSetField_DecodesEveryType(
+	t *testing.T,
+) {
 	testCases := []struct {
 		key  string
 		raw  string
@@ -133,9 +134,13 @@ func TestSetField_DecodesEveryType(t *testing.T) {
 			want: func(c ConfigData) bool { return c.Logger.Level == "debug" },
 		},
 		{
-			key:  "arrows.auto_retry.retries",
-			raw:  "9",
-			want: func(c ConfigData) bool { return c.Arrows.AutoRetry.Retries == 9 },
+			key: "auth.redeem_rate_limit",
+			raw: "9",
+			want: func(
+				c ConfigData,
+			) bool {
+				return c.Auth.RedeemRateLimit == 9
+			},
 		},
 		{
 			key:  "arrows.version_check_ttl",
@@ -148,9 +153,22 @@ func TestSetField_DecodesEveryType(t *testing.T) {
 			want: func(c ConfigData) bool { return c.Arrows.VersionCheckInterval == "0s" },
 		},
 		{
-			key:  "manifold.fletcher.enabled",
-			raw:  "true",
-			want: func(c ConfigData) bool { return c.Manifold.Fletcher.Enabled },
+			key: "arrows.star_ttl",
+			raw: `"12h"`,
+			want: func(
+				c ConfigData,
+			) bool {
+				return c.Arrows.StarTTL == "12h"
+			},
+		},
+		{
+			key: "manifold.fletcher.enabled",
+			raw: "false",
+			want: func(
+				c ConfigData,
+			) bool {
+				return !c.Manifold.Fletcher.Enabled
+			},
 		},
 		{
 			key:  "search.unmarked.min_stars",
@@ -215,10 +233,14 @@ func TestValidate_ReportsOffendingKey(t *testing.T) {
 		{"sweep interval", func(c *ConfigData) { c.Vault.SweepInterval = "0s" }, "vault.sweep_interval"},
 		{"ttl", func(c *ConfigData) { c.Vault.TTL = "-1h" }, "vault.ttl"},
 		{"index ttl", func(c *ConfigData) { c.Vault.IndexTTL = "" }, "vault.index_ttl"},
-		{"retries", func(c *ConfigData) { c.Arrows.AutoRetry.Retries = -1 }, "arrows.auto_retry.retries"},
 		{"version check ttl", func(c *ConfigData) { c.Arrows.VersionCheckTTL = "" }, "arrows.version_check_ttl"},
 		{"version check interval", func(c *ConfigData) { c.Arrows.VersionCheckInterval = "-1h" }, "arrows.version_check_interval"},
 		{"version check interval unreadable", func(c *ConfigData) { c.Arrows.VersionCheckInterval = "often" }, "arrows.version_check_interval"},
+		{"star ttl", func(
+			c *ConfigData,
+		) {
+			c.Arrows.StarTTL = "0s"
+		}, "arrows.star_ttl"},
 		{"extract max bytes", func(c *ConfigData) { c.Arrows.ExtractMaxBytes = 0 }, "arrows.extract_max_bytes"},
 		{"per provider limit", func(c *ConfigData) { c.Search.PerProviderLimit = 0 }, "search.per_provider_limit"},
 		{"fetch concurrency", func(c *ConfigData) { c.Search.FetchConcurrency = 0 }, "search.fetch_concurrency"},
@@ -254,11 +276,12 @@ func TestValidate_PortRangeInverted(t *testing.T) {
 	assert.Equal(t, "netbridge.ephemeral_port_end", errs[0].Key)
 }
 
-func TestValidate_BooleansNeverReported(t *testing.T) {
+func TestValidate_BooleansNeverReported(
+	t *testing.T,
+) {
 	data := Defaults()
 	data.Netbridge.Enabled = false
 	data.Logger.Enabled = false
-	data.Arrows.AutoRetry.Enabled = false
 
 	assert.Empty(t, Validate(data))
 }

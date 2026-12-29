@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -163,4 +165,82 @@ func TestNew_ZeroTimeoutFallsBackToTheResolverDefault(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, raw)
 	assert.Equal(t, "ARROW.md", filename)
+}
+
+type repositoriesHost struct {
+	*pageHost
+}
+
+func (h *repositoriesHost) RawFileURL(
+	ns domain.Namespace,
+	ref string,
+	file string,
+) (string, error) {
+	return h.server.URL + "/" + string(ns.BareNamespace()) + "/" + ref + "/" + file, nil
+}
+
+func hostHoldingTheIconsOf(
+	t *testing.T,
+	held string,
+) (lookup hosts.Lookup, asked chan struct{}) {
+	t.Helper()
+	asked = make(chan struct{}, 1000)
+	letGo := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(
+		w http.ResponseWriter,
+		r *http.Request,
+	) {
+		if !strings.HasPrefix(r.URL.Path, held) || strings.HasSuffix(r.URL.Path, "README.md") {
+			w.WriteHeader(statusOf(r.URL.Path))
+			return
+		}
+		asked <- struct{}{}
+		<-letGo
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(letGo) })
+	host := &repositoriesHost{pageHost: &pageHost{server: server}}
+	return func(
+		domain.Namespace,
+	) (hosts.Host, bool) {
+		return host, true
+	}, asked
+}
+
+func statusOf(
+	path string,
+) int {
+	if path == pagePath || strings.HasSuffix(path, "README.md") {
+		return http.StatusOK
+	}
+	return http.StatusNotFound
+}
+
+func TestRecover_WhatAPersonAsksForIsReadyWhileEveryDraftOfAShelfWaits(
+	t *testing.T,
+) {
+	const (
+		together   = 8
+		mostAtOnce = 6
+	)
+	lookup, asked := hostHoldingTheIconsOf(t, "/github.com/shelf/")
+	fl := fletcher.New(lookup, noReleases(), time.Minute)
+	ctx, leave := context.WithCancel(context.Background())
+	var shelf sync.WaitGroup
+	for i := range together {
+		ns := domain.Namespace(fmt.Sprintf("github.com/shelf/tool%d@v1.0.0", i))
+		shelf.Go(func() { _, _, _, _ = fl.Recover(ctx, ns, manifestMissing()) })
+	}
+	for range together * mostAtOnce {
+		<-asked
+	}
+
+	raw, _, _, err := fl.Recover(context.Background(), testNS, manifestMissing())
+
+	require.NoError(t, err)
+	assert.NotEmpty(t, raw)
+	assert.Empty(t, asked, "each draft waits for its first icons and asks for no other")
+	leave()
+	shelf.Wait()
 }

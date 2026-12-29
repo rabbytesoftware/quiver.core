@@ -23,8 +23,10 @@ var (
 	ErrUnauthorized         = errors.New("unauthorized")
 	ErrChannelNotFound      = errors.New("channel not found")
 	ErrNoSurface            = errors.New("arrow has no open surface")
-	ErrPortTaken            = errors.New("port is already in use")
-	ErrServiceFailed        = errors.New("a service of the arrow could not be started")
+
+	ErrStateUnreadable = errors.New("the state of this arrow can't be read; remove the arrow and add it again")
+	ErrPortTaken       = errors.New("port is already in use")
+	ErrServiceFailed   = errors.New("a service of the arrow could not be started")
 )
 
 // StateViolationError describes an operation rejected because the arrow was in

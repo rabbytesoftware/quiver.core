@@ -1,0 +1,386 @@
+package launch
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"strings"
+
+	"github.com/char2cs/asynx"
+	asynxModels "github.com/char2cs/asynx/models"
+	"github.com/google/uuid"
+
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
+	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/core/turn"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
+)
+
+const sendAttempts = 5
+
+type Launch interface {
+	Prepare(
+		ctx context.Context,
+		order domainRuntime.RunOrder,
+	) error
+	BeginInstall(
+		ctx context.Context,
+		ns domain.Namespace,
+		vars map[string]string,
+	) error
+	BeginExecution(
+		ctx context.Context,
+		ns domain.Namespace,
+		method string,
+		vars map[string]string,
+	) error
+	ReserveExecution(
+		ctx context.Context,
+		ns domain.Namespace,
+		method string,
+		vars map[string]string,
+	) error
+	BeginService(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
+	BeginStop(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
+	BeginUninstall(
+		ctx context.Context,
+		ns domain.Namespace,
+		vars map[string]string,
+	) error
+	BeginUpdate(
+		ctx context.Context,
+		ns domain.Namespace,
+		vars map[string]string,
+		targetRef string,
+	) error
+	Reassemble(
+		ctx context.Context,
+		ns domain.Namespace,
+		method string,
+		vars map[string]string,
+	) ([]domainStep.Step, error)
+}
+
+type launch struct {
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime]
+	assembler assembler.Assembler
+	runtimeOf func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error)
+	turns turn.Turn[domain.Namespace]
+}
+
+func New(
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
+	asm assembler.Assembler,
+	runtimeOf func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error),
+) Launch {
+	return &launch{axRuntime: axRuntime, assembler: asm, runtimeOf: runtimeOf, turns: turn.New[domain.Namespace]()}
+}
+
+func (l *launch) inTurn(
+	ctx context.Context,
+	ns domain.Namespace,
+	stage string,
+	begin func() error,
+) error {
+	done, err := l.turns.Take(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("%s: %w", stage, err)
+	}
+	defer done()
+	return begin()
+}
+
+func (l *launch) Prepare(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) error {
+	return l.inTurn(ctx, order.Namespace, "prepare "+methodOp(order.Method), func() error { return l.prepare(ctx, order) })
+}
+
+func (l *launch) prepare(
+	ctx context.Context,
+	order domainRuntime.RunOrder,
+) error {
+	if err := l.assembler.Preview(ctx, order); err != nil {
+		return fmt.Errorf("prepare %s: %w", methodOp(order.Method), err)
+	}
+	return nil
+}
+
+func stateOf(
+	rt *domainRuntime.ArrowRuntime,
+) domain.ArrowState {
+	if rt == nil {
+		return domain.ArrowStateAbsent
+	}
+	return rt.State
+}
+
+func (l *launch) BeginInstall(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+) error {
+	return l.inTurn(ctx, ns, "begin install", func() error { return l.install(ctx, ns, vars) })
+}
+
+func (l *launch) install(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+) error {
+	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodInstall, vars)
+	if err != nil {
+		return fmt.Errorf("begin install: %w", err)
+	}
+	_, err = l.axRuntime.Send(ctx, runtimecmds.BeginInstall{
+		Namespace:   ns,
+		ExecutionID: uuid.NewString(),
+		Steps:       resolved.Steps,
+		Variables:   resolved.Variables,
+		WorkDir:     resolved.WorkDir,
+	})
+	return l.answerSendError(ctx, ns, "begin install", "install", err)
+}
+
+func (l *launch) BeginExecution(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	vars map[string]string,
+) error {
+	return l.inTurn(ctx, ns, "begin execution", func() error { return l.execute(ctx, ns, method, vars) })
+}
+
+func (l *launch) execute(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	vars map[string]string,
+) error {
+	run, err := l.execution(ctx, ns, method, vars)
+	if err != nil {
+		return fmt.Errorf("begin execution: %w", err)
+	}
+	_, err = l.axRuntime.Send(ctx, run)
+	return l.answerSendError(ctx, ns, "begin execution", methodOp(method), err)
+}
+
+func (l *launch) ReserveExecution(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	vars map[string]string,
+) error {
+	return l.inTurn(ctx, ns, "reserve execution", func() error { return l.reserveExecution(ctx, ns, method, vars) })
+}
+
+func (l *launch) reserveExecution(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	vars map[string]string,
+) error {
+	_, err := l.assembler.Assemble(ctx, ns, method, vars)
+	if err != nil {
+		return fmt.Errorf("reserve execution: %w", err)
+	}
+	return nil
+}
+
+func (l *launch) BeginService(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	return l.inTurn(ctx, ns, "begin service", func() error { return l.serve(ctx, ns) })
+}
+
+func (l *launch) serve(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	run, err := l.execution(ctx, ns, domain.MethodExecute, nil)
+	if err != nil {
+		return fmt.Errorf("begin service: %w", err)
+	}
+	run.Service = true
+	_, err = l.axRuntime.Send(ctx, run)
+	return l.answerSendError(ctx, ns, "begin service", methodOp(domain.MethodExecute), err)
+}
+
+func (l *launch) execution(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	vars map[string]string,
+) (runtimecmds.BeginExecution, error) {
+	resolved, err := l.assembler.Assemble(ctx, ns, method, vars)
+	if err != nil {
+		return runtimecmds.BeginExecution{}, err
+	}
+	return runtimecmds.BeginExecution{
+		Namespace:   ns,
+		ExecutionID: uuid.NewString(),
+		Method:      method,
+		Steps:       resolved.Steps,
+		Variables:   resolved.Variables,
+		AvailableIn: resolved.AvailableIn,
+		WorkDir:     resolved.WorkDir,
+		Ports:       resolved.Opens,
+	}, nil
+}
+
+func (l *launch) sendAgain(
+	ctx context.Context,
+	cmd asynxModels.Command[domainRuntime.ArrowRuntime],
+) error {
+	for range sendAttempts - 1 {
+		_, err := l.axRuntime.Send(ctx, cmd)
+		if !isContention(err) {
+			return err
+		}
+	}
+	_, err := l.axRuntime.Send(ctx, cmd)
+	return err
+}
+
+func isContention(
+	err error,
+) bool {
+	return errors.Is(err, asynxModels.ErrPipelineFailed) && !errors.Is(err, asynxModels.ErrValidation)
+}
+
+func (l *launch) BeginUninstall(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+) error {
+	return l.inTurn(ctx, ns, "begin uninstall", func() error { return l.uninstall(ctx, ns, vars) })
+}
+
+func (l *launch) uninstall(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+) error {
+	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodUninstall, vars)
+	if err != nil {
+		return fmt.Errorf("begin uninstall: %w", err)
+	}
+	_, err = l.axRuntime.Send(ctx, runtimecmds.BeginUninstall{
+		Namespace:   ns,
+		ExecutionID: uuid.NewString(),
+		Steps:       resolved.Steps,
+		Variables:   resolved.Variables,
+		WorkDir:     resolved.WorkDir,
+	})
+	return l.answerSendError(ctx, ns, "begin uninstall", "uninstall", err)
+}
+
+func (l *launch) BeginUpdate(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+	targetRef string,
+) error {
+	return l.inTurn(ctx, ns, "begin update", func() error { return l.update(ctx, ns, vars, targetRef) })
+}
+
+func (l *launch) update(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+	targetRef string,
+) error {
+	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodUpdate, vars, assembler.WithTargetRef(targetRef))
+	if err != nil {
+		return fmt.Errorf("begin update: %w", err)
+	}
+	_, err = l.axRuntime.Send(ctx, runtimecmds.BeginUpdate{
+		Namespace:   ns,
+		ExecutionID: uuid.NewString(),
+		Steps:       resolved.Steps,
+		Variables:   resolved.Variables,
+		WorkDir:     resolved.WorkDir,
+	})
+	return l.answerSendError(ctx, ns, "begin update", "update", err)
+}
+
+func (l *launch) Reassemble(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	vars map[string]string,
+) ([]domainStep.Step, error) {
+	var opts []assembler.AssembleOption
+	if method == domain.MethodUpdate {
+		opts = append(opts, assembler.WithTargetRef(vars[domain.VarRef]))
+	}
+	resolved, err := l.assembler.Assemble(ctx, ns, method, answersOf(vars), opts...)
+	if err != nil {
+		return nil, fmt.Errorf("reassemble %s: %w", method, err)
+	}
+	return resolved.Steps, nil
+}
+
+func answersOf(
+	vars map[string]string,
+) map[string]string {
+	answers := make(map[string]string, len(vars))
+	maps.Copy(answers, vars)
+	maps.DeleteFunc(answers, func(name, _ string) bool {
+		return domain.IsReservedVariable(name) || strings.Contains(name, domain.NamespaceSeparator)
+	})
+	return answers
+}
+
+func (l *launch) answerSendError(
+	ctx context.Context,
+	ns domain.Namespace,
+	stage string,
+	op string,
+	err error,
+) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
+		return l.stateViolation(ctx, op, ns)
+	}
+	return fmt.Errorf("%s: %w", stage, err)
+}
+
+func (l *launch) stateViolation(
+	ctx context.Context,
+	op string,
+	ns domain.Namespace,
+) error {
+	rt, _ := l.runtimeOf(ctx, ns)
+	return apperrors.NewStateViolation(op, string(stateOf(rt)))
+}
+
+func methodOp(
+	method string,
+) string {
+	op := strings.TrimPrefix(method, "_")
+	if op == "execute" {
+		return "run"
+	}
+	return op
+}

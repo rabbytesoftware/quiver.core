@@ -3,6 +3,9 @@ package errors
 import (
 	"errors"
 	"slices"
+
+	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
 )
 
 func Describe(
@@ -18,7 +21,7 @@ func namedErrorOf(
 	table := namedErrors()
 	position := slices.IndexFunc(table, func(named namedError) bool { return errors.Is(err, named.cause) })
 	if position < 0 {
-		return namedError{sentence: constantSentence("internal error")}
+		return namedError{code: CodeInternal, sentence: constantSentence("internal error")}
 	}
 	return table[position]
 }
@@ -26,7 +29,26 @@ func namedErrorOf(
 func namedErrors() []namedError {
 	return []namedError{
 		{ErrServiceFailed, CodeServiceFailed, nil},
+		{ErrStateUnreadable, CodeStateUnreadable, nil},
+		{ErrNotFound, CodeNotFound, nil},
+		{ErrAlreadyExists, CodeAlreadyExists, nil},
+		{ErrStateViolation, CodeStateViolation, stateViolationSentence},
+		{ErrMethodNotFound, CodeMethodNotFound, nil},
+		{ErrFetchFailed, CodeFetchFailed, fetchFailedSentence},
+		{ErrInvalidNamespace, CodeInvalidNamespace, nil},
+		{ErrDependentsExist, CodeDependentsExist, nil},
+		{ErrPlatformNotSupported, CodePlatformNotSupported, constantSentence("no target for the current platform")},
+		{ErrMissingVariable, CodeMissingVariable, error.Error},
+		{ErrReservedVariable, CodeReservedVariable, error.Error},
 		{ErrPortTaken, CodePortTaken, portTakenSentence},
+		{ErrInvalidConfig, CodeInvalidConfig, error.Error},
+		{ErrInvalidManifest, CodeInvalidManifest, nil},
+		{ErrChannelNotFound, CodeChannelNotFound, error.Error},
+		{deptree.ErrCyclicDependency, CodeCyclicDependency, constantSentence("cyclic dependency")},
+		{ErrInvalidPairingCode, CodeInvalidPairingCode, nil},
+		{ErrUnauthorized, CodeUnauthorized, nil},
+		{ErrNoSurface, CodeNoSurface, nil},
+		{ErrExecutionSuperseded, CodeExecutionSuperseded, constantSentence("internal error")},
 	}
 }
 
@@ -46,6 +68,27 @@ func constantSentence(
 	return func(error) string {
 		return text
 	}
+}
+
+func fetchFailedSentence(
+	err error,
+) string {
+	if errors.Is(err, resolver.ErrRepositoryTooLarge) {
+		return "fetch failed: the repository is too large"
+	}
+	if errors.Is(err, resolver.ErrManifestTooLarge) {
+		return "fetch failed: the manifest is too large"
+	}
+	return ErrFetchFailed.Error()
+}
+
+func stateViolationSentence(
+	err error,
+) string {
+	if violation, ok := errors.AsType[*StateViolationError](err); ok {
+		return violation.Error()
+	}
+	return ErrStateViolation.Error()
 }
 
 func portTakenSentence(

@@ -63,15 +63,11 @@ func homeShelf(
 	return models.HomeShelf{ID: shelf.ID, Title: shelf.Title, RefreshedAt: shelf.RefreshedAt, Arrows: arrows}
 }
 
-// homeArrow renders an entry the way a vault-sourced search result renders, so
-// the home and GET /v0/search describe the same arrow the same way. An arrow the
-// catalog holds is installed and carries no provenance, as in a streamed
-// discovery result: the snapshot cannot say how the catalog came to hold it.
 func homeArrow(
 	entry recommendation.Entry,
 ) models.SearchResult {
 	result := seenResult(entry.Namespace, entry.Rows[0], nil)
-	result.Stars = entry.Stars
+	result.Stars = models.FoundStars(entry.Stars)
 	result.Source = entry.Source
 	result.Versions = sortedRefs(rowRefs(entry))
 

@@ -1,14 +1,18 @@
 package libs
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/rabbytesoftware/quiver.core/internal/api/libs/apierr"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 )
+
+const statusClientClosedRequest = 499
 
 type apiResponse struct {
 	Success   bool           `json:"success"`
@@ -45,37 +49,72 @@ func WriteQueryWithStatus(c *gin.Context, status int, data any) {
 	c.JSON(status, apiResponse{Success: status < 400, Data: data})
 }
 
-// WriteErr writes an error response.
-//
-// cause is the error the status and message were derived from. It is optional
-// because many call sites reject a request outright and have no error value.
-// When one is supplied and the status is 5xx, it is logged: a 5xx means the
-// error could not be classified, so its wrapped chain is being replaced by a
-// constant here and would otherwise leave no record anywhere of what actually
-// failed. Classified 4xx responses already tell the caller what went wrong and
-// are not logged.
 func WriteErr(
 	c *gin.Context,
 	status int,
 	message string,
 	namespace string,
-	cause ...error,
 ) {
-	if status >= http.StatusInternalServerError && len(cause) > 0 && cause[0] != nil {
+	c.JSON(status, apiResponse{
+		Error:     &message,
+		Namespace: namespace,
+	})
+}
+
+func WriteFailure(
+	c *gin.Context,
+	err error,
+	namespace string,
+) {
+	if isGivenUp(c, err) {
+		c.Status(statusClientClosedRequest)
+		return
+	}
+	failure := apierr.FailureOf(err)
+	if isFault(failure, err) {
 		slog.ErrorContext(
-			c.Request.Context(), "api: unclassified error",
-			"status", status,
+			c.Request.Context(), "api: request failed",
+			"status", failure.Status,
+			"code", failure.Code,
 			"namespace", namespace,
-			"err", cause[0],
+			"err", err,
 		)
 	}
+	answer(c, failure, namespace)
+}
 
-	code, _, detail := apperrors.Describe(errors.Join(cause...))
-	c.JSON(status, apiResponse{
-		Success:   false,
-		Error:     &message,
-		Code:      code,
-		Detail:    detail,
+func WriteUnauthorized(
+	c *gin.Context,
+	message string,
+) {
+	failure := apierr.FailureOf(apperrors.ErrUnauthorized)
+	failure.Message = message
+	answer(c, failure, "")
+}
+
+func isGivenUp(
+	c *gin.Context,
+	err error,
+) bool {
+	return errors.Is(err, context.Canceled) && c.Request.Context().Err() != nil
+}
+
+func isFault(
+	failure apierr.Failure,
+	err error,
+) bool {
+	return failure.Status >= http.StatusInternalServerError && !errors.Is(err, apperrors.ErrNoSurface)
+}
+
+func answer(
+	c *gin.Context,
+	failure apierr.Failure,
+	namespace string,
+) {
+	c.JSON(failure.Status, apiResponse{
+		Error:     &failure.Message,
+		Code:      failure.Code,
+		Detail:    failure.Detail,
 		Namespace: namespace,
 	})
 }

@@ -5,11 +5,15 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/hosts"
@@ -478,58 +482,59 @@ func TestHTTPFetcher_Fetch_CommitSHAIsServedAsTheRef(t *testing.T) {
 	}
 }
 
-func TestHTTPFetcher_Fetch_ClassifiesCandidateStatuses(t *testing.T) {
-	both := func(a, b int) map[string]int {
-		return map[string]int{"ARROW.md": a, "arrow.yaml": b}
-	}
-
+func TestHTTPFetcher_Fetch_ClassifiesCandidateStatuses(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name       string
 		namespace  domain.Namespace
 		statuses   map[string]int
 		wantErr    error
-		notWantErr error
 		wantAbsent bool
-		wantPath   string
 	}{
-		{name: "server error then not found", statuses: both(http.StatusInternalServerError, http.StatusNotFound), wantErr: ErrFetchFailed, notWantErr: ErrNotFound},
-		{name: "rate limited then not found", statuses: both(http.StatusTooManyRequests, http.StatusNotFound), wantErr: ErrFetchFailed, notWantErr: ErrNotFound},
-		{name: "not found then server error", statuses: both(http.StatusNotFound, http.StatusBadGateway), wantErr: ErrFetchFailed},
-		{name: "server error then found", statuses: both(http.StatusInternalServerError, http.StatusOK), wantPath: "arrow.yaml"},
-		{name: "both absent", statuses: both(http.StatusNotFound, http.StatusNotFound), wantErr: ErrNotFound},
+		{name: "server error then not found", namespace: "example.com/user/repo", statuses: both(http.StatusInternalServerError, http.StatusNotFound), wantErr: ErrFetchFailed},
+		{name: "rate limited then not found", namespace: "example.com/user/repo", statuses: both(http.StatusTooManyRequests, http.StatusNotFound), wantErr: ErrFetchFailed},
+		{name: "not found then server error", namespace: "example.com/user/repo", statuses: both(http.StatusNotFound, http.StatusBadGateway), wantErr: ErrFetchFailed},
+		{name: "server error, nobody asks for the other name", namespace: "example.com/user/repo", statuses: both(http.StatusInternalServerError, http.StatusOK), wantErr: ErrFetchFailed},
+		{name: "both absent", namespace: "example.com/user/repo", statuses: both(http.StatusNotFound, http.StatusNotFound), wantErr: ErrNotFound},
 		{name: "pinned both absent", namespace: "example.com/user/repo@v1.0.0", statuses: both(http.StatusNotFound, http.StatusNotFound), wantErr: ErrNotFound, wantAbsent: true},
 		{name: "pinned rate limited then not found", namespace: "example.com/user/repo@v1.0.0", statuses: both(http.StatusTooManyRequests, http.StatusNotFound), wantErr: ErrFetchFailed},
 		{name: "pinned not found then unavailable", namespace: "example.com/user/repo@v1.0.0", statuses: both(http.StatusNotFound, http.StatusServiceUnavailable), wantErr: ErrFetchFailed},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.WriteHeader(tc.statuses[r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]])
-			}))
-			defer server.Close()
-			fetcher := NewHTTP(serverHost(server.URL, []string{"main"}))
-			ns := tc.namespace
-			if ns == "" {
-				ns = "example.com/user/repo"
-			}
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			fetcher := NewHTTP(serverHost(serveStatuses(t, tc.statuses), []string{"main"}))
 
-			_, path, err := fetcher.Fetch(context.Background(), ns, []string{"ARROW.md", "arrow.yaml"}, 5*time.Second)
+			_, matched, err := fetcher.Fetch(context.Background(), tc.namespace, []string{"ARROW.md", "arrow.yaml"}, time.Minute)
 
-			if tc.wantErr == nil && err != nil {
-				t.Fatalf("Fetch() error = %v, want nil", err)
-			}
-			if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
-				t.Fatalf("Fetch() error = %v, want %v", err, tc.wantErr)
-			}
-			if tc.notWantErr != nil && errors.Is(err, tc.notWantErr) {
-				t.Fatalf("Fetch() error = %v, must not be %v", err, tc.notWantErr)
-			}
-			if got := errors.Is(err, ErrAbsentAtRef); got != tc.wantAbsent {
-				t.Errorf("errors.Is(err, ErrAbsentAtRef) = %v, want %v", got, tc.wantAbsent)
-			}
-			if path != tc.wantPath {
-				t.Errorf("path = %q, want %q", path, tc.wantPath)
-			}
+			require.ErrorIs(t, err, tc.wantErr)
+			assert.Equal(t, tc.wantErr == ErrNotFound, errors.Is(err, ErrNotFound))
+			assert.Equal(t, tc.wantAbsent, errors.Is(err, ErrAbsentAtRef))
+			assert.Empty(t, matched)
 		})
 	}
+}
+
+func both(
+	first int,
+	second int,
+) map[string]int {
+	return map[string]int{"ARROW.md": first, "arrow.yaml": second}
+}
+
+func serveStatuses(
+	t *testing.T,
+	statuses map[string]int,
+) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(
+		w http.ResponseWriter,
+		r *http.Request,
+	) {
+		w.WriteHeader(statuses[path.Base(r.URL.Path)])
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
 }
