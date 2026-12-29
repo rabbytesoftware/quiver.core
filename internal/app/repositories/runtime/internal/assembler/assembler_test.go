@@ -401,7 +401,7 @@ func TestAssemble_WithRefusal(
 ) {
 	arrow := testArrowWithInstall()
 	getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return arrow, nil }
-	refuseWhatIsAbsent := func(current *domainRuntime.ArrowRuntime, _ []domain.ArrowState) error {
+	refuseWhatIsAbsent := func(current *domainRuntime.ArrowRuntime, _ []domain.ArrowState, _ []domainStep.Step) error {
 		if current == nil {
 			return asynxModels.ErrValidation
 		}

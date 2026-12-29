@@ -19,6 +19,7 @@ type Execution struct {
 	WorkDir   string            `json:"workDir,omitempty"`
 	Surface   *Surface          `json:"surface,omitempty"`
 	Stopping  *Execution        `json:"stopping,omitempty"`
+	Beside    *Execution        `json:"beside,omitempty"`
 }
 
 // Return is how a run ended. ExecutionID is the ID of the Execution it

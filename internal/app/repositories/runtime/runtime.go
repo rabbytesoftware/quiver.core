@@ -20,6 +20,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/surface"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
@@ -176,6 +177,8 @@ type Runtime interface {
 	) error
 }
 
+const endedBuffer = 4
+
 type runtimeRepository struct {
 	launch.Launch
 	runtimeinternal.Hooks
@@ -269,23 +272,15 @@ func (s *runtimeRepository) Start(ctx context.Context) {
 	runtimeinternal.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, s.axRuntime, s.wizard, s.hooks, s.tryAddDrain)
 }
 
-// tryAddDrain registers one drain goroutine, if Shutdown should wait for it.
-// Returns (nil, false) if Shutdown has already closed the gate — the caller
-// must not start the goroutine. Otherwise it returns (done, true): done must
-// be called when the goroutine exits, but is only wired into s.drainWg for a
-// one-shot method (_install, _uninstall, _update, _stop). A drain for
-// _execute or a custom method — a supervised process that survives the
-// daemon's own shutdown, per wizard.Shutdown's own contract — gets a no-op
-// done instead, so waitDrains never waits on a goroutine that only returns
-// once that survivor's Events() channel closes, which during shutdown it
-// correctly never does.
-func (s *runtimeRepository) tryAddDrain(method string) (func(), bool) {
+func (s *runtimeRepository) tryAddDrain(
+	endsWithCore bool,
+) (func(), bool) {
 	s.drainMu.Lock()
 	defer s.drainMu.Unlock()
 	if s.drainClosed {
 		return nil, false
 	}
-	if !wizardPkg.IsOneShotMethod(method) {
+	if !endsWithCore {
 		return func() {}, true
 	}
 	s.drainWg.Add(1)
@@ -361,17 +356,26 @@ func (s *runtimeRepository) ListenEnded(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (<-chan domainRuntime.ArrowRuntime, func(), error) {
-	ch, unsub, err := s.axRuntime.Listen("runtime.ended."+ns.String(), 1)
+	ch, unsub, err := s.axRuntime.Listen("runtime.ended."+ns.String(), endedBuffer)
 	if err != nil {
 		return nil, nil, err
 	}
 	resultCh := make(chan domainRuntime.ArrowRuntime, 1)
 	go func() {
-		if evt, ok := <-ch; ok {
-			resultCh <- evt.Aggregate
+		for evt := range ch {
+			if !hasEndedBeside(evt.Aggregate) {
+				resultCh <- evt.Aggregate
+				return
+			}
 		}
 	}()
 	return resultCh, unsub, nil
+}
+
+func hasEndedBeside(
+	rt domainRuntime.ArrowRuntime,
+) bool {
+	return rt.State == domain.ArrowStateRunning && rt.LastReturn != nil && rt.LastReturn.Method != domain.MethodStop
 }
 
 func (s *runtimeRepository) ReconcileVersionBadge(
@@ -452,24 +456,41 @@ func (s *runtimeRepository) showDownload(
 	if s.wizard == nil || rt.Execution == nil {
 		return
 	}
-	running := slices.IndexFunc(rt.Execution.Steps, func(
-		step domainRuntime.StepProgress,
-	) bool {
-		return step.Status == domainRuntime.StepStatusRunning
-	})
 	turn, isInLine := s.wizard.Downloads().TurnOf(rt.Ref.String())
-	if running < 0 || !isInLine {
+	if !isInLine {
 		return
 	}
-	execution := *rt.Execution
-	execution.Steps = slices.Clone(execution.Steps)
-	execution.Steps[running].Download = &domainRuntime.Download{
+	rt.Execution = withDownload(rt.Execution, &domainRuntime.Download{
 		State:    string(turn.State),
 		Place:    turn.Place,
 		Received: turn.Received,
 		Total:    turn.Total,
+	})
+}
+
+func withDownload(
+	run *domainRuntime.Execution,
+	download *domainRuntime.Download,
+) *domainRuntime.Execution {
+	if run == nil {
+		return nil
 	}
-	rt.Execution = &execution
+	shown := *run
+	fetching := slices.IndexFunc(run.Steps, isFetching)
+	if fetching < 0 {
+		shown.Beside = withDownload(run.Beside, download)
+		return &shown
+	}
+	shown.Steps = slices.Clone(run.Steps)
+	shown.Steps[fetching].Download = download
+	return &shown
+}
+
+func isFetching(
+	step domainRuntime.StepProgress,
+) bool {
+	_, isFetch := step.Step.(domainStep.FetchStep)
+	return isFetch && step.Status == domainRuntime.StepStatusRunning
 }
 
 func (s *runtimeRepository) ChangeDownload(

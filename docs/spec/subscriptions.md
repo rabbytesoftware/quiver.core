@@ -79,6 +79,7 @@ The graph repository has no subscription of its own: its edges are written by th
 | Pattern | Where registered | Purpose |
 |---|---|---|
 | `runtime.begun.*` | `runtime/internal/reactions.go::RegisterReactions()` | Starts a `wizard.Start()` execution and a goroutine that drains its events back into Asynx via `AdvanceStep`, `RecordPID`, and `EndExecution` commands |
+| `runtime.begun_beside.*` | `runtime/internal/reactions.go::RegisterReactions()` | The same for a method beside a running arrow (`Execution.Beside`). `OnRuntimeBegun` tells the hub of it too |
 | `runtime.begun.*` | `runtime/internal/hooks.go::OnRuntimeBegun()` (callback API) | Public registration shape — wired to hub |
 | `runtime.ended.*` | `runtime/internal/hooks.go::OnRuntimeEnded()` (callback API) | Public registration shape — wired to hub and to usecases (`onRuntimeEnded`) |
 | `runtime.recovered.*` | `runtime/internal/hooks.go::OnRuntimeRecovered()` (callback API) | Public registration shape — wired to hub |
@@ -121,7 +122,7 @@ The lifecycle repository (`app/repositories/lifecycle`) registers one further ca
 |---|---|
 | `Runtime.OnRuntimeEnded` | lifecycle `services.StopUnneeded`, then `deps.OnRuntimeEnded` — stops the services an ended run no longer needs, uninstalls orphaned dependencies (see [usecases.md §8.2 and §9](usecases.md)) and hands an update's end to the settling |
 
-First `services.StopUnneeded`: after an `_execute` or a custom method that ended, or a `_stop` that left the arrow stopped, each service of the arrow that no other running arrow needs is stopped. Then `deps.OnRuntimeEnded` dispatches on `rt.LastReturn.Method`:
+First `services.StopUnneeded`: after an `_execute` or a custom method that ended (not one beside an arrow that still runs), or a `_stop` that left the arrow stopped, each service of the arrow that no other running arrow needs is stopped. Then `deps.OnRuntimeEnded` dispatches on `rt.LastReturn.Method`:
 
 - **`MethodStop`** → `onStopEnded` may auto-uninstall the just-stopped arrow if it was a non-user-installed dep with no remaining installed parents.
 - **`MethodUninstall`** → `onUninstallEnded` walks the dep plan and stops/uninstalls each non-user-installed dep with no other installed parents.
@@ -268,7 +269,7 @@ See [wizard.md § Cancel / Stop Flow](wizard.md#cancel--stop-flow) for the wizar
 | `Running` | the program is gone | `EndExecution` with `unknown` → `runtime.ended.<ns>` (state → Ready) |
 | `Running` | alive, but no start time or an interface | `RecordDetached` → `runtime.detached.<ns>` (state → Detached) |
 | `Stopping` | — | `RecoverInterrupted` → `runtime.recovered.<ns>` (state → Running, then as above; Ready without a saved program) |
-| `Installing` / `Uninstalling` / `Updating` / `Draining` | — | `RecoverInterrupted` → `runtime.recovered.<ns>` (state → Absent for install/uninstall/update; Ready for draining) |
+| `Installing` / `Uninstalling` / `Updating` / `Draining` | — | after the saved program of the first three was ended: `RecoverInterrupted` → `runtime.recovered.<ns>` (state → Absent for install/uninstall/update; Ready for draining) |
 | `Ready` / `Absent` / `Detached` / `Removed` / `Outdated` | — | no-op (already stable) |
 
 The hub broadcasts these events through the runtime callback wiring, so the WebSocket frontend sees the state-corrected aggregate immediately on daemon startup.

@@ -17,6 +17,7 @@ The internal layers under `internal/engine/wizard/internal/runtime/`:
 | Program | `internal/process/internal/program/` | A program known by its pid and start time: signal it, wait for it, follow it. Is handed the signalling by `process.go` |
 | Start | `internal/process/internal/program/internal/start/` | Reads start times and compares them |
 | Group | `internal/process/internal/program/internal/group/` | The members of a program's process group, and whether any of them runs |
+| Tree | `internal/process/internal/tree/` | Windows only: ends a program and everything it started |
 
 The `internal/models/` subpackage holds `Config`, `Status`, and process-level sentinel errors.
 
@@ -137,9 +138,24 @@ All three share `stopWithTimeout(ctx, timeout, send, transitioning)`:
 
 | Method | Behavior |
 |--------|----------|
-| `Stop` | `cmd.Process.Kill()` (TerminateProcess); status set to `stopping` to distinguish intent. |
-| `Kill` | `cmd.Process.Kill()`; status set to `killing`. |
+| `Stop` | Ends the tree (below); status set to `stopping` to distinguish intent. |
+| `Kill` | Ends the tree; status set to `killing`. |
 | `Interrupt` | Falls back to `Kill`. |
+
+If ending the tree fails, `cmd.Process.Kill()` ends the program alone.
+
+### Ending a tree (`tree/tree.go`, build `windows`)
+
+A shell-wrapped step is `cmd.exe /C <command>`: ending only `cmd.exe` would leave the program it launched running, with whatever it holds, such as an arrow's ui socket. Windows has no process groups, so `tree.Kill(pid)` walks from the top:
+
+1. It ends the program and waits until it is gone. A program that is gone starts nothing any more.
+2. Only then it lists the programs that name it as their parent, so the list is complete, and does the same with each of them.
+
+`taskkill /T` lists first and ends afterwards, and misses what a shell starts in between. Every program is held open from before its end until its children are found, so its pid stays its own. A child counts only if it was started after its parent and before the list was made; otherwise its number, or its parent's, was given to another program. A program that can't be ended or opened doesn't keep the others from being ended.
+
+A program whose parent ended by itself before (`start /b`) isn't reached: nothing links it to the tree any more. `taskkill /T` doesn't reach it either.
+
+When a run's context is cancelled, the kill runs in a goroutine of `exec.CommandContext`. `Wait` therefore gives it up to 5 seconds before it returns: a Core that is shutting down must not exit while a tree is still being ended.
 
 `isProcessGone(err)` recognises `os.ErrProcessDone`, `syscall.EINVAL`, and the strings "invalid argument" / "access is denied" / "process already finished" as benign races and converts them into a wait on `Done()` with the configured timeout.
 
@@ -163,7 +179,7 @@ The Wizard's run-step handler always sets `ShellWrap = true` so that `&&`, redir
 | Method | Behavior |
 |--------|----------|
 | `HasEnded(ctx)` | Whether the program has ended: on Unix once no member of its process group runs, on Windows once the process itself has ended. A zombie doesn't count as running. When the system can't be read, it hasn't ended. |
-| `Signal(ctx, kind)` | Signals the program after checking that it is still the same one; `ErrProgramGone` otherwise. On macOS a child that is being started in that very moment can miss the signal; it goes on, so the stop fails and can be repeated, and the signal is not sent again by itself. |
+| `Signal(ctx, kind)` | Signals the program after checking that it is still the same one; `ErrProgramGone` otherwise, also when it ends between the check and the signal. On Windows a program of its tree that can't be ended is an error, even when the program itself has ended. On macOS a child that is being started in that very moment can miss the signal; it goes on, so the stop fails and can be repeated, and the signal is not sent again by itself. |
 | `StopWithin(limit)` | Replaces the 30 seconds `AwaitStop` waits. The signal step passes its `timeout`. |
 | `AwaitStop(ctx)` | Waits until the program has ended, looking every 100 ms; `ErrStillRunning` with the pid when the limit is over. |
 | `AwaitEnd(ctx)` | Waits without a limit, looking once a second, also for a program that isn't Quiver's child. Returns the outcome `unknown` once it has ended, `cancelled` when `ctx` ended first. |
@@ -189,11 +205,13 @@ On Unix a look lists the members of the process group with their start times. Th
 | `SignalKindKill` | `SIGKILL` |
 | `SignalKindInterrupt` | `SIGINT` |
 
+Every program is started in a session of its own and so leads its process group. The signal goes to the group: the shell of a step and whatever it started.
+
 Invalid PIDs (`pid <= 0`) and unknown kinds return errors before the syscall.
 
 ### Windows mapping (`windows.go`)
 
-Windows has no SIGTERM equivalent. All three kinds (`Graceful`, `Kill`, `Interrupt`) shell out to `taskkill /F /PID <pid>`. The graceful intent is lost on Windows — this is documented at the call site.
+Windows has no SIGTERM equivalent. All three kinds (`Graceful`, `Kill`, `Interrupt`) end the whole tree (see "Ending a tree"), like the signal to the group on Unix. The graceful intent is lost on Windows.
 
 ---
 
@@ -231,6 +249,7 @@ Platform-specific code lives in pairs of files:
 | Pair | Unix file (`darwin || linux`) | Windows file |
 |------|-------------------------------|--------------|
 | Process struct & lifecycle ops | `process/unix.go` | `process/windows.go` |
+| Ending a program with what it started | the process group, `process/unix.go` | `tree/tree.go` |
 | `isAlive` and `signalPID` | same `process/unix.go` | same `process/windows.go` |
 | The members of a program and whether any runs | `group/group_unix.go` | `group/group_windows.go` |
 
@@ -298,16 +317,17 @@ sequenceDiagram
 
 | Saved state | What happens |
 |-------------|--------------|
-| `running` | `Wizard.Resume` takes the program back, and its execution is drained like any other |
+| `running` | The program of a method that ran beside the arrow is ended, and that run is `cancelled`. Then `Wizard.Resume` takes the arrow's program back, and its execution is drained like any other |
 | `stopping` | `RecoverInterrupted` puts the run that was being stopped back (`running`), then as above; `ready` when no program was saved |
-| `installing`, `uninstalling`, `updating`, `draining` | `RecoverInterrupted`: `absent` for the first three, `ready` for draining |
+| `installing`, `uninstalling`, `updating` | The saved program is ended first, when it is still the same one by its start time (`Wizard.EndProgram`), then `RecoverInterrupted`: `absent`. One that can't be ended, or was saved without a start time, is named in the log |
+| `draining` | `RecoverInterrupted`: `ready` |
 | `absent`, `ready`, `detached`, `removed`, `outdated` | nothing |
 
 What the resumed execution reports decides the rest:
 
 - **The program lives** → nothing is written, the arrow stays `running` with the same program and can be stopped. When the program ends, the run ends with the outcome `unknown`: Quiver isn't its parent, so the exit code can't be known.
 - **The program is gone** → the execution ends at once, with `unknown`, and the arrow is `ready`.
-- **It can't be followed** (saved without a start time by an older Quiver, or a run with an interface) → `RecordDetached`.
+- **It can't be followed** (saved without a start time by an older Quiver, or a run with an interface) → `RecordDetached`. A stop ends its program like that of a running arrow, but never one without a start time: the pid may be another program's by now. That stop fails, says so, and the arrow stays `detached`.
 
 ### How a stop finds its program
 

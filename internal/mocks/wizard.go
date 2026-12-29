@@ -14,6 +14,12 @@ type Wizard struct {
 
 	StartFn      func(ctx context.Context, req wizard.RunRequest) wizard.Execution
 	ResumeFn     func(ctx context.Context, req wizard.RunRequest) wizard.Execution
+	EndProgramFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		pid int,
+		startedAt string,
+	) error
 	ProbeFn      func(ctx context.Context, req wizard.RunRequest) error
 	ShutdownFn   func(ctx context.Context) error
 	PathStatusFn func(ctx context.Context) (wizard.PathStatus, error)
@@ -50,6 +56,18 @@ func (m *Wizard) Resume(
 		return m.ResumeFn(ctx, req)
 	}
 	return NewDoneExecution(domainRuntime.ExecutionOutcomeUnknown)
+}
+
+func (m *Wizard) EndProgram(
+	ctx context.Context,
+	ns domain.Namespace,
+	pid int,
+	startedAt string,
+) error {
+	if m.EndProgramFn != nil {
+		return m.EndProgramFn(ctx, ns, pid, startedAt)
+	}
+	return nil
 }
 
 // Probe reports a successful detection unless ProbeFn says otherwise, matching

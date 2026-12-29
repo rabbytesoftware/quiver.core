@@ -20,7 +20,10 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
-const backupMethod = "backup"
+const (
+	backupMethod = "backup"
+	reloadMethod = "reload"
+)
 
 type portCore struct {
 	launch.Launch
@@ -67,8 +70,12 @@ func startPortCore(
 	runtimes := newTestAsynxRuntime(t)
 	bridge := &mocks.Netbridge{AllocatePort: 25565}
 	planner := assembler.New(getArrow, getArrow, runtimes, nil, bridge, nil, domain.OSLinuxAMD64, nil)
+	runtimeOf := func(ctx context.Context, ns domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+		row, err := runtimes.Get(ctx, ns.String())
+		return &row, err
+	}
 	return &portCore{
-		Launch:    launch.New(runtimes, planner, absent),
+		Launch:    launch.New(runtimes, planner, runtimeOf),
 		t:         t,
 		runtimes:  runtimes,
 		netbridge: bridge,
@@ -188,6 +195,100 @@ func TestPorts_AStopThatUsesOne_HasTheNumberOfTheRun(
 
 	assert.Equal(t, "25565", core.execution().Variables["GAME_PORT"])
 	assert.Equal(t, 1, core.netbridge.AllocateCalls)
+}
+
+func withReload(
+	command string,
+) *domain.Arrow {
+	arrow := gameServer()
+	arrow.Netbridge = append(arrow.Netbridge, netbridge.PortDef{Name: "QUERY_PORT", Protocol: netbridge.ProtocolTCP, Default: 27015, Required: true})
+	arrow.Targets[domain.OSLinuxAMD64].Methods[reloadMethod] = domain.Method{
+		AvailableIn: []domain.ArrowState{domain.ArrowStateRunning},
+		Steps:       running(command),
+	}
+	return arrow
+}
+
+func (c *portCore) reload() error {
+	return c.BeginExecution(context.Background(), testNs(), reloadMethod, nil)
+}
+
+func TestPorts_AMethodBesideTheArrow_HasTheNumberOfTheRun(
+	t *testing.T,
+) {
+	core := startPortCore(t, withReload("reload ${GAME_PORT}"))
+	core.install()
+	core.run()
+	core.netbridge.AllocatePort = 49152
+
+	require.NoError(t, core.reload())
+
+	assert.Equal(t, "25565", core.execution().Beside.Variables["GAME_PORT"])
+	assert.NotContains(t, core.execution().Beside.Variables, "QUERY_PORT")
+	assert.Equal(t, 1, core.netbridge.AllocateCalls)
+}
+
+func TestPorts_APortOnlyAMethodBesideTheArrowUses_IsKept(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name  string
+		leave func(core *portCore)
+	}{
+		{name: "after the arrow was stopped", leave: (*portCore).stop},
+		{name: "after the arrow ended by itself", leave: (*portCore).end},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			core := startPortCore(t, withReload("query ${QUERY_PORT}"))
+			core.install()
+			core.run()
+			core.netbridge.AllocatePort = 27015
+			require.NoError(t, core.reload())
+			require.Equal(t, "27015", core.execution().Beside.Variables["QUERY_PORT"])
+			core.netbridge.AllocatePort = 49152
+
+			tc.leave(core)
+			core.run()
+			require.NoError(t, core.reload())
+
+			assert.Equal(t, "27015", core.execution().Beside.Variables["QUERY_PORT"])
+			assert.Equal(t, 2, core.netbridge.AllocateCalls)
+		})
+	}
+}
+
+func TestPorts_ARefusedMethodBesideTheArrow_HasNotAsked(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name  string
+		steps domainStep.StepList
+		busy  bool
+	}{
+		{name: "another one runs", steps: running("query ${QUERY_PORT}"), busy: true},
+		{name: "it has an interface", steps: domainStep.StepList{
+			domainStep.NewRunStep("serve", "serve ${QUERY_PORT}", false, "", true).WithUI(domainStep.UIOptions{Static: "site"}),
+		}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			arrow := withReload("reload")
+			core := startPortCore(t, arrow)
+			core.install()
+			core.run()
+			if tc.busy {
+				require.NoError(t, core.reload())
+			}
+			asked := core.netbridge.AllocateCalls
+			method := arrow.Targets[domain.OSLinuxAMD64].Methods[reloadMethod]
+			method.Steps = tc.steps
+			arrow.Targets[domain.OSLinuxAMD64].Methods[reloadMethod] = method
+
+			require.ErrorIs(t, core.reload(), apperrors.ErrStateViolation)
+			assert.Equal(t, asked, core.netbridge.AllocateCalls)
+		})
+	}
 }
 
 func usingItsPortEverywhere() *domain.Arrow {

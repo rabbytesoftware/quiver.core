@@ -60,7 +60,7 @@ func recoverAll(
 	var drains sync.WaitGroup
 	runtimeinternal.RecoverTransients(
 		context.Background(), listArrows, listRuntimeAggregates, ax, w, hooks,
-		func(string) (func(), bool) {
+		func(bool) (func(), bool) {
 			drains.Add(1)
 			return drains.Done, true
 		},
@@ -293,9 +293,9 @@ func TestRecoverTransients_AsynxGetNotFound_SkipsItem(t *testing.T) {
 
 // ─── a live process always recovers Detached ──
 
-// TestRecoverTransients_LivePID_Detaches pins that a live PID recovers via
-// RecordDetached, ending Detached with Execution nil, for every namespace.
-func TestRecoverTransients_LivePID_Detaches(t *testing.T) {
+func TestRecoverTransients_LivePID_DetachesAndKeepsTheProgram(
+	t *testing.T,
+) {
 	ns := domain.Namespace("github.com/user/otherarrow@v1.0.0")
 	axRuntime := newTestAsynxRuntime(t)
 	seedRunningRuntime(t, axRuntime, ns, 66666)
@@ -311,7 +311,8 @@ func TestRecoverTransients_LivePID_Detaches(t *testing.T) {
 	got, err := axRuntime.Get(context.Background(), ns.String())
 	require.NoError(t, err)
 	assert.Equal(t, domain.ArrowStateDetached, got.State)
-	assert.Nil(t, got.Execution)
+	require.NotNil(t, got.Execution)
+	assert.Equal(t, 66666, got.Execution.PID)
 }
 
 func isNotFoundErr(err error) bool {
