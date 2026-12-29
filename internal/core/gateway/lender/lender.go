@@ -12,7 +12,7 @@ type Lender interface {
 
 type lender struct {
 	net.Listener
-	arrivals chan arrival
+	arrivals chan func() (net.Conn, error)
 	closing  chan struct{}
 	over     chan struct{}
 	begin    sync.Once
@@ -24,7 +24,7 @@ func New(
 ) Lender {
 	return &lender{
 		Listener: listener,
-		arrivals: make(chan arrival),
+		arrivals: make(chan func() (net.Conn, error)),
 		closing:  make(chan struct{}),
 		over:     make(chan struct{}),
 	}
@@ -62,7 +62,7 @@ func (l *lender) next(
 	case <-returned:
 		return nil, net.ErrClosed
 	case next := <-l.arrivals:
-		return next.conn, next.err
+		return next()
 	}
 }
 
@@ -77,7 +77,7 @@ func (l *lender) pass(
 	err error,
 ) bool {
 	select {
-	case l.arrivals <- arrival{conn: conn, err: err}:
+	case l.arrivals <- func() (net.Conn, error) { return conn, err }:
 		return true
 	case <-l.closing:
 		refuse(conn)
