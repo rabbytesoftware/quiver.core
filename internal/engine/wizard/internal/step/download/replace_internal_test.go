@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/workfs"
 )
 
 func TestStagingPath_IsBesideTheDestinationAndUnique(t *testing.T) {
@@ -86,7 +88,7 @@ func TestReplaceFile(t *testing.T) {
 			got, readErr := os.ReadFile(dst) // #nosec G304 -- a temp file this test owns
 			require.NoError(t, readErr)
 			assert.Equal(t, tc.wantContent, string(got))
-			aside, _ := filepath.Glob(filepath.Join(dir, "quiver-new"+asideMarker+"*"))
+			aside, _ := filepath.Glob(filepath.Join(dir, ".quiver-new"+workfs.AsideSuffix+"*"))
 			assert.Equal(t, tc.wantAside, len(aside) == 1, "moved-aside files: %v", aside)
 		})
 	}
@@ -118,6 +120,18 @@ func TestSweepStale_RemovesOldLeftoversOfThisDestinationOnly(t *testing.T) {
 	assert.ElementsMatch(t, []string{
 		"quiver-new", "other" + asideMarker + "old", "notes.txt", ".quiver-new" + stagingMarker + "running",
 	}, left, "a concurrent fetch's fresh staging file is never swept")
+}
+
+func TestSweepStale_RemovesWhatWasPutAside(
+	t *testing.T,
+) {
+	dst := filepath.Join(t.TempDir(), "tool")
+	aside := workfs.AsideOf(dst)
+	require.NoError(t, os.WriteFile(aside, nil, 0o600))
+
+	sweepStale(dst)
+
+	assert.NoFileExists(t, aside)
 }
 
 func TestSweepStale_MissingDirectoryIsANoOp(t *testing.T) {

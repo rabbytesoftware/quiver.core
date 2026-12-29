@@ -1,6 +1,7 @@
 package workfs
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -8,7 +9,10 @@ import (
 	"strings"
 )
 
-const AsideSuffix = ".quiver-old"
+const (
+	AsideSuffix = ".quiver-old"
+	asideMarker = AsideSuffix + "-"
+)
 
 func Inside(
 	dir string,
@@ -47,7 +51,7 @@ func Swap(
 ) error {
 	err := rename(dest, aside)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("move %s aside: %w", dest, err)
+		return fmt.Errorf("move %s aside, a program may be using it: %w", dest, err)
 	}
 	previous := err == nil
 
@@ -59,4 +63,46 @@ func Swap(
 		return moveErr
 	}
 	return nil
+}
+
+func AsideOf(
+	path string,
+) string {
+	dir, base := filepath.Split(path)
+	return filepath.Join(dir, "."+base+asideMarker+rand.Text())
+}
+
+func Vacate(
+	path string,
+	remove func(path string) error,
+	rename func(from, to string) error,
+) error {
+	err := remove(path)
+	if err == nil || errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	isFilledFolder := errors.Is(err, fs.ErrExist)
+	if isFilledFolder {
+		return fmt.Errorf("replace %s: %w", path, err)
+	}
+	if asideErr := rename(path, AsideOf(path)); asideErr != nil {
+		return fmt.Errorf("replace %s, a program may be using it: %w", path, errors.Join(err, asideErr))
+	}
+	return nil
+}
+
+func SweepAsides(
+	dir string,
+	list func(dir string) ([]fs.DirEntry, error),
+	removeAll func(path string) error,
+) {
+	entries, err := list(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".") && strings.Contains(entry.Name(), asideMarker) {
+			_ = removeAll(filepath.Join(dir, entry.Name()))
+		}
+	}
 }
