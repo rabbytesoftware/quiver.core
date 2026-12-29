@@ -182,7 +182,7 @@ Public methods: `Resolve`, `Unplan`, `HasDependents`, `Orphans`, `GetDependents`
 
 **Extensions in the graph.** An extension that is installed has an edge of the kind `extends` in the same table, from its row to the row of the arrow it is in, with that row's selector in `to_version`. It is a fact and not a declaration: `lifecycle/internal/parent` writes it before the install begins and deletes it when the extension is absent again, and `SyncDependencies` leaves it alone. A dependency counts for every version of its target, an `extends` edge only for the row it names. `Resolve` and `DiffDeps` don't see it, so an install never brings a parent and no clean-up takes one, while `HasDependents` and `GetDependents` do, so a parent isn't removed under its extensions.
 
-One request uninstalls an arrow with its extensions: `Uninstall` stops and uninstalls each of them first, waits for its end, and then begins the arrow's own uninstall and answers. One that another arrow needs isn't even stopped. It ends at the first one that can't be stopped or uninstalled with `extension_removal_failed`; the arrow and the extensions after it stay. Nothing is touched when the arrow isn't at rest or an arrow other than its extensions needs it. The rows of the extensions stay in the library.
+One request uninstalls an arrow with its extensions: `Uninstall` stops and uninstalls each of them first, waits for its end, and then begins the arrow's own uninstall and answers. One that another arrow needs isn't even stopped. It ends at the first one that can't be stopped or uninstalled with `extension_removal_failed`; the arrow and the extensions after it stay. Nothing is touched when the arrow isn't at rest or an arrow other than its extensions needs it. The rows of the extensions stay in the library. Like `Install`, it doesn't end with its request, so a client that leaves doesn't leave an arrow with half of its extensions.
 
 The choice of the parent and the uninstall of a parent both hold the bracket of its row, so neither can slip between the other's question and its answer. When Core ends after the edge was written and before the install began, the parent is held by an extension that isn't installed; installing or removing that extension ends it. The table is the one earlier versions have; such a version takes an `extends` edge for a dependency.
 
@@ -244,9 +244,9 @@ The execution lifecycle surface. Each verb rejects reserved variables and hands 
 
 | Method | Engines / repositories | Behaviour | Errors |
 |--------|------------------------|-----------|--------|
-| `Install(ctx, ns, userVars)` | `arrow.ResolveCatalogued`, `arrow.Exists`, `arrow.CheckAvailable`, `arrow.Advance`, `graph.Resolve`, `arrow.AddDependency`, `runtime.BeginInstall` (per dep, then root), `runtime.ListenEnded` (sync wait), `runtime.BeginExecution` for service deps. | A row nothing is installed from whose `Available` is set is first judged again against a fresh snapshot and advanced in place to what stands ahead now (an unreachable re-check falls back to the recorded `Available`; a target that cannot be read is logged and the recorded release installs); then resolves the dep plan; catalogues every declared dependency that has no row yet (as a non-user-installed row keyed by its declared selector) before installing any; installs each dep synchronously by sending `BeginInstall` and waiting on `runtime.ended.<dep>`; auto-starts service deps; finally sends `BeginInstall` for the root. Idempotent — skips deps already in non-absent states. | `ErrNotFound`, `ErrFetchFailed`, plus dep-install failures. |
+| `Install(ctx, ns, userVars)` | `arrow.ResolveCatalogued`, `arrow.Exists`, `arrow.CheckAvailable`, `arrow.Advance`, `graph.Resolve`, `arrow.AddDependency`, `runtime.BeginInstall` (per dep, then root), `runtime.ListenEnded` (sync wait). | A row nothing is installed from whose `Available` is set is first judged again against a fresh snapshot and advanced in place to what stands ahead now (an unreachable re-check falls back to the recorded `Available`; a target that cannot be read is logged and the recorded release installs); then resolves the dep plan; catalogues every declared dependency that has no row yet (as a non-user-installed row keyed by its declared selector) before installing any; installs each dep synchronously by sending `BeginInstall` and waiting on `runtime.ended.<dep>`, services like tools and none of them started; finally sends `BeginInstall` for the root. Idempotent — skips deps already in non-absent states. | `ErrNotFound`, `ErrFetchFailed`, plus dep-install failures. |
 | `Uninstall(ctx, ns, userVars)` | `graph.HasDependents`, `runtime.BeginUninstall` | Refuses if any other installed arrow depends on `ns`. The `runtime.ended.<ns>` reaction (`onUninstallEnded`) handles cascading orphan cleanup of non-user-installed deps. | `ErrDependentsExist`, `ErrStateViolation`. |
-| `Execute(ctx, ns, method, userVars)` | `runtime.BeginExecution` (default) or the lifecycle's update bracket (when `method == _update`) | For `_update` on a `ready`, `outdated` or `running` row, runs the update bracket: re-resolve and record `Available` (nothing ahead: no-op; `Update` reports it as not started, which the API answers with 200), stop if running, stage the target manifest (`arrow.RefreshToTarget`), mark and sync dependency changes, then `BeginUpdate`, which runs the target's `update:` steps — or, for a target that declares none (every manifest Fletcher drafts), its `install:` steps again, in place. The settling of its end commits it (see below). A second bracket for a row whose previous one is unsettled is refused. For all other methods, plain `BeginExecution`. | `ErrStateViolation`. |
+| `Execute(ctx, ns, method, userVars)` | `services.Run` (when `method == _execute`), `runtime.BeginExecution` (custom methods) or the lifecycle's update bracket (when `method == _update`) | For `_update` on a `ready`, `outdated` or `running` row, runs the update bracket: re-resolve and record `Available` (nothing ahead: no-op; `Update` reports it as not started, which the API answers with 200), stop if running, stage the target manifest (`arrow.RefreshToTarget`), mark and sync dependency changes, then `BeginUpdate`, which runs the target's `update:` steps — or, for a target that declares none (every manifest Fletcher drafts), its `install:` steps again, in place. The settling of its end commits it (see below). A second bracket for a row whose previous one is unsettled is refused. `_execute` starts the arrow's services first (§8.2). For all other methods, plain `BeginExecution`. | `ErrStateViolation`. |
 | `Stop(ctx, ns)` | `arrow.ResolveCatalogued`, `runtime.BeginStop` | The wizard cancellation happens inside the runtime repository's drain machinery. | `ErrStateViolation`. |
 | `RuntimeExists(ctx, ns)` | `runtime.RuntimeExists` | — | — |
 | `Start(ctx)` | `runtime.Start` | Triggers `RecoverTransients`. Called by `app.Container.Start`. | — |
@@ -260,7 +260,8 @@ The execution lifecycle surface. Each verb rejects reserved variables and hands 
 
 | Source event | Handler | Behaviour |
 |--------------|---------|-----------|
-| `runtime.ended.*` | `lifecycle/internal/deps` `OnRuntimeEnded` | Dispatches on `LastReturn.Method`: `_stop` runs the cascading service-dep stop / orphan auto-uninstall flow; `_uninstall` runs orphan cleanup of non-user-installed deps; `_update` closes the update bracket (`lifecycle/internal/settle` `OnUpdateEnded`): on success, and only if the target ref still stands at the target commit, `arrow.Advance` then `runtime.ReconcileVersionBadge`, detached from the handler but tracked so a graceful shutdown waits for it (`Drain`); otherwise nothing is stamped. quiver.core's own row is skipped — its relaunched build adopts its new state on boot. |
+| `runtime.ended.*` | `lifecycle/internal/services` `StopUnneeded` | When a run is over (`_execute` or a custom method ended, or `_stop` left the arrow stopped), stops every service of the arrow that no other running arrow needs (§8.2). |
+| `runtime.ended.*`, after it | `lifecycle/internal/deps` `OnRuntimeEnded` | Dispatches on `LastReturn.Method`: `_stop` runs the orphan auto-uninstall flow; `_uninstall` runs orphan cleanup of non-user-installed deps; `_update` closes the update bracket (`lifecycle/internal/settle` `OnUpdateEnded`): on success, and only if the target ref still stands at the target commit, `arrow.Advance` then `runtime.ReconcileVersionBadge`, detached from the handler but tracked so a graceful shutdown waits for it (`Drain`); otherwise nothing is stamped. quiver.core's own row is skipped — its relaunched build adopts its new state on boot. |
 
 ### 3.3 CollectionUsecase — `usecases/collection.go`
 
@@ -450,9 +451,6 @@ sequenceDiagram
         Wiz-->>AxR: AdvanceStep / RecordPID / Ended
         AxR-->>Run: drain → EndExecution
         AxR-->>UC: runtime.ended.<dep> via ListenEnded
-        opt entry.Type == ServiceDep
-            UC->>Run: BeginExecution(dep, _execute)
-        end
     end
 
     UC->>Run: BeginInstall(ns, userVars)
@@ -463,11 +461,29 @@ sequenceDiagram
     AxR-->>API: runtime.ended.<ns> (via WS hub)
 ```
 
+`Install` and `Update` answer once the dependencies are installed and the arrow's own run has begun, which can take minutes. They don't end with their request: the use case runs both on a context that ends only with the one `Start` was given, that is, when Core goes. A client may leave; the work goes on to the arrow itself.
+
+Nothing limits how long a dependency's install may take but the `timeout` of its steps. While it runs, the dependency can't be stopped, uninstalled or removed (state violation), and the arrow's bracket stays held. If its program ends, or is ended from outside, the dependency's install fails and the waiting one with it.
+
 If any dep install fails, `Install` returns the error immediately. There is no automatic rollback in the use case — already-installed deps stay installed and become orphan-eligible only after a future `_uninstall` of the requesting arrow (via `onUninstallEnded` cascading cleanup).
 
 ### 8.1 Update flow
 
 An update never creates a new aggregate. `PATCH /v0/arrow/{ns}` (`ArrowUsecase.Update`) only re-resolves and records `Available`, advancing the row in place when nothing is installed from it. `POST /v0/runtime/{ns}/update` (`RuntimeUsecase.Update`, which reports whether an update started; `Execute` with `_update` reaches the same bracket) is the only path that runs update steps: it opens a per-row bracket, stages the target manifest, runs its `update:` steps, and on success re-resolves the target once more before `arrow.Advance` stamps it. The full sequence, and why a target that moved mid-update is never stamped, is in [manifests/v0/versioning.md §8](manifests/v0/versioning.md).
+
+### 8.2 Run flow and services
+
+Installing and updating an arrow installs its services and starts none. They live with the arrow's run (`lifecycle/internal/services`):
+
+1. **Start.** `Execute` with `_execute`, and no other method, resolves the plan and starts its services in the plan's order before the arrow. One that runs already (or is `detached`) is left alone. One that is `stopping` is waited for and then started. Nothing waits for a service to be ready to serve: Quiver doesn't know that.
+2. **A service can't be started.** The arrow isn't started either, and the error names the service (`detail.namespaces`). A failed start then lets go like the end of a run: every service of the arrow that is up and that no other running or starting arrow needs is stopped, whoever started it. The same happens when the arrow itself is refused. When the services can't be told, none is started and none is stopped.
+3. **End.** When the run is over, by a stop, by itself or by a failure, or when a custom method ended, each service in the plan that no other running arrow needs is stopped. An arrow counts while its program may live (`running`, `stopping`, `detached`) and from the moment its own run begins to look at its services, also when it needs the service through a dependency that doesn't run itself. A stop that fails while the program goes on leaves the services running. When it can't be told who needs a service, it goes on.
+
+An arrow can be run again while the end of its last run is still being handled. So `services` remembers which arrows are starting, and one mutex makes "nobody needs it, stop it" a single step: a starting arrow finds a service either still needed or already `stopping`, and waits for the latter. The mutex is never held during that wait. The per-row bracket of updates doesn't serve here: an update holds it across network requests and its own stop, and the end of a run is handled on that arrow's ordered event queue, which must not wait for them.
+
+An extension lives in the arrow it extends but doesn't need its services: a running extension keeps up only the services it declares itself.
+
+It makes no difference who started a service: one started by hand is stopped too when the last running arrow that needs it ends, and stays when no arrow needing it ran anything.
 
 ---
 
@@ -490,7 +506,7 @@ sequenceDiagram
         Run->>AxR: send BeginUninstall
         AxR-->>Run: drain → EndExecution(_uninstall)
         AxR->>UC: runtime.ended.<ns> (onUninstallEnded)
-        Note over UC: traverse plan, for each dep:<br/>if no other parent running and<br/>!UserInstalled → cascade
+        Note over UC: traverse plan, for each dep:<br/>if no other parent installed and<br/>!UserInstalled → cascade
         loop orphan candidates
             alt state in {running, stopping}
                 UC->>Run: BeginStop(dep)
@@ -501,7 +517,7 @@ sequenceDiagram
     end
 ```
 
-`onStopEnded` runs an analogous cascade for service deps when a `_stop` ends (and may auto-uninstall a stopped non-user-installed dep with no remaining running parents).
+This cascade asks who is *installed*; whether a service goes on is asked by who *runs* (§8.2). When a `_stop` ends, `onStopEnded` auto-uninstalls the stopped arrow if it is a non-user-installed dep with no remaining installed parents, which is how a service that was still running during the uninstall goes.
 
 ---
 

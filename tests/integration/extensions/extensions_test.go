@@ -3,11 +3,14 @@
 package extensions_test
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,6 +49,8 @@ targets:
       uninstall: [{type: run, command: "rm ${PARENT_PATH}/dark-${REF}.theme"}]
 `
 )
+
+const runningSteps = `install: [{type: run, command: "touch x"}], uninstall: [{type: run, command: "rm x"}], execute: [{type: run, command: "sleep 300"}], stop: [{type: signal, signal: kill}]`
 
 func TestMain(m *testing.M) { kit.Main(m) }
 
@@ -178,4 +183,144 @@ targets: {"*": {lifecycle: {install: [` + install + `], uninstall: [{type: run, 
 	s.Equal(http.StatusOK, status)
 	s.Require().Len(rows, 1)
 	s.Equal("github.com/quiver-test/ext-app", rows[0].Namespace)
+}
+
+func (s *ExtensionsSuite) TestExtension_ThatRuns_KeepsNoServiceOfItsParent() {
+	const service = "github.com/quiver-test/ext-service@v1"
+	env := s.NewEnv()
+	client := env.Client(s.T())
+	for _, arrow := range []struct{ ns, manifest string }{
+		{service, `schema: arrow@v0
+metadata: {name: service}
+targets: {"*": {lifecycle: {` + runningSteps + `}}}
+`},
+		{app, `schema: arrow@v0
+metadata: {name: app}
+extensions: {theme: {label: Theme, plural: Themes, install: {run: "touch *"}, uninstall: {run: "rm *"}, execute: {run: "sleep *"}, stop: {}}}
+targets: {"*": {services: ["` + service + `"], lifecycle: {` + runningSteps + `}}}
+`},
+		{extension, `schema: arrow@v0
+metadata: {name: theme}
+extends: {arrow: github.com/quiver-test/ext-app, type: theme}
+targets: {"*": {lifecycle: {` + runningSteps + `}}}
+`},
+	} {
+		s.read(client.Seed(arrow.ns, []byte(arrow.manifest)), http.StatusCreated)
+		s.read(client.Install(arrow.ns, nil), http.StatusAccepted)
+		env.WaitForState(s.T(), arrow.ns, domain.ArrowStateReady, readyIn)
+	}
+	for _, ns := range []string{app, extension} {
+		s.read(client.Execute(ns, "_execute", nil), http.StatusAccepted)
+		env.WaitForState(s.T(), ns, domain.ArrowStateRunning, readyIn)
+	}
+	env.WaitForState(s.T(), service, domain.ArrowStateRunning, readyIn)
+
+	s.read(client.Stop(app), http.StatusAccepted)
+	env.WaitForState(s.T(), app, domain.ArrowStateReady, readyIn)
+	env.WaitForState(s.T(), service, domain.ArrowStateReady, readyIn)
+
+	s.read(client.Uninstall(app, nil), http.StatusAccepted)
+	env.WaitForState(s.T(), extension, domain.ArrowStateAbsent, readyIn)
+	env.WaitForState(s.T(), app, domain.ArrowStateAbsent, readyIn)
+}
+
+func (s *ExtensionsSuite) TestUninstallParent_TheServiceOfItsExtensionGoesToo() {
+	service := kit.NSFor("quiver-test/service-b", "v1")
+	needing := `schema: arrow@v0
+metadata: {name: theme}
+extends: {arrow: github.com/quiver-test/ext-app, type: theme}
+targets: {"*": {services: ["` + service + `"], lifecycle: {` + runningSteps + `}}}
+`
+	accepting := `schema: arrow@v0
+metadata: {name: app}
+extensions: {theme: {label: Theme, plural: Themes, allow: [dependencies], install: {run: "touch *"}, uninstall: {run: "rm *"}, execute: {run: "sleep *"}, stop: {}}}
+targets: {"*": {lifecycle: {` + runningSteps + `}}}
+`
+	testCases := []struct {
+		name     string
+		isWanted bool
+		runs     bool
+		want     domain.ArrowState
+	}{
+		{name: "it runs", runs: true, want: domain.ArrowStateAbsent},
+		{name: "it doesn't run", want: domain.ArrowStateAbsent},
+		{name: "a person installed the service", isWanted: true, runs: true, want: domain.ArrowStateReady},
+	}
+	for _, tc := range testCases {
+		s.Run(tc.name, func() {
+			env := s.NewEnv()
+			client := env.Client(s.T())
+			s.read(client.Seed(app, []byte(accepting)), http.StatusCreated)
+			s.read(client.Seed(extension, []byte(needing)), http.StatusCreated)
+			if tc.isWanted {
+				s.read(client.Add(service), http.StatusCreated)
+				s.read(client.Install(service, nil), http.StatusAccepted)
+				env.WaitForState(s.T(), service, domain.ArrowStateReady, readyIn)
+			}
+			for _, ns := range []string{app, extension} {
+				s.read(client.Install(ns, nil), http.StatusAccepted)
+				env.WaitForState(s.T(), ns, domain.ArrowStateReady, readyIn)
+			}
+			if tc.runs {
+				s.read(client.Execute(extension, "_execute", nil), http.StatusAccepted)
+				env.WaitForState(s.T(), extension, domain.ArrowStateRunning, readyIn)
+				env.WaitForState(s.T(), service, domain.ArrowStateRunning, readyIn)
+			}
+
+			s.read(client.Uninstall(app, nil), http.StatusAccepted)
+
+			env.WaitForState(s.T(), extension, domain.ArrowStateAbsent, readyIn)
+			env.WaitForState(s.T(), app, domain.ArrowStateAbsent, readyIn)
+			env.WaitForState(s.T(), service, tc.want, readyIn)
+		})
+	}
+}
+
+func (s *ExtensionsSuite) TestUninstallParent_ItsClientLeaves_BothGoAnyway() {
+	env := s.NewEnv()
+	client := env.Client(s.T())
+	held := kit.NewHeldStep(s.T())
+	slow := `schema: arrow@v0
+metadata: {name: theme}
+extends: {arrow: github.com/quiver-test/ext-app, type: theme}
+targets:
+  "*":
+    lifecycle:
+      install: [{type: run, command: touch x}]
+      uninstall: [{type: run, command: 'echo begun > "BEGUN"; read line < "LET_GO"'}]
+`
+	accepting := `schema: arrow@v0
+metadata: {name: app}
+extensions: {theme: {label: Theme, plural: Themes, install: {run: "touch *"}, uninstall: {run: 'echo begun > "BEGUN"; read line < "LET_GO"'}}}
+targets: {"*": {lifecycle: {install: [{type: run, command: "touch x"}], uninstall: [{type: run, command: "rm x"}]}}}
+`
+	for name, pipe := range held.Vars() {
+		slow = strings.ReplaceAll(slow, `"`+name+`"`, `"`+pipe+`"`)
+		accepting = strings.ReplaceAll(accepting, `"`+name+`"`, `"`+pipe+`"`)
+	}
+	for _, arrow := range []struct{ ns, manifest string }{{app, accepting}, {extension, slow}} {
+		s.read(client.Seed(arrow.ns, []byte(arrow.manifest)), http.StatusCreated)
+		s.read(client.Install(arrow.ns, nil), http.StatusAccepted)
+		env.WaitForState(s.T(), arrow.ns, domain.ArrowStateReady, readyIn)
+	}
+	asking, leave := context.WithCancel(context.Background())
+	defer leave()
+	request, err := http.NewRequestWithContext(asking, http.MethodPost, env.URL+"/v0/runtime/"+url.PathEscape(app)+"/uninstall", nil)
+	s.Require().NoError(err)
+	left := make(chan error, 1)
+	go func() {
+		resp, err := env.HTTPClient(readyIn).Do(request)
+		if err == nil {
+			err = resp.Body.Close()
+		}
+		left <- err
+	}()
+	held.WaitBegun(s.T())
+
+	leave()
+	s.Require().ErrorIs(<-left, context.Canceled)
+	held.LetGo(s.T())
+
+	env.WaitForState(s.T(), extension, domain.ArrowStateAbsent, readyIn)
+	env.WaitForState(s.T(), app, domain.ArrowStateAbsent, readyIn)
 }
