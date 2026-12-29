@@ -2,6 +2,7 @@ package supervision
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -14,7 +15,9 @@ import (
 )
 
 type fakeProgram struct {
-	stopErr error
+	stopErr   error
+	signalErr error
+	signals   []domainstep.SignalKind
 }
 
 func (p *fakeProgram) HasEnded(
@@ -23,11 +26,12 @@ func (p *fakeProgram) HasEnded(
 	return p.stopErr == nil
 }
 
-func (*fakeProgram) Signal(
+func (p *fakeProgram) Signal(
 	_ context.Context,
-	_ domainstep.SignalKind,
+	kind domainstep.SignalKind,
 ) error {
-	return nil
+	p.signals = append(p.signals, kind)
+	return p.signalErr
 }
 
 func (*fakeProgram) StopWithin(
@@ -326,4 +330,67 @@ func TestRun_BesideARun(
 			assert.Equal(t, tc.wantProgram, hadProgram)
 		})
 	}
+}
+
+func TestEndProgram(
+	t *testing.T,
+) {
+	killed := []domainstep.SignalKind{domainstep.SignalKindKill}
+	refused := errors.New("refused")
+	testCases := []struct {
+		name        string
+		pid         int
+		program     *fakeProgram
+		takeErr     error
+		want        error
+		wantSignals []domainstep.SignalKind
+	}{
+		{name: "it is killed and waited for", pid: 42, program: &fakeProgram{}, wantSignals: killed},
+		{name: "it goes on", pid: 42, program: &fakeProgram{stopErr: wizrt.ErrStillRunning}, want: wizrt.ErrStillRunning, wantSignals: killed},
+		{name: "it ends before the signal", pid: 42, program: &fakeProgram{signalErr: wizrt.ErrProgramGone}, wantSignals: killed},
+		{name: "it can't be signalled", pid: 42, program: &fakeProgram{signalErr: refused}, want: refused, wantSignals: killed},
+		{name: "it is gone, or a stranger's", pid: 42, program: &fakeProgram{}, takeErr: wizrt.ErrProgramGone},
+		{name: "it has no start time", pid: 42, program: &fakeProgram{}, takeErr: wizrt.ErrStartUnknown, want: wizrt.ErrStartUnknown},
+		{name: "there is none", program: &fakeProgram{}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			s := New(fakeRuntime{program: tc.program, err: tc.takeErr})
+
+			err := s.EndProgram(context.Background(), models.RunRequest{ID: "killed", PID: tc.pid})
+
+			assert.ErrorIs(t, err, tc.want)
+			assert.Equal(t, tc.wantSignals, tc.program.signals)
+		})
+	}
+}
+
+func TestEndProgram_OfARunThatGoesOn_HaltsItAndTakesItsProgramOfTheMoment(
+	t *testing.T,
+) {
+	var taken []int
+	s := New(fakeRuntime{program: &fakeProgram{}, taken: &taken})
+	run := s.Begin(models.RunRequest{ID: "install"})
+	run.Emit(models.Event{Kind: models.EventKindPID, PID: 42})
+
+	assert.NoError(t, s.EndProgram(context.Background(), models.RunRequest{ID: "install", PID: 7}))
+
+	assert.True(t, run.IsHalted())
+	assert.Equal(t, []int{42}, taken)
+}
+
+func TestEndProgram_DuringAStepWithoutAProgram_HaltsTheRunInAnyCase(
+	t *testing.T,
+) {
+	s := New(fakeRuntime{})
+	run := s.Begin(models.RunRequest{ID: "install"})
+	over, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	err := s.EndProgram(over, models.RunRequest{ID: "install"})
+
+	assert.ErrorIs(t, err, context.Canceled)
+	assert.True(t, run.IsHalted())
 }

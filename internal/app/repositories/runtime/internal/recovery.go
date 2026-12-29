@@ -8,7 +8,6 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/program"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
@@ -93,12 +92,27 @@ func collectRecoveryNamespaces(
 	return out
 }
 
+func EndProgram(
+	ctx context.Context,
+	w wizardPkg.Wizard,
+	rt domainRuntime.ArrowRuntime,
+) error {
+	run := rt.Execution
+	if run != nil && run.Stopping != nil {
+		run = run.Stopping
+	}
+	if run == nil {
+		return nil
+	}
+	return w.EndProgram(ctx, rt.Ref, run.ID, run.PID, run.StartedAt)
+}
+
 func endLeftOver(
 	ctx context.Context,
 	w wizardPkg.Wizard,
 	rt domainRuntime.ArrowRuntime,
 ) {
-	if err := program.End(ctx, w, rt); err != nil {
+	if err := EndProgram(ctx, w, rt); err != nil {
 		slog.WarnContext(ctx, "crash recovery: a program was left running", "ns", rt.Ref, "from", rt.State, "err", err)
 	}
 }

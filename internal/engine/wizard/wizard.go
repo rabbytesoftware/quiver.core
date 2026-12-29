@@ -83,6 +83,14 @@ type Wizard interface {
 		req RunRequest,
 	) Execution
 
+	EndProgram(
+		ctx context.Context,
+		ns domain.Namespace,
+		runID string,
+		pid int,
+		startedAt string,
+	) error
+
 	// Probe runs req.Steps on the calling goroutine and returns nil only when
 	// every one of them succeeded. It is the ask-a-question counterpart to
 	// Start: no goroutine, no Execution, no events, no PID reporting and no
@@ -396,6 +404,16 @@ func (w *wizard) Resume(
 	req RunRequest,
 ) Execution {
 	return w.supervision.Resume(ctx, req, opensSurface)
+}
+
+func (w *wizard) EndProgram(
+	ctx context.Context,
+	ns domain.Namespace,
+	runID string,
+	pid int,
+	startedAt string,
+) error {
+	return w.supervision.EndProgram(ctx, RunRequest{ID: runID, Namespace: ns, PID: pid, StartedAt: startedAt})
 }
 
 func (w *wizard) runSteps(

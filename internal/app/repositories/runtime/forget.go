@@ -7,7 +7,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/bind"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/program"
+	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -22,7 +22,7 @@ func (s *runtimeRepository) EndProgram(
 	if rt == nil || s.wizard == nil {
 		return nil
 	}
-	return program.End(ctx, s.wizard, *rt)
+	return runtimeinternal.EndProgram(ctx, s.wizard, *rt)
 }
 
 func (s *runtimeRepository) Forget(

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"time"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -13,6 +14,8 @@ import (
 	wizrt "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/supervision/internal/beside"
 )
+
+const endLimit = 30 * time.Second
 
 type StepRunner func(
 	ctx context.Context,
@@ -31,6 +34,10 @@ type Supervision interface {
 		exec *models.ExecutionImpl,
 		runSteps StepRunner,
 	) domainRuntime.ExecutionOutcome
+	EndProgram(
+		ctx context.Context,
+		run models.RunRequest,
+	) error
 	Resume(
 		ctx context.Context,
 		req models.RunRequest,
@@ -125,21 +132,46 @@ func (s *supervision) Run(
 	defer s.beside.Close(req.ID)
 	defer s.forget(req, exec)
 	s.beside.Close(req.Stops)
-	req, err := s.halt(ctx, req, exec)
+	current, err := s.halt(ctx, req)
 	if err != nil {
 		slog.WarnContext(ctx, "wizard: cancelled before the program to stop was known", "ns", req.Namespace, "err", err)
 		exec.Deliver(models.Event{Kind: models.EventKindStillRunning, Outcome: domainRuntime.ExecutionOutcomeCancelled})
 		return domainRuntime.ExecutionOutcomeCancelled
 	}
-	program, err := s.programToStop(ctx, req)
+	if current.PID > 0 && (current.PID != req.PID || current.StartedAt != req.StartedAt) {
+		exec.Deliver(models.Event{Kind: models.EventKindPID, PID: current.PID, StartedAt: current.StartedAt, OfStopped: true})
+	}
+	program, err := s.programToStop(ctx, current)
 	if err != nil {
 		return leave(ctx, req, exec, err)
 	}
-	outcome := runSteps(ctx, req, program, exec)
+	outcome := runSteps(ctx, current, program, exec)
 	if program == nil {
 		return outcome
 	}
 	return settleStop(ctx, req, program, outcome, exec)
+}
+
+func (s *supervision) EndProgram(
+	ctx context.Context,
+	run models.RunRequest,
+) error {
+	limited, cancel := context.WithTimeout(ctx, endLimit)
+	defer cancel()
+	run.Stops = run.ID
+	current, err := s.halt(limited, run)
+	if err != nil {
+		return fmt.Errorf("end program: %w", err)
+	}
+	program, err := s.programToStop(limited, current)
+	if err != nil || program == nil {
+		return err
+	}
+	err = program.Signal(limited, domainstep.SignalKindKill)
+	if err != nil && !errors.Is(err, wizrt.ErrProgramGone) {
+		return fmt.Errorf("end program: %w", err)
+	}
+	return program.AwaitStop(limited)
 }
 
 func (s *supervision) runBeside(
@@ -164,23 +196,15 @@ func (s *supervision) runBeside(
 func (s *supervision) halt(
 	ctx context.Context,
 	req models.RunRequest,
-	exec *models.ExecutionImpl,
 ) (models.RunRequest, error) {
 	run := s.runToStop(req)
 	if run == nil {
 		return req, nil
 	}
 	run.Halt()
-	program, isRunning, err := run.AwaitProgram(ctx)
-	if err != nil {
-		return req, err
-	}
-	isSaved := program.PID == req.PID && program.StartedAt == req.StartedAt
+	program, _, err := run.AwaitProgram(ctx)
 	req.PID, req.StartedAt = program.PID, program.StartedAt
-	if isRunning && !isSaved {
-		exec.Deliver(models.Event{Kind: models.EventKindPID, PID: program.PID, StartedAt: program.StartedAt, OfStopped: true})
-	}
-	return req, nil
+	return req, err
 }
 
 func (s *supervision) programToStop(
@@ -207,22 +231,9 @@ func leave(
 	exec *models.ExecutionImpl,
 	reason error,
 ) domainRuntime.ExecutionOutcome {
-	failStop(ctx, req, exec, reason)
-	exec.Deliver(models.Event{Kind: models.EventKindStillRunning, Outcome: domainRuntime.ExecutionOutcomeFailed})
+	exec.Deliver(models.Event{Kind: models.EventKindStillRunning, Outcome: failStop(ctx, req, exec, reason)})
 	exec.Deliver(models.Event{Kind: models.EventKindDetached})
 	return domainRuntime.ExecutionOutcomeUnknown
-}
-
-func failStop(
-	ctx context.Context,
-	req models.RunRequest,
-	exec *models.ExecutionImpl,
-	reason error,
-) {
-	slog.WarnContext(ctx, "wizard: stop failed", "ns", req.Namespace, "err", reason)
-	if len(req.Steps) > 0 {
-		exec.Emit(models.Event{Kind: models.EventKindStepFailed, StepIndex: len(req.Steps) - 1, Err: reason})
-	}
 }
 
 func settleStop(
@@ -233,30 +244,31 @@ func settleStop(
 	exec *models.ExecutionImpl,
 ) domainRuntime.ExecutionOutcome {
 	if outcome == domainRuntime.ExecutionOutcomeSuccess {
-		outcome = awaitStop(ctx, req, program, exec)
+		err := program.AwaitStop(ctx)
+		if err == nil {
+			return outcome
+		}
+		outcome = failStop(ctx, req, exec, err)
 	}
-	if outcome == domainRuntime.ExecutionOutcomeSuccess || program.HasEnded(context.WithoutCancel(ctx)) {
+	if program.HasEnded(context.WithoutCancel(ctx)) {
 		return outcome
 	}
-
 	exec.Deliver(models.Event{Kind: models.EventKindStillRunning, Outcome: outcome})
 	return program.AwaitEnd(ctx)
 }
 
-func awaitStop(
+func failStop(
 	ctx context.Context,
 	req models.RunRequest,
-	program wizrt.Program,
 	exec *models.ExecutionImpl,
+	reason error,
 ) domainRuntime.ExecutionOutcome {
-	err := program.AwaitStop(ctx)
-	if err == nil {
-		return domainRuntime.ExecutionOutcomeSuccess
-	}
 	if ctx.Err() != nil {
 		return domainRuntime.ExecutionOutcomeCancelled
 	}
-
-	failStop(ctx, req, exec, err)
+	slog.WarnContext(ctx, "wizard: stop failed", "ns", req.Namespace, "err", reason)
+	if len(req.Steps) > 0 {
+		exec.Emit(models.Event{Kind: models.EventKindStepFailed, StepIndex: len(req.Steps) - 1, Err: reason})
+	}
 	return domainRuntime.ExecutionOutcomeFailed
 }

@@ -118,7 +118,7 @@ func (u *updater) endProgram(
 	if err := u.deps.StopIfRunning(limited, ns); err != nil {
 		return err
 	}
-	return u.runtime.EndProgram(limited, ns)
+	return u.runtime.EndProgram(ctx, ns)
 }
 
 // executeUpdate opens the update bracket: it re-resolves what is ahead of
