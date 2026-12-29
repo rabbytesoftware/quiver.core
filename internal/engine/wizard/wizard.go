@@ -434,14 +434,20 @@ func (w *wizard) runSteps(
 
 		s := req.Steps[i]
 		exec.Emit(Event{Kind: EventKindStepStarted, StepIndex: i})
-		err := w.executeStep(ctx, stepReq, s)
+		stepCtx, endStep := ctx, func() {}
+		if s.Type() == domainstep.StepTypeFetch {
+			stepCtx, endStep = exec.UntilHalted(ctx)
+		}
+		err := w.executeStep(stepCtx, stepReq, s)
+		isEnded := stepCtx.Err() != nil || errors.Is(err, fns.ErrCancelled)
+		endStep()
 
 		if err == nil {
 			exec.Emit(Event{Kind: EventKindStepCompleted, StepIndex: i})
 			continue
 		}
 
-		if ctx.Err() != nil || errors.Is(err, fns.ErrCancelled) {
+		if isEnded {
 			return domainRuntime.ExecutionOutcomeCancelled
 		}
 
