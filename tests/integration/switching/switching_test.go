@@ -4,6 +4,7 @@ package switching_test
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -429,4 +430,57 @@ func (s *SwitchingSuite) TestSwitch_BothFoldersHaveFiles_KeepsTheOldVersionInsta
 	s.Equal(string(domain.ArrowStateReady), detail.State)
 	s.assertFile(filepath.Join(s.folder(env, stable), "save"), "kept")
 	s.assertFile(filepath.Join(s.folder(env, beta), "save"), "kept")
+}
+
+func (s *SwitchingSuite) heldServer() (url string, asked <-chan struct{}) {
+	requests, over := make(chan struct{}, 4), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(
+		w http.ResponseWriter,
+		r *http.Request,
+	) {
+		requests <- struct{}{}
+		select {
+		case <-r.Context().Done():
+		case <-over:
+		}
+	}))
+	s.T().Cleanup(func() {
+		close(over)
+		server.Close()
+	})
+	return server.URL, requests
+}
+
+func (s *SwitchingSuite) waitDownload(
+	tc *kit.TypedClient,
+	ns string,
+	state string,
+) {
+	kit.WaitForDetail(s.T(), tc, ns, "a download that is "+state, wait, func(d dto.ArrowDetailDTO, _ int) bool {
+		return d.ActiveRun != nil && slices.ContainsFunc(d.ActiveRun.Steps, func(step dto.StepProgressDTO) bool {
+			return step.Download != nil && step.Download.State == state
+		})
+	})
+}
+
+func (s *SwitchingSuite) TestSwitch_WhileADownloadLoadsOrIsPaused_IsRefused() {
+	url, asked := s.heldServer()
+	stable, beta := s.released(withUpdate(strings.Replace(unreachable, "http://127.0.0.1:1/app", url, 1)))
+	env := s.NewEnv()
+	tc := env.TypedClient(s.T())
+	s.install(env, tc, stable, nil)
+	_, status := tc.Switch(stable, "beta", nil)
+	s.Require().Equal(http.StatusAccepted, status)
+	<-asked
+
+	s.waitDownload(tc, beta, "loading")
+	_, whileLoading := tc.Switch(beta, "stable", nil)
+	s.Require().Equal(http.StatusNoContent, env.Client(s.T()).ChangeDownload(beta, `{"paused": true}`))
+	s.waitDownload(tc, beta, "paused")
+	_, whilePaused := tc.Switch(beta, "stable", nil)
+	s.Require().Equal(http.StatusNoContent, env.Client(s.T()).CancelDownload(beta))
+
+	s.Equal(http.StatusUnprocessableEntity, whileLoading)
+	s.Equal(http.StatusUnprocessableEntity, whilePaused)
+	s.assertOldVersionWorks(env, tc, stable, beta)
 }
