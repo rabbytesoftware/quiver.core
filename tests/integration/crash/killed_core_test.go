@@ -165,3 +165,38 @@ func TestKilledCore_ItsArrowRunsOnAndCanBeStopped(
 	require.NoError(t, err)
 	require.NoError(t, core.daemon.Wait())
 }
+
+func isAlive(
+	pid int,
+) bool {
+	status, _ := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+	said := strings.TrimSpace(string(status))
+	return said != "" && !strings.HasPrefix(said, "Z")
+}
+
+func TestKilledCore_DuringAnInstall_TheNextOneEndsItsProgram(
+	t *testing.T,
+) {
+	ctx := context.Background()
+	held := kit.NewHeldStep(t)
+	core := newKillableCore(t)
+	core.boot(t)
+	require.NoError(t, core.SeedArrowManifest(ctx, killedNS, held.In(kit.ReadFixture(t, "tool-a-slow/arrow.yaml"))))
+	core.begin(t, "install")
+	installing := core.waitFor(t, func(rt dto.ArrowRuntimeDTO) bool { return rt.ActiveRun != nil && rt.ActiveRun.PID > 0 })
+	pid := installing.ActiveRun.PID
+	t.Cleanup(func() { _ = syscall.Kill(-pid, syscall.SIGKILL) })
+	held.WaitBegun(t)
+
+	core.kill(t)
+	require.True(t, isAlive(pid), "the installer outlives a killed Core")
+	core.boot(t)
+
+	assert.False(t, isAlive(pid))
+	recovered, err := core.GetRuntime(ctx, killedNS)
+	require.NoError(t, err)
+	assert.Equal(t, string(domain.ArrowStateAbsent), recovered.State)
+	_, err = core.Shutdown(ctx)
+	require.NoError(t, err)
+	require.NoError(t, core.daemon.Wait())
+}
