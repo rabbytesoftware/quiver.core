@@ -262,7 +262,7 @@ An arrow's services run while it runs. `lifecycle/internal/service/services.go` 
 |---|---|
 | `_execute` | The arrow's state is checked first. Then its run is assembled without beginning it (`runtime.ReserveExecution`): every variable has to be given, and the arrow takes its port numbers, so none of its services can take one of them. A start that is refused starts no service. Then every service is started, each after its own, and then the arrow. A tool isn't running, so the services a tool names aren't started. |
 | A service already runs, or is `detached` | Left as it is. |
-| It is stopping | The start waits until it has left that state, however it does: by ending, by a reset or by recovery. The caller giving up ends the wait too (`runtime.AwaitStopped`). |
+| It is stopping | The start waits until it has left that state, however it does: by ending or by a reset. The caller giving up ends the wait too (`runtime.AwaitStopped`). |
 | It runs one of its own methods, or is being installed or updated | `ErrServiceFailed` at once. |
 | It can't be started, or isn't installed | The arrow isn't started. The answer is `ErrServiceFailed` with the service's name, and the services started for this are stopped again. |
 | The arrow can't begin, or ends at once | The same: its services are stopped again. |

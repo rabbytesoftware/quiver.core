@@ -158,6 +158,32 @@ func TestOrder_AHeldNumberThatAnotherProgramHasNow(
 	}
 }
 
+func TestOrder_ANumberInUseIsNeverTried(
+	t *testing.T,
+) {
+	f, free := newFixture(t), freePorts(t, 2)
+	f.reserve(t, game, tcp("GAME_PORT", free[0]))
+	listenOn(t, free[0])
+	order := ordering(free[0], free[1], "GAME_PORT")
+	order.InUse = []string{"GAME_PORT", "BACKUP_PORT"}
+
+	told, err := f.Netbridge.Reserve(t.Context(), order)
+
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"GAME_PORT": strconv.Itoa(free[0])}, told)
+}
+
+func TestPreview_ATakenNumberThatNobodyChose_IsNoRefusal(
+	t *testing.T,
+) {
+	f, free := newFixture(t), freePorts(t, 2)
+	listenOn(t, free[0])
+
+	_, err := f.Preview(t.Context(), ordering(free[0], free[1], "GAME_PORT"))
+
+	require.NoError(t, err)
+}
+
 func TestOrder_AChosenNumberThatCannotBeHad(
 	t *testing.T,
 ) {

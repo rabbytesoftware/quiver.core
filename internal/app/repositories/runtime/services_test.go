@@ -159,6 +159,43 @@ func TestSettlePorts_ARowThatCannotBeRead_HasNone(
 	assert.Equal(t, []string{"settle " + testNs().String() + " []"}, nb.Calls())
 }
 
+func TestAwaitStopped_NothingToWaitFor(
+	t *testing.T,
+) {
+	for _, state := range []domain.ArrowState{
+		domain.ArrowStateAbsent, domain.ArrowStateReady, domain.ArrowStateRunning, domain.ArrowStateDetached,
+	} {
+		t.Run(string(state), func(t *testing.T) {
+			h := hostServer(t, &mocks.Netbridge{})
+			h.be(t, state, nil)
+
+			require.NoError(t, h.repo.AwaitStopped(t.Context(), gameServer))
+		})
+	}
+}
+
+func TestAwaitStopped_StillDrainingAfterAnEnd_WaitsForTheNext(
+	t *testing.T,
+) {
+	states := []domain.ArrowState{domain.ArrowStateStopping, domain.ArrowStateDraining, domain.ArrowStateReady}
+	looks := 0
+	rows := &appMocks.AsynxRuntime{
+		GetFn: func(context.Context, string) (domainRuntime.ArrowRuntime, error) {
+			looks++
+			return domainRuntime.ArrowRuntime{State: states[looks-1]}, nil
+		},
+		ListenFn: func(string, int) (<-chan asynxModels.Event[domainRuntime.ArrowRuntime], func(), error) {
+			ended := make(chan asynxModels.Event[domainRuntime.ArrowRuntime], 1)
+			ended <- asynxModels.Event[domainRuntime.ArrowRuntime]{}
+			return ended, func() {}, nil
+		},
+	}
+
+	require.NoError(t, newRepoWithAssembler(t, rows, successAssembler()).AwaitStopped(t.Context(), testNs()))
+
+	assert.Equal(t, 3, looks)
+}
+
 func TestAwaitStopped_GivesUp(
 	t *testing.T,
 ) {
