@@ -136,7 +136,8 @@ single Arrow that owns a list of versions. `pkg@v1.*` and `pkg@v2.*` are two
 separate aggregates with two separate event streams; deduplication, dependency
 resolution, and uninstall walk them independently. An update never creates a
 new aggregate: it advances `Resolved` on the same one (`arrow.advanced`).
-Switching what a row follows is uninstall + install.
+Switching what a row follows is uninstall + install, which
+`POST /v0/arrow/{ns}/switch` does in one request ([versioning.md §1.1](manifests/v0/versioning.md)).
 
 When a user runs `quiver remove`, only arrows with `UserInstalled = true` are
 candidates; dependency-only arrows are removed by orphan detection on uninstall.

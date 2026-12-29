@@ -45,6 +45,13 @@ type ArrowUsecase interface {
 		ns domain.Namespace,
 	) (models.UpdateResult, error)
 
+	Switch(
+		ctx context.Context,
+		ns domain.Namespace,
+		selector string,
+		userVars map[string]string,
+	) (row domain.Namespace, installing bool, err error)
+
 	List(
 		ctx context.Context,
 		userInstalled *bool,
@@ -191,6 +198,18 @@ func (u *arrowUsecase) Update(
 	ns domain.Namespace,
 ) (models.UpdateResult, error) {
 	return u.lifecycle.Recheck(ctx, ns)
+}
+
+func (u *arrowUsecase) Switch(
+	ctx context.Context,
+	ns domain.Namespace,
+	selector string,
+	userVars map[string]string,
+) (row domain.Namespace, installing bool, err error) {
+	if err := rejectReservedVariables(userVars); err != nil {
+		return "", false, fmt.Errorf("switch: %w", err)
+	}
+	return u.lifecycle.Switch(ctx, ns, selector, userVars)
 }
 
 func (u *arrowUsecase) List(

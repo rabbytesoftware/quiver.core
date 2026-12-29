@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/switching"
 )
 
 // Client is the raw HTTP test client.
@@ -208,6 +210,23 @@ func (c *Client) Adopt(ns, resolvedRef string) *http.Response {
 	resp, err := c.http.Do(req)
 	if err != nil {
 		c.t.Fatalf("Client.Adopt: do request: %v", err)
+	}
+	return resp
+}
+
+func (c *Client) Switch(
+	ns string,
+	selector string,
+	vars map[string]string,
+) *http.Response {
+	c.t.Helper()
+	body, err := json.Marshal(switching.RequestDTO{Selector: selector, Variables: vars})
+	if err != nil {
+		c.t.Fatalf("Client.Switch: marshal body: %v", err)
+	}
+	resp, err := c.http.Post(c.url("/v0/arrow/"+url.PathEscape(ns)+"/switch"), "application/json", bytes.NewReader(body))
+	if err != nil {
+		c.t.Fatalf("Client.Switch: do request: %v", err)
 	}
 	return resp
 }

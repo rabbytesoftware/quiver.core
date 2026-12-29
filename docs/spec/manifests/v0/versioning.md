@@ -42,9 +42,49 @@ A row is never keyed by a bare namespace. A refless request (`quiver add
 github.com/char2cs/crowbar`) is given a selector before the row is written — the
 repository's default channel (§6) — so the identity exists from day one.
 
-**Switching what a row follows is uninstall + install.** There is no retarget operation:
-`crowbar@stable` cannot become `crowbar@nightly-latest`. Removing one row and adding the
-other creates a second, independent identity.
+### 1.1 Switching to another version
+
+A row's selector never changes, so **switching what a row follows is uninstall + install**:
+`crowbar@nightly-latest` is another row than `crowbar@stable`. `POST /v0/arrow/{ns}/switch` does
+it in Core (`lifecycle.Switch`, `lifecycle/internal/switching`), in this order:
+
+| | Step | When Core ends after it |
+|---|---|---|
+| 1 | `Arrow.Add` registers the new row. A version that can't be resolved ends here and nothing is lost | Both rows, the old one installed. Remove the new row, then switch again |
+| 2 | The old version's uninstall, waited for | At the next start the old row is `absent` (`RecoverTransients`). Switch again |
+| 3 | The old runtime is forgotten, which frees its ports | Switch again |
+| 4 | `vault.MoveWorkDir` gives the folder to the new row, in one rename | Switch again |
+| 5 | `Arrow.Remove` takes the old row away | The new row is in the library with the folder. Install it |
+| 6 | The new version's install begins | It is `absent` after the next start. Install it |
+
+Nothing finishes a switch by itself after a restart: what recovers at boot brings each row to
+rest, but no row says that it belongs to a switch. Asking again does the rest. With the old row
+no longer installed the answer is then 200, and the install is a request of its own.
+
+**What refuses it.** Only an arrow at rest switches (`ready`, `outdated`, or not installed), and not
+while an update of it settles. An arrow others depend on is refused as its removal is. So is a
+new name that is in the library, unless neither of the two is installed. The new version must have
+a target for this computer. When the uninstall doesn't end well the new row is taken back and
+the old version stays.
+
+**What goes along.**
+
+- The folder, with everything in it. The files of the old version are in it too, and the new
+  install runs over them. An arrow whose own `uninstall:` steps delete its data loses it. A path
+  that a program wrote into its files still names the old folder.
+- The values a person set: a variable both versions declare with a default, when its value in the last
+  run wasn't the old default. A variable without a default is asked again, as for any other run.
+  What the request brings wins.
+- Not the port numbers. Ports are held by the full name, so the old ones are freed first and the
+  new row asks for the defaults of its manifest. It gets the same number when that one was the
+  default and is free.
+- Not the history: last run, install and last-used times begin anew.
+- Dependencies the new version declares too stay installed. The cleanup after the uninstall counts
+  the new row as installed while the switch runs (`Targets.Pending`). The others are cleaned up as
+  after any uninstall.
+
+A `preinstalled:` probe of the new version finds the old one still there, so its answer is
+dropped when the version has install steps, and they run.
 
 ---
 

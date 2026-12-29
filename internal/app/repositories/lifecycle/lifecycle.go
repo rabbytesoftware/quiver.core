@@ -9,6 +9,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/commits"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/settle"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/switching"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -43,6 +44,12 @@ type Lifecycle interface {
 		ns domain.Namespace,
 		vars map[string]string,
 	) (bool, error)
+	Switch(
+		ctx context.Context,
+		ns domain.Namespace,
+		selector string,
+		vars map[string]string,
+	) (row domain.Namespace, installing bool, err error)
 	Stop(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -86,6 +93,7 @@ type Arrow interface {
 	bracket.Arrow
 	settle.Arrow
 	deps.Arrow
+	switching.Arrow
 }
 
 // Runtime is what the lifecycle needs from the runtime repository.
@@ -113,6 +121,7 @@ type lifecycle struct {
 	deps     deps.Deps
 	updater  bracket.Updater
 	advancer bracket.Advancer
+	switcher switching.Switcher
 }
 
 func New(
@@ -133,6 +142,7 @@ func New(
 		deps:     depsRunner,
 		updater:  bracket.NewUpdater(arrow, runtime, targets, settler, depsRunner),
 		advancer: bracket.NewAdvancer(arrow, runtime, graph, targets),
+		switcher: switching.New(arrow, runtime, graph, targets, inFlight, depsRunner),
 	}
 }
 
@@ -167,6 +177,15 @@ func (l *lifecycle) Update(
 	vars map[string]string,
 ) (bool, error) {
 	return l.updater.Update(ctx, ns, vars)
+}
+
+func (l *lifecycle) Switch(
+	ctx context.Context,
+	ns domain.Namespace,
+	selector string,
+	vars map[string]string,
+) (row domain.Namespace, installing bool, err error) {
+	return l.switcher.Switch(ctx, ns, selector, vars)
 }
 
 func (l *lifecycle) Stop(

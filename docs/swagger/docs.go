@@ -820,6 +820,89 @@ const docTemplate = `{
                 }
             }
         },
+        "/arrow/{ns}/switch": {
+            "post": {
+                "description": "Makes the arrow follow another selector of its repository: a channel, a constraint, a tag, a branch or a commit. Registers the row of that selector, uninstalls the old one, moves its folder, removes it and begins the install of the new one. The answer comes once that install began (202), or once the row was exchanged when nothing was installed (200), and names the new row. The switch goes on when the client leaves.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "arrows"
+                ],
+                "summary": "Switch arrow to another version",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Arrow namespace (e.g. github.com/user/repo@stable)",
+                        "name": "ns",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The selector to follow, and values for the new version's variables",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/switching.RequestDTO"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The row was exchanged and no install follows",
+                        "schema": {
+                            "$ref": "#/definitions/libs.MutationResponse"
+                        }
+                    },
+                    "202": {
+                        "description": "The install of the new version began",
+                        "schema": {
+                            "$ref": "#/definitions/libs.MutationResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid namespace, a body that is not JSON, a missing selector, one that names nothing the repository has, or a reserved variable",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "The arrow is not in the library, or the version cannot be found",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "The new name is in the library already, or both folders have files",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "The arrow is not at rest, other arrows depend on it, its uninstall did not end well, or the new version has no target for this platform or misses a value",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Repository unreachable",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/arrow/{ns}/usage": {
             "get": {
                 "description": "Counts the bytes and files of the arrow's own folder now and answers with the result. Nothing is stored: the usage on the arrow detail changes after an install, an update or an adoption.",
@@ -4001,6 +4084,20 @@ const docTemplate = `{
                 "warnings": {
                     "type": "array",
                     "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "switching.RequestDTO": {
+            "type": "object",
+            "properties": {
+                "selector": {
+                    "type": "string"
+                },
+                "variables": {
+                    "type": "object",
+                    "additionalProperties": {
                         "type": "string"
                     }
                 }

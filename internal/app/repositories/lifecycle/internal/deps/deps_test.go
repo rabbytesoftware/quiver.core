@@ -3,6 +3,7 @@ package deps
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -10,6 +11,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -2081,4 +2083,52 @@ func TestUninstall_DependentsUnreadable(
 
 	assert.ErrorIs(t, err, broken)
 	assert.NotErrorIs(t, err, apperrors.ErrDependentsExist)
+}
+
+func TestOnUninstallEnded_ADependencyTheArrivingVersionNeeds_Stays(
+	t *testing.T,
+) {
+	const (
+		leaving  = domain.Namespace("github.com/user/app@stable")
+		arriving = domain.Namespace("github.com/user/app@nightly")
+		tool     = domain.Namespace("github.com/user/tool@v1")
+	)
+	for _, isArriving := range []bool{true, false} {
+		t.Run(fmt.Sprint(isArriving), func(t *testing.T) {
+			var uninstalled []domain.Namespace
+			a := &mocks.MockArrow{GetFn: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
+				return &domain.Arrow{Namespace: ns}, nil
+			}}
+			rt := &mocks.MockRuntime{
+				GetStateFn: func(_ context.Context, ns domain.Namespace) (domain.ArrowState, error) {
+					if ns == tool {
+						return domain.ArrowStateReady, nil
+					}
+					return domain.ArrowStateAbsent, nil
+				},
+				BeginUninstallFn: func(_ context.Context, ns domain.Namespace, _ map[string]string) error {
+					uninstalled = append(uninstalled, ns)
+					return nil
+				},
+			}
+			g := &mocks.MockGraph{
+				ResolveFn: func(context.Context, domain.Namespace) (models.Plan, error) {
+					return models.Plan{{Namespace: tool, Type: domain.ToolDep}}, nil
+				},
+				GetDependentsFn: func(context.Context, domain.Namespace) ([]domain.Namespace, error) {
+					return []domain.Namespace{leaving, arriving}, nil
+				},
+			}
+			targets := bracket.NewTargets()
+			if isArriving {
+				targets.Put(arriving, domain.Available{})
+			}
+
+			New(a, rt, g, targets, nil).OnRuntimeEnded(t.Context(), domainRuntime.ArrowRuntime{
+				Ref: leaving, LastReturn: &domainRuntime.Return{Method: domain.MethodUninstall},
+			})
+
+			assert.Equal(t, isArriving, len(uninstalled) == 0)
+		})
+	}
 }

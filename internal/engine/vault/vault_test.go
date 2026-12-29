@@ -916,3 +916,124 @@ func TestUsage_IsRefused(
 		})
 	}
 }
+
+const (
+	movedFrom = domain.Namespace("github.com/user/app@stable")
+	movedTo   = domain.Namespace("github.com/user/app@nightly")
+)
+
+func newMovingVault(
+	t *testing.T,
+) (v Vault, namespaces string) {
+	t.Helper()
+	namespaces = t.TempDir()
+	v, err := New(t.TempDir(), namespaces, time.Hour)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = v.Close() })
+	return v, namespaces
+}
+
+func keep(
+	t *testing.T,
+	v Vault,
+	ns domain.Namespace,
+	content string,
+) {
+	t.Helper()
+	dir, err := v.WorkDir(t.Context(), ns)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "saves"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "saves", "one"), []byte(content), 0o600))
+}
+
+func kept(
+	t *testing.T,
+	v Vault,
+	ns domain.Namespace,
+) string {
+	t.Helper()
+	dir, err := v.WorkDir(t.Context(), ns)
+	require.NoError(t, err)
+	content, err := os.ReadFile(filepath.Join(dir, "saves", "one"))
+	require.NoError(t, err)
+	return string(content)
+}
+
+func TestMoveWorkDir_TakesTheFilesAlong(
+	t *testing.T,
+) {
+	v, namespaces := newMovingVault(t)
+	keep(t, v, movedFrom, "mine")
+	_, err := v.WorkDir(t.Context(), movedTo)
+	require.NoError(t, err)
+
+	require.NoError(t, v.MoveWorkDir(t.Context(), movedFrom, movedTo))
+	require.NoError(t, v.MoveWorkDir(t.Context(), movedFrom, movedTo))
+	require.NoError(t, v.DeleteWorkDir(t.Context(), movedFrom))
+
+	assert.Equal(t, "mine", kept(t, v, movedTo))
+	assert.NoDirExists(t, filepath.Join(namespaces, "github.com", "user", "app@stable"))
+}
+
+func TestMoveWorkDir_ASelectorWithASlash_FromTheOldLayout(
+	t *testing.T,
+) {
+	v, namespaces := newMovingVault(t)
+	nested := filepath.Join(namespaces, "github.com", "user", "app@feature", "x", "saves")
+	require.NoError(t, os.MkdirAll(nested, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(nested, "one"), []byte("old"), 0o600))
+
+	require.NoError(t, v.MoveWorkDir(t.Context(), "github.com/user/app@feature/x", "github.com/user/app@Feature/Y"))
+
+	assert.Equal(t, "old", kept(t, v, "github.com/user/app@Feature/Y"))
+	assert.NoDirExists(t, filepath.Join(namespaces, "github.com", "user", "app@feature"))
+}
+
+func TestMoveWorkDir_BothHaveFiles_TouchesNeither(
+	t *testing.T,
+) {
+	v, _ := newMovingVault(t)
+	keep(t, v, movedFrom, "mine")
+	keep(t, v, movedTo, "other")
+
+	require.ErrorIs(t, v.MoveWorkDir(t.Context(), movedFrom, movedTo), ErrWorkDirCollision)
+
+	assert.Equal(t, "mine", kept(t, v, movedFrom))
+	assert.Equal(t, "other", kept(t, v, movedTo))
+}
+
+func TestMoveWorkDir_NothingToMove_LeavesTheOtherAlone(
+	t *testing.T,
+) {
+	v, _ := newMovingVault(t)
+	keep(t, v, movedTo, "other")
+
+	require.NoError(t, v.MoveWorkDir(t.Context(), movedFrom, movedTo))
+	require.NoError(t, v.MoveWorkDir(t.Context(), movedTo, movedTo))
+
+	assert.Equal(t, "other", kept(t, v, movedTo))
+}
+
+func TestMoveWorkDir_InvalidNamespace(
+	t *testing.T,
+) {
+	v, _ := newMovingVault(t)
+
+	require.ErrorIs(t, v.MoveWorkDir(t.Context(), "nonsense", movedTo), ErrInvalidNamespace)
+	require.ErrorIs(t, v.MoveWorkDir(t.Context(), movedFrom, "nonsense"), ErrInvalidNamespace)
+	require.ErrorIs(t, v.MoveWorkDir(t.Context(), "../../../x@v1", movedTo), ErrInvalidNamespace)
+	require.ErrorIs(t, v.MoveWorkDir(t.Context(), movedFrom, "../../../x@v1"), ErrInvalidNamespace)
+}
+
+func TestMoveWorkDir_StoppedWhileLooking_MovesNothing(
+	t *testing.T,
+) {
+	v, _ := newMovingVault(t)
+	keep(t, v, movedFrom, "mine")
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+
+	require.ErrorIs(t, v.MoveWorkDir(ctx, movedFrom, movedTo), context.Canceled)
+
+	assert.Equal(t, "mine", kept(t, v, movedFrom))
+}

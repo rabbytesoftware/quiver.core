@@ -37,6 +37,7 @@ type ArrowService struct {
 	ListChannelsResult     []models.ChannelInfo
 	ListChannelsErr        error
 	MeasureUsageFn         func(ctx context.Context, ns domain.Namespace) (diskusage.Usage, error)
+	SwitchFn               func(ctx context.Context, ns domain.Namespace, selector string, vars map[string]string) (domain.Namespace, bool, error)
 
 	// AddCalls records the namespace each Add was called with.
 	AddCalls []domain.Namespace
@@ -170,4 +171,13 @@ func (m *ArrowService) MeasureUsage(
 	ns domain.Namespace,
 ) (diskusage.Usage, error) {
 	return m.MeasureUsageFn(ctx, ns)
+}
+
+func (m *ArrowService) Switch(
+	ctx context.Context,
+	ns domain.Namespace,
+	selector string,
+	vars map[string]string,
+) (row domain.Namespace, installing bool, err error) {
+	return m.SwitchFn(ctx, ns, selector, vars)
 }

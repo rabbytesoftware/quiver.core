@@ -83,6 +83,12 @@ type Vault interface {
 		ns domain.Namespace,
 	) error
 
+	MoveWorkDir(
+		ctx context.Context,
+		from domain.Namespace,
+		to domain.Namespace,
+	) error
+
 	DeleteCollection(
 		ctx context.Context,
 		ns domain.Namespace,

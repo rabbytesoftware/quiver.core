@@ -134,6 +134,11 @@ type Arrow interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (diskusage.Usage, error)
+	MoveWorkDir(
+		ctx context.Context,
+		from domain.Namespace,
+		to domain.Namespace,
+	) error
 	CheckVersionNow(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -313,6 +318,18 @@ func (s *arrowService) MeasureUsage(
 		return diskusage.Usage{}, fmt.Errorf("measure usage %s: %w", row, err)
 	}
 	return usage, nil
+}
+
+func (s *arrowService) MoveWorkDir(
+	ctx context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+) error {
+	err := s.vault.MoveWorkDir(ctx, from, to)
+	if errors.Is(err, vault.ErrWorkDirCollision) {
+		return fmt.Errorf("move work dir: %w: %w", apperrors.ErrAlreadyExists, err)
+	}
+	return err
 }
 
 func (s *arrowService) installedRow(

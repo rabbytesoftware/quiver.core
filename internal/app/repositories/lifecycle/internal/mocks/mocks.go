@@ -9,6 +9,19 @@ import (
 )
 
 type MockArrow struct {
+	AddFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
+	RemoveFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
+	MoveWorkDirFn func(
+		ctx context.Context,
+		from domain.Namespace,
+		to domain.Namespace,
+	) error
 	ResolveCataloguedFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -371,4 +384,35 @@ func (m *MockGraph) DiffDeps(
 		return m.DiffDepsFn(old, new)
 	}
 	return models.DepDiff{}
+}
+
+func (m *MockArrow) Add(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if m.AddFn != nil {
+		return m.AddFn(ctx, ns)
+	}
+	return nil
+}
+
+func (m *MockArrow) Remove(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if m.RemoveFn != nil {
+		return m.RemoveFn(ctx, ns)
+	}
+	return nil
+}
+
+func (m *MockArrow) MoveWorkDir(
+	ctx context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+) error {
+	if m.MoveWorkDirFn != nil {
+		return m.MoveWorkDirFn(ctx, from, to)
+	}
+	return nil
 }

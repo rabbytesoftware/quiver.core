@@ -48,6 +48,7 @@ func setup(svc *mocks.ArrowService) (*arrows.Handlers, *gin.Engine) {
 	r.GET("/v0/arrow/:ns/usage", h.MeasureUsage)
 	r.POST("/v0/arrow/:ns/manifest", h.Seed)
 	r.POST("/v0/arrow/:ns/adopt", h.AdoptInstalled)
+	r.POST("/v0/arrow/:ns/switch", h.Switch)
 	r.POST("/v0/arrow/:ns/manifest/validate", h.Validate)
 	return h, r
 }
@@ -772,4 +773,56 @@ func refusalsOf(
 		statuses = append(statuses, w.Code)
 	}
 	return statuses
+}
+
+func TestSwitch(
+	t *testing.T,
+) {
+	const path = encodedNS + "@stable/switch"
+	testCases := []struct {
+		name       string
+		path       string
+		body       string
+		installing bool
+		err        error
+		want       int
+		answer     string
+	}{
+		{
+			name: "the install began", path: path, body: `{"selector":" nightly ","variables":{"PORT":"8080"}}`, installing: true,
+			want: http.StatusAccepted, answer: `{"success":true,"error":null,"namespace":"github.com/user/repo@nightly"}`,
+		},
+		{
+			name: "nothing was installed", path: path, body: `{"selector":"nightly","variables":{"PORT":"8080"}}`,
+			want: http.StatusOK, answer: `{"success":true,"error":null,"namespace":"github.com/user/repo@nightly"}`,
+		},
+		{
+			name: "the new name is taken", path: path, body: `{"selector":"nightly","variables":{"PORT":"8080"}}`, err: apperrors.ErrAlreadyExists,
+			want: http.StatusConflict,
+		},
+		{name: "no namespace", path: "/v0/arrow/nonsense/switch", body: `{"selector":"nightly"}`, want: http.StatusBadRequest},
+		{name: "no JSON", path: path, body: "nightly", want: http.StatusBadRequest},
+		{name: "no selector", path: path, body: `{"selector":"  "}`, want: http.StatusBadRequest},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, r := setup(&mocks.ArrowService{SwitchFn: func(
+				_ context.Context,
+				ns domain.Namespace,
+				selector string,
+				vars map[string]string,
+			) (domain.Namespace, bool, error) {
+				assert.Equal(t, map[string]string{"PORT": "8080"}, vars)
+				return ns.WithRef(selector), tc.installing, tc.err
+			}})
+			w := httptest.NewRecorder()
+
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, tc.path, bytes.NewBufferString(tc.body)))
+
+			assert.Equal(t, tc.want, w.Code)
+			if tc.answer != "" {
+				assert.JSONEq(t, tc.answer, w.Body.String())
+			}
+		})
+	}
 }

@@ -14,6 +14,11 @@ import (
 )
 
 type MockArrow struct {
+	MoveWorkDirFn func(
+		ctx context.Context,
+		from domain.Namespace,
+		to domain.Namespace,
+	) error
 	ListFn func(
 		ctx context.Context,
 		userInstalled *bool,
@@ -1332,6 +1337,12 @@ type MockLifecycle struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (models.UpdateResult, error)
+	SwitchFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		selector string,
+		vars map[string]string,
+	) (domain.Namespace, bool, error)
 	SettlingFn     func(ns domain.Namespace) bool
 	HoldBadgeFn    func(ns domain.Namespace) bool
 	UpdateTargetFn func(ns domain.Namespace) (domain.Available, bool)
@@ -1421,4 +1432,27 @@ func (m *MockLifecycle) Start() error {
 		return m.StartFn()
 	}
 	return nil
+}
+
+func (m *MockArrow) MoveWorkDir(
+	ctx context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+) error {
+	if m.MoveWorkDirFn != nil {
+		return m.MoveWorkDirFn(ctx, from, to)
+	}
+	return nil
+}
+
+func (m *MockLifecycle) Switch(
+	ctx context.Context,
+	ns domain.Namespace,
+	selector string,
+	vars map[string]string,
+) (row domain.Namespace, installing bool, err error) {
+	if m.SwitchFn != nil {
+		return m.SwitchFn(ctx, ns, selector, vars)
+	}
+	return ns.WithRef(selector), false, nil
 }

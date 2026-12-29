@@ -135,7 +135,7 @@ A namespace may carry an `@` suffix. On an installed Arrow it is a **selector** 
 - `github.com/valve/steamcmd@v1.4.2` — a pin: exactly that tag or branch; a tag that is moved to another commit is still noticed.
 - `github.com/valve/steamcmd@3f2a9c1` — a commit: exactly that commit, never outdated.
 
-The bare namespace (everything before `@`) is what determines repository identity; the selector determines what is followed. Two namespaces that share a bare form but have different selectors are two different installable units that can coexist side by side. The selector never changes for the life of the installed Arrow — updating moves what is installed (a ref and a commit recorded on the catalog aggregate), not the namespace — and switching what an Arrow follows means uninstalling one namespace and installing another. See [manifests/v0/versioning.md](manifests/v0/versioning.md).
+The bare namespace (everything before `@`) is what determines repository identity; the selector determines what is followed. Two namespaces that share a bare form but have different selectors are two different installable units that can coexist side by side. The selector never changes for the life of the installed Arrow — updating moves what is installed (a ref and a commit recorded on the catalog aggregate), not the namespace — and switching what an Arrow follows means uninstalling one namespace and installing another, which one request does while keeping the folder. See [manifests/v0/versioning.md](manifests/v0/versioning.md).
 
 ### Resolution
 
