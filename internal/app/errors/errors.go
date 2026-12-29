@@ -23,6 +23,7 @@ var (
 	ErrUnauthorized         = errors.New("unauthorized")
 	ErrChannelNotFound      = errors.New("channel not found")
 	ErrNoSurface            = errors.New("arrow has no open surface")
+	ErrOutputNotFound       = errors.New("method has no output")
 	ErrFolderInUse          = errors.New("the folder of this arrow can't be moved; close every program that uses it and try again")
 
 	ErrExtensionNotAccepted   = errors.New("the extended arrow doesn't accept this extension")

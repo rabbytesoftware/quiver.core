@@ -161,3 +161,11 @@ func (s ArrowState) TakesExtensions() bool {
 		s == ArrowStateDraining ||
 		s == ArrowStateDetached
 }
+
+func (a *Arrow) IsSensitive(
+	variable string,
+) bool {
+	return slices.ContainsFunc(a.Variables, func(declared Variable) bool {
+		return declared.Name == variable && declared.Sensitive
+	})
+}

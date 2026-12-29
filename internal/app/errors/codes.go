@@ -20,6 +20,7 @@ const (
 	CodeNoSurface            = "no_surface"
 	CodeExecutionSuperseded  = "execution_superseded"
 	CodeStateUnreadable      = "state_unreadable"
+	CodeOutputNotFound       = "output_not_found"
 	CodeFolderInUse          = "folder_in_use"
 	CodeInternal             = "internal"
 

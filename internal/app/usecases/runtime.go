@@ -66,6 +66,13 @@ type RuntimeUsecase interface {
 	ListRuntimes(
 		ctx context.Context,
 	) ([]domainRuntime.ArrowRuntime, error)
+	ReadOutput(
+		ctx context.Context,
+		ns domain.Namespace,
+		method string,
+		since int64,
+		wait bool,
+	) (domainRuntime.Output, error)
 	// Settling reports whether an update of ns began and has not committed
 	// yet. See lifecycle.Lifecycle.Settling.
 	Settling(ns domain.Namespace) bool
@@ -230,6 +237,20 @@ func (u *runtimeUsecase) GetRuntime(
 	}
 
 	return &domainRuntime.ArrowRuntime{Ref: ns, State: domain.ArrowStateAbsent}, nil
+}
+
+func (u *runtimeUsecase) ReadOutput(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	since int64,
+	wait bool,
+) (domainRuntime.Output, error) {
+	ns, err := u.arrow.ResolveCatalogued(ctx, ns)
+	if err != nil {
+		return domainRuntime.Output{}, fmt.Errorf("read output: %w", err)
+	}
+	return u.runtime.ReadOutput(ctx, ns, method, since, wait)
 }
 
 // ListRuntimes reports one runtime per installed ref.

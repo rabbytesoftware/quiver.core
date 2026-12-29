@@ -47,6 +47,7 @@ func namedErrors() []namedError {
 		{ErrInvalidPairingCode, CodeInvalidPairingCode, nil},
 		{ErrUnauthorized, CodeUnauthorized, nil},
 		{ErrNoSurface, CodeNoSurface, nil},
+		{ErrOutputNotFound, CodeOutputNotFound, nil},
 		{ErrExtensionNotAccepted, CodeExtensionNotAccepted, nil},
 		{ErrExtensionParentMissing, CodeExtensionParentMissing, nil},
 		{ErrFolderInUse, CodeFolderInUse, nil},

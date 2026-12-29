@@ -139,7 +139,10 @@ func (s *CrashSuite) TestCrash_Running_AlivePID_Recovery() {
 	env1.CloseWithoutKilling()
 
 	env2 := s.NewEnvWithHome(home)
-	kit.WaitForDetail(s.T(), env2.TypedClient(s.T()), kit.NSFor("quiver-test/service-running", "v1"), "it has its program again", wait, hasItsProgram)
+	tc2 := env2.TypedClient(s.T())
+	kit.WaitForDetail(s.T(), tc2, kit.NSFor("quiver-test/service-running", "v1"), "it has its program again", wait, hasItsProgram)
+	detail, _ := tc2.GetDetail(kit.NSFor("quiver-test/service-running", "v1"))
+	env2.KillDetachedProcess(s.T(), detail.ActiveRun.PID)
 	env2.Close()
 }
 

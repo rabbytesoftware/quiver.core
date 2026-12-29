@@ -20,6 +20,7 @@ func Register(
 	rg.DELETE("/runtime/:ns/download", h.CancelDownload)
 	rg.GET("/runtime", dispatch(h.List, runtimeWS))
 	rg.GET("/runtime/:ns", dispatch(h.Get, runtimeWS))
+	rg.GET("/runtime/:ns/output", dispatch(h.ReadOutput, h.FollowOutput))
 }
 
 // dispatch checks the Upgrade header. WS requests go to wsHandler; plain HTTP goes to rest.

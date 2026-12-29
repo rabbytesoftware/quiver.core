@@ -55,8 +55,20 @@ func onBegun(
 	}
 
 	request := requestOf(rt)
+	request.Secrets = secretsOf(ctx, rt, hooks)
 	exec := w.Start(context.WithoutCancel(ctx), request)
 	superviseInBackground(context.WithoutCancel(ctx), exec, request, rt.Execution.ID, hooks, w, axRuntime, tryAddDrain)
+}
+
+func secretsOf(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+	hooks CatalogHooks,
+) []string {
+	if hooks.IsSensitive == nil {
+		return nil
+	}
+	return rt.ValuesOf(hooks.IsSensitive(ctx, rt.Ref))
 }
 
 func onBegunBeside(
@@ -73,6 +85,7 @@ func onBegunBeside(
 	}
 	outlasting := context.WithoutCancel(ctx)
 	request := requestBeside(evt.Aggregate)
+	request.Secrets = secretsOf(ctx, evt.Aggregate, hooks)
 	exec := w.Start(outlasting, request)
 	superviseInBackground(outlasting, exec, request, run.Beside.ID, hooks, w, axRuntime, tryAddDrain)
 }

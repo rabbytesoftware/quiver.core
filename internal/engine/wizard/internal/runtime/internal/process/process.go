@@ -22,13 +22,7 @@ type Process interface {
 	Interrupt(ctx context.Context) error
 
 	Wait(ctx context.Context) error
-	Close() error
 	ExitCode() int
-
-	Output() string
-	Error() string
-	StreamOutput() <-chan string
-	StreamError() <-chan string
 }
 
 func New(

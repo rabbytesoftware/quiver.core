@@ -897,7 +897,7 @@ func TestAcceptance_UIServedWhileTheRunLivesThenGoneAndTheMethodContinues(t *tes
 	workDir := t.TempDir()
 	release := filepath.Join(workDir, "release")
 	after := filepath.Join(workDir, "after")
-	w, err := wizard.New(nil, 1<<20)
+	w, err := wizard.New(nil, 1<<20, wizard.WithSandboxHome(t.TempDir()))
 	require.NoError(t, err)
 	t.Cleanup(func() { stop(w.Shutdown) })
 

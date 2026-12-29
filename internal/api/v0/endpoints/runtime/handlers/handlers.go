@@ -1,17 +1,31 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gorilla/websocket"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/libs"
+	"github.com/rabbytesoftware/quiver.core/internal/api/middleware"
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/output"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
+	"github.com/rabbytesoftware/quiver.core/internal/core/tick"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+)
+
+const (
+	followWriteTimeout = 10 * time.Second
+	followReadLimit    = 1024
+	followPingEvery    = 30 * time.Second
+	newestOutput       = -1
 )
 
 type Handlers struct {
@@ -174,4 +188,127 @@ func (h *Handlers) runtimeDTO(rt domainRuntime.ArrowRuntime) apidto.ArrowRuntime
 	out := apidto.ArrowRuntimeDTOFrom(rt)
 	out.Settling = h.svc.Settling(rt.Ref)
 	return out
+}
+
+// @Summary      Read what a method printed
+// @Description  Answers what the newest run of a method printed, normal and error output together, from the offset since on, or without since the newest 256 KB. next is the offset to go on from. reset is true when what since meant is gone, because the output was cut or another run began: the oldest text that is there is answered then. running says whether that run still goes on. Values of variables the manifest declares sensitive are replaced. With a WebSocket upgrade the output is followed: `output` messages, then one `ended`.
+// @Tags         runtime
+// @Produce      json
+// @Param        ns      path   string   true   "Arrow namespace"
+// @Param        method  query  string   false  "Method name (install | uninstall | execute | stop | update | <custom>)"  default(execute)
+// @Param        since   query  integer  false  "Offset to read from; the newest text without it"
+// @Success      200     {object}  libs.QueryResponse{data=output.DTO}
+// @Failure      400     {object}  libs.ErrResponse  "since is invalid"
+// @Failure      404     {object}  libs.ErrResponse  "Arrow not found, or the method has no output"
+// @Failure      500     {object}  libs.ErrResponse  "Internal error"
+// @Router       /runtime/{ns}/output [get]
+func (h *Handlers) ReadOutput(
+	c *gin.Context,
+) {
+	since, ok := sinceOf(c)
+	if !ok {
+		return
+	}
+	printed, err := h.svc.ReadOutput(c.Request.Context(), domain.Namespace(c.Param("ns")), outputMethodOf(c), since, false)
+	if err != nil {
+		libs.WriteFailure(c, err, c.Param("ns"))
+		return
+	}
+	libs.WriteQueryOK(c, output.DTOFrom(c.DefaultQuery("method", "execute"), printed))
+}
+
+func (h *Handlers) FollowOutput(
+	c *gin.Context,
+) {
+	since, ok := sinceOf(c)
+	if !ok {
+		return
+	}
+	ns, method := domain.Namespace(c.Param("ns")), outputMethodOf(c)
+	printed, err := h.svc.ReadOutput(c.Request.Context(), ns, method, since, false)
+	if err != nil {
+		libs.WriteFailure(c, err, string(ns))
+		return
+	}
+	conn, err := middleware.Upgrader.Upgrade(c.Writer, c.Request, nil)
+	if err != nil {
+		return
+	}
+	defer func() { _ = conn.Close() }()
+
+	ctx := untilGone(c.Request.Context(), conn)
+	err = send(conn, output.EventDTOFrom(printed))
+	for err == nil && (printed.Running || printed.Text != "") {
+		printed, err = h.svc.ReadOutput(ctx, ns, method, printed.Next, true)
+		if err == nil && (printed.Text != "" || printed.Reset) {
+			err = send(conn, output.EventDTOFrom(printed))
+		}
+	}
+	if err == nil {
+		_ = send(conn, output.EventDTO{Event: output.EventEnded})
+	}
+}
+
+func sinceOf(
+	c *gin.Context,
+) (int64, bool) {
+	raw, isGiven := c.GetQuery("since")
+	if !isGiven {
+		return newestOutput, true
+	}
+	since, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || since < 0 {
+		libs.WriteErr(c, http.StatusBadRequest, "since must be an offset", c.Param("ns"))
+		return 0, false
+	}
+	return since, true
+}
+
+func outputMethodOf(
+	c *gin.Context,
+) string {
+	switch method := c.DefaultQuery("method", "execute"); method {
+	case "install", "uninstall", "execute", "stop", "update":
+		return "_" + method
+	default:
+		return method
+	}
+}
+
+func untilGone(
+	ctx context.Context,
+	conn *websocket.Conn,
+) context.Context {
+	ctx, leave := context.WithCancel(ctx)
+	conn.SetReadLimit(followReadLimit)
+	stillThere := func(string) error { return conn.SetReadDeadline(time.Now().Add(2 * followPingEvery)) }
+	conn.SetPongHandler(stillThere)
+	_ = stillThere("")
+	go ping(ctx, conn)
+	go func() {
+		defer leave()
+		for {
+			if _, _, err := conn.NextReader(); err != nil {
+				return
+			}
+		}
+	}()
+	return ctx
+}
+
+func ping(
+	ctx context.Context,
+	conn *websocket.Conn,
+) {
+	for tick.Pause(ctx, followPingEvery) {
+		_ = conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(followWriteTimeout))
+	}
+}
+
+func send(
+	conn *websocket.Conn,
+	event output.EventDTO,
+) error {
+	_ = conn.SetWriteDeadline(time.Now().Add(followWriteTimeout))
+	return conn.WriteJSON(event)
 }
