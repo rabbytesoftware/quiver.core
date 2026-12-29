@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
@@ -33,7 +34,8 @@ func TestHandler_Execute_TwoFetchesOfOneFile_WaitForEachOtherOnce(
 	t.Cleanup(server.Close)
 	dst := filepath.Join(t.TempDir(), "shared")
 	step := domainstep.NewFetchStep("fetch", server.URL, dst, digestOf(release), "", true)
-	h := stepdownload.NewHandler()
+	line := fns.NewLine()
+	h := stepdownload.NewHandler(line)
 	events, ended := make(chan models.Event, 100), make(chan error, 2)
 	fetch := func(owner string) {
 		ended <- h.Execute(context.Background(), wizstep.Request{
@@ -45,18 +47,17 @@ func TestHandler_Execute_TwoFetchesOfOneFile_WaitForEachOtherOnce(
 	go fetch("b")
 	waiting := <-events
 
-	turn, isInLine := h.Turn("b")
+	turns := line.Turns()
 	close(letGo)
 
 	assert.Equal(t, models.Event{Kind: models.EventKindStepProgress}, waiting)
-	assert.True(t, isInLine)
-	assert.Equal(t, 1, turn.Place)
+	require.Len(t, turns, 2)
+	assert.Equal(t, fns.Turn{Owner: "b", State: "waiting", Place: 1}, turns[1])
 	require.NoError(t, <-ended)
 	require.NoError(t, <-ended)
 	written, err := os.ReadFile(dst)
 	require.NoError(t, err)
 	assert.Equal(t, release, string(written))
 	assert.Equal(t, []string{"shared"}, namesIn(t, filepath.Dir(dst)))
-	_, isInLine = h.Turn("b")
-	assert.False(t, isInLine)
+	assert.Empty(t, line.Turns())
 }

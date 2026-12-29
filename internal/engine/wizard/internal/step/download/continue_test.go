@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	wizstep "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step"
@@ -89,11 +90,11 @@ func TestHandler_Execute_CutOff_TheNextRunGoesOn(
 			dst := filepath.Join(dir, "tool")
 			step := domainstep.NewFetchStep("fetch", url, "tool", tc.checksum, "", true)
 			req := wizstep.Request{WorkDir: dir, OSArch: domain.OSLinuxAMD64}
-			require.Error(t, stepdownload.NewHandler().Execute(context.Background(), req, step))
+			require.Error(t, stepdownload.NewHandler(fns.NewLine()).Execute(context.Background(), req, step))
 			require.NoFileExists(t, dst)
 			require.Len(t, namesIn(t, dir), 2)
 
-			err := stepdownload.NewHandler().Execute(context.Background(), req, step)
+			err := stepdownload.NewHandler(fns.NewLine()).Execute(context.Background(), req, step)
 
 			require.ErrorIs(t, err, tc.wantErr)
 			assert.Equal(t, []string{"", "bytes=5-"}, *ranges)
@@ -108,7 +109,7 @@ func TestHandler_Sweep_LeavesNoHalfOfTheRunsFetches(
 	url, _ := releaseCutOffOnce(t)
 	dir := t.TempDir()
 	req := wizstep.Request{WorkDir: dir, OSArch: domain.OSLinuxAMD64}
-	h := stepdownload.NewHandler()
+	h := stepdownload.NewHandler(fns.NewLine())
 	require.Error(t, h.Execute(context.Background(), req, domainstep.NewFetchStep("fetch", url, "tool-v1", "", "", true)))
 	next := domainstep.NewFetchStep("fetch", url, "tool-v2", "", "", true)
 	require.NoError(t, h.Execute(context.Background(), req, next))

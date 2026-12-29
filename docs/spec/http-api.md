@@ -330,6 +330,10 @@ Triggers a lifecycle method. The optional JSON body is `{"variables": {"KEY": "v
 
 Returns **202 Accepted** with the mutation envelope as soon as the use case layer accepts the command. The exceptions are idempotent no-ops, answered **200** with the same envelope and followed by no runtime event: `install` of an arrow that is already installed, and `update` of an arrow with nothing newer. Progress is streamed exclusively via the `/runtime` WS endpoints — no polling endpoint exists. Errors: 404 (arrow not found, method not found), 422 (state violation, missing required variable, no platform target, dependents block uninstall), 409 (already running, cyclic dependency, or another identity's workdir occupies this identity's path (a directory an earlier layout created under a spelling that differs only by case): remove that identity first — no step runs, and removing the arrow still succeeds), 502 (fetch failed during install), 500.
 
+#### PATCH and DELETE /runtime/{ns}/download — The download of a run
+
+Core downloads one file at a time, and the others wait in a line. `PATCH` takes `{"paused": bool, "place": int}`, at least one of the two: `paused` holds the download or lets it go on, `place` moves it in the line, where 0 is the front and a place behind the end is the end. The first one that isn't paused loads; who loses its turn keeps what has arrived. `DELETE` cancels it: the run ends as `cancelled` and what has arrived is thrown away. Both answer **204**, 404 when the arrow is unknown or downloads nothing, and `PATCH` 400 for a body with neither field or a place below 0. Where a download stands is on the running step of the runtime (`active_run.steps[].download`, [websocket.md](websocket.md)), which `GET /runtime` gives for every arrow.
+
 #### GET /runtime, GET /runtime/{ns} — WebSocket subscriptions
 
 Pure WebSocket endpoints — `dispatch` is not used because there is no REST equivalent. The handler upgrades unconditionally and pushes `ArrowRuntimeDTO` for matching events. The namespace path acts as a **glob filter** — `*` and `?` patterns are honoured by the broadcaster's filter system (see `internal/api/ws/filter.go`). The DTO carries `namespace`, `state`, `active_run`, and `last_return`. A plain (non-upgraded) `GET` answers the same DTO as a snapshot, and adds `settling: true` for a row whose update has not committed yet ([manifests/v0/versioning.md §8](manifests/v0/versioning.md)). `settling` is a REST-only field: WebSocket events never carry it, so an idle decision (such as the CLI stopping a daemon it booted) must use the REST runtime read. See [websocket.md](websocket.md) for connection semantics, ping/pong, and DTO field details.
@@ -493,6 +497,8 @@ Returns **200 OK** with `{"platform": "linux/amd64"}`, the operating system and 
 | `POST /v0/collection/{ns}/manifest` | Sync | 201 |
 | `POST /v0/collection/{ns}/manifest/validate` | Sync | 200 / 422 |
 | `POST /v0/runtime/{ns}/{method}` | **Async** | **202** (200 when there is nothing to do: `install` of an installed arrow, `update` with nothing newer) |
+| `PATCH /v0/runtime/{ns}/download` | Sync | 204 |
+| `DELETE /v0/runtime/{ns}/download` | Sync | 204 |
 | `GET /v0/runtime` | WS only | 101 (Switching Protocols) |
 | `GET /v0/runtime/{ns}` | WS only | 101 |
 | `ANY /v0/ui/{ns}/*path` | Proxy | the arrow's own status; 404 / 502 / 503 as in §6.3.1 |

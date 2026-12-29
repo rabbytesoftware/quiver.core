@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns/config"
+	"github.com/rabbytesoftware/quiver.core/internal/core/fns/internal/line"
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns/strategies/internal/partial"
 )
 
@@ -304,6 +305,39 @@ func TestSettle(
 				left = append(left, entry.Name())
 			}
 			assert.Equal(t, tc.left, left)
+		})
+	}
+}
+
+func TestForsake_OnlyACancelledHalfGoes(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name     string
+		isMarked bool
+		failure  error
+		isLeft   bool
+	}{
+		{name: "a cancelled half", isMarked: true, failure: line.ErrCancelled},
+		{name: "a whole file is no half", failure: line.ErrCancelled, isLeft: true},
+		{name: "one that was cut off", isMarked: true, failure: errors.New("cut off"), isLeft: true},
+		{name: "one that arrived", isLeft: true},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			path := filepath.Join(t.TempDir(), "file")
+			require.NoError(t, os.WriteFile(path, nil, 0o600))
+			if tc.isMarked {
+				require.NoError(t, os.WriteFile(path+config.MarkSuffix, nil, 0o600))
+			}
+
+			err := partial.Forsake(path, tc.failure)
+
+			require.ErrorIs(t, err, tc.failure)
+			_, statErr := os.Stat(path)
+			assert.Equal(t, tc.isLeft, statErr == nil)
 		})
 	}
 }

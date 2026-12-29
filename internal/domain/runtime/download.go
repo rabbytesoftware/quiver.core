@@ -6,3 +6,8 @@ type Download struct {
 	Received int64
 	Total    *int64
 }
+
+type DownloadChange struct {
+	Paused *bool
+	Place  *int
+}

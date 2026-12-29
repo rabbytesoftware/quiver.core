@@ -215,7 +215,7 @@ Clients should branch on `event` first. For `"upserted"`, upsert the payload int
 | Title | `title` | `string` | Extracted by re-marshalling the underlying `Step` and reading its `title` JSON field. |
 | Type | `type` | `string` | `run`, `fetch`, `signal`, `dependencies`, etc. — from `Step.Type()`. |
 | Error | `error` | `string \| null` | `omitempty`. |
-| Download | `download` | `object` | `omitempty` — on a running `fetch` step: `{state, place, received, total}`. `state` is `waiting` or `loading`, `place` counts from 0, the one that loads, and `total` is left out while the server hasn't said it. Live only: a pushed frame of another event may lack it, and the next one has it again. |
+| Download | `download` | `object` | `omitempty` — on a running `fetch` step: `{state, place, received, total}`. `state` is `waiting`, `loading` or `paused`, `place` counts from 0, the one that loads, and `total` is left out while the server hasn't said it. Live only: a pushed frame of another event may lack it, and the next one has it again. |
 
 ### 4.3 `collectionEventDTO`
 

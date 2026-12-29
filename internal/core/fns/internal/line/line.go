@@ -2,6 +2,7 @@ package line
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 )
@@ -11,6 +12,13 @@ type State string
 const (
 	Waiting State = "waiting"
 	Loading State = "loading"
+	Paused  State = "paused"
+)
+
+var (
+	ErrNotInLine = errors.New("nothing of this owner is in the line")
+	ErrCancelled = errors.New("the download was cancelled")
+	ErrOvertaken = errors.New("another download has the turn now")
 )
 
 type Turn struct {
@@ -21,17 +29,38 @@ type Turn struct {
 	Total    *int64
 }
 
-type Line interface {
-	Take(
-		ctx context.Context,
-		owner string,
-		moved func(),
-	) (Seat, error)
+type Change struct {
+	Paused *bool
+	Place  *int
+}
 
+type Control interface {
 	Turns() []Turn
+
+	Change(
+		owner string,
+		change Change,
+	) error
+
+	Cancel(
+		owner string,
+	) error
+}
+
+type Line interface {
+	Control
+
+	Join(
+		owner string,
+	) Seat
 }
 
 type Seat interface {
+	Wait(
+		ctx context.Context,
+		moved func(),
+	) (context.Context, error)
+
 	Report(
 		received int64,
 		total *int64,
@@ -48,36 +77,26 @@ type line struct {
 type seat struct {
 	line     *line
 	owner    string
+	isPaused bool
 	received int64
 	total    *int64
 	woken    chan struct{}
+	end      context.CancelCauseFunc
 }
 
 func New() Line {
 	return &line{}
 }
 
-func (l *line) Take(
-	ctx context.Context,
+func (l *line) Join(
 	owner string,
-	moved func(),
-) (Seat, error) {
+) Seat {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	s := &seat{line: l, owner: owner, woken: make(chan struct{}, 1)}
-	isFirst := l.join(s)
-	for !isFirst {
-		moved()
-		select {
-		case <-s.woken:
-			isFirst = l.isFirst(s)
-		case <-ctx.Done():
-			s.Leave()
-			return nil, context.Cause(ctx)
-		}
-		if isFirst {
-			moved()
-		}
-	}
-	return s, nil
+	l.seats = append(l.seats, s)
+	l.settle()
+	return s
 }
 
 func (l *line) Turns() []Turn {
@@ -85,29 +104,160 @@ func (l *line) Turns() []Turn {
 	defer l.mu.Unlock()
 	turns := make([]Turn, len(l.seats))
 	for place, s := range l.seats {
-		turns[place] = Turn{Owner: s.owner, State: Waiting, Place: place, Received: s.received, Total: s.total}
-	}
-	if len(turns) > 0 {
-		turns[0].State = Loading
+		turns[place] = Turn{Owner: s.owner, State: s.state(), Place: place, Received: s.received, Total: s.total}
 	}
 	return turns
 }
 
-func (l *line) join(
-	s *seat,
-) (isFirst bool) {
+func (l *line) Change(
+	owner string,
+	change Change,
+) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.seats = append(l.seats, s)
-	return len(l.seats) == 1
+	place := l.placeOf(owner)
+	if place < 0 {
+		return ErrNotInLine
+	}
+	s := l.seats[place]
+	if change.Paused != nil {
+		s.isPaused = *change.Paused
+	}
+	if change.Place != nil {
+		l.seats = slices.Delete(l.seats, place, place+1)
+		l.seats = slices.Insert(l.seats, max(0, min(*change.Place, len(l.seats))), s)
+	}
+	l.settle()
+	return nil
 }
 
-func (l *line) isFirst(
-	s *seat,
-) bool {
+func (l *line) Cancel(
+	owner string,
+) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.seats[0] == s
+	place := l.placeOf(owner)
+	if place < 0 {
+		return ErrNotInLine
+	}
+	l.remove(l.seats[place], ErrCancelled)
+	return nil
+}
+
+func (l *line) placeOf(
+	owner string,
+) int {
+	return slices.IndexFunc(l.seats, func(
+		s *seat,
+	) bool {
+		return s.owner == owner
+	})
+}
+
+func (l *line) remove(
+	s *seat,
+	cause error,
+) {
+	place := slices.Index(l.seats, s)
+	if place < 0 {
+		return
+	}
+	l.seats = slices.Delete(l.seats, place, place+1)
+	s.stop(cause)
+	s.wake()
+	l.settle()
+}
+
+func (l *line) settle() {
+	next := slices.IndexFunc(l.seats, func(
+		s *seat,
+	) bool {
+		return !s.isPaused
+	})
+	if next > 0 {
+		first := l.seats[next]
+		l.seats = slices.Insert(slices.Delete(l.seats, next, next+1), 0, first)
+	}
+	for _, s := range l.seats {
+		if s.state() != Loading {
+			s.stop(ErrOvertaken)
+		}
+		s.wake()
+	}
+}
+
+func (s *seat) state() State {
+	if s.isPaused {
+		return Paused
+	}
+	if s.line.seats[0] == s {
+		return Loading
+	}
+	return Waiting
+}
+
+func (s *seat) stop(
+	cause error,
+) {
+	if s.end == nil {
+		return
+	}
+	s.end(cause)
+	s.end = nil
+}
+
+func (s *seat) wake() {
+	select {
+	case s.woken <- struct{}{}:
+	default:
+	}
+}
+
+func (s *seat) hear() {
+	select {
+	case <-s.woken:
+	default:
+	}
+}
+
+func (s *seat) Wait(
+	ctx context.Context,
+	moved func(),
+) (context.Context, error) {
+	for hasWaited := false; ; hasWaited = true {
+		turn, err := s.begin(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if turn == nil || hasWaited {
+			moved()
+		}
+		if turn != nil {
+			return turn, nil
+		}
+		select {
+		case <-s.woken:
+		case <-ctx.Done():
+			return nil, context.Cause(ctx)
+		}
+	}
+}
+
+func (s *seat) begin(
+	ctx context.Context,
+) (context.Context, error) {
+	s.line.mu.Lock()
+	defer s.line.mu.Unlock()
+	if !slices.Contains(s.line.seats, s) {
+		return nil, ErrCancelled
+	}
+	s.hear()
+	if s.state() != Loading {
+		return nil, nil
+	}
+	turn, end := context.WithCancelCause(ctx)
+	s.end = end
+	return turn, nil
 }
 
 func (s *seat) Report(
@@ -122,15 +272,5 @@ func (s *seat) Report(
 func (s *seat) Leave() {
 	s.line.mu.Lock()
 	defer s.line.mu.Unlock()
-	place := slices.Index(s.line.seats, s)
-	if place < 0 {
-		return
-	}
-	s.line.seats = slices.Delete(s.line.seats, place, place+1)
-	for _, behind := range s.line.seats[place:] {
-		select {
-		case behind.woken <- struct{}{}:
-		default:
-		}
-	}
+	s.line.remove(s, context.Canceled)
 }

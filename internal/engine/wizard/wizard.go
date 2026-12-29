@@ -2,6 +2,7 @@ package wizard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -71,9 +73,7 @@ var (
 )
 
 type Wizard interface {
-	Download(
-		ns domain.Namespace,
-	) *domainRuntime.Download
+	Downloads() fns.LineControl
 
 	// Start executes req.Steps in a background goroutine and returns immediately.
 	// Events are delivered on the returned Execution; the goroutine exits when all
@@ -133,6 +133,7 @@ type wizard struct {
 	shelf        shelf.Shelf
 	exposer      stepexpose.Handler
 	fetcher      stepdownload.Handler
+	downloads    fns.Line
 	shutdownCtx  context.Context
 	cancel       context.CancelFunc
 	wg           sync.WaitGroup // tracks one-shot executions and probes; see IsOneShotMethod
@@ -176,11 +177,13 @@ func New(
 
 	shutdownCtx, cancel := context.WithCancel(context.Background()) // #nosec G118 -- cancel is stored in w.cancel and called in Shutdown
 
+	downloads := fns.NewLine()
 	w := &wizard{
 		runtime:     rt,
 		shelf:       sh,
 		exposer:     stepexpose.NewHandler(sh),
-		fetcher:     stepdownload.NewHandler(),
+		fetcher:     stepdownload.NewHandler(downloads),
+		downloads:   downloads,
 		shutdownCtx: shutdownCtx,
 		cancel:      cancel,
 		dispatch:    make(map[domainstep.StepType]DispatchFn),
@@ -364,19 +367,8 @@ func Plan(
 	return stepexpose.Plan(method, arrow.Targets[os].Expose, arrow.Media.Icon, steps)
 }
 
-func (w *wizard) Download(
-	ns domain.Namespace,
-) *domainRuntime.Download {
-	turn, isInLine := w.fetcher.Turn(ns.String())
-	if !isInLine {
-		return nil
-	}
-	return &domainRuntime.Download{
-		State:    string(turn.State),
-		Place:    turn.Place,
-		Received: turn.Received,
-		Total:    turn.Total,
-	}
+func (w *wizard) Downloads() fns.LineControl {
+	return w.downloads
 }
 
 func (w *wizard) PathStatus(
@@ -449,7 +441,7 @@ func (w *wizard) runSteps(
 			continue
 		}
 
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || errors.Is(err, fns.ErrCancelled) {
 			return domainRuntime.ExecutionOutcomeCancelled
 		}
 

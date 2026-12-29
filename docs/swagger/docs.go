@@ -1820,6 +1820,78 @@ const docTemplate = `{
                 }
             }
         },
+        "/runtime/{ns}/download": {
+            "delete": {
+                "tags": [
+                    "runtime"
+                ],
+                "summary": "Cancel a download",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Arrow namespace",
+                        "name": "ns",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "description": "The arrow downloads nothing",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "runtime"
+                ],
+                "summary": "Pause, resume or move a download",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Arrow namespace",
+                        "name": "ns",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "What changes; at least one of the two",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/download.ChangeDTO"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Neither paused nor place, or a place below 0",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "The arrow downloads nothing",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/runtime/{ns}/{method}": {
             "post": {
                 "description": "Triggers a lifecycle method on an arrow (install, uninstall, execute, stop, update, or any custom method defined in the manifest). Returns 202 Accepted immediately when work started; progress is streamed via WebSocket. Returns 200 when there was nothing to do (install of an installed arrow, update of an arrow with nothing newer): no runtime event follows.",
@@ -2859,6 +2931,18 @@ const docTemplate = `{
                 "VariableTypeSelect"
             ]
         },
+        "download.ChangeDTO": {
+            "type": "object",
+            "properties": {
+                "paused": {
+                    "type": "boolean"
+                },
+                "place": {
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
         "download.DTO": {
             "type": "object",
             "properties": {
@@ -2872,7 +2956,8 @@ const docTemplate = `{
                     "type": "string",
                     "enum": [
                         "waiting",
-                        "loading"
+                        "loading",
+                        "paused"
                     ]
                 },
                 "total": {

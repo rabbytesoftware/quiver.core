@@ -55,3 +55,26 @@ func TestStart_AHalfDownload_StaysUntilARunSucceeds(
 		})
 	}
 }
+
+func TestStart_ACancelledDownload_EndsTheRunAsCancelled(
+	t *testing.T,
+) {
+	asked := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(
+		_ http.ResponseWriter,
+		r *http.Request,
+	) {
+		asked <- struct{}{}
+		<-r.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+	w := newTestWizard(t)
+	req := newTestReq(domainstep.NewFetchStep("fetch", server.URL, "tool", "", "", false))
+	req.WorkDir = t.TempDir()
+	exec := w.Start(context.Background(), req)
+	<-asked
+
+	require.NoError(t, w.Downloads().Cancel(req.Namespace.String()))
+
+	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, collectEvents(exec).Outcome)
+}

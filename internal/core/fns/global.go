@@ -13,8 +13,15 @@ import (
 )
 
 type (
-	Line = line.Line
-	Turn = line.Turn
+	Line        = line.Line
+	LineControl = line.Control
+	Turn        = line.Turn
+	Change      = line.Change
+)
+
+var (
+	ErrNotInLine = line.ErrNotInLine
+	ErrCancelled = line.ErrCancelled
 )
 
 func NewLine() Line {

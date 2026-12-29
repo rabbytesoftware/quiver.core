@@ -3,13 +3,13 @@ package mocks
 import (
 	"context"
 
-	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
 type Wizard struct {
-	DownloadResult *domainRuntime.Download
+	Line fns.Line
 
 	StartFn      func(ctx context.Context, req wizard.RunRequest) wizard.Execution
 	ResumeFn     func(ctx context.Context, req wizard.RunRequest) wizard.Execution
@@ -20,10 +20,11 @@ type Wizard struct {
 	BlockStart   chan struct{}
 }
 
-func (m *Wizard) Download(
-	_ domain.Namespace,
-) *domainRuntime.Download {
-	return m.DownloadResult
+func (m *Wizard) Downloads() fns.LineControl {
+	if m.Line == nil {
+		return fns.NewLine()
+	}
+	return m.Line
 }
 
 func (m *Wizard) Start(

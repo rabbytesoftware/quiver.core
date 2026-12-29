@@ -569,6 +569,13 @@ type MockRuntime struct {
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
 	)) error
+	ChangeDownloadFn func(
+		ns domain.Namespace,
+		change domainRuntime.DownloadChange,
+	) error
+	CancelDownloadFn func(
+		ns domain.Namespace,
+	) error
 	OnRuntimeProgressedFn func(fn func(
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
@@ -766,6 +773,19 @@ func (m *MockRuntime) OnRuntimeStepAdvanced(
 		return m.OnRuntimeStepAdvancedFn(fn)
 	}
 	return nil
+}
+
+func (m *MockRuntime) ChangeDownload(
+	ns domain.Namespace,
+	change domainRuntime.DownloadChange,
+) error {
+	return m.ChangeDownloadFn(ns, change)
+}
+
+func (m *MockRuntime) CancelDownload(
+	ns domain.Namespace,
+) error {
+	return m.CancelDownloadFn(ns)
 }
 
 func (m *MockRuntime) OnRuntimeProgressed(

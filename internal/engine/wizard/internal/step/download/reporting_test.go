@@ -35,8 +35,8 @@ func TestReporting_AnotherPlace_IsSaidAtOnce(
 	said := 0
 	report := reporting(wizstep.Request{Emit: func(models.Event) { said++ }})
 
-	for range 3 {
-		report(0)
+	for _, received := range []int{5, 7, 7, 7} {
+		report(received)
 	}
 
 	assert.Equal(t, 3, said)

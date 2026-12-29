@@ -42,6 +42,15 @@ type RuntimeUsecase interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	ChangeDownload(
+		ctx context.Context,
+		ns domain.Namespace,
+		change domainRuntime.DownloadChange,
+	) error
+	CancelDownload(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	Reset(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -148,6 +157,29 @@ func (u *runtimeUsecase) Stop(
 	ns domain.Namespace,
 ) error {
 	return u.lifecycle.Stop(ctx, ns)
+}
+
+func (u *runtimeUsecase) ChangeDownload(
+	ctx context.Context,
+	ns domain.Namespace,
+	change domainRuntime.DownloadChange,
+) error {
+	ns, err := u.arrow.ResolveCatalogued(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("change download: %w", err)
+	}
+	return u.runtime.ChangeDownload(ns, change)
+}
+
+func (u *runtimeUsecase) CancelDownload(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	ns, err := u.arrow.ResolveCatalogued(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("cancel download: %w", err)
+	}
+	return u.runtime.CancelDownload(ns)
 }
 
 func (u *runtimeUsecase) Reset(

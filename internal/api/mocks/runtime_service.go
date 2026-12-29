@@ -8,6 +8,9 @@ import (
 )
 
 type RuntimeService struct {
+	DownloadChanges []domainRuntime.DownloadChange
+	DownloadErr     error
+
 	InstallStarted      bool
 	InstallErr          error
 	UninstallErr        error
@@ -77,6 +80,22 @@ func (m *RuntimeService) Stop(
 	_ domain.Namespace,
 ) error {
 	return m.StopErr
+}
+
+func (m *RuntimeService) ChangeDownload(
+	_ context.Context,
+	_ domain.Namespace,
+	change domainRuntime.DownloadChange,
+) error {
+	m.DownloadChanges = append(m.DownloadChanges, change)
+	return m.DownloadErr
+}
+
+func (m *RuntimeService) CancelDownload(
+	_ context.Context,
+	_ domain.Namespace,
+) error {
+	return m.DownloadErr
 }
 
 func (m *RuntimeService) Reset(

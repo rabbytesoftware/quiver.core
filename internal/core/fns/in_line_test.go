@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 	"testing/synctest"
@@ -129,5 +130,139 @@ func TestDownload_InLine_CancelledWhileWaiting_AsksNothing(
 		endFirst()
 		synctest.Wait()
 		assert.Empty(t, l.Turns())
+	})
+}
+
+type controlled struct {
+	line   fns.Line
+	path   string
+	ranges []string
+	parts  chan string
+	said   chan int
+	left   chan struct{}
+	ended  chan error
+}
+
+func startControlled(
+	t *testing.T,
+	limit time.Duration,
+) *controlled {
+	t.Helper()
+	c := &controlled{
+		line: fns.NewLine(), path: filepath.Join(t.TempDir(), "file"),
+		parts: make(chan string), said: make(chan int, 100), ended: make(chan error, 1), left: make(chan struct{}, 9),
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(
+		w http.ResponseWriter,
+		r *http.Request,
+	) {
+		c.ranges = append(c.ranges, r.Header.Get("Range"))
+		w.Header().Set("ETag", `"v1"`)
+		status, length := http.StatusOK, "10"
+		if r.Header.Get("Range") == "bytes=5-" {
+			w.Header().Set("Content-Range", "bytes 5-9/10")
+			status, length = http.StatusPartialContent, "5"
+		}
+		w.Header().Set("Content-Length", length)
+		w.WriteHeader(status)
+		_ = http.NewResponseController(w).Flush()
+		for {
+			select {
+			case part, isMore := <-c.parts:
+				if !isMore {
+					return
+				}
+				_, _ = w.Write([]byte(part))
+				_ = http.NewResponseController(w).Flush()
+			case <-r.Context().Done():
+				c.left <- struct{}{}
+				return
+			}
+		}
+	}))
+	t.Cleanup(server.Close)
+	go func() {
+		c.ended <- fns.Download(context.Background(), server.URL, c.path, func(received int) { c.said <- received },
+			fns.InLine(c.line, "a"), config.WithTurnTimeout(limit))
+	}()
+	c.parts <- "01234"
+	require.Equal(t, 5, <-c.said)
+	return c
+}
+
+func (c *controlled) isPaused() bool {
+	return c.line.Turns()[0].State == "paused"
+}
+
+func TestDownload_InLine_PausedAndResumed_GoesOnWithTheRest(
+	t *testing.T,
+) {
+	c := startControlled(t, time.Hour)
+	require.NoError(t, c.line.Change("a", fns.Change{Paused: new(true)}))
+	require.Equal(t, 5, <-c.said)
+	<-c.left
+	require.True(t, c.isPaused())
+	held, err := os.ReadFile(c.path)
+	require.NoError(t, err)
+
+	require.NoError(t, c.line.Change("a", fns.Change{Paused: new(false)}))
+	c.parts <- "56789"
+	close(c.parts)
+
+	require.NoError(t, <-c.ended)
+	written, err := os.ReadFile(c.path)
+	require.NoError(t, err)
+	assert.Equal(t, "01234", string(held))
+	assert.Equal(t, "0123456789", string(written))
+	assert.Equal(t, []string{"", "bytes=5-"}, c.ranges)
+}
+
+func TestDownload_InLine_Cancelled_LeavesNothing(
+	t *testing.T,
+) {
+	testCases := map[string][]fns.Change{
+		"while it loads":     nil,
+		"while it is paused": {{Paused: new(true)}},
+	}
+	for name, changes := range testCases {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			c := startControlled(t, time.Hour)
+			for _, change := range changes {
+				require.NoError(t, c.line.Change("a", change))
+				require.Equal(t, 5, <-c.said)
+			}
+
+			require.NoError(t, c.line.Cancel("a"))
+
+			require.ErrorIs(t, <-c.ended, fns.ErrCancelled)
+			assert.NoFileExists(t, c.path)
+			assert.NoFileExists(t, c.path+config.MarkSuffix)
+			assert.Empty(t, c.line.Turns())
+		})
+	}
+}
+
+func TestDownload_InLine_ThePauseIsNotCounted(
+	t *testing.T,
+) {
+	dir := t.TempDir()
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		l := fns.NewLine()
+		start, ended := time.Now(), make(chan time.Duration, 1)
+		go func() {
+			_ = fns.Download(t.Context(), "https://example.com/a", filepath.Join(dir, "a"), nil,
+				holding(24*time.Hour), fns.InLine(l, "a"), config.WithTurnTimeout(10*time.Minute))
+			ended <- time.Since(start)
+		}()
+		time.Sleep(4 * time.Minute)
+		require.NoError(t, l.Change("a", fns.Change{Paused: new(true)}))
+		time.Sleep(time.Hour)
+		require.NoError(t, l.Change("a", fns.Change{Paused: new(false)}))
+
+		assert.Equal(t, 70*time.Minute, <-ended)
 	})
 }

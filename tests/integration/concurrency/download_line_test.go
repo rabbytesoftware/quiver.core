@@ -115,3 +115,36 @@ func (s *ConcurrencySuite) TestConcurrency_TwoInstalls_DownloadOneAfterTheOther(
 	}
 	s.Equal("/second", <-asked)
 }
+
+func (s *ConcurrencySuite) TestConcurrency_ADownload_IsPausedAndThenCancelled() {
+	server := httptest.NewServer(http.HandlerFunc(func(
+		w http.ResponseWriter,
+		r *http.Request,
+	) {
+		w.Header().Set("ETag", `"v1"`)
+		w.Header().Set("Content-Length", "10")
+		_, _ = w.Write([]byte("01234"))
+		_ = http.NewResponseController(w).Flush()
+		<-r.Context().Done()
+	}))
+	s.T().Cleanup(server.Close)
+	env := s.NewEnv()
+	tc, client, ns := env.TypedClient(s.T()), env.Client(s.T()), kit.NSFor("quiver-test/held", "v1")
+	s.Repos.Set("quiver-test/held", kit.BuildTaggedRepo(s.T(), "v1", fetching(server.URL)))
+	s.Require().Equal(http.StatusCreated, tc.Add(ns))
+	conn, err := client.DialRuntime(ns)
+	s.Require().NoError(err)
+	s.T().Cleanup(func() { _ = conn.Close() })
+	s.Require().Equal(http.StatusAccepted, tc.Install(ns, nil))
+	s.Equal("loading", s.nextDownload(conn).State)
+
+	s.Equal(http.StatusNoContent, client.ChangeDownload(ns, `{"paused":true}`))
+	for s.nextDownload(conn).State != "paused" {
+		continue
+	}
+	s.Equal(http.StatusNoContent, client.CancelDownload(ns))
+
+	returned := kit.WaitForLastReturn(s.T(), tc, ns, 0, 60*time.Second).LastReturn
+	s.Equal([]string{"_install", "cancelled"}, []string{returned.Method, returned.Outcome})
+	s.Equal(http.StatusNotFound, client.CancelDownload(ns))
+}

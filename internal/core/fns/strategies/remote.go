@@ -243,28 +243,48 @@ func (r *Remote) Download(
 	if progress == nil {
 		progress = func(int) {}
 	}
-	seat, err := r.line.Take(ctx, r.owner, func() { progress(0) })
-	if err != nil {
-		return errors.Op("Download", url, err)
-	}
+	seat := r.line.Join(r.owner)
 	defer seat.Leave()
-	ctx, cancel := context.WithTimeout(ctx, cmp.Or(r.turnTimeout, time.Duration(math.MaxInt64)))
-	defer cancel()
+	arrived := 0
+	path, left := filepath.Clean(dst), cmp.Or(r.turnTimeout, time.Duration(math.MaxInt64))
+	for {
+		turn, err := seat.Wait(ctx, func() { progress(arrived) })
+		if err != nil {
+			return errors.Op("Download", url, partial.Forsake(path, err))
+		}
+		start := time.Now()
+		err = r.load(turn, url, path, left, func(received int64, total *int64) {
+			seat.Report(received, total)
+			arrived = int(received)
+			progress(arrived)
+		})
+		left -= time.Since(start)
+		if err == nil || !goerrors.Is(context.Cause(turn), line.ErrOvertaken) {
+			return errors.Op("Download", url, partial.Forsake(path, err))
+		}
+	}
+}
 
+func (r *Remote) load(
+	turn context.Context,
+	url string,
+	path string,
+	left time.Duration,
+	report func(received int64, total *int64),
+) error {
+	ctx, cancel := context.WithTimeout(turn, left)
+	defer cancel()
 	limit := cmp.Or(r.client.Timeout, time.Duration(math.MaxInt64))
 	watched, end := context.WithCancelCause(ctx)
 	defer end(nil)
 	silence := time.AfterFunc(limit, func() { end(fmt.Errorf("the server was silent for %s", limit)) })
 	defer silence.Stop()
 
-	err = r.receive(watched, url, filepath.Clean(dst), silence, limit, func(received int64, total *int64) {
-		seat.Report(received, total)
-		progress(int(received))
-	})
+	err := r.receive(watched, url, path, silence, limit, report)
 	if err != nil && watched.Err() != nil {
-		err = context.Cause(watched)
+		return context.Cause(watched)
 	}
-	return errors.Op("Download", url, err)
+	return err
 }
 
 func (r *Remote) receive(

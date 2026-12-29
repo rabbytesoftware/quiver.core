@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns/config"
+	"github.com/rabbytesoftware/quiver.core/internal/core/fns/internal/line"
 )
 
 const markMode = 0o600
@@ -58,6 +59,20 @@ func Settle(
 	if _, err := os.Stat(path + config.MarkSuffix); err != nil {
 		_ = os.Remove(path)
 	}
+	return failure
+}
+
+func Forsake(
+	path string,
+	failure error,
+) error {
+	if !errors.Is(failure, line.ErrCancelled) {
+		return failure
+	}
+	if _, err := os.Stat(path + config.MarkSuffix); err == nil {
+		_ = os.Remove(path)
+	}
+	_ = forget(path)
 	return failure
 }
 

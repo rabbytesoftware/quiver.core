@@ -8,8 +8,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
 	runtimeMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/mocks"
+	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -22,8 +24,11 @@ func TestProgress_IsShownAndNeverStored(
 ) {
 	ax := newTestAsynxRuntime(t)
 	held := &scriptedExecution{events: make(chan wizardPkg.Event, 3), done: make(chan struct{})}
-	loading := &domainRuntime.Download{State: "loading", Received: 5, Total: new(int64(10))}
-	w := &mocks.Wizard{DownloadResult: loading, StartFn: func(context.Context, wizardPkg.RunRequest) wizardPkg.Execution {
+	line := fns.NewLine()
+	line.Join("somebody else")
+	line.Join(testNs().String()).Report(5, new(int64(10)))
+	download := &domainRuntime.Download{State: "waiting", Place: 1, Received: 5, Total: new(int64(10))}
+	w := &mocks.Wizard{Line: line, StartFn: func(context.Context, wizardPkg.RunRequest) wizardPkg.Execution {
 		return held
 	}}
 	f := catToFuncs(&runtimeMocks.MockArrow{})
@@ -48,7 +53,7 @@ func TestProgress_IsShownAndNeverStored(
 	stored, err := ax.Get(context.Background(), testNs().String())
 	require.NoError(t, err)
 	for _, rt := range []domainRuntime.ArrowRuntime{pushed, *read} {
-		assert.Equal(t, loading, rt.Execution.Steps[0].Download)
+		assert.Equal(t, download, rt.Execution.Steps[0].Download)
 		assert.Nil(t, rt.Execution.Steps[1].Download)
 	}
 	assert.Nil(t, stored.Execution.Steps[0].Download)
@@ -68,4 +73,22 @@ func TestProgress_StepProgress_HasNoDownloadInItsStoredForm(
 
 	require.NoError(t, err)
 	assert.Equal(t, string(without), string(with))
+}
+
+func TestDownload_ChangeAndCancel_ReachTheLine(
+	t *testing.T,
+) {
+	line := fns.NewLine()
+	line.Join(testNs().String())
+	f := catToFuncs(&runtimeMocks.MockArrow{})
+	repo, err := runtime.NewTestable(newTestAsynxRuntime(t), &mocks.Wizard{Line: line}, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	require.NoError(t, err)
+
+	require.NoError(t, repo.ChangeDownload(testNs(), domainRuntime.DownloadChange{Paused: new(true)}))
+	assert.Equal(t, []fns.Turn{{Owner: testNs().String(), State: "paused"}}, line.Turns())
+	require.NoError(t, repo.CancelDownload(testNs()))
+	assert.Empty(t, line.Turns())
+
+	require.ErrorIs(t, repo.ChangeDownload(testNs(), domainRuntime.DownloadChange{}), apperrors.ErrNotFound)
+	require.ErrorIs(t, repo.CancelDownload(testNs()), apperrors.ErrNotFound)
 }

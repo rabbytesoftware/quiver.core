@@ -332,6 +332,7 @@ components:
               enum:
                 - waiting
                 - loading
+                - paused
             place:
               type: integer
               description: Place in the line of downloads. 0 is the one that loads.

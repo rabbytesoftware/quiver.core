@@ -17,6 +17,7 @@ import (
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/readfault"
+	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
@@ -118,6 +119,13 @@ type Runtime interface {
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
 	))
+	ChangeDownload(
+		ns domain.Namespace,
+		change domainRuntime.DownloadChange,
+	) error
+	CancelDownload(
+		ns domain.Namespace,
+	) error
 	GetState(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -417,11 +425,45 @@ func (s *runtimeRepository) showDownload(
 	) bool {
 		return step.Status == domainRuntime.StepStatusRunning
 	})
-	if running < 0 {
+	turns := s.wizard.Downloads().Turns()
+	place := slices.IndexFunc(turns, func(
+		turn fns.Turn,
+	) bool {
+		return turn.Owner == rt.Ref.String()
+	})
+	if running < 0 || place < 0 {
 		return
 	}
-	execution := *rt.Execution
+	turn, execution := turns[place], *rt.Execution
 	execution.Steps = slices.Clone(execution.Steps)
-	execution.Steps[running].Download = s.wizard.Download(rt.Ref)
+	execution.Steps[running].Download = &domainRuntime.Download{
+		State:    string(turn.State),
+		Place:    turn.Place,
+		Received: turn.Received,
+		Total:    turn.Total,
+	}
 	rt.Execution = &execution
+}
+
+func (s *runtimeRepository) ChangeDownload(
+	ns domain.Namespace,
+	change domainRuntime.DownloadChange,
+) error {
+	return downloadFailure(ns, s.wizard.Downloads().Change(ns.String(), fns.Change(change)))
+}
+
+func (s *runtimeRepository) CancelDownload(
+	ns domain.Namespace,
+) error {
+	return downloadFailure(ns, s.wizard.Downloads().Cancel(ns.String()))
+}
+
+func downloadFailure(
+	ns domain.Namespace,
+	err error,
+) error {
+	if errors.Is(err, fns.ErrNotInLine) {
+		return fmt.Errorf("download of %s: %w: %w", ns, apperrors.ErrNotFound, err)
+	}
+	return err
 }

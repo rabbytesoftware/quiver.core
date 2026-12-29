@@ -65,10 +65,6 @@ type Handler interface {
 		req wizstep.Request,
 		steps []domainstep.Step,
 	)
-
-	Turn(
-		owner string,
-	) (turn fns.Turn, isInLine bool)
 }
 
 type handler struct {
@@ -76,8 +72,10 @@ type handler struct {
 	line   fns.Line
 }
 
-func NewHandler() Handler {
-	return &handler{halves: halves.New(), line: fns.NewLine()}
+func NewHandler(
+	line fns.Line,
+) Handler {
+	return &handler{halves: halves.New(), line: line}
 }
 
 func (h *handler) Execute(
@@ -136,13 +134,14 @@ func (h *handler) download(
 func reporting(
 	req wizstep.Request,
 ) func(received int) {
-	last, lastAt := 0, time.Time{}
+	seen, saidAt := 0, time.Time{}
 	return func(received int) {
-		isSoon := received != last && time.Since(lastAt) < progressInterval
-		if isSoon || req.Emit == nil {
+		isMoreOnly := received != seen
+		seen = received
+		if req.Emit == nil || isMoreOnly && time.Since(saidAt) < progressInterval {
 			return
 		}
-		last, lastAt = received, time.Now()
+		saidAt = time.Now()
 		req.Emit(models.Event{Kind: models.EventKindStepProgress})
 	}
 }
@@ -160,17 +159,6 @@ func timeoutOf(
 		return 0, fmt.Errorf("invalid timeout %q: %w", stated, err)
 	}
 	return limit, nil
-}
-
-func (h *handler) Turn(
-	owner string,
-) (turn fns.Turn, isInLine bool) {
-	for _, turn := range h.line.Turns() {
-		if turn.Owner == owner {
-			return turn, true
-		}
-	}
-	return fns.Turn{}, false
 }
 
 func (h *handler) Sweep(

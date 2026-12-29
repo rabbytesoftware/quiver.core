@@ -991,8 +991,8 @@ The handler computes the downloaded file's own SHA-256 and compares it against t
 removes the downloaded file when the two differ. Any other algorithm prefix (`sha512:`, `md5:`,
 ...) is rejected with an "unsupported checksum algorithm" error rather than reported as a
 mismatch. Core downloads one file at a time, and the `fetch` steps of other runs wait their turn.
-A `timeout` bounds the download from the moment it has its turn, and then the check; the waiting
-doesn't count. Without one a download may take as long as it needs, and ends only when the server
+A `timeout` bounds the download while it has its turn, and then the check; waiting and a pause
+don't count. Without one a download may take as long as it needs, and ends only when the server
 sends nothing for 30 seconds.
 
 The download is written to a file beside `to` (`.<name>.fetch-half`), verified there, and only then
@@ -1014,10 +1014,10 @@ rest, or when the `url` is another one. An answer that names no version leaves n
 checksum is always that of the whole file, and a wrong one throws it away. While one fetch writes to
 that file, another of the same `to` stages under a name of its own and leaves nothing.
 
-A half goes when the download is whole, when the next fetch of the same `to` writes over it, when a
+A half goes when the download is whole, when somebody cancels it, when the next fetch of the same `to` writes over it, when a
 run succeeds (it removes every unused half in the folders its `fetch` steps write to), and with the
 workdir when the arrow is removed. A half beside an absolute `to` outside the workdir, of a run that
-never succeeded, stays until one of the first three.
+never succeeded, stays until one of the first four.
 
 #### `extract` — archive extraction
 
