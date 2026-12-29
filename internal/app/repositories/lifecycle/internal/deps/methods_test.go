@@ -171,3 +171,17 @@ func TestMethods_TheArrowsOwnStateIsUnreadable(
 
 	require.ErrorIs(t, err, assert.AnError)
 }
+
+func TestMethods_ARowNobodyCanDecode_StillListsWhatTheArrowCanDo(
+	t *testing.T,
+) {
+	w := newMethodsWorld(names{shop: {database}})
+	w.runtime.GetStateFn = func(context.Context, domain.Namespace) (domain.ArrowState, error) {
+		return "", apperrors.NewAffectedArrows(apperrors.ErrStateUnreadable, []domain.Namespace{shop})
+	}
+
+	got, err := w.deps().Methods(t.Context(), domain.Arrow{Namespace: shop})
+
+	require.NoError(t, err)
+	assert.Equal(t, toStart(opening(shop, "PORT")), got)
+}

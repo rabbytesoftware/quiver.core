@@ -600,7 +600,7 @@ Injected into repositories. Fire-and-forget. Three broadcast methods, each accep
 | Cache manifest / workdir | `internal/engine/vault` |
 | Run lifecycle steps | `internal/engine/wizard` (runtime repo only) |
 | Topological dep sort | `internal/app/repositories/graph` |
-| Port allocation | `internal/engine/netbridge` (via assembler) |
+| Reserving and opening ports | `internal/engine/netbridge` (runtime repo only) |
 | Synthesize a manifest for a repo without one | `internal/engine/manifold` (Fletcher, via `ResolveArrow`) |
 | Expose entries / `PATH` setup | `internal/engine/wizard` (`expose`/`unexpose` steps from `wizard.Plan`, per-OS strategies in `shelf/internal/platform`; `PathStatus`/`SetupPath` from `PathUsecase` only) |
 | Read/write arrow catalog | `internal/app/repositories/arrow` |

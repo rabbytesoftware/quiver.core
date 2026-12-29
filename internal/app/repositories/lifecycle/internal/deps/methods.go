@@ -2,10 +2,12 @@ package deps
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/consent"
 )
@@ -20,6 +22,10 @@ func (d *deps) Methods(
 		return entries, nil
 	}
 	state, err := d.runtime.GetState(ctx, arrow.Namespace)
+	if errors.Is(err, apperrors.ErrStateUnreadable) {
+		slog.WarnContext(ctx, "methods: the arrow's state is unreadable, so only its own ports are named", "ns", arrow.Namespace, "err", err)
+		return entries, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("methods: get state: %w", err)
 	}
