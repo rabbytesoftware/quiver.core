@@ -153,7 +153,7 @@ func (p *unixProcess) Interrupt(
 // else (`a & wait`, `a; b`, `a && b`) it forks a child and stays on as its
 // supervisor. Killing just the shell then orphans that child, which keeps the
 // output it inherited open — so startCommon's wait for it
-// never reach EOF, cmd.Wait is never called, the shell is never reaped, and
+// never ends, cmd.Wait is never called, the shell is never reaped, and
 // isAlive keeps reporting its zombie as running for as long as the orphan
 // lives. Group-signalling a group of one behaves identically to signalling
 // that one PID, so this is the correct call for every spawned process.
