@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -23,7 +24,7 @@ type shelfOfApps struct {
 	workDirs map[domain.Namespace]string
 	opened   map[string]wizrt.Identity
 	err      error
-	looks    int
+	looks    atomic.Int32
 	asked    []string
 	recorded map[domain.Namespace]wizrt.Identity
 }
@@ -87,7 +88,7 @@ func (s *shelfOfApps) openedFrom(
 	_ context.Context,
 	executables []string,
 ) (map[string]wizrt.Identity, error) {
-	s.looks++
+	s.looks.Add(1)
 	s.asked = slices.Sorted(slices.Values(executables))
 	return s.opened, s.err
 }
@@ -135,7 +136,7 @@ func TestLook_NothingToLookFor_AsksForNoPrograms(
 	watch.library = apps
 	watch.LookForApps(t.Context())
 
-	assert.Zero(t, apps.looks)
+	assert.Zero(t, apps.looks.Load())
 }
 
 func TestLook_ProgramsCannotBeListed_RecordsNothing(
@@ -148,7 +149,7 @@ func TestLook_ProgramsCannotBeListed_RecordsNothing(
 
 	watch.LookForApps(t.Context())
 
-	assert.Equal(t, 1, apps.looks)
+	assert.EqualValues(t, 1, apps.looks.Load())
 	assert.Empty(t, apps.recorded)
 }
 
@@ -160,13 +161,13 @@ func TestWatch_LooksAtOnceAndAgainUntilItIsStopped(
 		watch := apps.watch()
 
 		watch.WatchApps(t.Context(), apps)
-		assert.Equal(t, 1, apps.looks)
+		assert.EqualValues(t, 1, apps.looks.Load())
 		<-time.After(2*lookInterval + lookInterval/2)
 		synctest.Wait()
-		assert.Equal(t, 3, apps.looks)
+		assert.EqualValues(t, 3, apps.looks.Load())
 
 		require.NoError(t, watch.StopWatching(t.Context()))
 		<-time.After(2 * lookInterval)
-		assert.Equal(t, 3, apps.looks)
+		assert.EqualValues(t, 3, apps.looks.Load())
 	})
 }
