@@ -2,6 +2,7 @@ package manifold_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -17,21 +18,34 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
-type rawFiles struct {
-	manifold.Manifold
+type repository struct {
+	resolver.Resolver
 	at    map[string]error
+	refs  error
 	asked []string
 }
 
-func (r *rawFiles) ResolveFoundArrow(
+func (r *repository) ResolveArrow(
 	_ context.Context,
 	ns domain.Namespace,
-) (*domain.Arrow, []byte, string, error) {
+) ([]byte, string, error) {
 	r.asked = append(r.asked, ns.Ref())
 	if err := r.at[ns.Ref()]; err != nil {
-		return nil, nil, "", err
+		return nil, "", err
 	}
-	return &domain.Arrow{Namespace: ns}, []byte("raw"), "ARROW.md", nil
+	return mocks.ReleaseManifest("a release"), "ARROW.md", nil
+}
+
+func (r *repository) RawFilesOnly() resolver.Resolver {
+	return r.Resolver
+}
+
+func (r *repository) Refs(
+	context.Context,
+	domain.Namespace,
+) (domain.RefSnapshot, error) {
+	r.asked = append(r.asked, "refs")
+	return domain.RefSnapshot{}, r.refs
 }
 
 const (
@@ -41,14 +55,14 @@ const (
 )
 
 func asNamed(
-	m manifold.Manifold,
+	m manifold.ArrowReader,
 ) error {
 	_, _, _, err := m.ResolveArrow(context.Background(), followed)
 	return err
 }
 
 func atCommit(
-	m manifold.Manifold,
+	m manifold.ArrowReader,
 ) error {
 	_, _, _, err := m.ResolveArrowAtCommit(context.Background(), followed, release, commit)
 	return err
@@ -60,7 +74,7 @@ func TestFound(
 	testCases := []struct {
 		name    string
 		resolve func(
-			m manifold.Manifold,
+			m manifold.ArrowReader,
 		) error
 		at    map[string]error
 		asked []string
@@ -75,14 +89,49 @@ func TestFound(
 		t.Run(tc.name, func(
 			t *testing.T,
 		) {
-			host := &rawFiles{at: tc.at}
+			rawFiles, clones := &repository{at: tc.at}, &repository{}
+			clones.Resolver = rawFiles
 
-			err := tc.resolve(manifold.Found(host))
+			err := tc.resolve(manifold.NewWithResolvers(clones, clones, nil).Found())
 
 			require.ErrorIs(t, err, tc.err)
-			assert.Equal(t, tc.asked, host.asked)
+			assert.Equal(t, tc.asked, rawFiles.asked)
+			assert.Empty(t, clones.asked)
 		})
 	}
+}
+
+func TestPatient_ABusyAnswerHoldsNobodyElse(
+	t *testing.T,
+) {
+	rawFiles, named := &repository{}, &repository{refs: &resolver.HostBusyError{RetryAfter: time.Hour}}
+	named.Resolver = rawFiles
+	m := manifold.NewWithResolvers(named, named, nil)
+	_, refused := m.Patient().Snapshot(context.Background(), followed)
+	require.ErrorIs(t, refused, resolver.ErrFetchFailed)
+	named.refs = nil
+
+	_, fresh := m.FreshSnapshot(context.Background(), followed)
+	_, _, _, found := m.ResolveFoundArrow(context.Background(), followed)
+	_, _, _, still := m.Patient().ResolveFoundArrow(context.Background(), followed)
+
+	require.NoError(t, errors.Join(fresh, asNamed(m), atCommit(m), found))
+	require.ErrorIs(t, still, resolver.ErrFetchFailed)
+	require.Error(t, m.Patient().StillAsked(followed))
+	assert.Equal(t, []string{"refs", "refs", "stable", commit}, named.asked)
+	assert.Equal(t, []string{"stable"}, rawFiles.asked)
+}
+
+func TestPatient_ABusyAnswerToAnotherIsNotItsOwn(
+	t *testing.T,
+) {
+	host := &repository{refs: &resolver.HostBusyError{RetryAfter: time.Hour}}
+	m := manifold.NewWithResolvers(host, host, nil)
+
+	_, err := m.FreshSnapshot(context.Background(), followed)
+
+	require.ErrorIs(t, err, resolver.ErrFetchFailed)
+	assert.NoError(t, m.Patient().StillAsked(followed))
 }
 
 type rawHost struct {

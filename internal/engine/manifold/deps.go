@@ -2,7 +2,11 @@ package manifold
 
 import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/fletcher"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/hosts"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/patience"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver/resolvers"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/versioning"
 )
 
@@ -14,7 +18,18 @@ type (
 	// HostLookup resolves the host serving a namespace, reporting false when
 	// none does.
 	HostLookup = hosts.Lookup
+
+	ArrowReader = models.ArrowReader
+
+	Patient = patience.Patient
 )
+
+// StableChannel is the channel a tag belongs to when it carries no channel
+// suffix at all.
+const StableChannel = resolvers.StableChannel
+
+// ChannelInfo describes one channel a namespace's repository publishes.
+type ChannelInfo = models.ChannelInfo
 
 var (
 	// ErrUnknownSelector reports a selector or ref a snapshot does not hold.
@@ -90,4 +105,17 @@ func Admit(
 	snap domain.RefSnapshot,
 ) (domain.Available, error) {
 	return versioning.Admit(kind, selector, ref, snap)
+}
+
+func DraftedElsewhere(
+	arrow *domain.Arrow,
+	ref string,
+) bool {
+	return fletcher.DraftedElsewhere(arrow, ref)
+}
+
+func NotARelease(
+	arrow *domain.Arrow,
+) error {
+	return fletcher.NotARelease(arrow)
 }

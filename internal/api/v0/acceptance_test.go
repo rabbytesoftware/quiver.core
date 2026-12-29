@@ -35,6 +35,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/patience"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/provider"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/surface"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
@@ -93,6 +94,14 @@ func (m *countingManifold) ResolveFoundArrow(
 	ns domain.Namespace,
 ) (*domain.Arrow, []byte, string, error) {
 	return m.ResolveArrow(ctx, ns)
+}
+
+func (m *countingManifold) Found() manifold.ArrowReader {
+	return m
+}
+
+func (m *countingManifold) Patient() manifold.Patient {
+	return patience.New(m)
 }
 
 func (m *countingManifold) ResolveArrowAt(
@@ -167,11 +176,13 @@ func (m *countingManifold) ResolveArrowAtCommit(
 	return arrow, raw, filename, nil
 }
 
-func (m *countingManifold) RepoMetadata(
+func (m *countingManifold) Stars(
 	_ context.Context,
-	ns domain.Namespace,
-) (domain.RepoMetadata, error) {
-	return domain.RepoMetadata{}, fmt.Errorf("manifold: no repo metadata of %s", ns)
+	_ domain.Namespace,
+	known *int,
+	checkedAt time.Time,
+) (stars *int, askedAt time.Time, err error) {
+	return known, checkedAt, errors.New("manifold: no stars here")
 }
 
 func (m *countingManifold) counts() (resolves, parses int) {

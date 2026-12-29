@@ -24,18 +24,19 @@ func (r *storeService) ResolveFoundManifest(
 }
 
 func (r *storeService) unattended() *storeService {
-	m := r.manifold
-	if m != nil {
-		m = manifold.Found(m)
+	var arrows manifold.ArrowReader
+	if r.manifold != nil {
+		arrows = r.manifold.Found()
 	}
 	return &storeService{
 		db:              r.db,
-		resolveManifest: newResolver(r.vault, m, r.onRefreshed),
+		resolveManifest: newResolver(r.vault, arrows, r.onRefreshed),
 		onRefreshed:     r.onRefreshed,
 		recheckStop:     r.recheckStop,
 		stopRechecks:    r.stopRechecks,
 		vault:           r.vault,
-		manifold:        m,
+		manifold:        r.manifold,
+		arrows:          arrows,
 	}
 }
 

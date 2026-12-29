@@ -297,7 +297,7 @@ func (r *storeService) fetchManifestAt(
 	identity domain.Namespace,
 	target domain.Available,
 ) (*domain.Arrow, []byte, string, error) {
-	arrow, raw, filename, err := r.manifold.ResolveArrowAtCommit(ctx, identity, target.Ref, target.Commit)
+	arrow, raw, filename, err := r.arrows.ResolveArrowAtCommit(ctx, identity, target.Ref, target.Commit)
 	if err == nil {
 		return arrow, raw, filename, nil
 	}

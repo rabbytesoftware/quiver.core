@@ -23,6 +23,7 @@ type transport struct {
 	// already whatever the host would have replied.
 	follow DoFunc
 	now    func() time.Time
+	waits  throttle.Waits
 }
 
 func newTransport(
@@ -43,6 +44,7 @@ func newTransport(
 		do:      do,
 		follow:  follow,
 		now:     now,
+		waits:   throttle.NewWaits(time.Minute),
 	}
 }
 
@@ -63,14 +65,14 @@ func redirectDo(
 	return fns.Do(ctx, req, fnsconfig.WithoutRedirects())
 }
 
-// get issues one bounded GET and returns the body only for a 2xx. Every other
-// status is classified, so the caller can tell a rate limit from bad
-// credentials from a broken host.
 func (t transport) get(
 	ctx context.Context,
 	rawURL string,
 	headers http.Header,
 ) ([]byte, error) {
+	if err := stillLimited(t.waits, t.host, t.now()); err != nil {
+		return nil, err
+	}
 	ctx, cancel := t.bound(ctx)
 	defer cancel()
 
@@ -84,6 +86,7 @@ func (t transport) get(
 	}
 
 	if err := t.classify(resp); err != nil {
+		t.waits.Note(t.host, err, t.now())
 		return nil, err
 	}
 	return resp.Body, nil

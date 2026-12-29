@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/throttle"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -25,8 +26,8 @@ type repoMetadataEntry struct {
 type repoMetadataCache struct {
 	mu      sync.Mutex
 	entries map[string]*repoMetadataEntry
-	limit   *RateLimitedError
-	limited time.Time
+	host    string
+	waits   throttle.Waits
 	now     func() time.Time
 }
 
@@ -35,10 +36,13 @@ type repoMetadataLoad func(
 ) (domain.RepoMetadata, error)
 
 func newRepoMetadataCache(
+	host string,
 	now func() time.Time,
 ) *repoMetadataCache {
 	return &repoMetadataCache{
 		entries: make(map[string]*repoMetadataEntry),
+		host:    host,
+		waits:   throttle.NewWaits(0),
 		now:     now,
 	}
 }
@@ -48,7 +52,7 @@ func (c *repoMetadataCache) get(
 	key string,
 	load repoMetadataLoad,
 ) (domain.RepoMetadata, error) {
-	if limit := c.stillLimited(); limit != nil {
+	if limit := stillLimited(c.waits, c.host, c.now()); limit != nil {
 		return domain.RepoMetadata{}, limit
 	}
 	entry, owner := c.claim(key)
@@ -73,29 +77,7 @@ func (c *repoMetadataCache) fill(
 
 	entry.meta, entry.err = load(ctx)
 	entry.answeredAt = c.now()
-	c.noteLimit(entry.err)
-}
-
-func (c *repoMetadataCache) noteLimit(
-	answer error,
-) {
-	var limit *RateLimitedError
-	if !errors.As(answer, &limit) || limit.RetryAfter <= 0 {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.limit, c.limited = limit, c.now().Add(limit.RetryAfter)
-}
-
-func (c *repoMetadataCache) stillLimited() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	left := c.limited.Sub(c.now())
-	if left <= 0 {
-		return nil
-	}
-	return &RateLimitedError{Host: c.limit.Host, RetryAfter: left}
+	c.waits.Note(c.host, entry.err, entry.answeredAt)
 }
 
 func (c *repoMetadataCache) claim(

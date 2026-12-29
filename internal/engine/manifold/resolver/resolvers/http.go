@@ -8,13 +8,14 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/throttle"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/hosts"
 )
 
 type httpFetcher struct {
 	hosts hosts.Lookup
-	waits waits
+	waits throttle.Waits
 }
 
 func NewHTTP(
@@ -22,6 +23,7 @@ func NewHTTP(
 ) Fetcher {
 	return &httpFetcher{
 		hosts: hosts.Or(lookup),
+		waits: throttle.NewWaits(0),
 	}
 }
 
@@ -100,11 +102,11 @@ func (h *httpFetcher) fetchRawFile(
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrFetchFailed, err)
 	}
-	if err := h.waits.stillAsked(rawURL, time.Now()); err != nil {
+	if err := StillAsked(h.waits, rawURL, time.Now()); err != nil {
 		return nil, err
 	}
 	data, err := fetchHTTP(ctx, rawURL, timeout)
-	h.waits.note(rawURL, err, time.Now())
+	h.waits.Note(hostOf(rawURL), err, time.Now())
 	return data, err
 }
 
