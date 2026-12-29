@@ -9,6 +9,7 @@ import (
 
 	adapterSQLite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph/internal/store"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
 func newTestStore(t *testing.T) store.DepEdgeStore {
@@ -132,7 +133,7 @@ func TestDeleteFrom(t *testing.T) {
 	assert.Empty(t, found)
 }
 
-func TestEdgesToBare(t *testing.T) {
+func TestEdgesTo_ADependencyCountsForEveryVersion(t *testing.T) {
 	s := newTestStore(t)
 	rows := []store.DepEdgeRow{
 		{
@@ -157,7 +158,7 @@ func TestEdgesToBare(t *testing.T) {
 	err = s.Save(context.Background(), "github.com/user/other", "v2.0.0", rows[1:])
 	require.NoError(t, err)
 
-	found, err := s.EdgesToBare(context.Background(), "github.com/user/dep")
+	found, err := s.EdgesTo(context.Background(), "github.com/user/dep", "v1")
 	require.NoError(t, err)
 	assert.Len(t, found, 2)
 }
@@ -177,7 +178,7 @@ func TestHasAnyDependents_True(t *testing.T) {
 	err := s.Save(context.Background(), "github.com/user/parent", "v1.0.0", rows)
 	require.NoError(t, err)
 
-	has, err := s.HasAnyDependents(context.Background(), "github.com/user/dep", "")
+	has, err := s.HasAnyDependents(context.Background(), "github.com/user/dep", "v9", "")
 	require.NoError(t, err)
 	assert.True(t, has)
 }
@@ -198,7 +199,7 @@ func TestHasAnyDependents_False_WhenExcluded(t *testing.T) {
 	require.NoError(t, err)
 
 	// Exclude the only parent
-	has, err := s.HasAnyDependents(context.Background(), "github.com/user/dep", "github.com/user/parent")
+	has, err := s.HasAnyDependents(context.Background(), "github.com/user/dep", "v9", "github.com/user/parent")
 	require.NoError(t, err)
 	assert.False(t, has)
 }
@@ -206,7 +207,7 @@ func TestHasAnyDependents_False_WhenExcluded(t *testing.T) {
 func TestHasAnyDependents_False_NoRows(t *testing.T) {
 	s := newTestStore(t)
 
-	has, err := s.HasAnyDependents(context.Background(), "github.com/user/nobody", "")
+	has, err := s.HasAnyDependents(context.Background(), "github.com/user/nobody", "v9", "")
 	require.NoError(t, err)
 	assert.False(t, has)
 }
@@ -315,4 +316,50 @@ func TestSave_ClosedDB_Error(t *testing.T) {
 
 	err = s.Save(context.Background(), "github.com/user/pkg", "v1.0.0", nil)
 	require.Error(t, err)
+}
+
+func TestPlacements(
+	t *testing.T,
+) {
+	const (
+		extension = domain.Namespace("github.com/user/theme@stable")
+		stable    = domain.Namespace("github.com/user/app@stable")
+		nightly   = domain.Namespace("github.com/user/app@nightly")
+	)
+	ctx := context.Background()
+	s := newTestStore(t)
+	holds := func(parent domain.Namespace) bool {
+		has, err := s.HasAnyDependents(ctx, parent.BareNamespace().String(), parent.Ref(), "")
+		require.NoError(t, err)
+		edges, err := s.EdgesTo(ctx, parent.BareNamespace().String(), parent.Ref())
+		require.NoError(t, err)
+		assert.Equal(t, has, len(edges) > 0)
+		return has
+	}
+
+	_, isPlaced, err := s.ParentOf(ctx, extension)
+	require.NoError(t, err)
+	assert.False(t, isPlaced)
+
+	require.NoError(t, s.PlaceExtension(ctx, extension, stable))
+	assert.True(t, holds(stable))
+	assert.False(t, holds(nightly), "an extension holds only the version it is in")
+
+	require.NoError(t, s.PlaceExtension(ctx, extension, nightly))
+	parent, isPlaced, err := s.ParentOf(ctx, extension)
+	require.NoError(t, err)
+	assert.True(t, isPlaced)
+	assert.Equal(t, nightly, parent)
+	assert.False(t, holds(stable))
+
+	require.NoError(t, s.Save(ctx, "github.com/user/theme", "stable", []store.DepEdgeRow{{
+		FromNamespace: "github.com/user/theme", FromVersion: "stable", ToNamespace: "github.com/user/tool", DepType: "tool",
+	}}))
+	assert.True(t, holds(nightly), "a new manifest leaves the extension where it is")
+
+	require.NoError(t, s.ReleaseExtension(ctx, "github.com/user/theme@other"))
+	assert.True(t, holds(nightly))
+	require.NoError(t, s.ReleaseExtension(ctx, extension))
+	assert.False(t, holds(nightly))
+	assert.True(t, holds("github.com/user/tool@v1"), "its dependencies stay")
 }

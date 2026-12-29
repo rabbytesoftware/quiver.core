@@ -1,6 +1,7 @@
 package dto
 
 import (
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/extension"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
@@ -14,6 +15,8 @@ type InstalledVersionItemDTO struct {
 }
 
 type ArrowListItemDTO struct {
+	extension.DTO `yaml:",inline"`
+
 	Namespace      string                    `json:"namespace" yaml:"namespace"`
 	Name           string                    `json:"name" yaml:"name"`
 	Description    string                    `json:"description" yaml:"description"`
@@ -31,6 +34,7 @@ func ArrowListItemDTOFrom(
 	a models.ArrowListDTO,
 ) ArrowListItemDTO {
 	return ArrowListItemDTO{
+		DTO:            extension.DTOFrom(a.Extending, a.Parent),
 		Namespace:      string(a.Namespace),
 		Name:           a.Name,
 		Description:    a.Description,

@@ -326,14 +326,14 @@ func TestRefreshToTarget_AsynxFailures(t *testing.T) {
 		wantErr error
 	}{
 		{
-			name:    "exists fails",
-			ax:      &arrowMocks.AsynxArrow{ExistsFn: func(context.Context, string) (bool, error) { return false, boom }},
+			name:    "read fails",
+			ax:      &arrowMocks.AsynxArrow{GetFn: func(context.Context, string) (domain.Arrow, error) { return domain.Arrow{}, boom }},
 			wantErr: boom,
 		},
 		{
 			name: "refresh is rejected",
 			ax: &arrowMocks.AsynxArrow{
-				ExistsFn: func(context.Context, string) (bool, error) { return true, nil },
+				GetFn: rowSequence(domain.Arrow{}),
 				SendWaitFn: func(context.Context, asynxModels.Command[domain.Arrow]) (asynxModels.Event[domain.Arrow], error) {
 					return asynxModels.Event[domain.Arrow]{}, asynxModels.ErrPipelineFailed
 				},

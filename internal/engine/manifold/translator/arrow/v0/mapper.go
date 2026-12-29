@@ -25,7 +25,9 @@ func Map(
 	return toAggregate(raw)
 }
 
-func toAggregate(raw arrowV0) (*domain.Arrow, map[string]models.PrecompiledTarget, error) {
+func toAggregate(
+	raw arrowV0,
+) (*domain.Arrow, map[string]models.PrecompiledTarget, error) {
 	if len(raw.Targets) == 0 {
 		return nil, nil, fmt.Errorf(
 			"this manifest uses the pre-refactor arrow@v0 shape (no \"targets:\" section); " +
@@ -53,6 +55,7 @@ func toAggregate(raw arrowV0) (*domain.Arrow, map[string]models.PrecompiledTarge
 		},
 		Variables: toVariables(raw.Variables),
 		Netbridge: toPorts(raw.Netbridge),
+		Extending: raw.Extending.Domain(),
 	}
 
 	return manifest, precompiled, nil

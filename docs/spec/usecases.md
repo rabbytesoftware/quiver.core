@@ -68,7 +68,7 @@ Commands sent (one file each in `internal/commands/`; see [commands.md](commands
 
 `Remove` calls `axArrow.Forget(ns)` — the `OnForget` projection deletes the work-dir from Vault.
 
-`CheckAvailable` re-resolves a row against a fresh snapshot (`manifold.Drift`), records the answer with `RecordAvailable` and reconciles the runtime's version badge from the row. `Advance` and `RefreshToTarget` both fetch the manifest at the target commit (`manifold.ResolveArrowAtCommit`) and replace the vault cache before sending `AdvanceArrow` / `RefreshManifest`. `TargetUnmoved` reports whether a target ref still stands at its commit on the remote. `Adopt` registers manifest bytes the caller holds as already-installed state, offline (see [manifests/v0/versioning.md §10](manifests/v0/versioning.md)). `AdoptInstalled` is its networked front: the store's `ResolveAdoption` settles the identity (sharing `ResolveInstall`'s classification), admits the declared ref against a fresh snapshot (`manifold.Admit`) and fetches the manifest at its commit, then `Adopt` writes it.
+`CheckAvailable` re-resolves a row against a fresh snapshot (`manifold.Drift`), records the answer with `RecordAvailable` and reconciles the runtime's version badge from the row. `Advance` and `RefreshToTarget` both fetch the manifest at the target commit (`manifold.ResolveArrowAtCommit`) and replace the vault cache before sending `AdvanceArrow` / `RefreshManifest`. Before a manifest is written on a row, `Add`, `AddDependency`, `Advance`, `RefreshToTarget` and both adoptions ask `manifold.ExtensionFit` whether the arrow it extends accepts it (`advancer.requireAccepted`, [manifests/v0/arrow.md §3.4](manifests/v0/arrow.md)); only putting back the installed release isn't asked about. An install whose newer release is refused that way installs the one the row has. `TargetUnmoved` reports whether a target ref still stands at its commit on the remote. `Adopt` registers manifest bytes the caller holds as already-installed state, offline (see [manifests/v0/versioning.md §10](manifests/v0/versioning.md)). `AdoptInstalled` is its networked front: the store's `ResolveAdoption` settles the identity (sharing `ResolveInstall`'s classification), admits the declared ref against a fresh snapshot (`manifold.Admit`) and fetches the manifest at its commit, then `Adopt` writes it.
 
 `ResolveManifest` answers a catalogued identity (or a refless namespace with a catalogued row) from the row itself: the manifest that row installed, never one refetched at wherever its selector points now. Only an uncatalogued namespace is resolved live, layered: Vault first, then Manifold on `ErrNotCached` / `ErrStale`. Stale entries return cached content if Manifold is unreachable. A selector identity no host serves as a ref (`pkg@stable`, `pkg@v1.*`) falls back to reading the manifest at the selector's current target commit. `ResolveFoundManifest` answers the same way for a namespace nobody named, a member of a collection: it reads raw files only and never clones. `ResolveCatalogued` maps a refless namespace onto the catalogued row it names, so every runtime verb accepts a bare namespace.
 
@@ -180,7 +180,15 @@ A projection on `collection.followed` mirrors the aggregate into a Bolt store (`
 
 ### 2.4 Graph repository
 
-Public methods: `Resolve`, `Unplan`, `HasDependents`, `Orphans`, `GetDependents`, `SyncDependencies`, `RemoveDependencies`, `DiffDeps`.
+Public methods: `Resolve`, `Unplan`, `HasDependents`, `Orphans`, `GetDependents`, `SyncDependencies`, `RemoveDependencies`, `DiffDeps`, `PlaceExtension`, `ReleaseExtension`, `ParentOf`, `ExtensionsOf`.
+
+**Extensions in the graph.** An extension that is installed has an edge of the kind `extends` in the same table, from its row to the row of the arrow it is in, with that row's selector in `to_version`. It is a fact and not a declaration: `lifecycle/internal/parent` writes it before the install begins and deletes it when the extension is absent again, and `SyncDependencies` leaves it alone. A dependency counts for every version of its target, an `extends` edge only for the row it names. `Resolve` and `DiffDeps` don't see it, so an install never brings a parent and no clean-up takes one, while `HasDependents` and `GetDependents` do, so a parent isn't removed under its extensions.
+
+A switch of the arrow moves these edges to its new row (`lifecycle/internal/switching`), and the edge of an extension that is switched itself to the extension's new row.
+
+One request uninstalls an arrow with its extensions: `Uninstall` stops and uninstalls each of them first, waits for its end, and then begins the arrow's own uninstall and answers. One that another arrow needs isn't even stopped. It ends at the first one that can't be stopped or uninstalled with `extension_removal_failed`; the arrow and the extensions after it stay. Nothing is touched when the arrow isn't at rest or an arrow other than its extensions needs it. The rows of the extensions stay in the library. Like `Install`, it doesn't end with its request, so a client that leaves doesn't leave an arrow with half of its extensions.
+
+The choice of the parent and the uninstall of a parent both hold the bracket of its row, so neither can slip between the other's question and its answer. When Core ends after the edge was written and before the install began, the parent is held by an extension that isn't installed; installing or removing that extension ends it. The table is the one earlier versions have; such a version takes an `extends` edge for a dependency.
 
 Owns a `dep_edges` table keyed by (from\_namespace, from\_version, to\_namespace, to\_version, constraint, dep\_type); both versions are selectors. `SyncDependencies` upserts an arrow's edges and `RemoveDependencies` deletes them; the repositories container calls them from the arrow repository's `OnArrowAdded` / `OnArrowUpdated` (added and advanced or refreshed rows) and `OnArrowRemoved` callbacks.
 
@@ -228,7 +236,7 @@ Read/write surface over the catalog. Composes `arrow` + `graph` + `runtime` repo
 | `Switch(ctx, ns, selector, vars)` | `lifecycle.Switch` | Rejects reserved variables, then gives the arrow the name of `selector` and updates it (§8.3). Answers with the new row and whether an update began. | `ErrNotFound`, `ErrInvalidNamespace`, `ErrAlreadyExists`, `ErrStateViolation`, `ErrDependentsExist`, `ErrPlatformNotSupported`, `ErrMissingVariable`, `ErrReservedVariable`, `ErrFolderInUse`, `ErrFetchFailed`. |
 | `List(ctx, userInstalled)` | `arrow.List` → `runtime.GetState` per version | Hydrates each version's `State` from the runtime aggregate. Each entry also says which platforms its targets cover, sorted, and the stars its row holds. | — |
 | `Get(ctx, ns)` | `arrow.Get` | Bare metadata fetch of the row `ns` names: exactly that identity when it carries a ref (another row of the same repository is never substituted), the preferred row when it has none. | `ErrNotFound`. |
-| `GetDetail(ctx, ns)` | `arrow.GetDetail` → `runtime.GetRuntime` | Merges runtime state, active execution, last return into the detail view. | `ErrNotFound`. |
+| `GetDetail(ctx, ns)` | `arrow.GetDetail` → `runtime.GetRuntime` | Merges runtime state, active execution, last return into the detail view, and the row an extension is installed in. Both are asked with the namespace of the row that was found: a bare one in the request has no runtime of its own and would read as absent. | `ErrNotFound`. |
 | `MeasureUsage(ctx, ns)` | `arrow.MeasureUsage` | Counts the arrow's folder now. Stores nothing. | `ErrNotFound`, `ErrStateViolation` when nothing is installed. |
 | `GetManifest(ctx, ns)` | `arrow.ResolveManifest` | Returns the manifest as its author wrote it; a refless namespace resolves to the catalogued row, or the way an add would when uncatalogued. | `ErrNotFound`, `ErrFetchFailed`. |
 | `HasDependents(ctx, ns, excludeNs)` | `graph.HasDependents` | Direct passthrough. | — |
@@ -291,6 +299,12 @@ Composes the `recommendation` repository. Present only when discovery is (`useca
 | `Shutdown(ctx)` | Asks the daemon to stop and returns the process to wait for. | `ErrStateViolation` when the daemon was built without a way to stop itself. |
 | `Platform(ctx)` | Returns `domain.CurrentOS()`, the machine the daemon runs on. | — |
 
+### 3.6 A discovery pass
+
+`discovery.Discover` takes a `Query`: the words, and for extensions the arrow they extend and one of its types. It asks every host that can search at once, for the topics of the query, and proves each repository once by its manifest. A host that refuses is named in the outcome and doesn't fail the pass. A query without `Extends` then searches a second time without a topic; one for extensions doesn't.
+
+`verifyOne` reads the ref snapshot before the manifest, so the commit it files is never newer than what was built. A discovered arrow lives at the branch the search named, except one that manifold drafted from a release tag: that one names the tag itself, where details, add and install look for it. The catalog and the vault are asked before the arrow is indexed, or every candidate would find itself there. The pass knows which arrows it wants (`stream.accepts`), and any other is neither indexed nor sent and counts as skipped. For extensions `discovery/internal/extensionsearch` says so, and which topic they carry: the arrow must extend exactly that one, have the type that was asked for, and be accepted by a version of it in the library. With a goal, no new candidate is started once enough are proven; those that run finish.
+
 ---
 
 ## 4. Variable resolution
@@ -313,6 +327,8 @@ The assembler builds the variable map in six priority layers (later layers win):
 What the steps use is `ReferencedVariables` (`references.go`): the `${NAME}` references in a `run` command, in the folder its `ui` serves (`static`), in the `url`, `to` and `checksum` of a `fetch` and in the `from` and `to` of an `extract` or `portable`, each in the text for every platform. The checksum counts because a download is refused when its checksum is empty. There is no other way in: the wizard replaces references once, so a `${NAME}` inside the default of a variable or inside a dependency's export stays text, and Quiver adds no variable to the environment of a process.
 
 A row that doesn't allow the method now is refused with `ErrStateViolation` after that check and before a port is asked for; the `Begin*` command checks it again when it is saved.
+
+An extension gets one name more, `PARENT_PATH`, the folder of the row it is installed in. Except for a stop and an uninstall, that row is first asked whether it is there and accepts the extension (`requireAccepted` in `assembler.go`), before any port is reserved: a refused run asks for none. A port an extension names is always one it declares itself; the ruleset refuses a manifest that names one only its parent has.
 
 The resolved map is attached to the `Begin*` command and flows through to the wizard via the runtime aggregate's `Execution.Variables`.
 
@@ -470,6 +486,8 @@ Installing and updating an arrow installs its services and starts none. They liv
 3. **End.** When the run is over, by a stop, by itself or by a failure, or when a custom method ended, each service in the plan that no other running arrow needs is stopped. An arrow counts while its program may live (`running`, `stopping`, `detached`) and from the moment its own run begins to look at its services, also when it needs the service through a dependency that doesn't run itself. A stop that fails while the program goes on leaves the services running. When it can't be told who needs a service, it goes on.
 
 An arrow can be run again while the end of its last run is still being handled. So `services` remembers which arrows are starting, and one mutex makes "nobody needs it, stop it" a single step: a starting arrow finds a service either still needed or already `stopping`, and waits for the latter. The mutex is never held during that wait. The per-row bracket of updates doesn't serve here: an update holds it across network requests and its own stop, and the end of a run is handled on that arrow's ordered event queue, which must not wait for them.
+
+An extension lives in the arrow it extends but doesn't need its services: a running extension keeps up only the services it declares itself.
 
 It makes no difference who started a service: one started by hand is stopped too when the last running arrow that needs it ends, and stays when no arrow needing it ran anything.
 

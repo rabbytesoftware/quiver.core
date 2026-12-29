@@ -137,6 +137,8 @@ func (u *runtimeUsecase) Uninstall(
 	if err := rejectReservedVariables(userVars); err != nil {
 		return fmt.Errorf("uninstall: %w", err)
 	}
+	ctx, end := whileRunning(u.running, ctx)
+	defer end()
 	return u.lifecycle.Uninstall(ctx, ns, userVars)
 }
 

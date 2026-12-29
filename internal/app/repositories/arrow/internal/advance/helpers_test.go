@@ -82,6 +82,7 @@ func adoptedManifest(name string) *domain.Arrow {
 		ArrowMeta: domain.ArrowMeta{Name: name, Description: name + " description"},
 		Variables: []domain.Variable{{Name: name + "_VAR", Default: "1"}},
 		Targets:   map[domain.OS]domain.Target{domain.OSLinuxAMD64: {}},
+		Extending: domain.Extending{Extends: &domain.Extends{Arrow: "github.com/user/parent", Type: name}, Extensions: []domain.ExtensionType{{Key: name}}},
 		Readme:    name + " readme",
 	}
 }

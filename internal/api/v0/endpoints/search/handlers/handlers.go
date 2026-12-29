@@ -10,6 +10,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/api/libs"
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
@@ -89,13 +90,15 @@ func (h *Handlers) Search(
 // @Description
 // @Description  Every candidate is proven before it is reported: its manifest is fetched, parsed and compiled, then written to the vault. That is what makes the results renderable without a second round trip, and what makes a later POST /v0/arrow/{ns} on a discovered namespace serve from cache.
 // @Description
+// @Description  With extends, the pass looks for extensions of that arrow by their topic and streams only those that extend exactly that arrow and that its versions in the library accept; type keeps one of its types.
+// @Description
 // @Description  Verified results stream from GET /v0/search/discover/{job} with an Upgrade header; a late or reconnecting subscriber is replayed what it missed, and the socket closes with code 1000 when the pass finishes. Counts and per-provider failures never appear on that stream; read them once from the same path without the header, after the socket closes.
 // @Tags         search
 // @Accept       json
 // @Produce      json
 // @Param        body  body      apidto.DiscoverRequestDTO  true  "Query. Blank or whitespace-only is rejected."
 // @Success      202   {object}  libs.QueryResponse{data=apidto.DiscoveryJobStartedDTO}
-// @Failure      400   {object}  libs.ErrResponse  "Missing or blank q, or a body that is not JSON"
+// @Failure      400   {object}  libs.ErrResponse  "Missing or blank q, a type without extends, an extends that is not one namespace without a version, or a body that is not JSON"
 // @Failure      503   {object}  libs.ErrResponse  "Discovery is not configured on this daemon"
 // @Router       /search/discover [post]
 func (h *Handlers) Discover(
@@ -118,7 +121,16 @@ func (h *Handlers) Discover(
 		return
 	}
 
-	job, err := h.disc.Start(c.Request.Context(), text)
+	if req.Extends == "" && req.Type != "" {
+		libs.WriteErr(c, http.StatusBadRequest, "field type needs extends", "")
+		return
+	}
+
+	job, err := h.disc.Start(c.Request.Context(), discovery.Query{
+		Text:          text,
+		Extends:       domain.Namespace(req.Extends),
+		ExtensionType: req.Type,
+	})
 	if err != nil {
 		libs.WriteFailure(c, err, "")
 		return

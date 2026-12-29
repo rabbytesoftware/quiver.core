@@ -7,6 +7,7 @@ import (
 
 	asynxModels "github.com/char2cs/asynx/models"
 
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	manifoldresolver "github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset"
 )
@@ -24,6 +25,7 @@ var appSentinels = []error{
 	ErrMissingVariable,
 	ErrReservedVariable,
 	ErrInvalidConfig,
+	ErrExtensionNotAccepted,
 }
 
 func FromResolve(
@@ -63,4 +65,18 @@ func FromRead(
 		return fmt.Errorf("row forgotten: %w", ErrNotFound)
 	}
 	return err
+}
+
+func FromExtensionFit(
+	extension domain.Namespace,
+	problems ruleset.RuleErrors,
+) error {
+	if len(problems) == 0 {
+		return nil
+	}
+	named := make([]map[string]string, len(problems))
+	for i, problem := range problems {
+		named[i] = map[string]string{"field": problem.Field, "rule": problem.Rule, "message": problem.Message}
+	}
+	return NewAffectedArrows(ErrExtensionNotAccepted, []domain.Namespace{extension}).With("problems", named)
 }

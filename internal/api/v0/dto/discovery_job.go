@@ -7,10 +7,10 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 )
 
-// DiscoverRequestDTO is the POST body: the query, and nothing else. Discovery
-// returns immediately and does not wait for providers.
 type DiscoverRequestDTO struct {
-	Q string `json:"q" yaml:"q"`
+	Q       string `json:"q" yaml:"q"`
+	Extends string `json:"extends,omitempty" yaml:"extends,omitempty"`
+	Type    string `json:"type,omitempty" yaml:"type,omitempty"`
 }
 
 // DiscoveryJobStartedDTO answers POST /v0/search/discover. It returns before any

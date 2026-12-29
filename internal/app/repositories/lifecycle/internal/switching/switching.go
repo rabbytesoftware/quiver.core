@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
@@ -53,6 +54,19 @@ type Runtime interface {
 	) error
 }
 
+type Graph interface {
+	deps.Graph
+	ParentOf(
+		ctx context.Context,
+		extension domain.Namespace,
+	) (parent domain.Namespace, isPlaced bool, err error)
+	PlaceExtension(
+		ctx context.Context,
+		extension domain.Namespace,
+		parent domain.Namespace,
+	) error
+}
+
 type Switcher interface {
 	Switch(
 		ctx context.Context,
@@ -65,7 +79,7 @@ type Switcher interface {
 type switcher struct {
 	arrow   Arrow
 	runtime Runtime
-	graph   deps.Graph
+	graph   Graph
 	targets bracket.Targets
 	commits commits.Commits
 	updater bracket.Updater
@@ -74,7 +88,7 @@ type switcher struct {
 func New(
 	arrow Arrow,
 	runtime Runtime,
-	graph deps.Graph,
+	graph Graph,
 	targets bracket.Targets,
 	inFlight commits.Commits,
 	updater bracket.Updater,
@@ -134,7 +148,7 @@ func (s *switcher) follow(
 		return nil, false, err
 	}
 	installed = isAtRest(state)
-	if !installed && !isAbsent(state) {
+	if !installed && !state.IsGone() {
 		return nil, false, apperrors.NewStateViolation("switch", string(state))
 	}
 	to := from.WithRef(selector)
@@ -164,12 +178,6 @@ func isAtRest(
 	return state == domain.ArrowStateReady || state == domain.ArrowStateOutdated
 }
 
-func isAbsent(
-	state domain.ArrowState,
-) bool {
-	return state == "" || state == domain.ArrowStateAbsent || state == domain.ArrowStateRemoved
-}
-
 func (s *switcher) admitLeaving(
 	ctx context.Context,
 	from domain.Namespace,
@@ -182,8 +190,33 @@ func (s *switcher) admitLeaving(
 	if err != nil {
 		return fmt.Errorf("name dependents: %w", err)
 	}
-	if len(dependents) > 0 {
-		return apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, dependents)
+	extensions, err := s.graph.ExtensionsOf(ctx, from)
+	if err != nil {
+		return err
+	}
+	others := slices.DeleteFunc(dependents, func(ns domain.Namespace) bool { return slices.Contains(extensions, ns) })
+	if len(others) > 0 {
+		return apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, others)
+	}
+	return s.admitExtensions(ctx, extensions)
+}
+
+func (s *switcher) admitExtensions(
+	ctx context.Context,
+	extensions []domain.Namespace,
+) error {
+	var busy []domain.Namespace
+	for _, extension := range extensions {
+		state, err := s.runtime.GetState(ctx, extension)
+		if err != nil {
+			return fmt.Errorf("get state of %s: %w", extension, err)
+		}
+		if !isAtRest(state) && !state.IsGone() {
+			busy = append(busy, extension)
+		}
+	}
+	if len(busy) > 0 {
+		return apperrors.NewAffectedArrows(apperrors.ErrStateViolation, busy)
 	}
 	return nil
 }
@@ -202,7 +235,7 @@ func (s *switcher) admitName(
 	}
 	state, err := s.runtime.GetState(ctx, to)
 	isCopy := isAtRest(state) && !old.InstalledAt.IsZero() && known.InstalledAt.Equal(old.InstalledAt)
-	if err == nil && (to == old.Namespace || !isAbsent(state) && !isCopy) {
+	if err == nil && (to == old.Namespace || !state.IsGone() && !isCopy) {
 		err = fmt.Errorf("%s: %w", to, apperrors.ErrAlreadyExists)
 	}
 	return err
@@ -229,7 +262,7 @@ func (s *switcher) rename(
 		return errors.Join(err, s.arrow.MoveWorkDir(ctx, to, from))
 	}
 	if installed {
-		err = s.takeOver(ctx, old, &row)
+		err = s.moveInstallation(ctx, old, &row)
 	}
 	if err != nil {
 		return err
@@ -238,6 +271,38 @@ func (s *switcher) rename(
 		return err
 	}
 	return s.arrow.Remove(ctx, from)
+}
+
+func (s *switcher) moveInstallation(
+	ctx context.Context,
+	old domain.Arrow,
+	row *domain.Arrow,
+) error {
+	if err := s.takeOver(ctx, old, row); err != nil {
+		return err
+	}
+	return s.moveExtensions(ctx, old.Namespace, row.Namespace)
+}
+
+func (s *switcher) moveExtensions(
+	ctx context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+) error {
+	extensions, err := s.graph.ExtensionsOf(ctx, from)
+	if err != nil {
+		return err
+	}
+	for _, extension := range extensions {
+		if err := s.graph.PlaceExtension(ctx, extension, to); err != nil {
+			return fmt.Errorf("move extension %s: %w", extension, err)
+		}
+	}
+	parent, isPlaced, err := s.graph.ParentOf(ctx, from)
+	if err != nil || !isPlaced {
+		return err
+	}
+	return s.graph.PlaceExtension(ctx, to, parent)
 }
 
 func (s *switcher) takeOver(

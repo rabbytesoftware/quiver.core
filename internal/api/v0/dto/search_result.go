@@ -1,12 +1,15 @@
 package dto
 
 import (
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/extension"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
 type SearchResultDTO struct {
+	extension.DTO `yaml:",inline"`
+
 	Namespace      string            `json:"namespace" yaml:"namespace"`
 	Name           string            `json:"name" yaml:"name"`
 	Description    string            `json:"description" yaml:"description"`
@@ -28,6 +31,7 @@ func SearchResultDTOFrom(
 	r models.SearchResult,
 ) SearchResultDTO {
 	return SearchResultDTO{
+		DTO:            extension.DTOFrom(r.Extending, ""),
 		Namespace:      string(r.Namespace),
 		Name:           r.Name,
 		Description:    r.Description,
@@ -70,6 +74,7 @@ func SearchResultDTOFromDiscovery(
 		Origin:         r.Arrow.Origin(),
 		Confidence:     r.Arrow.Confidence(),
 		HostConfidence: r.Arrow.HostConfidence(domain.CurrentOS()),
+		Extending:      r.Arrow.Extending,
 	})
 }
 

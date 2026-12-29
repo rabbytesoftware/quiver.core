@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
@@ -235,7 +236,25 @@ func (u *arrowUsecase) List(
 	for _, view := range views {
 		u.fillStates(ctx, view.Versions)
 	}
-	return mappers.ArrowListDTOsFrom(views, domain.CurrentOS()), nil
+	items := mappers.ArrowListDTOsFrom(views, domain.CurrentOS())
+	for i, view := range views {
+		items[i].Parent = u.parentOf(ctx, view.Metadata)
+	}
+	return items, nil
+}
+
+func (u *arrowUsecase) parentOf(
+	ctx context.Context,
+	arrow domain.Arrow,
+) domain.Namespace {
+	if arrow.Extends == nil {
+		return ""
+	}
+	parent, _, err := u.graph.ParentOf(ctx, arrow.Namespace)
+	if err != nil {
+		slog.WarnContext(ctx, "arrow: parent of an extension not read", "ns", arrow.Namespace, "err", err)
+	}
+	return parent
 }
 
 func (u *arrowUsecase) fillStates(
@@ -273,19 +292,15 @@ func (u *arrowUsecase) GetDetail(
 	if err != nil {
 		return nil, err
 	}
-	// view.Metadata.Namespace, not the caller's own ns: a bare namespace (no
-	// @ref) is resolved to the tracked ref by u.arrow.GetDetail above, but
-	// the runtime repository's aggregates are keyed by the exact ref-
-	// qualified namespace string -- passing the caller's still-bare ns
-	// through looks up an aggregate that was never written, silently
-	// reading back Absent for an arrow that is genuinely installed.
 	rt, _ := u.runtime.GetRuntime(ctx, view.Metadata.Namespace)
 	if rt != nil {
 		view.State = rt.State
 		view.ActiveRun = rt.Execution
 		view.LastReturn = rt.LastReturn
 	}
-	return mappers.ArrowDetailDTOFrom(view), nil
+	detail := mappers.ArrowDetailDTOFrom(view)
+	detail.Parent = u.parentOf(ctx, view.Metadata)
+	return detail, nil
 }
 
 func (u *arrowUsecase) MeasureUsage(

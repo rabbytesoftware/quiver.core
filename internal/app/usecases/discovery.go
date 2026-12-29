@@ -64,7 +64,7 @@ type StreamItem struct {
 type DiscoveryUsecase interface {
 	Start(
 		ctx context.Context,
-		text string,
+		q discovery.Query,
 	) (Job, error)
 
 	Get(
@@ -117,7 +117,7 @@ type DiscoveryUsecase interface {
 // lock.
 type session struct {
 	id        string
-	query     string
+	query     discovery.Query
 	cancel    context.CancelFunc
 	status    JobStatus
 	outcome   discovery.Outcome
@@ -185,26 +185,25 @@ func NewDiscoveryUsecase(
 
 func (d *discoveryUsecase) Start(
 	ctx context.Context,
-	text string,
+	q discovery.Query,
 ) (Job, error) {
 	if d.pipeline == nil {
 		return Job{}, fmt.Errorf("discover: discovery is not configured")
 	}
-
-	query := strings.TrimSpace(text)
-	if query == "" {
+	q.Text = strings.TrimSpace(q.Text)
+	if q.Text == "" {
 		return Job{}, fmt.Errorf("discover: query text is empty")
 	}
+	if q.Extends != "" && (q.Extends.Validate() != nil || strings.ContainsAny(q.Extends.String(), "*@")) {
+		return Job{}, fmt.Errorf("discover: extensions of %q: %w", q.Extends, apperrors.ErrInvalidNamespace)
+	}
 
-	// The pass outlives the request that started it: Gin cancels the request
-	// context the moment the 202 is written, which would abort the pipeline
-	// before it fetched anything.
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 
 	now := d.now()
 	s := &session{
 		id:        uuid.NewString(),
-		query:     query,
+		query:     q,
 		cancel:    cancel,
 		status:    JobRunning,
 		expiresAt: now.Add(jobGrace),
@@ -339,8 +338,6 @@ func (d *discoveryUsecase) OnResult(
 	d.listeners = append(d.listeners, emit)
 }
 
-// run owns the pass. A failed pass still completes the job: a client waiting on
-// the summary must never be left reading "running" forever.
 func (d *discoveryUsecase) run(
 	ctx context.Context,
 	s *session,
@@ -402,7 +399,7 @@ func jobOfLocked(
 ) Job {
 	return Job{
 		ID:        s.id,
-		Query:     s.query,
+		Query:     s.query.Text,
 		Status:    s.status,
 		Outcome:   s.outcome,
 		ExpiresAt: s.expiresAt,

@@ -7,6 +7,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/assessment"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/translator/arrow/v0/internal/extending"
 )
 
 // overrideableV0 is the v0 manifest representation of a value that can be
@@ -50,6 +51,7 @@ type arrowV0 struct {
 	Metadata  metadataV0          `yaml:"metadata"`
 	Variables []variableV0        `yaml:"variables"`
 	Netbridge []portV0            `yaml:"netbridge"`
+	Extending extending.Extending `yaml:",inline"`
 	Targets   map[string]targetV0 `yaml:"targets"`
 }
 

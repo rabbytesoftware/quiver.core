@@ -584,7 +584,7 @@ There is no version upcasting — an unknown version returns an error and the ma
 
 `arrow/v0/mapper.go` walks the YAML struct (`arrowV0`) and produces:
 
-- A `*domain.Arrow` carrying only the version-independent shell: metadata, variables, netbridge ports. `Targets` is left empty — the compiler fills it.
+- A `*domain.Arrow` carrying only the version-independent shell: metadata, variables, netbridge ports, what it extends and the types of extension it accepts, in the order the file has them. `Targets` is left empty — the compiler fills it.
 - A `map[string]PrecompiledTarget` keyed by the YAML target key (`*`, `linux/*`, `linux/amd64`, `_base`, etc.). Each `PrecompiledTarget` keeps `base`, requirements, tools, services, exports as `Overrideable[string]`, lifecycle (with overrideables), and methods.
 - Pre-refactor manifests (no top-level `targets:`) are rejected with an explanatory error; there is no migration shim.
 - Step kinds: `run`, `fetch`, `signal`. The synthetic `dependencies` step is rejected if seen in a manifest — the runtime injects it.
@@ -635,7 +635,7 @@ The ruleset is a set of independent business rules composed concurrently. Each r
 | `PrecompileRule` | `*domain.Arrow` (shell) + `map[string]PrecompiledTarget` | Before compile |
 | `CompiledRule` | `*domain.Arrow` (with `Targets` populated) | After compile |
 
-`arrow.RunPrecompile` and `arrow.RunCompiled` fan out a goroutine per rule, collect `RuleError`s under a mutex, and return the aggregated `RuleErrors`. A rule produces zero or more `RuleError{Field, Rule, Message}` records — `Field` is a YAML-path-like locator for IDE pointing, `Rule` is a stable machine ID for tooling, `Message` is the human string. All rule failures unwrap to `aerrors.ErrInvalidManifest`.
+`arrow.RunPrecompile` and `arrow.RunCompiled` fan out a goroutine per rule, ask the two functions about extensions, collect `RuleError`s under a mutex, and return the aggregated `RuleErrors`. A rule produces zero or more `RuleError{Field, Rule, Message}` records — `Field` is a YAML-path-like locator for IDE pointing, `Rule` is a stable machine ID for tooling, `Message` is the human string. All rule failures unwrap to `aerrors.ErrInvalidManifest`.
 
 ### 7.1 Arrow precompile rules
 
@@ -647,6 +647,7 @@ The ruleset is a set of independent business rules composed concurrently. Each r
 | `BaseIntegrityRule` | Each target's `base` chain resolves, has no cycle, and all referenced keys exist. |
 | `OverrideableKeysRule` | Every key in `Overrideable.OSArch` is either `*` or contains `/` (`linux/amd64`, `linux/*`, etc.). Applies to exports, every step's overrideable fields, and method steps. |
 | `OverrideableCoverageRule` | For non-abstract targets, every overrideable string field with no `Default` must cover all `domain.AllOS()` values via `OSArch` keys (using the same `path.Match` rules as the selector). |
+| `extensionshape.ExtensionShape` | `extends` names one namespace without a version and a type; every type in `extensions` has a name, a label and a plural, and no text of it is empty, has two `*` in a row or names a value of another arrow. |
 
 ### 7.2 Arrow compiled rules
 
@@ -654,15 +655,18 @@ The ruleset is a set of independent business rules composed concurrently. Each r
 |---|---|
 | `ToolsServicesRule` | A namespace cannot appear in both `tools` and `services` of the same compiled target. |
 | `ExportStaticRule` | Export values cannot contain `${…}` — exports are static strings. |
-| `VariableRefsRule` | Every `${TOKEN}` in `run.command`, `fetch.url`, `fetch.to` must reference a known variable, netbridge port, or one of the built-ins (`WORKDIR`, `INSTALL_PATH`, `ARROW_NAMESPACE`, `PLATFORM`, `REF`). Tokens with `.` or `:` are treated as module-scoped and skipped. |
+| `VariableRefsRule` | Every `${TOKEN}` in `run.command`, `fetch.url`, `fetch.to` must reference a known variable, netbridge port, or one of the built-ins (`WORKDIR`, `INSTALL_PATH`, `ARROW_NAMESPACE`, `PLATFORM`, `REF`). `PARENT_PATH` is one of them only in the `run.command` of an arrow that extends another, `preinstalled` left out; anywhere else, `fetch.checksum` included, it is refused, also when a variable or a port has that name. Tokens with `.` or `:` are treated as module-scoped and skipped. |
 | `ServicePackageRule` | A manifest cannot mix service targets (with `execute`) and pure package targets (without `execute`). |
 | `LifecyclePairsRule` | `install`/`uninstall` must both be present or both absent. `stop` requires `execute`. |
 | `ServiceConsumerLifecycleRule` | A target that declares `services:` must define both `execute` and `stop`. |
 | `TimeoutFormatRule` | Step timeouts (default value only) match `^\d+[sm]$`. |
 | `MethodStatesRule` | Method `available_in` values are `ready` or `running`. |
 | `NoDependenciesStepRule` | `type: dependencies` must not appear in any manifest step — the runtime injects the synthetic dependency-resolve step. |
+| `extensionlimits.ExtensionLimits` | A manifest with `extends` has nothing that no extension may have, on any system it serves. |
 
 After all compiled rules run, the manifold ruleset adds one more check: `len(manifest.Targets) == 0` becomes a `no_supported_platform` rule failure, so a manifest that compiles cleanly but yields zero usable targets fails fast.
+
+Whether an extension fits the arrow it extends needs both manifests, so it isn't one of these rules. `manifold.ExtensionFit(versions, parent, extension, platform)` answers it with the same `RuleErrors`; it is a pure function in `ruleset/extensionfit`, with the reading of a text in its `internal/wildcard`. `versions` may hold other arrows too, only those of `parent` are asked. The rules are in [arrow.md §3.4](manifests/v0/arrow.md). The arrow repository asks it in one place (`advancer.requireAccepted`) and turns the problems into `extension_not_accepted`.
 
 ### 7.3 Collection rules
 

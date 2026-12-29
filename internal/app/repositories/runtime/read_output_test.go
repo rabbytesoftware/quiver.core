@@ -39,7 +39,7 @@ func TestReadOutput(
 				asked = query
 				return printed, tc.err
 			}}
-			repo, err := runtime.New(nil, nil, &appMocks.AsynxRuntime{}, w, nil, nil, nil, nil, nil, nil, nil, nil, domain.OSLinuxAMD64, nil, nil)
+			repo, err := runtime.New(nil, nil, &appMocks.AsynxRuntime{}, w, nil, nil, nil, nil, nil, nil, nil, nil, domain.OSLinuxAMD64, nil, nil, nil)
 			require.NoError(t, err)
 
 			got, err := repo.ReadOutput(t.Context(), testNs(), domain.MethodExecute, 3, true)
@@ -75,7 +75,7 @@ func TestBegun_TheWizardIsToldTheSecretsOfTheRun(
 			ax := newTestAsynxRuntime(t)
 			t.Cleanup(func() { _ = ax.Shutdown(context.Background()) })
 			nothing := func(context.Context, domain.Namespace, time.Time) error { return nil }
-			_, err := runtime.New(getArrow, getArrow, ax, w, nil, nil, nil, nothing, nil, nothing, nil, nil, domain.OSLinuxAMD64, nil, nil)
+			_, err := runtime.New(getArrow, getArrow, ax, w, nil, nil, nil, nothing, nil, nothing, nil, nil, domain.OSLinuxAMD64, nil, nil, nil)
 			require.NoError(t, err)
 
 			_, err = ax.Send(t.Context(), beginWith{variables: map[string]string{"KEY": "hunter22", "PORT": "8080"}})
