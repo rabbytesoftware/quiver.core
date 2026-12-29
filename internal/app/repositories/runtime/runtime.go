@@ -199,7 +199,7 @@ type runtimeRepository struct {
 	hasDependents         HasDependentsFn
 	listArrows            ListArrowsFn
 	listRuntimeAggregates ListRuntimeAggregatesFn
-	closeSurface          func(ns domain.Namespace)
+	hooks                 runtimeinternal.CatalogHooks
 	netbridge             netbridge.Netbridge
 	forgotten             forgotten.Forgotten
 	opens                 openport.OpensFn
@@ -249,11 +249,10 @@ func New(
 		listArrows:            listArrows,
 		listRuntimeAggregates: listRuntimeAggregates,
 		reconcileBadge:        ReconcileVersionBadge(getArrow, axRuntime),
-		closeSurface:          closeSurface,
 	}
 	repo.Launch = launch.New(axRuntime, planned, repo.GetRuntime)
 
-	hooks := runtimeinternal.CatalogHooks{
+	repo.hooks = runtimeinternal.CatalogHooks{
 		MarkInstalled:         markInstalled,
 		MarkUninstalled:       markUninstalled,
 		MarkLastUsed:          markLastUsed,
@@ -265,7 +264,7 @@ func New(
 		RowSaved:              repo.rowSaved,
 	}
 
-	if err := runtimeinternal.RegisterReactions(axRuntime, hooks, w, repo.tryAddDrain); err != nil {
+	if err := runtimeinternal.RegisterReactions(axRuntime, repo.hooks, w, repo.tryAddDrain); err != nil {
 		return nil, fmt.Errorf("runtime: register reactions: %w", err)
 	}
 
@@ -287,11 +286,7 @@ func (s *runtimeRepository) RuntimeExists(
 }
 
 func (s *runtimeRepository) Start(ctx context.Context) {
-	var opts []runtimeinternal.RecoveryOption
-	if s.closeSurface != nil {
-		opts = append(opts, runtimeinternal.WithCloseSurface(s.closeSurface))
-	}
-	runtimeinternal.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, s.axRuntime, s.wizard, opts...)
+	runtimeinternal.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, s.axRuntime, s.wizard, s.hooks, s.tryAddDrain)
 }
 
 // tryAddDrain registers one drain goroutine, if Shutdown should wait for it.

@@ -236,8 +236,8 @@ The aggregate is keyed by the number. Every command snapshots. `DeallocatePort` 
 | A method is assembled while the arrow runs | The ports of the run keep their number, whatever the person gives. Any other number the arrow holds isn't looked at either, unless the person gives another one: whoever listens on it, the running arrow is the likely one. |
 | A row is saved | `Expose` with the ports that the row says are open. Asynx hands over the events of one row one after another, also while it shuts down, so the last one is the newest. |
 | A run ends, fails, is stopped or killed | The same: its end closes what it opened. |
-| Core starts | The renewal starts with the engines, and its first round closes every port that no run of this process needs. That includes the ports of an arrow that still runs (`detached`): Core can't tell when it ends, so its ports would stay open for good. |
-| Core shuts down | The runs that end with Core close their ports, and the engine waits for that before it ends. Those of an `execute` that outlives Core stay open until the next start, or for one lease. |
+| Core starts | The renewal starts with the engines, and its first round closes every port the last Core left open. A run that Core takes back (`Wizard.Resume`) names its ports again. Those of an arrow that is `detached` stay closed: Core can't tell when it ends, so they would stay open for good. |
+| Core shuts down | The runs that end with Core close their ports, and the engine waits for that before it ends. Those of an `execute` that outlives Core stay open, for one lease at most, until the next Core takes the run back. |
 | Uninstall | Nothing: the numbers stay with the arrow, so a reinstall gets the same ones. |
 | The runtime is forgotten (Reset, or the arrow is removed) | `Release`. When it fails the runtime isn't forgotten, so it can be tried again. |
 

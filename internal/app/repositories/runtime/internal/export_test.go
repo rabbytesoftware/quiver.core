@@ -48,15 +48,17 @@ func SendRecoverInterrupted(
 	sendRecoverInterrupted(ctx, ns, from, axRuntime)
 }
 
-// RecoverRunning exposes recoverRunning for tests.
 func RecoverRunning(
 	ctx context.Context,
-	ns domain.Namespace,
 	rt domainRuntime.ArrowRuntime,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	w wizardPkg.Wizard,
 ) {
-	recoverRunning(ctx, ns, rt, axRuntime, w, nil)
+	drained := make(chan struct{})
+	recoverRunning(ctx, rt, CatalogHooks{}, w, axRuntime, func(string) (func(), bool) {
+		return func() { close(drained) }, true
+	})
+	<-drained
 }
 
 // SuperviseExecution exposes superviseExecution for tests.

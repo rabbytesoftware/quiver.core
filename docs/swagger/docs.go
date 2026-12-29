@@ -3562,7 +3562,8 @@ const docTemplate = `{
                     "enum": [
                         "success",
                         "failed",
-                        "cancelled"
+                        "cancelled",
+                        "unknown"
                     ]
                 },
                 "steps": {

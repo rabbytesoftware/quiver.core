@@ -238,10 +238,11 @@ sequenceDiagram
   Repo->>Repo: assemble _stop steps from manifest
   Repo->>AX: Send(BeginStop)
   Note over AX: precondition: state ∈ {Running, Detached}<br/>retries on ErrPipelineFailed<br/>(OCC conflict with concurrent AdvanceStep / RecordPID)
-  AX->>AX: emit runtime.begun.<ns> (state=Stopping, method=_stop, PID=carried-over)
+  AX->>AX: emit runtime.begun.<ns> (state=Stopping, method=_stop, PID and start time carried over)
   AX-)Reac: dispatch
-  Reac->>Wiz: Start(ctx, RunRequest{Method:"_stop", PID:lastPID, Steps:[...]})
-  Wiz->>Proc: SignalStep → SIGTERM(PID) → grace → SIGKILL(PID)
+  Reac->>Wiz: Start(ctx, RunRequest{Method:"_stop", PID, StartedAt, Steps:[...]})
+  Wiz->>Proc: the manifest's steps, e.g. SignalStep → SIGTERM
+  Wiz->>Wiz: wait for the process group to end
   Proc-->>Wiz: process exit
   Wiz-)Reac: events drain via drainExecution
   Reac->>AX: EndExecution(Success)
@@ -251,10 +252,10 @@ sequenceDiagram
 
 Two concurrent goroutines run during stop:
 
-1. The original `_execute` drain goroutine continues to drain wizard events for the long-lived `_execute` execution. Its `RunRequest.Method == MethodExecute`. When the OS process exits (because `_stop` killed it), the `_execute` wizard reports outcome `Success`/`Failed`, and the drain emits an `EndExecution` for the execute cycle.
-2. The new `_stop` execution starts in parallel via the `runtime.begun.*` reaction firing for the `BeginStop` event. It runs the manifest's stop steps (typically a `SignalStep` with `SIGTERM`/`SIGKILL`), and on completion emits its own `EndExecution`.
+1. The original `_execute` drain goroutine continues to drain wizard events for the long-lived `_execute` execution. Its `RunRequest.Method == MethodExecute`. The aggregate now holds the `_stop` execution, so nothing this drain reports is written any more (`ErrExecutionSuperseded`).
+2. The new `_stop` execution starts in parallel via the `runtime.begun.*` reaction firing for the `BeginStop` event. It runs the manifest's stop steps (typically a `SignalStep` with `SIGTERM`/`SIGKILL`), waits until the program has ended, and then emits `EndExecution`.
 
-Because both `EndExecution` commands target the same aggregate ID, OCC ordering is enforced by Asynx's per-aggregate sharding. The use-case layer's `onRuntimeEnded` reaction sees both — after each it stops the services nothing needs any more. The first one finds the arrow still stopping, which counts as needing them, so they go at the second.
+Neither goroutine waits for the other. If the program goes on, the stop reports `still_running`: `EndExecution{StillRuns: true}` makes the failed `_stop` the last return and puts the run back, state `Running`. The same drain goroutine then stays with the program and ends the run when it ends. After a stop that left the arrow stopped, the lifecycle stops the services nothing needs any more; after one that failed it does nothing, because the arrow and its services go on. An update that was waiting for the stop is refused.
 
 The retry loop in `runtime/internal/launch/launch.go::sendAgain`, which `BeginStop` sends with, (5 attempts on `ErrPipelineFailed`) covers a conflict and every other pipeline failure. The only conflict comes from a second process that writes to the same store between the `Validate` and the append; `ErrPipelineFailed` also wraps store, projection and enqueue failures, and those are retried too. Inside one process Asynx runs the commands of an aggregate strictly one at a time, so the drain goroutine's `AdvanceStep` and `RecordPID` wait for the stop, or the stop for them, and never conflict with it. `ErrValidation` is never retried — it means the arrow is not in a stoppable state.
 
@@ -264,14 +265,16 @@ See [wizard.md § Cancel / Stop Flow](wizard.md#cancel--stop-flow) for the wizar
 
 ## Crash Recovery
 
-`Runtime.Start(ctx)` calls `runtimeinternal.RecoverTransients` once at startup. This is **not** a subscription — it is a synchronous reconciliation pass that emits `RecordDetached` or `RecoverInterrupted` commands per persisted aggregate.
+`Runtime.Start(ctx)` calls `runtimeinternal.RecoverTransients` once at startup. This is **not** a subscription — it is a reconciliation pass over the persisted aggregates. `Running` arrows are handed to `Wizard.Resume`, and a drain goroutine writes what it reports.
 
-| Persisted state | Pre-existing PID? | `ProcessAlive(pid)`? | Command emitted |
-|---|---|---|---|
-| `Running` | yes | true | `RecordDetached` → `runtime.detached.<ns>` (state → Detached) |
-| `Running` | no, or pid dead | — | `RecoverInterrupted` → `runtime.recovered.<ns>` (state → Ready) |
-| `Installing` / `Uninstalling` / `Updating` / `Stopping` / `Draining` | — | — | `RecoverInterrupted` → `runtime.recovered.<ns>` (state → Absent for install/uninstall/update; Ready for stopping/draining) |
-| `Ready` / `Absent` / `Detached` / `Removed` / `Outdated` | — | — | no-op (already stable) |
+| Persisted state | What Resume reports | Command emitted |
+|---|---|---|
+| `Running` | the program lives | none until it ends, then `EndExecution` with `unknown` → `runtime.ended.<ns>` (state → Ready) |
+| `Running` | the program is gone | `EndExecution` with `unknown` → `runtime.ended.<ns>` (state → Ready) |
+| `Running` | alive, but no start time or an interface | `RecordDetached` → `runtime.detached.<ns>` (state → Detached) |
+| `Stopping` | — | `RecoverInterrupted` → `runtime.recovered.<ns>` (state → Running, then as above; Ready without a saved program) |
+| `Installing` / `Uninstalling` / `Updating` / `Draining` | — | `RecoverInterrupted` → `runtime.recovered.<ns>` (state → Absent for install/uninstall/update; Ready for draining) |
+| `Ready` / `Absent` / `Detached` / `Removed` / `Outdated` | — | no-op (already stable) |
 
 The hub broadcasts these events through the runtime callback wiring, so the WebSocket frontend sees the state-corrected aggregate immediately on daemon startup.
 

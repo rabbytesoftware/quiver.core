@@ -32,6 +32,9 @@ func TestBeginStop_KeepsWhatTheRunItStopsHolds(
 	assert.Equal(t, &domainRuntime.Execution{
 		ID: "stop", Method: domain.MethodStop, Steps: []domainRuntime.StepProgress{}, PID: 42,
 		Ports: []string{"GAME_PORT"},
+		Stopping: &domainRuntime.Execution{
+			ID: "run", Method: domain.MethodExecute, Steps: []domainRuntime.StepProgress{}, PID: 42, Ports: []string{"GAME_PORT"},
+		},
 	}, got.Execution)
 }
 

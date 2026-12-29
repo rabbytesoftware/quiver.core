@@ -33,6 +33,8 @@ func (m *Process) ID() string { return m.id }
 
 func (m *Process) PID() int { return -1 }
 
+func (m *Process) StartedAt() string { return "" }
+
 func (m *Process) Status() models.Status {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

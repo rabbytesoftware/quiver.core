@@ -18,4 +18,7 @@ var (
 	ErrNoProcess      = models.ErrNoProcess
 	ErrKillTimeout    = models.ErrKillTimeout
 	ErrInvalidTimeout = models.ErrInvalidTimeout
+	ErrProgramGone    = models.ErrProgramGone
+	ErrStillRunning   = models.ErrStillRunning
+	ErrStartUnknown   = models.ErrStartUnknown
 )

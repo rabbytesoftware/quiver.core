@@ -82,7 +82,7 @@ func hostServerOver(
 	}
 	getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return &h.arrow, nil }
 	repo, err := runtime.New(
-		getArrow, getArrow, h.runtimes, &mocks.Wizard{StartFn: h.start}, nil, nb, nil,
+		getArrow, getArrow, h.runtimes, &mocks.Wizard{StartFn: h.start, ResumeFn: h.start}, nil, nb, nil,
 		func(context.Context, domain.Namespace, time.Time) error { return nil },
 		func(context.Context, domain.Namespace) error { return nil },
 		func(context.Context, domain.Namespace, time.Time) error { return nil },
@@ -280,14 +280,17 @@ func TestPorts_OpenAgainAtTheNextStartWithTheSameNumber(
 	assert.Equal(t, "40000", orders[1].Stored["GAME_PORT"])
 }
 
-func TestStart_ARowOfTheCoreBeforeOpensNothing(
+func TestStart_ARunThatIsTakenBack_HasItsPortsOpenUntilItEnds(
 	t *testing.T,
 ) {
-	h := hostServer(t, &mocks.Netbridge{})
-	h.be(t, domain.ArrowStateRunning, &domainRuntime.Execution{Method: domain.MethodExecute, Ports: []string{"GAME_PORT"}})
+	before := hostServer(t, &mocks.Netbridge{})
+	before.be(t, domain.ArrowStateRunning, &domainRuntime.Execution{ID: "run", Method: domain.MethodExecute, Ports: []string{"GAME_PORT"}})
+	h := hostServerOver(t, &mocks.Netbridge{}, before.runtimes)
 
 	h.repo.Start(t.Context())
 
+	assert.Equal(t, []string{"GAME_PORT"}, <-h.exposed)
+	(<-h.runs).End(domainRuntime.ExecutionOutcomeUnknown)
 	assert.Empty(t, <-h.exposed)
 }
 

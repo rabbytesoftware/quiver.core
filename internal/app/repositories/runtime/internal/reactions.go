@@ -55,32 +55,42 @@ func onBegun(
 		return
 	}
 
-	ctx = context.WithoutCancel(ctx)
-	request := wizardPkg.RunRequest{
+	request := requestOf(rt)
+	exec := w.Start(context.WithoutCancel(ctx), request)
+	superviseInBackground(context.WithoutCancel(ctx), exec, request, rt.Execution.ID, hooks, w, axRuntime, tryAddDrain)
+}
+
+func requestOf(
+	rt domainRuntime.ArrowRuntime,
+) wizardPkg.RunRequest {
+	return wizardPkg.RunRequest{
 		Namespace: rt.Ref,
 		Method:    rt.Execution.Method,
 		Steps:     stepsFromProgress(rt.Execution.Steps),
 		Variables: rt.Execution.Variables,
 		WorkDir:   rt.Execution.WorkDir,
 		PID:       rt.Execution.PID,
+		StartedAt: rt.Execution.StartedAt,
 	}
-	exec := w.Start(ctx, request)
+}
 
-	done, ok := tryAddDrain(rt.Execution.Method)
+func superviseInBackground(
+	ctx context.Context,
+	exec wizardPkg.Execution,
+	request wizardPkg.RunRequest,
+	executionID string,
+	hooks CatalogHooks,
+	w wizardPkg.Wizard,
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
+	tryAddDrain func(method string) (func(), bool),
+) {
+	done, ok := tryAddDrain(request.Method)
 	if !ok {
 		return
 	}
 	go func() {
 		defer done()
-		superviseExecution(
-			ctx,
-			exec,
-			request,
-			rt.Execution.ID,
-			hooks,
-			w,
-			axRuntime,
-		)
+		superviseExecution(ctx, exec, request, executionID, hooks, w, axRuntime)
 	}()
 }
 

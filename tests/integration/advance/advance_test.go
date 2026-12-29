@@ -498,8 +498,9 @@ func (s *AdvanceSuite) TestAdvance_RunningArrowIsStoppedBeforeAdvance() {
 	s.install(env, tc, ns)
 	moved := s.moveTag(f, "nightly")
 
-	s.Require().Equal(http.StatusAccepted, tc.Execute(ns, "execute", nil))
-	env.WaitForState(s.T(), ns, domain.ArrowStateRunning, wait)
+	held := kit.NewHeldStep(s.T())
+	s.Require().Equal(http.StatusAccepted, tc.Execute(ns, "execute", held.Vars()))
+	held.WaitBegun(s.T())
 	// The stream's last PID may still be the install run's; wait for the
 	// served process's own.
 	running := kit.WaitForDetail(s.T(), tc, ns, "the served process recorded its PID", wait,

@@ -9,6 +9,9 @@ import (
 )
 
 func (d *deps) OnRuntimeEnded(ctx context.Context, rt domainRuntime.ArrowRuntime) {
+	if isStopThatFailed(rt) {
+		return
+	}
 	d.StopUnneeded(ctx)
 	if rt.LastReturn == nil {
 		return
@@ -22,6 +25,12 @@ func (d *deps) OnRuntimeEnded(ctx context.Context, rt domainRuntime.ArrowRuntime
 	case domain.MethodUpdate:
 		d.updateEnded(ctx, rt)
 	}
+}
+
+func isStopThatFailed(
+	rt domainRuntime.ArrowRuntime,
+) bool {
+	return rt.State == domain.ArrowStateRunning && rt.LastReturn != nil && rt.LastReturn.Method == domain.MethodStop
 }
 
 func (d *deps) maybeAutoUninstallStopped(ctx context.Context, ns domain.Namespace) {

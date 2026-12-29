@@ -191,6 +191,7 @@ stateDiagram-v2
     running --> stopping
     running --> detached
     stopping --> ready
+    stopping --> running
     stopping --> draining
     draining --> ready
     detached --> ready
@@ -418,6 +419,8 @@ the dep-sync reaction knows what changed.
 | `Steps`     | `[]StepProgress`     | One entry per step in the resolved list.                        |
 | `Variables` | `map[string]string`  | Values resolved at execution start.                             |
 | `PID`       | `int`                | Process id of the spawned child (for `_execute`).               |
+| `StartedAt` | `string`             | When that process was started, as the wizard reported it.       |
+| `Stopping`  | `*Execution`         | On a `_stop`: the run it stops, put back if the stop fails.     |
 | `WorkDir`   | `string`             | Working directory of the child.                                 |
 | `Ports`     | `[]string`           | Names of the ports this run opens to the internet. A stop keeps those of the run it stops. |
 | `Service`   | `bool`               | Quiver started this run because another arrow needs it. One that a person started is never stopped by Quiver. |
@@ -430,7 +433,7 @@ the dep-sync reaction knows what changed.
 | Field       | Type                | Notes                                                  |
 |-------------|---------------------|--------------------------------------------------------|
 | `Method`    | `string`            | Same as `Execution.Method` of the finished run.        |
-| `Outcome`   | `ExecutionOutcome`  | `success` / `failed` / `cancelled`.                    |
+| `Outcome`   | `ExecutionOutcome`  | `success` / `failed` / `cancelled` / `unknown`.        |
 | `Steps`     | `[]StepProgress`    | Final per-step status.                                 |
 | `Variables` | `map[string]string` | Snapshot of resolved variables.                        |
 
@@ -455,6 +458,7 @@ through `step.StepList`.
 | `ExecutionOutcomeSuccess`     | `success`     |
 | `ExecutionOutcomeFailed`      | `failed`      |
 | `ExecutionOutcomeCancelled`   | `cancelled`   |
+| `ExecutionOutcomeUnknown`     | `unknown`     |
 
 ---
 

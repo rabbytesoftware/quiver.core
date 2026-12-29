@@ -380,6 +380,7 @@ components:
             - success
             - failed
             - cancelled
+            - unknown
         steps:
           type: array
           items:

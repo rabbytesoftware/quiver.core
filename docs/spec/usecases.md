@@ -106,8 +106,8 @@ Commands (one file each in `internal/commands/`):
 | `AdvanceStep` | `runtime.step_advanced.<ns>` | unchanged | Sent by the drain goroutine for each wizard step event. |
 | `RecordPID` | `runtime.pid_recorded.<ns>` | unchanged | Sent on `EventKindPID` from the wizard. |
 | `EndExecution` | `runtime.ended.<ns>` | per-method state machine (`stateAfterEnd`) | Sent after the wizard execution finishes. |
-| `RecordDetached` | `runtime.detached.<ns>` | `detached` | Sent during recovery when the running PID is still alive. |
-| `RecoverInterrupted` | `runtime.recovered.<ns>` | `absent` or `ready` (per `stableStateFor`) | Resets transient states after a crash. |
+| `RecordDetached` | `runtime.detached.<ns>` | `detached` | Sent during recovery when the program lives but can\'t be followed: no saved start time, or an interface. |
+| `RecoverInterrupted` | `runtime.recovered.<ns>` | `absent` or `ready` (per `stableStateFor`), `running` for a stop whose program was saved | Resets transient states after a crash. |
 
 Every Begin* method follows the same pattern: call `assembler.Assemble(ctx, ns, method, vars)` to produce `ResolvedExecution` (steps, vars, AvailableIn, work dir), then `axRuntime.Send` the corresponding command. They live in `internal/launch`. The assembler they use is wrapped by `internal/assembler/planned.go`, which adds the steps the wizard plans. Validation errors are mapped to `apperrors.ErrStateViolation`, naming the operation and the state the arrow is in.
 
@@ -141,12 +141,14 @@ This decouples Wizard from event sourcing: the wizard only emits events; the run
 
 Invoked from `Start(ctx)` (called by the container's `Start` hook). Walks every arrow version produced by the injected `listArrows` callback, preloads each runtime aggregate, and dispatches based on state:
 
-| State on disk | PID alive? | Action |
+| State on disk | Program | Action |
 |---------------|------------|--------|
-| `running` | yes | `RecordDetached{ns}` — preserves the live process; the user must stop and restart through Quiver to restore monitoring. |
-| `running` | no | `RecoverInterrupted{ns}` (reset to `ready`). |
+| `running` | lives | `Wizard.Resume` follows it; the arrow stays `running`. |
+| `running` | lives, no start time or an interface | `RecordDetached{ns}`. |
+| `running` | gone | `EndExecution` with `unknown` (→ `ready`). |
 | `installing`, `uninstalling`, `updating` | n/a | `RecoverInterrupted{ns}` (reset to `absent` — partial work is unsafe). |
-| `stopping`, `draining` | n/a | `RecoverInterrupted{ns}` (reset to `ready`). |
+| `stopping` | saved | `RecoverInterrupted{ns}` (back to `running`), then as `running`. |
+| `stopping` without a program, `draining` | n/a | `RecoverInterrupted{ns}` (reset to `ready`). |
 | `absent`, `ready`, `detached`, `removed`, `outdated` | n/a | No-op (already stable). |
 
 #### Shutdown
@@ -348,7 +350,7 @@ The resolved map is attached to the `Begin*` command and flows through to the wi
 
 `RuntimeUsecase.Start(ctx)` — invoked by `app.Container.Start` from the host process — delegates to `runtime.Start(ctx)`, which calls `RecoverTransients` (see §2.2). Recovery is best-effort: per-arrow failures log a warning and continue.
 
-Recovery emits regular events on `Asynx[ArrowRuntime]` (`runtime.recovered.*` or `runtime.detached.*`), so any subscriber — including the WebSocket hub — sees the post-recovery state.
+Recovery emits regular events on `Asynx[ArrowRuntime]` (`runtime.recovered.*`, `runtime.detached.*` or `runtime.ended.*`), so any subscriber — including the WebSocket hub — sees the post-recovery state.
 
 ---
 

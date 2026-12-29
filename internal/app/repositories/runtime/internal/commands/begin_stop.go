@@ -38,10 +38,10 @@ func (c BeginStop) Validate(current *domainRuntime.ArrowRuntime) error {
 }
 
 func (c BeginStop) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	pid := 0
+	pid, startedAt := 0, ""
 	var ports []string
 	if current != nil && current.Execution != nil {
-		pid = current.Execution.PID
+		pid, startedAt = current.Execution.PID, current.Execution.StartedAt
 		ports = current.Execution.Ports
 	}
 	return domainRuntime.ArrowRuntime{
@@ -53,8 +53,10 @@ func (c BeginStop) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.
 			Steps:     initialSteps(c.Steps),
 			Variables: c.Variables,
 			PID:       pid,
+			StartedAt: startedAt,
 			WorkDir:   c.WorkDir,
 			Ports:     ports,
+			Stopping:  current.Execution,
 		},
 		LastReturn: preserveLastReturn(current),
 	}

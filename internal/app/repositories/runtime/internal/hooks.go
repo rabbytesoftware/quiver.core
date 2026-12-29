@@ -58,7 +58,7 @@ func drainEvents(
 		case wizardPkg.EventKindStepFailed:
 			report.superseded = sendStep(ctx, axRuntime, ns, executionID, evt.StepIndex, domainRuntime.StepStatusFailed, evt.Err, "")
 		case wizardPkg.EventKindPID:
-			report.superseded = sendPID(ctx, axRuntime, ns, executionID, evt.PID)
+			report.superseded = sendPID(ctx, axRuntime, ns, executionID, evt.PID, evt.StartedAt)
 		case wizardPkg.EventKindSurface:
 			if evt.Surface == nil {
 				continue
@@ -72,6 +72,12 @@ func drainEvents(
 		case wizardPkg.EventKindSurfaceClosed:
 			report.superseded = closeSurface(ctx, hooks, axRuntime, ns, executionID)
 			report.surfaceReleased = !report.superseded
+		case wizardPkg.EventKindStillRunning:
+			report.superseded = sendStillRunning(ctx, axRuntime, ns, executionID, evt.Outcome)
+			report.stillRuns = true
+		case wizardPkg.EventKindDetached:
+			sendDetached(ctx, axRuntime, ns)
+			report.superseded = true
 		case wizardPkg.EventKindEnded:
 		}
 	}
@@ -88,11 +94,11 @@ func finishExecution(
 	hooks CatalogHooks,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 ) {
-	if report.superseded {
+	outcome := exec.Outcome()
+	isNoLongerFollowed := report.stillRuns && outcome == domainRuntime.ExecutionOutcomeCancelled
+	if report.superseded || isNoLongerFollowed {
 		return
 	}
-	// onEnd fires AFTER the loop — exec.Outcome() is authoritative.
-	outcome := exec.Outcome()
 	if !onEnd(ctx, hooks, axRuntime, ns, executionID, method, outcome) {
 		return
 	}
@@ -174,18 +180,19 @@ func sendStep(
 	return false
 }
 
-// sendPID reports whether the aggregate has moved on to another execution.
 func sendPID(
 	ctx context.Context,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	ns string,
 	executionID string,
 	pid int,
+	startedAt string,
 ) bool {
 	err := sendRetryingConflicts(ctx, axRuntime, runtimecmds.RecordPID{
 		Namespace:   domain.Namespace(ns),
 		ExecutionID: executionID,
 		PID:         pid,
+		StartedAt:   startedAt,
 	})
 	if err == nil {
 		return false
@@ -196,6 +203,26 @@ func sendPID(
 	}
 	slog.ErrorContext(ctx, "runtime: sendPID failed", "ns", ns, "pid", pid, "err", err)
 	return false
+}
+
+func sendStillRunning(
+	ctx context.Context,
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
+	ns string,
+	executionID string,
+	stopOutcome domainRuntime.ExecutionOutcome,
+) bool {
+	err := sendRetryingConflicts(ctx, axRuntime, runtimecmds.EndExecution{
+		Namespace:   domain.Namespace(ns),
+		ExecutionID: executionID,
+		Outcome:     stopOutcome,
+		StillRuns:   true,
+	})
+	if err == nil {
+		return false
+	}
+	slog.ErrorContext(ctx, "runtime: failed stop not recorded", "ns", ns, "err", err)
+	return errors.Is(err, apperrors.ErrExecutionSuperseded)
 }
 
 // sendEndExecution reports whether the end actually landed on the aggregate.
