@@ -4,18 +4,25 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"net"
 	"net/http"
+	"path/filepath"
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/adapter"
 	"github.com/rabbytesoftware/quiver.core/internal/api"
 	"github.com/rabbytesoftware/quiver.core/internal/api/middleware"
 	apiv0 "github.com/rabbytesoftware/quiver.core/internal/api/v0"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/starting"
 	"github.com/rabbytesoftware/quiver.core/internal/app"
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	"github.com/rabbytesoftware/quiver.core/internal/core"
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
+	"github.com/rabbytesoftware/quiver.core/internal/core/filelock"
 	"github.com/rabbytesoftware/quiver.core/internal/core/gateway"
+	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/engine"
 )
@@ -30,8 +37,19 @@ const (
 	appDrainTimeout           = 10 * time.Second
 	engineDrainTimeout        = 5 * time.Second
 	adapterCloseTimeout       = 5 * time.Second
+	homeReleaseTimeout        = 2 * time.Second
 	loggerCloseTimeout        = 2 * time.Second
+	homePatience              = apiDrainTimeout + updateCommitsDrainTimeout + appDrainTimeout +
+		engineDrainTimeout + adapterCloseTimeout + homeReleaseTimeout
 )
+
+const (
+	remote      = "tcp"
+	isPreparing = "its data is being prepared"
+	homeIsHeld  = "another Core still uses this folder"
+)
+
+var ErrHomeInUse = errors.New("internal: another Quiver Core is using this folder")
 
 type Container struct {
 	Engines  *engine.Container
@@ -39,31 +57,17 @@ type Container struct {
 	App      *app.Container
 	API      *api.Container
 
-	// authGate is the same instance the v0 router already built its
-	// device-pairing middleware around. Start flips it once the listener
-	// scheme is known — see middleware.AuthGate's doc comment for why that
-	// reaches routes built before the flip.
 	authGate *middleware.AuthGate
 
-	// listener is set only via WithGateway -- PrepareGateway's caller already
-	// paid for the bind before New ever touched the adapter layer, so Start
-	// must reuse it rather than asking gateway.New for a second one (which,
-	// dialing this same process's own listener, would misreport it as
-	// ErrDaemonRunning). Nil for every caller that has not adopted
-	// PrepareGateway, which is every existing test: Start falls back to
-	// resolving and binding from its own host argument for those exactly as
-	// it always has.
-	listener net.Listener
+	listener gateway.Lender
 
-	// recommendations is set only via WithRecommendations: Start then launches
-	// the home refresh loop, which searches real git hosts. It is opt-in so a
-	// container built for a test or a command never reaches one on its own.
 	recommendations bool
 
-	// loggerShutdown closes core.New/NewAt's log file handle. Closed last,
-	// after every other phase, so logging from their own shutdown still
-	// reaches the file.
 	loggerShutdown func() error
+
+	home io.Closer
+
+	notice starting.Notice
 }
 
 // Shutdown stops accepting requests, drains every aggregate, then releases the
@@ -72,19 +76,6 @@ func (c *Container) Shutdown() error {
 	return shutdown.Sequence("internal", c.shutdownPhases())
 }
 
-// shutdownPhases lists the sequence in order. Requests stop first, the update
-// commits still in flight land next, every aggregate drains after them, and
-// the stores close last, so writes still in flight reach an open database.
-//
-// That ordering is the intent, not a guarantee. A phase that overruns its budget
-// is abandoned rather than waited on, so a drain that timed out is still running
-// when "adapters close" starts and its remaining writes hit a closed handle.
-// The trade is deliberate: a daemon that never exits is worse than a write that
-// loses its database, and the aggregate it belonged to replays from the event
-// store on the next boot.
-//
-// Adapters.Close is synchronous and takes no context; it is listed as a phase
-// anyway so the whole sequence lives in one place.
 func (c *Container) shutdownPhases() []shutdown.Phase {
 	return []shutdown.Phase{
 		{Name: "api shutdown", Timeout: apiDrainTimeout, Run: c.API.Shutdown},
@@ -92,8 +83,15 @@ func (c *Container) shutdownPhases() []shutdown.Phase {
 		{Name: "app shutdown", Timeout: appDrainTimeout, Run: c.App.Shutdown},
 		{Name: "engine shutdown", Timeout: engineDrainTimeout, Run: c.Engines.Shutdown},
 		{Name: "adapters close", Timeout: adapterCloseTimeout, Run: c.closeAdapters},
+		{Name: "home release", Timeout: homeReleaseTimeout, Run: c.releaseHome},
 		{Name: "logger close", Timeout: loggerCloseTimeout, Run: c.closeLogger},
 	}
+}
+
+func (c *Container) releaseHome(
+	_ context.Context,
+) error {
+	return c.home.Close()
 }
 
 func (c *Container) closeAdapters(_ context.Context) error {
@@ -112,21 +110,9 @@ func (c *Container) closeLogger(_ context.Context) error {
 	return c.loggerShutdown()
 }
 
-// PrepareGateway resolves host (falling back to config exactly as Start does)
-// and binds the gateway listener, before internal.New is ever called.
-//
-// cmd/quiver calls this ahead of New on purpose: New's construction reaches
-// adapter.New, which runs the sqlite event stores' migration unconditionally,
-// long before Start would otherwise have taken this same bind-first-and-fail
-// path. Two daemons racing to start on the same machine (a first boot's wider
-// window -- see app.Container.Start's own doc comment on the one-time binary
-// promotion -- makes this far likelier than it sounds) both used to reach that
-// migration regardless of which of them could ever have bound the socket, and
-// the loser crashed racing the winner to CREATE TABLE the same schema instead
-// of retiring before it touched anything. Binding here, before New, means the
-// loser's gateway.New returns ErrDaemonRunning before New -- and so
-// adapter.New -- is ever called at all.
-func PrepareGateway(host string) (net.Listener, string, error) {
+func PrepareGateway(
+	host string,
+) (gateway.Lender, string, error) {
 	cfg := config.GetAPI()
 	if host != "" {
 		cfg.Host = host
@@ -142,37 +128,22 @@ func PrepareGateway(host string) (net.Listener, string, error) {
 		return nil, "", fmt.Errorf("internal: gateway: %w", err)
 	}
 
-	return listener, scheme, nil
+	return gateway.NewLender(listener), scheme, nil
 }
 
-// Start wires engines, app, and API together and blocks until ctx is
-// cancelled. host is an optional URI override (e.g. "unix:///custom.sock" or
-// "tcp://0.0.0.0:9000"); an empty host uses the value from config.
-//
-// A Container built with WithGateway already holds the listener PrepareGateway
-// bound for it -- see that function's doc for why binding has to happen before
-// New, not here. Start reuses it as-is. Every other Container (every existing
-// caller, since WithGateway is new) falls back to resolving and binding its
-// own listener exactly as this always has, from host/config rather than a
-// pre-bound listener.
 func (c *Container) Start(
 	ctx context.Context,
 	host string,
 ) error {
-	listener := c.listener
-	if listener == nil {
-		bound, err := c.bindGateway(host)
-		if err != nil {
-			return err
-		}
-		listener = bound
+	listener, err := c.bindGateway(host)
+	if err != nil {
+		return err
 	}
 
-	c.Engines.Start(ctx)
-	c.App.Start(ctx)
-	if c.recommendations {
-		c.App.StartRecommendation(ctx)
+	if ctx.Err() == nil {
+		c.begin(ctx)
 	}
+	endNotice(ctx, c.notice)
 
 	runErr := make(chan error, 1)
 	go func() { runErr <- c.API.Run(listener) }()
@@ -192,26 +163,28 @@ func (c *Container) Start(
 	return errors.Join(errs...)
 }
 
-// bindGateway is Start's fallback for a Container that was never given a
-// pre-bound listener via WithGateway -- every caller before PrepareGateway
-// existed, and every test. It resolves and binds exactly as Start always did
-// before WithGateway was added.
-func (c *Container) bindGateway(host string) (net.Listener, error) {
-	cfg := config.GetAPI()
-	if host != "" {
-		cfg.Host = host
+func (c *Container) begin(
+	ctx context.Context,
+) {
+	c.Engines.Start(ctx)
+	c.App.Start(ctx)
+	if c.recommendations {
+		c.App.StartRecommendation(ctx)
+	}
+}
+
+func (c *Container) bindGateway(
+	host string,
+) (net.Listener, error) {
+	if c.listener != nil {
+		return c.listener, nil
 	}
 
-	scheme, _, err := gateway.Scheme(cfg.Host)
+	listener, scheme, err := PrepareGateway(host)
 	if err != nil {
-		return nil, fmt.Errorf("internal: gateway: %w", err)
+		return nil, err
 	}
-	c.authGate.SetRequired(scheme == "tcp")
-
-	listener, err := gateway.New(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("internal: gateway: %w", err)
-	}
+	c.authGate.SetRequired(scheme == remote)
 
 	return listener, nil
 }
@@ -222,7 +195,8 @@ type internalOpts struct {
 	builtAt         string
 	channel         string
 	stop            func()
-	listener        net.Listener
+	startedBy       string
+	listener        gateway.Lender
 	scheme          string
 	recommendations bool
 }
@@ -271,14 +245,23 @@ func WithStop(stop func()) Option {
 	return func(o *internalOpts) { o.stop = stop }
 }
 
-// WithGateway hands New a listener PrepareGateway already bound, and the
-// scheme it was resolved from. Start then uses it as-is instead of binding
-// its own -- see PrepareGateway's own doc for why cmd/quiver must call it
-// before New, not the other way around. Tests that call New without this
-// option are unaffected: Start falls back to resolving and binding from its
-// own host argument exactly as it always has.
-func WithGateway(listener net.Listener, scheme string) Option {
-	return func(o *internalOpts) {
+func WithStartedBy(
+	id string,
+) Option {
+	return func(
+		o *internalOpts,
+	) {
+		o.startedBy = id
+	}
+}
+
+func WithGateway(
+	listener gateway.Lender,
+	scheme string,
+) Option {
+	return func(
+		o *internalOpts,
+	) {
 		o.listener = listener
 		o.scheme = scheme
 	}
@@ -291,7 +274,6 @@ func WithRecommendations() Option {
 	return func(o *internalOpts) { o.recommendations = true }
 }
 
-// New wires all internal modules together: engine + adapter → app → api.
 func New(
 	ctx context.Context,
 	version string,
@@ -302,9 +284,85 @@ func New(
 	for _, o := range opts {
 		o(&cfg)
 	}
+	if cfg.listener == nil || cfg.scheme == remote {
+		cfg.startedBy = ""
+	}
+	notice := giveNotice(cfg)
+	container, err := build(ctx, version, buildID, cfg, notice)
+	if err != nil {
+		endNotice(ctx, notice)
+		return nil, err
+	}
+	return container, nil
+}
 
-	// core.New configures the process-lifetime logger and metadata/config
-	// singletons before anything downstream can log or read a config value.
+func giveNotice(
+	cfg internalOpts,
+) starting.Notice {
+	if cfg.listener == nil {
+		return starting.Unheard()
+	}
+	lent := cfg.listener.Lend()
+	if cfg.scheme == remote {
+		return starting.Give(lent, isPreparing)
+	}
+	system := usecases.NewSystemUsecase(cfg.stop, cfg.startedBy)
+	return starting.GiveLocal(lent, isPreparing, cfg.startedBy, system)
+}
+
+func endNotice(
+	ctx context.Context,
+	notice starting.Notice,
+) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), apiDrainTimeout)
+	defer cancel()
+	if err := notice.End(ctx); err != nil {
+		slog.WarnContext(ctx, "internal: end the notice of a start", "err", err)
+	}
+}
+
+func holdHome(
+	ctx context.Context,
+	homeDir string,
+	notice starting.Notice,
+) (io.Closer, error) {
+	store, err := storeOf(homeDir)
+	if err != nil {
+		return nil, fmt.Errorf("internal: home: %w", err)
+	}
+	lock := filepath.Join(store, paths.HomeLock)
+	home, err := filelock.TryHold(lock)
+	if errors.Is(err, filelock.ErrHeld) {
+		slog.InfoContext(ctx, "internal: waiting for another Core to leave the folder", "folder", store)
+		notice.Say(homeIsHeld)
+		home, err = filelock.Hold(ctx, lock, homePatience)
+		notice.Say(isPreparing)
+	}
+	if errors.Is(err, filelock.ErrHeld) {
+		return nil, fmt.Errorf("%w: %s", ErrHomeInUse, filepath.Dir(store))
+	}
+	if err != nil {
+		return nil, fmt.Errorf("internal: home: %w", err)
+	}
+	return home, nil
+}
+
+func storeOf(
+	homeDir string,
+) (string, error) {
+	if homeDir == "" {
+		return paths.Store()
+	}
+	return paths.StoreAt(homeDir)
+}
+
+func build(
+	ctx context.Context,
+	version string,
+	buildID string,
+	cfg internalOpts,
+	notice starting.Notice,
+) (*Container, error) {
 	var processCore *core.Core
 	var loggerShutdown func() error
 	if cfg.homeDir != "" {
@@ -313,15 +371,30 @@ func New(
 		processCore, loggerShutdown = core.New()
 	}
 
-	engines, err := engine.New(ctx, engine.WithHomeDir(cfg.homeDir))
+	home, err := holdHome(ctx, cfg.homeDir, notice)
 	if err != nil {
 		_ = loggerShutdown()
+		return nil, err
+	}
+	release := func() {
+		shutdown.CloseAll(home)
+		_ = loggerShutdown()
+	}
+
+	if err := ctx.Err(); err != nil {
+		release()
+		return nil, fmt.Errorf("internal: %w", err)
+	}
+
+	engines, err := engine.New(context.WithoutCancel(ctx), engine.WithHomeDir(cfg.homeDir))
+	if err != nil {
+		release()
 		return nil, fmt.Errorf("internal: engine: %w", err)
 	}
 
 	adapters, err := adapter.New(adapter.WithHomeDir(cfg.homeDir))
 	if err != nil {
-		_ = loggerShutdown()
+		release()
 		return nil, fmt.Errorf("internal: adapter: %w", err)
 	}
 
@@ -333,19 +406,21 @@ func New(
 		app.WithCommit(cfg.commit),
 		app.WithChannel(cfg.channel),
 		app.WithStop(cfg.stop),
+		app.WithStartedBy(cfg.startedBy),
 	)
 	if err != nil {
-		_ = loggerShutdown()
+		release()
 		return nil, fmt.Errorf("internal: app: %w", err)
 	}
 
 	v0Container, err := apiv0.New(appContainer)
 	if err != nil {
-		_ = loggerShutdown()
+		release()
 		return nil, fmt.Errorf("internal: api/v0: %w", err)
 	}
 	v0Container.ConsoleLogs = processCore.Logs()
 	v0Container.ConsoleVersion = version
+	v0Container.StartedBy = cfg.startedBy
 
 	apiContainer, err := api.New(appContainer.Hub, api.BuildInfo{
 		Version:  version,
@@ -356,16 +431,11 @@ func New(
 		Features: []string{"console.v1"},
 	}, v0Container)
 	if err != nil {
-		_ = loggerShutdown()
+		release()
 		return nil, fmt.Errorf("internal: api: %w", err)
 	}
-
-	// Start only flips authGate itself when it resolves its own listener; a
-	// listener supplied here via WithGateway means Start skips that
-	// resolution entirely, so the flip has to happen here instead, using the
-	// scheme PrepareGateway already resolved it from.
 	if cfg.listener != nil {
-		v0Container.AuthGate.SetRequired(cfg.scheme == "tcp")
+		v0Container.AuthGate.SetRequired(cfg.scheme == remote)
 	}
 
 	return &Container{
@@ -377,5 +447,7 @@ func New(
 		listener:        cfg.listener,
 		recommendations: cfg.recommendations,
 		loggerShutdown:  loggerShutdown,
+		home:            home,
+		notice:          notice,
 	}, nil
 }

@@ -33,7 +33,7 @@ func New(
 	m manifold.Manifold,
 	v vault.Vault,
 	w wizardPkg.Wizard,
-	stop func(),
+	system SystemUsecase,
 ) (*Container, error) {
 	pairingCodeTTL, err := time.ParseDuration(config.GetAuth().PairingCodeTTL)
 	if err != nil {
@@ -81,7 +81,7 @@ func New(
 		Config:     NewConfigUsecase(repos.Config),
 		Auth:       NewAuthUsecase(repos.PairingCode, repos.Device, pairingCodeTTL),
 		Path:       NewPathUsecase(w),
-		System:     NewSystemUsecase(stop),
+		System:     system,
 		Home:       homeUC,
 	}, nil
 }
