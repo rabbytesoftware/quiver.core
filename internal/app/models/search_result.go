@@ -41,6 +41,7 @@ type SearchResult struct {
 	Origin         string
 	Confidence     string
 	HostConfidence string
+	Extending      domain.Extending
 }
 
 func FoundStars(
