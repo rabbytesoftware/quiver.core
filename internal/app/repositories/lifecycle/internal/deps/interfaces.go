@@ -107,3 +107,14 @@ type Brackets interface {
 		ns domain.Namespace,
 	) (func(), error)
 }
+
+type Parents interface {
+	Place(
+		ctx context.Context,
+		extension domain.Namespace,
+	) error
+	Release(
+		ctx context.Context,
+		extension domain.Namespace,
+	) error
+}

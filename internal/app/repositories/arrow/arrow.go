@@ -27,6 +27,7 @@ import (
 )
 
 type Arrow interface {
+	arrowstore.Rows
 	List(
 		ctx context.Context,
 		userInstalled *bool,
@@ -177,6 +178,7 @@ type Arrow interface {
 }
 
 type arrowService struct {
+	arrowstore.Rows
 	advance.Advancer
 	versioncheck.VersionCheck
 	versioncheck.Badge
@@ -223,6 +225,7 @@ func newService(
 	o options,
 ) *arrowService {
 	s := &arrowService{
+		Rows:         r,
 		store:        r,
 		axArrow:      axArrow,
 		vault:        v,

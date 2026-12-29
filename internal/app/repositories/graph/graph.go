@@ -20,7 +20,27 @@ type (
 	DepDiff        = models.DepDiff
 )
 
+type Placements interface {
+	PlaceExtension(
+		ctx context.Context,
+		extension domain.Namespace,
+		parent domain.Namespace,
+	) error
+
+	ReleaseExtension(
+		ctx context.Context,
+		extension domain.Namespace,
+	) error
+
+	ParentOf(
+		ctx context.Context,
+		extension domain.Namespace,
+	) (parent domain.Namespace, isPlaced bool, err error)
+}
+
 type Graph interface {
+	Placements
+
 	Resolve(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -193,6 +213,7 @@ func (g *graphService) HasDependents(
 	return g.edgeStore.HasAnyDependents(
 		ctx,
 		ns.BareNamespace().String(),
+		ns.Ref(),
 		excludeNs.BareNamespace().String(),
 	)
 }
@@ -225,7 +246,7 @@ func (g *graphService) GetDependents(
 	ctx context.Context,
 	ns domain.Namespace,
 ) ([]domain.Namespace, error) {
-	rows, err := g.edgeStore.EdgesToBare(ctx, ns.BareNamespace().String())
+	rows, err := g.edgeStore.EdgesTo(ctx, ns.BareNamespace().String(), ns.Ref())
 	if err != nil {
 		return nil, err
 	}
@@ -247,6 +268,9 @@ func (g *graphService) SyncDependencies(
 
 	rows := make([]store.DepEdgeRow, 0, len(edges))
 	for _, e := range edges {
+		if arrow.Extends != nil && e.Namespace.BareNamespace() == arrow.Extends.Arrow {
+			continue
+		}
 		rows = append(rows, store.DepEdgeRow{
 			FromNamespace: ns.BareNamespace().String(),
 			FromVersion:   ns.Ref(),
@@ -355,4 +379,36 @@ func declaredSelector(
 		return edge.Constraint
 	}
 	return edge.Namespace.Ref()
+}
+
+func (g *graphService) PlaceExtension(
+	ctx context.Context,
+	extension domain.Namespace,
+	parent domain.Namespace,
+) error {
+	if err := g.edgeStore.Place(ctx, extension, parent); err != nil {
+		return fmt.Errorf("place %s in %s: %w", extension, parent, err)
+	}
+	return nil
+}
+
+func (g *graphService) ReleaseExtension(
+	ctx context.Context,
+	extension domain.Namespace,
+) error {
+	if err := g.edgeStore.Release(ctx, extension); err != nil {
+		return fmt.Errorf("release %s: %w", extension, err)
+	}
+	return nil
+}
+
+func (g *graphService) ParentOf(
+	ctx context.Context,
+	extension domain.Namespace,
+) (parent domain.Namespace, isPlaced bool, err error) {
+	parent, isPlaced, err = g.edgeStore.ParentOf(ctx, extension)
+	if err != nil {
+		return "", false, fmt.Errorf("parent of %s: %w", extension, err)
+	}
+	return parent, isPlaced, nil
 }

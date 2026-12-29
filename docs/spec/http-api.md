@@ -102,7 +102,7 @@ Clients read `code`. It never changes once released. `error` is for people and m
 | `ErrUnauthorized` | 401 | `unauthorized` | `"unauthorized"` |
 | `ErrNoSurface` | 503 | `no_surface` | `"arrow has no open surface"` |
 | `ErrExtensionNotAccepted` | 422 | `extension_not_accepted` | `"the extended arrow doesn't accept this extension"`; `detail.namespaces` names the extension and `detail.problems` has every problem as `{"field", "rule", "message"}` |
-| `ErrExtensionUnsupported` | 422 | `extension_unsupported` | `"this version of quiver can't install or run extensions of another arrow yet"` |
+| `ErrExtensionParentMissing` | 422 | `extension_parent_missing` | `"the arrow this one extends isn't installed or is being changed right now"`; `detail.namespaces` names that arrow |
 | `ErrExecutionSuperseded` | 500 | `execution_superseded` | `"internal error"` |
 | `ErrStateUnreadable` | 500 | `state_unreadable` | `"the state of this arrow can't be read; remove the arrow and add it again"`; `detail.namespaces` names it |
 | anything else | 500 | `internal` | `"internal error"` |

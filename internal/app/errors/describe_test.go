@@ -65,8 +65,8 @@ func TestDescribe_NamedErrors(
 		"ErrExtensionNotAccepted": {
 			apperrors.ErrExtensionNotAccepted, "extension_not_accepted", "the extended arrow doesn't accept this extension",
 		},
-		"ErrExtensionUnsupported": {
-			apperrors.ErrExtensionUnsupported, "extension_unsupported", "this version of quiver can't install or run extensions of another arrow yet",
+		"ErrExtensionParentMissing": {
+			apperrors.ErrExtensionParentMissing, "extension_parent_missing", "the arrow this one extends isn't installed or is being changed right now",
 		},
 		"ErrExecutionSuperseded": {apperrors.ErrExecutionSuperseded, "execution_superseded", "internal error"},
 	}

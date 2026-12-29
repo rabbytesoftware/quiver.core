@@ -52,6 +52,7 @@ type deps struct {
 	runtime     Runtime
 	graph       Graph
 	brackets    Brackets
+	parents     Parents
 	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime)
 }
 
@@ -60,6 +61,7 @@ func New(
 	runtime Runtime,
 	graph Graph,
 	brackets Brackets,
+	parents Parents,
 	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime),
 ) Deps {
 	return &deps{
@@ -67,6 +69,7 @@ func New(
 		runtime:     runtime,
 		graph:       graph,
 		brackets:    brackets,
+		parents:     parents,
 		updateEnded: updateEnded,
 	}
 }
@@ -109,6 +112,9 @@ func (d *deps) Install(
 	if err := d.advanceToAvailable(ctx, ns); err != nil {
 		return false, fmt.Errorf("install: %w", err)
 	}
+	if err := d.parents.Place(ctx, ns); err != nil {
+		return false, fmt.Errorf("install: %w", err)
+	}
 	if err := d.installDeps(ctx, ns); err != nil {
 		return false, err
 	}
@@ -129,6 +135,26 @@ func (d *deps) Uninstall(
 		return fmt.Errorf("uninstall: %w", err)
 	}
 
+	state, err := d.runtime.GetState(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("uninstall: get state: %w", err)
+	}
+	if state != domain.ArrowStateReady && state != domain.ArrowStateOutdated {
+		return d.uninstallHeld(ctx, ns, vars)
+	}
+	closeBracket, err := d.brackets.Open(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("uninstall: %w", err)
+	}
+	defer closeBracket()
+	return d.uninstallHeld(ctx, ns, vars)
+}
+
+func (d *deps) uninstallHeld(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+) error {
 	hasDeps, err := d.graph.HasDependents(ctx, ns, "")
 	if err != nil {
 		return err

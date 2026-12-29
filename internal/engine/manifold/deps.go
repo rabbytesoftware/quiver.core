@@ -23,6 +23,8 @@ type (
 	ArrowReader = models.ArrowReader
 
 	Patient = patience.Patient
+
+	RuleErrors = ruleset.RuleErrors
 )
 
 // StableChannel is the channel a tag belongs to when it carries no channel
@@ -126,6 +128,6 @@ func ExtensionFit(
 	parent domain.Namespace,
 	extension domain.Arrow,
 	platform domain.OS,
-) ruleset.RuleErrors {
+) RuleErrors {
 	return ruleset.ExtensionFit(versions, parent, extension, platform)
 }

@@ -22,6 +22,7 @@ type errStore struct {
 	deleteToErr         error
 	hasDependentsErr    error
 	edgesToBareErr      error
+	placementErr        error
 	hasDependentsResult bool
 }
 
@@ -34,12 +35,20 @@ func (e *errStore) ByDependency(_ context.Context, _, _ string) ([]store.DepEdge
 	return nil, nil
 }
 
-func (e *errStore) EdgesToBare(_ context.Context, _ string) ([]store.DepEdgeRow, error) {
+func (e *errStore) EdgesTo(_ context.Context, _, _ string) ([]store.DepEdgeRow, error) {
 	return nil, e.edgesToBareErr
 }
 
-func (e *errStore) HasAnyDependents(_ context.Context, _, _ string) (bool, error) {
+func (e *errStore) HasAnyDependents(_ context.Context, _, _, _ string) (bool, error) {
 	return e.hasDependentsResult, e.hasDependentsErr
+}
+
+func (e *errStore) Place(_ context.Context, _, _ domain.Namespace) error { return e.placementErr }
+
+func (e *errStore) Release(_ context.Context, _ domain.Namespace) error { return e.placementErr }
+
+func (e *errStore) ParentOf(_ context.Context, _ domain.Namespace) (domain.Namespace, bool, error) {
+	return "", false, e.placementErr
 }
 
 var testOS = domain.OSDarwinARM64
@@ -702,4 +711,52 @@ func TestRemoveDependencies_DeleteToError(t *testing.T) {
 	err := g.RemoveDependencies(context.Background(), domain.Namespace("github.com/user/pkg@v1"))
 
 	assert.ErrorIs(t, err, boom)
+}
+
+func TestPlacements_HoldTheParent(
+	t *testing.T,
+) {
+	const (
+		extension = domain.Namespace("github.com/user/theme@stable")
+		parent    = domain.Namespace("github.com/user/app@stable")
+	)
+	ctx := context.Background()
+	arrow := &domain.Arrow{
+		Extends: &domain.Extends{Arrow: parent.BareNamespace(), Type: "theme"},
+		Targets: map[domain.OS]domain.Target{testOS: {Tools: []domain.DependencyEdge{
+			{Namespace: parent.BareNamespace(), Type: domain.ToolDep},
+			{Namespace: "github.com/user/tool", Type: domain.ToolDep},
+		}}},
+	}
+	g := newGraph(t, newTestStore(t), func(context.Context, domain.Namespace) (*domain.Arrow, error) { return arrow, nil })
+
+	require.NoError(t, g.PlaceExtension(ctx, extension, parent))
+	require.NoError(t, g.SyncDependencies(ctx, extension, arrow))
+
+	dependents, err := g.GetDependents(ctx, parent)
+	require.NoError(t, err)
+	assert.Equal(t, []domain.Namespace{extension}, dependents)
+	placedIn, isPlaced, err := g.ParentOf(ctx, extension)
+	require.NoError(t, err)
+	assert.True(t, isPlaced)
+	assert.Equal(t, parent, placedIn)
+
+	require.NoError(t, g.ReleaseExtension(ctx, extension))
+	has, err := g.HasDependents(ctx, parent, "")
+	require.NoError(t, err)
+	assert.False(t, has)
+}
+
+func TestPlacements_StoreErrors(
+	t *testing.T,
+) {
+	boom := errors.New("disk")
+	ctx := context.Background()
+	g := graph.NewTestable(testOS, &errStore{placementErr: boom}, nil)
+
+	_, _, err := g.ParentOf(ctx, "a/b/c@v1")
+
+	assert.ErrorIs(t, err, boom)
+	assert.ErrorIs(t, g.PlaceExtension(ctx, "a/b/c@v1", "a/b/d@v1"), boom)
+	assert.ErrorIs(t, g.ReleaseExtension(ctx, "a/b/c@v1"), boom)
 }

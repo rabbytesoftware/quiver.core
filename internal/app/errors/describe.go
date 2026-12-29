@@ -47,7 +47,7 @@ func namedErrors() []namedError {
 		{ErrUnauthorized, CodeUnauthorized, nil},
 		{ErrNoSurface, CodeNoSurface, nil},
 		{ErrExtensionNotAccepted, CodeExtensionNotAccepted, nil},
-		{ErrExtensionUnsupported, CodeExtensionUnsupported, nil},
+		{ErrExtensionParentMissing, CodeExtensionParentMissing, nil},
 		{ErrExecutionSuperseded, CodeExecutionSuperseded, constantSentence("internal error")},
 	}
 }

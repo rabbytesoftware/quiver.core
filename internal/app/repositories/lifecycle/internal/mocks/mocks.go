@@ -9,6 +9,7 @@ import (
 )
 
 type MockArrow struct {
+	ListRepositoryFn    func(ctx context.Context, ns domain.Namespace) ([]domain.Arrow, error)
 	ResolveCataloguedFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -317,7 +318,9 @@ func (m *MockRuntime) Forget(ctx context.Context, ns domain.Namespace) error {
 }
 
 type MockGraph struct {
-	ResolveFn func(
+	PlaceExtensionFn   func(ctx context.Context, extension, parent domain.Namespace) error
+	ReleaseExtensionFn func(ctx context.Context, extension domain.Namespace) error
+	ResolveFn          func(
 		ctx context.Context,
 		ns domain.Namespace,
 	) (models.Plan, error)
@@ -371,4 +374,35 @@ func (m *MockGraph) DiffDeps(
 		return m.DiffDepsFn(old, new)
 	}
 	return models.DepDiff{}
+}
+
+func (m *MockGraph) PlaceExtension(
+	ctx context.Context,
+	extension domain.Namespace,
+	parent domain.Namespace,
+) error {
+	if m.PlaceExtensionFn != nil {
+		return m.PlaceExtensionFn(ctx, extension, parent)
+	}
+	return nil
+}
+
+func (m *MockGraph) ReleaseExtension(
+	ctx context.Context,
+	extension domain.Namespace,
+) error {
+	if m.ReleaseExtensionFn != nil {
+		return m.ReleaseExtensionFn(ctx, extension)
+	}
+	return nil
+}
+
+func (m *MockArrow) ListRepository(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domain.Arrow, error) {
+	if m.ListRepositoryFn != nil {
+		return m.ListRepositoryFn(ctx, ns)
+	}
+	return nil, nil
 }

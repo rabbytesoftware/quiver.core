@@ -14,7 +14,8 @@ import (
 )
 
 type MockArrow struct {
-	ListFn func(
+	ListRepositoryFn func(ctx context.Context, ns domain.Namespace) ([]domain.Arrow, error)
+	ListFn           func(
 		ctx context.Context,
 		userInstalled *bool,
 	) ([]models.ArrowView, error)
@@ -849,7 +850,10 @@ func (m *MockRuntime) Forget(ctx context.Context, ns domain.Namespace) error {
 }
 
 type MockGraph struct {
-	ResolveFn func(
+	PlaceExtensionFn   func(ctx context.Context, extension, parent domain.Namespace) error
+	ReleaseExtensionFn func(ctx context.Context, extension domain.Namespace) error
+	ParentOfFn         func(ctx context.Context, extension domain.Namespace) (domain.Namespace, bool, error)
+	ResolveFn          func(
 		ctx context.Context,
 		ns domain.Namespace,
 	) (graph.Plan, error)
@@ -1421,4 +1425,45 @@ func (m *MockLifecycle) Start() error {
 		return m.StartFn()
 	}
 	return nil
+}
+
+func (m *MockGraph) PlaceExtension(
+	ctx context.Context,
+	extension domain.Namespace,
+	parent domain.Namespace,
+) error {
+	if m.PlaceExtensionFn != nil {
+		return m.PlaceExtensionFn(ctx, extension, parent)
+	}
+	return nil
+}
+
+func (m *MockGraph) ReleaseExtension(
+	ctx context.Context,
+	extension domain.Namespace,
+) error {
+	if m.ReleaseExtensionFn != nil {
+		return m.ReleaseExtensionFn(ctx, extension)
+	}
+	return nil
+}
+
+func (m *MockArrow) ListRepository(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domain.Arrow, error) {
+	if m.ListRepositoryFn != nil {
+		return m.ListRepositoryFn(ctx, ns)
+	}
+	return nil, nil
+}
+
+func (m *MockGraph) ParentOf(
+	ctx context.Context,
+	extension domain.Namespace,
+) (parent domain.Namespace, isPlaced bool, err error) {
+	if m.ParentOfFn != nil {
+		return m.ParentOfFn(ctx, extension)
+	}
+	return "", false, nil
 }

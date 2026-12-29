@@ -187,6 +187,7 @@ func newRuntime(
 		os,
 		listRuntimeAggregates,
 		refresh.ManifestRefresh(cat, updateTarget),
+		g.ParentOf,
 	)
 }
 

@@ -5,6 +5,7 @@ type DepType string
 const (
 	ToolDep    DepType = "tool"
 	ServiceDep DepType = "service"
+	ExtendsDep DepType = "extends"
 )
 
 // DependencyEdge represents a declared dependency link from one arrow to

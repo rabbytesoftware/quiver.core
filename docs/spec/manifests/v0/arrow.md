@@ -446,9 +446,16 @@ the release doesn't start with a hyphen, and only the name may hold the `*` of a
 Any other is refused with `release_not_plain` before it is on a row, whether the extended arrow is
 in the library or not. No run of an extension, its uninstall included, ever meets one.
 
-**What isn't there yet.** Core can't put an extension into the arrow it extends: it can be added to
-the library, stopped, uninstalled and removed, while its install, update, start and custom methods
-are refused with `extension_unsupported`.
+**Where an extension is installed.** An install of an extension puts it into one installed version
+of the arrow it extends: of those that accept it, the one used last. Core never installs that
+arrow by itself. Without an installed one, or while it is being installed, updated or uninstalled,
+the answer is `extension_parent_missing`. The same goes for an extension that another arrow names
+as a tool or a service: it isn't put anywhere on that way, so it has to be installed itself first.
+
+Every install, update, start and custom method asks the version it is in again, so an extension
+that an update of that arrow left behind is refused with `extension_not_accepted`. Stopping and
+uninstalling it is never refused for that reason, and `${PARENT_PATH}` is there for both. An update
+of the extended arrow isn't held back by an extension that would no longer fit.
 
 A Core from before these keys refuses a manifest with either of them, because its schema refuses
 keys it doesn't know.

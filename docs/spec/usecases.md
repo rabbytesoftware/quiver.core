@@ -178,7 +178,9 @@ A projection on `collection.followed` mirrors the aggregate into a Bolt store (`
 
 ### 2.4 Graph repository
 
-Public methods: `Resolve`, `Unplan`, `HasDependents`, `Orphans`, `GetDependents`, `SyncDependencies`, `RemoveDependencies`, `DiffDeps`.
+Public methods: `Resolve`, `Unplan`, `HasDependents`, `Orphans`, `GetDependents`, `SyncDependencies`, `RemoveDependencies`, `DiffDeps`, `PlaceExtension`, `ReleaseExtension`, `ParentOf`.
+
+**Extensions in the graph.** An extension that is installed has an edge of the kind `extends` in the same table, from its row to the row of the arrow it is in, with that row's selector in `to_version`. It is a fact and not a declaration: `lifecycle/internal/parent` writes it before the install begins and deletes it when the extension is absent again, and `SyncDependencies` leaves it alone. A dependency counts for every version of its target, an `extends` edge only for the row it names. `Resolve` and `DiffDeps` don't see it, so an install never brings a parent and no clean-up takes one, while `HasDependents` and `GetDependents` do, so a parent isn't removed under its extensions. The choice of the parent and the uninstall of a parent both hold the bracket of its row, so neither can slip between the other's question and its answer. When Core ends after the edge was written and before the install began, the parent is held by an extension that isn't installed; installing or removing that extension ends it. The table is the one earlier versions have; such a version takes an `extends` edge for a dependency.
 
 Owns a `dep_edges` table keyed by (from\_namespace, from\_version, to\_namespace, to\_version, constraint, dep\_type); both versions are selectors. `SyncDependencies` upserts an arrow's edges and `RemoveDependencies` deletes them; the repositories container calls them from the arrow repository's `OnArrowAdded` / `OnArrowUpdated` (added and advanced or refreshed rows) and `OnArrowRemoved` callbacks.
 

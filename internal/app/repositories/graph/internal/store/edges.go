@@ -5,6 +5,9 @@ import (
 	"fmt"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
 type DepEdgeRow struct {
@@ -43,15 +46,36 @@ type DepEdgeStore interface {
 		toNs, toVersion string,
 	) ([]DepEdgeRow, error)
 
-	EdgesToBare(
+	EdgesTo(
 		ctx context.Context,
 		toNs string,
+		toVersion string,
 	) ([]DepEdgeRow, error)
 
 	HasAnyDependents(
 		ctx context.Context,
-		toNs, excludeFromNs string,
+		toNs string,
+		toVersion string,
+		excludeFromNs string,
 	) (bool, error)
+
+	Placements
+}
+
+type Placements interface {
+	Place(
+		ctx context.Context,
+		extension domain.Namespace,
+		parent domain.Namespace,
+	) error
+	Release(
+		ctx context.Context,
+		extension domain.Namespace,
+	) error
+	ParentOf(
+		ctx context.Context,
+		extension domain.Namespace,
+	) (parent domain.Namespace, isPlaced bool, err error)
 }
 
 type depEdgeStore struct {
@@ -78,7 +102,7 @@ func (s *depEdgeStore) Save(
 	rows []DepEdgeRow,
 ) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("from_namespace = ? AND from_version = ?", fromNs, fromVersion).
+		if err := tx.Where("from_namespace = ? AND from_version = ? AND dep_type <> ?", fromNs, fromVersion, domain.ExtendsDep).
 			Delete(&DepEdgeRow{}).Error; err != nil {
 			return err
 		}
@@ -120,25 +144,77 @@ func (s *depEdgeStore) ByDependency(
 	return rows, err
 }
 
-func (s *depEdgeStore) EdgesToBare(
+func (s *depEdgeStore) EdgesTo(
 	ctx context.Context,
 	toNs string,
+	toVersion string,
 ) ([]DepEdgeRow, error) {
 	var rows []DepEdgeRow
 	err := s.db.WithContext(ctx).
 		Where("to_namespace = ?", toNs).
+		Where("dep_type <> ? OR to_version = ?", domain.ExtendsDep, toVersion).
 		Find(&rows).Error
 	return rows, err
 }
 
 func (s *depEdgeStore) HasAnyDependents(
 	ctx context.Context,
-	toNs, excludeFromNs string,
+	toNs string,
+	toVersion string,
+	excludeFromNs string,
 ) (bool, error) {
 	var count int64
 	err := s.db.WithContext(ctx).Model(&DepEdgeRow{}).
 		Where("to_namespace = ? AND from_namespace != ?", toNs, excludeFromNs).
+		Where("dep_type <> ? OR to_version = ?", domain.ExtendsDep, toVersion).
 		Limit(1).
 		Count(&count).Error
 	return count > 0, err
+}
+
+func (s *depEdgeStore) Place(
+	ctx context.Context,
+	extension domain.Namespace,
+	parent domain.Namespace,
+) error {
+	return s.db.WithContext(ctx).
+		Clauses(clause.OnConflict{UpdateAll: true}).
+		Create(&DepEdgeRow{
+			FromNamespace: extension.BareNamespace().String(),
+			FromVersion:   extension.Ref(),
+			ToNamespace:   parent.BareNamespace().String(),
+			ToVersion:     parent.Ref(),
+			DepType:       string(domain.ExtendsDep),
+		}).Error
+}
+
+func (s *depEdgeStore) Release(
+	ctx context.Context,
+	extension domain.Namespace,
+) error {
+	return s.db.WithContext(ctx).
+		Where(placedFrom(extension)).
+		Delete(&DepEdgeRow{}).Error
+}
+
+func (s *depEdgeStore) ParentOf(
+	ctx context.Context,
+	extension domain.Namespace,
+) (parent domain.Namespace, isPlaced bool, err error) {
+	var rows []DepEdgeRow
+	err = s.db.WithContext(ctx).Where(placedFrom(extension)).Limit(1).Find(&rows).Error
+	if err != nil || len(rows) == 0 {
+		return "", false, err
+	}
+	return domain.Namespace(rows[0].ToNamespace).WithRef(rows[0].ToVersion), true, nil
+}
+
+func placedFrom(
+	extension domain.Namespace,
+) *DepEdgeRow {
+	return &DepEdgeRow{
+		FromNamespace: extension.BareNamespace().String(),
+		FromVersion:   extension.Ref(),
+		DepType:       string(domain.ExtendsDep),
+	}
 }

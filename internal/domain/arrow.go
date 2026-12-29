@@ -149,3 +149,12 @@ func (s ArrowState) IsActive() bool {
 		s == ArrowStateInstalling ||
 		s == ArrowStateUpdating
 }
+
+func (s ArrowState) TakesExtensions() bool {
+	return s == ArrowStateReady ||
+		s == ArrowStateOutdated ||
+		s == ArrowStateRunning ||
+		s == ArrowStateStopping ||
+		s == ArrowStateDraining ||
+		s == ArrowStateDetached
+}

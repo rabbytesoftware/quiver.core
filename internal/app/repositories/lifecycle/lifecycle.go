@@ -8,6 +8,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/commits"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parent"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/settle"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -86,6 +87,7 @@ type Arrow interface {
 	bracket.Arrow
 	settle.Arrow
 	deps.Arrow
+	parent.Arrow
 }
 
 // Runtime is what the lifecycle needs from the runtime repository.
@@ -103,6 +105,7 @@ type Runtime interface {
 type Graph interface {
 	bracket.Graph
 	deps.Graph
+	parent.Graph
 }
 
 type lifecycle struct {
@@ -123,7 +126,7 @@ func New(
 	targets := bracket.NewTargets()
 	inFlight := commits.New()
 	settler := settle.New(arrow, runtime, targets, inFlight)
-	depsRunner := deps.New(arrow, runtime, graph, targets, settler.OnUpdateEnded)
+	depsRunner := deps.New(arrow, runtime, graph, targets, parent.New(arrow, runtime, graph, targets), settler.OnUpdateEnded)
 
 	return &lifecycle{
 		runtime:  runtime,

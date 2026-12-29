@@ -49,3 +49,8 @@ type RefreshManifestFn func(
 	ns domain.Namespace,
 	method string,
 ) error
+
+type ParentOfFn func(
+	ctx context.Context,
+	extension domain.Namespace,
+) (parent domain.Namespace, isPlaced bool, err error)

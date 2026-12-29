@@ -10,6 +10,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	assemblerinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler/internal"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler/internal/parentfolder"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -22,6 +23,8 @@ type GetArrowFn = assemblerinternal.GetArrowFn
 
 // SocketProvider is re-exported for the same reason as GetArrowFn.
 type SocketProvider = assemblerinternal.SocketProvider
+
+type ParentOfFn = parentfolder.ParentOfFn
 
 // ResolvedExecution carries everything needed to begin an execution.
 type ResolvedExecution struct {
@@ -64,6 +67,7 @@ type assemblerService struct {
 	netbridge   netbridge.Netbridge
 	surfaces    assemblerinternal.SocketProvider
 	os          domain.OS
+	parents     parentfolder.ParentFolder
 }
 
 func New(
@@ -74,6 +78,7 @@ func New(
 	nb netbridge.Netbridge,
 	surfaces assemblerinternal.SocketProvider,
 	os domain.OS,
+	parentOf ParentOfFn,
 ) Assembler {
 	return &assemblerService{
 		getArrow:    getArrow,
@@ -83,6 +88,7 @@ func New(
 		netbridge:   nb,
 		surfaces:    surfaces,
 		os:          os,
+		parents:     parentfolder.New(parentOf, getArrow, axRuntime, v, os),
 	}
 }
 
@@ -107,10 +113,6 @@ func (a *assemblerService) Assemble(
 		}
 
 		return ResolvedExecution{}, fmt.Errorf("assemble: %w", err)
-	}
-
-	if err := refuseExtension(arrow, method); err != nil {
-		return ResolvedExecution{}, fmt.Errorf("assemble %s: %w", ns, err)
 	}
 
 	target, err := assemblerinternal.ResolveTarget(arrow, a.os)
@@ -146,6 +148,9 @@ func (a *assemblerService) Assemble(
 	if o.targetRef != "" {
 		vars[domain.VarRef] = o.targetRef
 	}
+	if err := a.addParentFolder(ctx, ns, method, arrow, vars); err != nil {
+		return ResolvedExecution{}, fmt.Errorf("assemble %s: %w", ns, err)
+	}
 
 	var workDir string
 	if a.vault != nil {
@@ -163,13 +168,23 @@ func (a *assemblerService) Assemble(
 	}, nil
 }
 
-func refuseExtension(
-	arrow *domain.Arrow,
+func (a *assemblerService) addParentFolder(
+	ctx context.Context,
+	ns domain.Namespace,
 	method string,
+	arrow *domain.Arrow,
+	vars map[string]string,
 ) error {
-	leaves := method == domain.MethodStop || method == domain.MethodUninstall
-	if arrow.Extends == nil || leaves {
+	if arrow.Extends == nil {
 		return nil
 	}
-	return apperrors.ErrExtensionUnsupported
+	extension := *arrow
+	extension.Namespace, extension.Resolved.Ref = ns, vars[domain.VarRef]
+	leaves := method == domain.MethodStop || method == domain.MethodUninstall
+	folder, err := a.parents.Of(ctx, extension, leaves)
+	if err != nil || folder == "" {
+		return err
+	}
+	vars[domain.VarParentPath] = folder
+	return nil
 }

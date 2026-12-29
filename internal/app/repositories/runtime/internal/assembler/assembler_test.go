@@ -12,6 +12,7 @@ import (
 
 	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	appmocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -70,7 +71,7 @@ func TestAssemble_Success(t *testing.T) {
 	vault := &mocks.Vault{WorkDirValue: "/tmp/workdir"}
 	axRuntime := newTestAsynxRuntime(t)
 
-	asm := assembler.New(getArrow, getArrow, axRuntime, vault, nil, nil, testOs())
+	asm := assembler.New(getArrow, getArrow, axRuntime, vault, nil, nil, testOs(), nil)
 	result, err := asm.Assemble(context.Background(), ns, domain.MethodInstall, nil)
 	require.NoError(t, err)
 	assert.NotEmpty(t, result.Steps) // install step + dep step
@@ -83,7 +84,7 @@ func TestAssemble_ArrowNotFound(t *testing.T) {
 	}
 	axRuntime := newTestAsynxRuntime(t)
 
-	asm := assembler.New(getArrow, getArrow, axRuntime, nil, nil, nil, testOs())
+	asm := assembler.New(getArrow, getArrow, axRuntime, nil, nil, nil, testOs(), nil)
 	_, err := asm.Assemble(context.Background(), testNs(), domain.MethodInstall, nil)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, apperrors.ErrNotFound)
@@ -95,7 +96,7 @@ func TestAssemble_GetArrowError(t *testing.T) {
 	}
 	axRuntime := newTestAsynxRuntime(t)
 
-	asm := assembler.New(getArrow, getArrow, axRuntime, nil, nil, nil, testOs())
+	asm := assembler.New(getArrow, getArrow, axRuntime, nil, nil, nil, testOs(), nil)
 	_, err := asm.Assemble(context.Background(), testNs(), domain.MethodInstall, nil)
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, apperrors.ErrNotFound)
@@ -120,7 +121,7 @@ func TestAssemble_PlatformNotSupported(t *testing.T) {
 	axRuntime := newTestAsynxRuntime(t)
 
 	// Build for darwin but arrow only has linux target
-	asm := assembler.New(getArrow, getArrow, axRuntime, nil, nil, nil, domain.OSDarwinARM64)
+	asm := assembler.New(getArrow, getArrow, axRuntime, nil, nil, nil, domain.OSDarwinARM64, nil)
 	_, err := asm.Assemble(context.Background(), testNs(), domain.MethodInstall, nil)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, apperrors.ErrPlatformNotSupported)
@@ -140,7 +141,7 @@ func TestAssemble_MethodNotFound(t *testing.T) {
 	}
 	axRuntime := newTestAsynxRuntime(t)
 
-	asm := assembler.New(getArrow, getArrow, axRuntime, nil, nil, nil, testOs())
+	asm := assembler.New(getArrow, getArrow, axRuntime, nil, nil, nil, testOs(), nil)
 	// Execute requires non-empty execute steps
 	_, err := asm.Assemble(context.Background(), testNs(), domain.MethodExecute, nil)
 	require.Error(t, err)
@@ -156,7 +157,7 @@ func TestAssemble_NilVault_NoWorkDir(t *testing.T) {
 	}
 	axRuntime := newTestAsynxRuntime(t)
 
-	asm := assembler.New(getArrow, getArrow, axRuntime, nil, nil, nil, testOs())
+	asm := assembler.New(getArrow, getArrow, axRuntime, nil, nil, nil, testOs(), nil)
 	result, err := asm.Assemble(context.Background(), ns, domain.MethodInstall, nil)
 	require.NoError(t, err)
 	assert.Empty(t, result.WorkDir)
@@ -185,7 +186,7 @@ func TestAssemble_VaultWorkDirError_IsFatal(t *testing.T) {
 				lifecycle.Execute = domainStep.StepList{domainStep.NewRunStep("execute", "echo run", false, "", true)}
 				arrow.Targets[testOs()] = domain.Target{Lifecycle: lifecycle}
 				getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return arrow, nil }
-				asm := assembler.New(getArrow, getArrow, newTestAsynxRuntime(t), &mocks.Vault{WorkDirErr: tc.err}, nil, nil, testOs())
+				asm := assembler.New(getArrow, getArrow, newTestAsynxRuntime(t), &mocks.Vault{WorkDirErr: tc.err}, nil, nil, testOs(), nil)
 
 				_, err := asm.Assemble(context.Background(), testNs(), method, nil)
 
@@ -207,7 +208,7 @@ func TestAssemble_WithUserVars(t *testing.T) {
 	}
 	axRuntime := newTestAsynxRuntime(t)
 
-	asm := assembler.New(getArrow, getArrow, axRuntime, nil, nil, nil, testOs())
+	asm := assembler.New(getArrow, getArrow, axRuntime, nil, nil, nil, testOs(), nil)
 	result, err := asm.Assemble(context.Background(), ns, domain.MethodInstall, map[string]string{"MY_VAR": "hello"})
 	require.NoError(t, err)
 	assert.Equal(t, "hello", result.Variables["MY_VAR"])
@@ -232,7 +233,7 @@ func TestAssemble_Uninstall_AvailableInIsNil(t *testing.T) {
 	}
 	axRuntime := newTestAsynxRuntime(t)
 
-	asm := assembler.New(getArrow, getArrow, axRuntime, nil, nil, nil, testOs())
+	asm := assembler.New(getArrow, getArrow, axRuntime, nil, nil, nil, testOs(), nil)
 	result, err := asm.Assemble(context.Background(), ns, domain.MethodUninstall, nil)
 	require.NoError(t, err)
 	assert.Nil(t, result.AvailableIn)
@@ -289,7 +290,7 @@ func TestAssemble_RefVariable(t *testing.T) {
 				return arrow, nil
 			}
 
-			asm := assembler.New(getArrow, getArrow, newTestAsynxRuntime(t), nil, nil, nil, testOs())
+			asm := assembler.New(getArrow, getArrow, newTestAsynxRuntime(t), nil, nil, nil, testOs(), nil)
 			result, err := asm.Assemble(context.Background(), tc.ns, domain.MethodInstall, tc.userVars, tc.opts...)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantRef, result.Variables[domain.VarRef])
@@ -297,38 +298,86 @@ func TestAssemble_RefVariable(t *testing.T) {
 	}
 }
 
-func TestAssemble_Extension_MayOnlyLeave(
+type folders map[domain.Namespace]string
+
+type foldersVault struct {
+	*mocks.Vault
+	folders folders
+}
+
+func (v foldersVault) WorkDir(
+	_ context.Context,
+	ns domain.Namespace,
+) (string, error) {
+	return v.folders[ns], nil
+}
+
+func TestAssemble_Extension(
 	t *testing.T,
 ) {
-	step := domainStep.StepList{domainStep.NewRunStep("", "id", false, "", true)}
+	const parentNs = domain.Namespace("github.com/user/parent@stable")
+	step := domainStep.StepList{domainStep.NewRunStep("", "add x", false, "", true)}
 	extension := &domain.Arrow{
-		Namespace: testNs(),
-		Extends:   &domain.Extends{Arrow: "github.com/user/parent", Type: "theme"},
+		Extends: &domain.Extends{Arrow: parentNs.BareNamespace(), Type: "theme"},
 		Targets: map[domain.OS]domain.Target{testOs(): {
 			Lifecycle: domain.TargetLifecycle{Install: step, Update: step, Execute: step, Stop: step, Uninstall: step},
 			Methods:   map[string]domain.Method{"sync": {Steps: step}},
 		}},
 	}
-	getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) {
-		return extension, nil
-	}
-	asm := assembler.New(getArrow, getArrow, newTestAsynxRuntime(t), nil, nil, nil, testOs())
+	rule := domain.StepRule{Run: []string{"add *"}}
+	accepting := []domain.ExtensionType{{Key: "theme", Rules: map[string]domain.StepRule{
+		"install": rule, "execute": rule, "stop": rule, "uninstall": rule, "methods": rule,
+	}}}
+	everyRun := []string{domain.MethodInstall, domain.MethodUpdate, domain.MethodExecute, "sync"}
+	everyMethod := append([]string{domain.MethodStop, domain.MethodUninstall}, everyRun...)
+	broken := errors.New("disk")
 	testCases := []struct {
-		method string
-		want   error
+		name       string
+		methods    []string
+		notPlaced  bool
+		placeErr   error
+		state      domain.ArrowState
+		accepts    []domain.ExtensionType
+		targetRef  string
+		want       error
+		wantFolder string
 	}{
-		{method: domain.MethodInstall, want: apperrors.ErrExtensionUnsupported},
-		{method: domain.MethodUpdate, want: apperrors.ErrExtensionUnsupported},
-		{method: domain.MethodExecute, want: apperrors.ErrExtensionUnsupported},
-		{method: "sync", want: apperrors.ErrExtensionUnsupported},
-		{method: domain.MethodStop},
-		{method: domain.MethodUninstall},
+		{name: "it fits", methods: everyMethod, state: domain.ArrowStateRunning, accepts: accepting, wantFolder: "/parent"},
+		{name: "the parent changed its mind", methods: everyRun, state: domain.ArrowStateReady, want: apperrors.ErrExtensionNotAccepted},
+		{name: "a release a shell would read", methods: []string{domain.MethodUpdate}, state: domain.ArrowStateReady, accepts: accepting, targetRef: "v1;id", want: apperrors.ErrExtensionNotAccepted},
+		{name: "the parent is gone", methods: everyRun, state: domain.ArrowStateAbsent, accepts: accepting, want: apperrors.ErrExtensionParentMissing},
+		{name: "it was never placed", methods: everyRun, notPlaced: true, want: apperrors.ErrExtensionParentMissing},
+		{name: "it leaves a parent that refuses", methods: []string{domain.MethodStop, domain.MethodUninstall}, state: domain.ArrowStateReady, wantFolder: "/parent"},
+		{name: "it leaves a parent that is gone", methods: []string{domain.MethodStop, domain.MethodUninstall}, state: domain.ArrowStateAbsent, wantFolder: "/parent"},
+		{name: "it leaves without a parent", methods: []string{domain.MethodStop, domain.MethodUninstall}, notPlaced: true},
+		{name: "the edge can't be read", methods: everyMethod, placeErr: broken, want: broken},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.method, func(t *testing.T) {
-			_, err := asm.Assemble(context.Background(), testNs(), tc.method, nil)
+		for _, method := range tc.methods {
+			t.Run(tc.name+"/"+method, func(t *testing.T) {
+				getArrow := func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
+					if ns == parentNs {
+						return &domain.Arrow{Namespace: ns, Extensions: tc.accepts}, nil
+					}
+					return extension, nil
+				}
+				parentOf := func(context.Context, domain.Namespace) (domain.Namespace, bool, error) {
+					return parentNs, !tc.notPlaced, tc.placeErr
+				}
+				axRuntime := &appmocks.AsynxRuntime{GetFn: func(_ context.Context, id string) (domainRuntime.ArrowRuntime, error) {
+					if id == parentNs.String() && tc.state != domain.ArrowStateAbsent {
+						return domainRuntime.ArrowRuntime{State: tc.state}, nil
+					}
+					return domainRuntime.ArrowRuntime{}, asynxModels.ErrNotFound
+				}}
+				vault := folders{parentNs: "/parent"}
+				asm := assembler.New(getArrow, getArrow, axRuntime, foldersVault{Vault: &mocks.Vault{}, folders: vault}, nil, nil, testOs(), parentOf)
 
-			assert.ErrorIs(t, err, tc.want)
-		})
+				resolved, err := asm.Assemble(context.Background(), testNs(), method, nil, assembler.WithTargetRef(tc.targetRef))
+
+				require.ErrorIs(t, err, tc.want)
+				assert.Equal(t, tc.wantFolder, resolved.Variables[domain.VarParentPath])
+			})
+		}
 	}
 }
