@@ -112,6 +112,9 @@ func (c *Container) Shutdown(ctx context.Context) error {
 	var errs []error
 
 	c.stopWatchingVersions()
+	if err := c.stopRenewal(ctx); err != nil {
+		errs = append(errs, fmt.Errorf("app container: renewal of ports: %w", err))
+	}
 
 	if err := c.DrainUpdates(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("app container: %w", err))

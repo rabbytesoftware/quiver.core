@@ -49,6 +49,16 @@ type CatalogHooks struct {
 	// CloseSurface releases what a finished execution's surface held (its
 	// socket file).
 	CloseSurface func(ns domain.Namespace)
+	FollowPorts  func(ctx context.Context, ns domain.Namespace)
+}
+
+func (h CatalogHooks) portsMayChange(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	if h.FollowPorts != nil {
+		h.FollowPorts(ctx, ns)
+	}
 }
 
 // drainExecution translates one wizard execution's events into commands on the

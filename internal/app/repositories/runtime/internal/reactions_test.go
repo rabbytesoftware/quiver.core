@@ -16,6 +16,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
@@ -195,4 +196,29 @@ func TestOnBegun_DrainGateClosed_DoesNotDrain(t *testing.T) {
 	axRuntime.WaitPublish()
 
 	assert.False(t, markInstalledCalled.Load(), "a closed drain gate must not start a drain")
+}
+
+func TestOnBegun_ThePortsAreFollowedAtTheStartAndAtTheEnd(
+	t *testing.T,
+) {
+	ax, run, states := newTestAsynxRuntimeForReactions(t), mocks.NewLiveExecution(), make(chan domain.ArrowState, 2)
+	hooks := runtimeinternal.CatalogHooks{MarkLastUsed: noopMarkLastUsed, FollowPorts: func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) {
+		row, _ := ax.Get(ctx, ns.String())
+		states <- row.State
+	}}
+	w := &mocks.Wizard{StartFn: func(context.Context, wizard.RunRequest) wizard.Execution { return run }}
+	require.NoError(t, runtimeinternal.RegisterReactions(ax, hooks, w, noopDrain()))
+	ns := domain.Namespace("github.com/user/repo@v1.0.0")
+	_, err := ax.Send(t.Context(), commands.RecordPreinstalled{Namespace: ns})
+	require.NoError(t, err)
+	_, err = ax.Send(t.Context(), commands.BeginExecution{Namespace: ns, ExecutionID: "run", Method: domain.MethodExecute})
+	require.NoError(t, err)
+
+	assert.Equal(t, domain.ArrowStateRunning, <-states)
+	run.End(domainRuntime.ExecutionOutcomeSuccess)
+
+	assert.Equal(t, domain.ArrowStateReady, <-states)
 }

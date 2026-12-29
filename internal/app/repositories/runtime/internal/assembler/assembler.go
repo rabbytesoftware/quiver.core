@@ -28,6 +28,7 @@ type ResolvedExecution struct {
 	Variables   map[string]string
 	AvailableIn []domain.ArrowState
 	WorkDir     string
+	Opens       []string
 }
 
 // Assembler translates a namespace + method into a concrete execution plan.

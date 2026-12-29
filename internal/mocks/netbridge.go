@@ -20,6 +20,7 @@ type Netbridge struct {
 	HandOut        map[string]int
 	Taken          []int
 	OnExpose       func(owner string, names []string)
+	OnStartRenewal func()
 
 	mu       sync.Mutex
 	requests []netbridge.PortRequest
@@ -172,6 +173,9 @@ func (m *Netbridge) StartRenewal(
 	_ context.Context,
 ) {
 	m.record("start renewal")
+	if m.OnStartRenewal != nil {
+		m.OnStartRenewal()
+	}
 }
 
 func (m *Netbridge) StopRenewal(

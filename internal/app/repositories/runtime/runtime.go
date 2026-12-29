@@ -16,7 +16,10 @@ import (
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/exposure"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/openport"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
+	"github.com/rabbytesoftware/quiver.core/internal/core/turn"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -167,6 +170,9 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	StopRenewal(
+		ctx context.Context,
+	) error
 }
 
 type runtimeRepository struct {
@@ -179,6 +185,8 @@ type runtimeRepository struct {
 	listRuntimeAggregates ListRuntimeAggregatesFn
 	closeSurface          func(ns domain.Namespace)
 	nb                    Ports
+	exposure              exposure.Exposure
+	turns                 turn.Turn[domain.Namespace]
 	drainWg               sync.WaitGroup // tracks only one-shot-method drains; see waitDrains
 	drainMu               sync.Mutex
 	drainClosed           bool
@@ -201,16 +209,22 @@ func New(
 	listRuntimeAggregates ListRuntimeAggregatesFn,
 	refreshManifest RefreshManifestFn,
 ) (Runtime, error) {
+	opens := openport.NoPorts
+	if nb.Forwards() {
+		opens = openport.OpenPorts
+	}
 	repo := &runtimeRepository{
 		axRuntime:             axRuntime,
 		wizard:                w,
-		assembler:             plannedAssembler{assembler.New(assembler.GetArrowFn(getArrow), assembler.GetArrowFn(getDepArrow), axRuntime, v, nb, surfaces, os), getArrow, os},
+		assembler:             plannedAssembler{assembler.New(assembler.GetArrowFn(getArrow), assembler.GetArrowFn(getDepArrow), axRuntime, v, nb, surfaces, os), getArrow, opens, os},
 		nb:                    nb,
+		turns:                 turn.New[domain.Namespace](),
 		hasDependents:         hasDependents,
 		listArrows:            listArrows,
 		listRuntimeAggregates: listRuntimeAggregates,
 		reconcileBadge:        ReconcileVersionBadge(getArrow, axRuntime),
 	}
+	repo.exposure = exposure.New(nb, repo.GetRuntime)
 	if surfaces != nil {
 		repo.closeSurface = surfaces.Cleanup
 	}
@@ -222,6 +236,7 @@ func New(
 		ReconcileVersionBadge: repo.reconcileBadge,
 		RefreshManifest:       refreshManifest,
 		Reassemble:            repo.reassemble,
+		FollowPorts:           repo.exposure.Follow,
 	}
 
 	if err := runtimeinternal.RegisterReactions(
@@ -285,6 +300,7 @@ func answersOf(
 type plannedAssembler struct {
 	assembler.Assembler
 	getArrow GetArrowFn
+	opens    assembler.OpensFn
 	os       domain.OS
 }
 
@@ -303,6 +319,7 @@ func (a plannedAssembler) Assemble(
 	if err != nil {
 		return assembler.ResolvedExecution{}, fmt.Errorf("plan: %w", err)
 	}
+	resolved.Opens = a.opens(*arrow, arrow.Targets[a.os], method)
 	resolved.Steps = wizardPkg.Plan(method, arrow, a.os, resolved.Steps)
 	return resolved, nil
 }
@@ -393,7 +410,29 @@ func methodOp(method string) string {
 	return op
 }
 
+func (s *runtimeRepository) inTurn(
+	ctx context.Context,
+	ns domain.Namespace,
+	stage string,
+	begin func() error,
+) error {
+	done, err := s.turns.Take(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("%s: %w", stage, err)
+	}
+	defer done()
+	return begin()
+}
+
 func (s *runtimeRepository) BeginInstall(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+) error {
+	return s.inTurn(ctx, ns, "begin install", func() error { return s.install(ctx, ns, vars) })
+}
+
+func (s *runtimeRepository) install(
 	ctx context.Context,
 	ns domain.Namespace,
 	vars map[string]string,
@@ -424,6 +463,15 @@ func (s *runtimeRepository) BeginExecution(
 	method string,
 	vars map[string]string,
 ) error {
+	return s.inTurn(ctx, ns, "begin execution", func() error { return s.execute(ctx, ns, method, vars) })
+}
+
+func (s *runtimeRepository) execute(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	vars map[string]string,
+) error {
 	resolved, err := s.assembler.Assemble(ctx, ns, method, vars)
 	if err != nil {
 		return fmt.Errorf("begin execution: %w", err)
@@ -436,6 +484,7 @@ func (s *runtimeRepository) BeginExecution(
 		Variables:   resolved.Variables,
 		AvailableIn: resolved.AvailableIn,
 		WorkDir:     resolved.WorkDir,
+		Ports:       resolved.Opens,
 	})
 	if err != nil {
 		if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
@@ -446,7 +495,17 @@ func (s *runtimeRepository) BeginExecution(
 	return nil
 }
 
-func (s *runtimeRepository) BeginStop(ctx context.Context, ns domain.Namespace) error {
+func (s *runtimeRepository) BeginStop(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	return s.inTurn(ctx, ns, "begin stop", func() error { return s.stop(ctx, ns) })
+}
+
+func (s *runtimeRepository) stop(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
 	resolved, err := s.assembler.Assemble(ctx, ns, domain.MethodStop, nil)
 	if err != nil {
 		if !errors.Is(err, apperrors.ErrMethodNotFound) {
@@ -484,6 +543,14 @@ func (s *runtimeRepository) BeginUninstall(
 	ns domain.Namespace,
 	vars map[string]string,
 ) error {
+	return s.inTurn(ctx, ns, "begin uninstall", func() error { return s.uninstall(ctx, ns, vars) })
+}
+
+func (s *runtimeRepository) uninstall(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+) error {
 	resolved, err := s.assembler.Assemble(ctx, ns, domain.MethodUninstall, vars)
 	if err != nil {
 		return fmt.Errorf("begin uninstall: %w", err)
@@ -505,6 +572,15 @@ func (s *runtimeRepository) BeginUninstall(
 }
 
 func (s *runtimeRepository) BeginUpdate(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+	targetRef string,
+) error {
+	return s.inTurn(ctx, ns, "begin update", func() error { return s.update(ctx, ns, vars, targetRef) })
+}
+
+func (s *runtimeRepository) update(
 	ctx context.Context,
 	ns domain.Namespace,
 	vars map[string]string,
@@ -550,6 +626,7 @@ func (s *runtimeRepository) Start(ctx context.Context) {
 		opts = append(opts, runtimeinternal.WithCloseSurface(s.closeSurface))
 	}
 	runtimeinternal.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, s.axRuntime, s.wizard, opts...)
+	s.exposure.StartRenewal(ctx)
 }
 
 // tryAddDrain registers one drain goroutine, if Shutdown should wait for it.
@@ -579,6 +656,7 @@ func (s *runtimeRepository) Shutdown(ctx context.Context) error {
 	return shutdown.Split(ctx, "runtime shutdown", []shutdown.Phase{
 		{Name: "wizard", Run: s.shutdownWizard},
 		{Name: "drain", Run: s.waitDrains},
+		{Name: "ports", Run: s.exposure.Stop},
 		{Name: "aggregate", Run: s.axRuntime.Shutdown},
 	})
 }
@@ -836,6 +914,12 @@ func (s *runtimeRepository) Forget(ctx context.Context, ns domain.Namespace) err
 		return nil
 	}
 	return apperrors.FromForget(s.axRuntime.Forget(ctx, ns.String()))
+}
+
+func (s *runtimeRepository) StopRenewal(
+	ctx context.Context,
+) error {
+	return s.exposure.StopRenewal(ctx)
 }
 
 func (s *runtimeRepository) onDurable(

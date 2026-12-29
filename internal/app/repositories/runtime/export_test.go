@@ -8,6 +8,8 @@ import (
 
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/exposure"
+	"github.com/rabbytesoftware/quiver.core/internal/core/turn"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/surface"
@@ -42,12 +44,15 @@ func NewTestable(
 		listArrows:            listArrows,
 		listRuntimeAggregates: listRuntimeAggregates,
 		nb:                    &mocks.Netbridge{Closed: true},
+		turns:                 turn.New[domain.Namespace](),
 	}
+	repo.exposure = exposure.New(repo.nb, repo.GetRuntime)
 
 	hooks := runtimeinternal.CatalogHooks{
 		MarkInstalled:   markInstalled,
 		MarkUninstalled: markUninstalled,
 		MarkLastUsed:    markLastUsed,
+		FollowPorts:     repo.exposure.Follow,
 	}
 	if len(reconcileVersionBadge) > 0 {
 		hooks.ReconcileVersionBadge = reconcileVersionBadge[0]

@@ -46,6 +46,7 @@ func onBegun(
 		return
 	}
 
+	ctx = context.WithoutCancel(ctx)
 	request := wizardPkg.RunRequest{
 		Namespace: rt.Ref,
 		Method:    rt.Execution.Method,
@@ -54,7 +55,8 @@ func onBegun(
 		WorkDir:   rt.Execution.WorkDir,
 		PID:       rt.Execution.PID,
 	}
-	exec := w.Start(context.WithoutCancel(ctx), request)
+	exec := w.Start(ctx, request)
+	hooks.portsMayChange(ctx, rt.Ref)
 
 	done, ok := tryAddDrain(rt.Execution.Method)
 	if !ok {
@@ -62,8 +64,9 @@ func onBegun(
 	}
 	go func() {
 		defer done()
+		defer hooks.portsMayChange(ctx, rt.Ref)
 		superviseExecution(
-			context.WithoutCancel(ctx),
+			ctx,
 			exec,
 			request,
 			rt.Execution.ID,
