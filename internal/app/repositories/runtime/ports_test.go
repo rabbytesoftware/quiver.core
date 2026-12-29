@@ -15,6 +15,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
 	runtimeMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/consent"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -122,6 +123,87 @@ func (h *serverHost) begin(
 		return h.repo.BeginUninstall(t.Context(), gameServer, nil)
 	default:
 		return h.repo.BeginExecution(t.Context(), gameServer, method, nil)
+	}
+}
+
+func consentedPorts(
+	asked consent.Consent,
+) (ports []string) {
+	for _, permission := range asked.Permissions {
+		ports = append(ports, permission.Ports...)
+	}
+	return ports
+}
+
+func TestPorts_ARunOpensWhatItsConsentNames(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name string
+		nb   *mocks.Netbridge
+		want map[string][]string
+	}{
+		{
+			name: "forwarding on", nb: &mocks.Netbridge{},
+			want: map[string][]string{
+				"_install": nil, "_update": nil, "_execute": {"GAME_PORT"}, "_stop": nil, "_uninstall": nil,
+				"backup": {"BACKUP_PORT"},
+			},
+		},
+		{
+			name: "forwarding off", nb: &mocks.Netbridge{Closed: true},
+			want: map[string][]string{
+				"_install": nil, "_update": nil, "_execute": nil, "_stop": nil, "_uninstall": nil, "backup": nil,
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			consented, opened := consentedAndOpened(t, tc.nb)
+
+			assert.Equal(t, tc.want, consented)
+			assert.Equal(t, consented, opened)
+		})
+	}
+}
+
+func consentedAndOpened(
+	t *testing.T,
+	nb *mocks.Netbridge,
+) (consented, opened map[string][]string) {
+	t.Helper()
+	consented, opened = map[string][]string{}, map[string][]string{}
+	for _, entry := range hostServer(t, nb).repo.Methods(serverArrow()) {
+		consented[entry.Name] = consentedPorts(entry.Consent)
+		opened[entry.Name] = openedByRunning(t, entry.Name, nb.Closed)
+	}
+	return consented, opened
+}
+
+func openedByRunning(
+	t *testing.T,
+	method string,
+	closed bool,
+) []string {
+	t.Helper()
+	h := hostServer(t, &mocks.Netbridge{Closed: closed})
+	h.be(t, stateBefore(method), nil)
+	require.NoError(t, h.begin(t, method))
+	<-h.exposed
+	return h.nb.Open(gameServer.String())
+}
+
+func stateBefore(
+	method string,
+) domain.ArrowState {
+	switch method {
+	case domain.MethodInstall:
+		return domain.ArrowStateAbsent
+	case domain.MethodStop:
+		return domain.ArrowStateRunning
+	default:
+		return domain.ArrowStateReady
 	}
 }
 

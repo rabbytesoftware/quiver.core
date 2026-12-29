@@ -17,6 +17,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/exposure"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/methodlist"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/openport"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/core/turn"
@@ -170,6 +171,9 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	Methods(
+		arrow domain.Arrow,
+	) []domain.MethodEntry
 	StopRenewal(
 		ctx context.Context,
 	) error
@@ -187,9 +191,15 @@ type runtimeRepository struct {
 	nb                    Ports
 	exposure              exposure.Exposure
 	turns                 turn.Turn[domain.Namespace]
-	drainWg               sync.WaitGroup // tracks only one-shot-method drains; see waitDrains
-	drainMu               sync.Mutex
-	drainClosed           bool
+	opens                 func(
+		arrow domain.Arrow,
+		target domain.Target,
+		method string,
+	) []string
+	os          domain.OS
+	drainWg     sync.WaitGroup // tracks only one-shot-method drains; see waitDrains
+	drainMu     sync.Mutex
+	drainClosed bool
 }
 
 func New(
@@ -219,6 +229,8 @@ func New(
 		assembler:             plannedAssembler{assembler.New(assembler.GetArrowFn(getArrow), assembler.GetArrowFn(getDepArrow), axRuntime, v, nb, surfaces, os), getArrow, opens, os},
 		nb:                    nb,
 		turns:                 turn.New[domain.Namespace](),
+		opens:                 opens,
+		os:                    os,
 		hasDependents:         hasDependents,
 		listArrows:            listArrows,
 		listRuntimeAggregates: listRuntimeAggregates,
@@ -914,6 +926,12 @@ func (s *runtimeRepository) Forget(ctx context.Context, ns domain.Namespace) err
 		return nil
 	}
 	return apperrors.FromForget(s.axRuntime.Forget(ctx, ns.String()))
+}
+
+func (s *runtimeRepository) Methods(
+	arrow domain.Arrow,
+) []domain.MethodEntry {
+	return methodlist.MethodList(arrow, s.os, s.opens)
 }
 
 func (s *runtimeRepository) StopRenewal(
