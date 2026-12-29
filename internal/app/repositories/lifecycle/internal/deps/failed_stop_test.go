@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -41,16 +40,19 @@ func TestStopIfRunning_TheStopFailed_RefusesTheUpdate(
 	require.ErrorIs(t, err, apperrors.ErrStateViolation)
 }
 
-func TestOnRuntimeEnded_TheStopFailed_LeavesTheDependenciesRunning(
+func TestOnRuntimeEnded_TheStopFailed_UninstallsNothing(
 	t *testing.T,
 ) {
-	resolved := false
-	graph := &mocks.MockGraph{ResolveFn: func(context.Context, domain.Namespace) (models.Plan, error) {
-		resolved = true
-		return nil, nil
+	uninstalled := false
+	arrow := &mocks.MockArrow{GetFn: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
+		return &domain.Arrow{Namespace: ns}, nil
+	}}
+	rt := &mocks.MockRuntime{BeginUninstallFn: func(context.Context, domain.Namespace, map[string]string) error {
+		uninstalled = true
+		return nil
 	}}
 
-	newUC(&mocks.MockArrow{}, &mocks.MockRuntime{}, graph).onRuntimeEnded(context.Background(), givenBackByAFailedStop())
+	newUC(arrow, rt, &mocks.MockGraph{}).onRuntimeEnded(context.Background(), givenBackByAFailedStop())
 
-	assert.False(t, resolved)
+	assert.False(t, uninstalled)
 }

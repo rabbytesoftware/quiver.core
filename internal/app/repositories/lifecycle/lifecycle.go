@@ -8,6 +8,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/commits"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/services"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/settle"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -111,6 +112,7 @@ type lifecycle struct {
 	commits  commits.Commits
 	settler  settle.Settler
 	deps     deps.Deps
+	services services.Services
 	updater  bracket.Updater
 	advancer bracket.Advancer
 }
@@ -131,6 +133,7 @@ func New(
 		commits:  inFlight,
 		settler:  settler,
 		deps:     depsRunner,
+		services: services.New(arrow, runtime, graph),
 		updater:  bracket.NewUpdater(arrow, runtime, targets, settler, depsRunner),
 		advancer: bracket.NewAdvancer(arrow, runtime, graph, targets),
 	}
@@ -158,6 +161,9 @@ func (l *lifecycle) Execute(
 	method string,
 	vars map[string]string,
 ) error {
+	if method == domain.MethodExecute {
+		return l.services.Run(ctx, ns, vars)
+	}
 	return l.updater.Execute(ctx, ns, method, vars)
 }
 
@@ -207,8 +213,16 @@ func (l *lifecycle) Drain(ctx context.Context) error {
 }
 
 func (l *lifecycle) Start() error {
-	if err := l.runtime.OnRuntimeEnded(l.deps.OnRuntimeEnded); err != nil {
+	if err := l.runtime.OnRuntimeEnded(l.runtimeEnded); err != nil {
 		return fmt.Errorf("lifecycle: subscribe runtime ended: %w", err)
 	}
 	return nil
+}
+
+func (l *lifecycle) runtimeEnded(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) {
+	l.services.StopUnneeded(ctx, rt)
+	l.deps.OnRuntimeEnded(ctx, rt)
 }
