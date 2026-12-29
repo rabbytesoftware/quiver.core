@@ -44,49 +44,55 @@ repository's default channel (§6) — so the identity exists from day one.
 
 ### 1.1 Switching to another version
 
-A row's selector never changes, so **switching what a row follows is uninstall + install**:
-`crowbar@nightly-latest` is another row than `crowbar@stable`. `POST /v0/arrow/{ns}/switch` does
-it in Core (`lifecycle.Switch`, `lifecycle/internal/switching`), in this order:
+`POST /v0/arrow/{ns}/switch` makes `crowbar@stable` follow another selector, such as
+`crowbar@nightly-latest`. A row's selector never changes, so the arrow gets another row: first the
+new name, then an **update** of it to the release the selector points at. When the update fails,
+the old name comes back. Every installed arrow is switched this way, and nothing is uninstalled.
+The order is in `lifecycle/internal/switching`:
 
 | | Step | When Core ends after it |
 |---|---|---|
-| 1 | `Arrow.Add` registers the new row. A version that can't be resolved ends here and nothing is lost | Both rows, the old one installed. Switch again |
-| 2 | The old version's uninstall, waited for | At the next start the old row is `absent` (`RecoverTransients`). Switch again |
-| 3 | The old runtime is forgotten, which frees its ports | Switch again |
-| 4 | `vault.MoveWorkDir` gives the folder to the new row, in one rename | Switch again |
-| 5 | `Arrow.Remove` takes the old row away | The new row is in the library with the folder. Install it |
-| 6 | The new version's install begins | It is `absent` after the next start. Install it |
+| 1 | Admit it, resolve the selector and read its manifest. Nothing is written | Nothing changed |
+| 2 | `Arrow.Save` writes the new row: the old one with the new selector and its kind | Both rows, the old one installed. Switch again |
+| 3 | `vault.MoveWorkDir` renames the folder | The same |
+| 4 | `Runtime.Inherit` gives the new row the state and the last run | Both rows read installed. Switch again |
+| 5 | The old runtime is forgotten, which frees its ports | The new row is installed, the old one isn't. Switch again |
+| 6 | The old row is removed | Only the new row, with the old version. Update it |
+| 7 | The update (§8.2, `Updater.UpdateTo`): stage the manifest, sync the dependencies, begin the steps | As for any update that is cut off: the new row is `absent`, with the folder. Install it |
+| 8 | Its end is settled as for any update | The new row, outdated. Update it |
 
-Nothing finishes a switch by itself after a restart: what recovers at boot brings each row to
-rest, but no row says that it belongs to a switch. Asking again does the rest. With the old row
-no longer installed the answer is then 200, and the install is a request of its own.
+The name comes first because a run places links with the full path of the folder: renaming the
+folder after it would leave them pointing at nothing. When both rows are there, a row with the
+same install time as the old one is known as its copy, and asking again goes on from there. A row
+that has no install time (a program that was found and not installed) can't be told apart then:
+the switch is refused until one of the two is removed. A commit is never outdated, so after an end
+of Core between steps 6 and 7 no update to it is offered: switch to it from another selector.
+
+**When it fails.** An update that doesn't begin, or whose steps fail, is followed by steps 2 to 6
+the other way round. The old row is written as it was, its folder has its old name and its links
+are valid again, and the failed run is its last return. A row that was in the library under the
+new name is put back too. The new name stays when the old one can't come back: somebody runs the
+arrow already or has installed the old name again, a program holds the folder, or Core ended before
+it could. Then the row is outdated, and its links are dead until its next update. It also stays when
+the steps ended well but the release moved meanwhile (§8.2, step 7).
 
 **What refuses it.** Only an arrow at rest switches (`ready`, `outdated`, or not installed), and not
-while an update of it settles. An arrow others depend on is refused as its removal is. So is a
-new version that is installed. One that is only in the library is used as it is, unless its folder
-and the old one both have files, as after an uninstall that left data: that is asked before anything
-changes. The new version must have a target for this computer. When the uninstall doesn't end well
-the old version stays, and the new row is taken back if this switch added it.
+while an update of it settles. An arrow others depend on is refused as its removal is. So is a new
+version that is installed. One that is only in the library is used, unless its folder and the old
+one both have files. The new version must have a target for this computer. A folder that can't be
+renamed, on Windows because a program in it runs, is refused with nothing changed.
 
-**What goes along.**
+**What goes along.** The folder with everything in it, when the arrow was installed and last used,
+whether the user asked for it, and its last run. So the values a person set go along by the rule of
+every update, and what the request brings wins. Port numbers don't: ports are held by the full
+name, so the old ones are freed and the new row asks for the defaults of its manifest. After a
+failed switch the old row asks again too.
 
-- The folder, with everything in it. The files of the old version are in it too, and the new
-  install runs over them. An arrow whose own `uninstall:` steps delete its data loses it. A path
-  that a program wrote into its files still names the old folder.
-- The values a person set: a variable both versions declare with a default, when its value in the last
-  run wasn't the old default. A variable without a default is asked again, as for any other run.
-  What the request brings wins.
-- Not the port numbers. Ports are held by the full name, so the old ones are freed first and the
-  new row asks for the defaults of its manifest. It gets the same number when that one was the
-  default and is free.
-- Not the history: last run, install and last-used times begin anew.
-- Dependencies the new version declares too stay installed. The cleanup after the uninstall counts
-  the new row as installed while the switch runs (`Targets.Pending`). The others are cleaned up as
-  after any uninstall.
+**What an update means here.** A version without `update:` steps runs its `install:` steps again,
+in place. An older version runs its own `update:` steps on a newer install. What the old version
+put outside its folder stays, as with every update.
 
-A `preinstalled:` probe of the new version finds the old one still there, so its answer is
-dropped when the version has install steps, and they run.
-
+An arrow that isn't installed has nothing to update: its row is exchanged and keeps the folder.
 ---
 
 ## 2. Selectors

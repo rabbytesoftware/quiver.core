@@ -234,3 +234,28 @@ func TestShutdown_BoundedByContext(t *testing.T) {
 	err = c.Shutdown(ctx)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
+
+func TestDrain_WaitsForTheDrainThatRuns(
+	t *testing.T,
+) {
+	begun, release := make(chan struct{}), make(chan struct{})
+	var forgotten atomic.Int32
+	c, err := cascade.New(newTestDB(t), func(context.Context, domain.Namespace) error {
+		close(begun)
+		<-release
+		forgotten.Add(1)
+		return nil
+	})
+	require.NoError(t, err)
+	require.NoError(t, c.Enqueue(t.Context(), "github.com/user/pkg@v1.0.0"))
+	<-begun
+	seen := make(chan int32, 1)
+
+	go func() {
+		_ = c.Drain(context.Background())
+		seen <- forgotten.Load()
+	}()
+	close(release)
+
+	assert.Equal(t, int32(1), <-seen)
+}

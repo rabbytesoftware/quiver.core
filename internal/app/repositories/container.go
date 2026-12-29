@@ -128,7 +128,7 @@ func New(
 		return nil, fmt.Errorf("repositories: device: %w", err)
 	}
 
-	lc := lifecycle.New(cat, rt, g)
+	lc := lifecycle.New(cat, rt, g, fc.Drain)
 	targets.Set(lc.UpdateTarget)
 
 	c := &Container{

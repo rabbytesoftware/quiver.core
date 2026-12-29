@@ -119,7 +119,7 @@ func (d *deps) onUninstallEnded(ctx context.Context, rt domainRuntime.ArrowRunti
 			}
 		}
 
-		if countRunning(ctx, filteredParents, d.stateOrArriving) > 0 {
+		if countRunning(ctx, filteredParents, d.runtime.GetState) > 0 {
 			continue
 		}
 
@@ -142,16 +142,6 @@ func (d *deps) onUninstallEnded(ctx context.Context, rt domainRuntime.ArrowRunti
 			domain.ArrowStateRemoved:
 		}
 	}
-}
-
-func (d *deps) stateOrArriving(
-	ctx context.Context,
-	ns domain.Namespace,
-) (domain.ArrowState, error) {
-	if d.brackets.Pending(ns) {
-		return domain.ArrowStateInstalling, nil
-	}
-	return d.runtime.GetState(ctx, ns)
 }
 
 func countRunning(

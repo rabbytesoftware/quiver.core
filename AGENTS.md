@@ -136,7 +136,7 @@ String enum covering: `linux/amd64`, `linux/arm64`, `windows/amd64`, `windows/ar
 
 ### 3.8 Versioning model
 
-- **Identity is the selector.** A catalog row is `ns@selector`: a channel (`crowbar@stable`, `crowbar@nightly-latest`), a constraint (`crowbar@v1.*`), a pin (`crowbar@v1.2.0`) or a commit. The kind is classified once from a ref snapshot and stored on the row (zero value = pin). It never changes; switching what a row follows is uninstall + install. A refless add is given the repository's default channel.
+- **Identity is the selector.** A catalog row is `ns@selector`: a channel (`crowbar@stable`, `crowbar@nightly-latest`), a constraint (`crowbar@v1.*`), a pin (`crowbar@v1.2.0`) or a commit. The kind is classified once from a ref snapshot and stored on the row (zero value = pin). It never changes; following another selector is another row, which `lifecycle.Switch` gives the arrow before it updates it. A refless add is given the repository's default channel.
 - **Version is state.** `Resolved` is what is installed, `Available` what a check found ahead. The resolved ref is the version and is what `${REF}` carries (the target ref during `_update`) — never the selector.
 - **Drift is pure.** `manifold.Drift` compares `Resolved` with what the selector points at in one `RefSnapshot`; channel decisions stay tag-name heuristics (`resolvers/channel.go`).
 - **One advance.** Every update moves the same aggregate in place (`arrow.advanced`); there are no successor rows. Only `POST /v0/runtime/:ns/update` runs update steps; `PATCH /v0/arrow/:ns` only re-checks (and advances a row nothing is installed from).
@@ -219,7 +219,7 @@ Read `internal/app/` for current code.
 
 ### 5.1 Sentinel errors
 
-All app-layer sentinel errors live in `internal/app/errors/errors.go`. The available sentinels are: `ErrNotFound`, `ErrAlreadyExists`, `ErrStateViolation`, `ErrMethodNotFound`, `ErrFetchFailed`, `ErrInvalidNamespace`, `ErrDependentsExist`, `ErrInvalidManifest`, `ErrPlatformNotSupported`, `ErrMissingVariable`, `ErrReservedVariable`, `ErrExecutionSuperseded`, `ErrInvalidConfig`, `ErrInvalidPairingCode`, `ErrUnauthorized`, `ErrChannelNotFound`, `ErrNoSurface`, `ErrStateUnreadable`.
+All app-layer sentinel errors live in `internal/app/errors/errors.go`. The available sentinels are: `ErrNotFound`, `ErrAlreadyExists`, `ErrStateViolation`, `ErrMethodNotFound`, `ErrFetchFailed`, `ErrInvalidNamespace`, `ErrDependentsExist`, `ErrInvalidManifest`, `ErrPlatformNotSupported`, `ErrMissingVariable`, `ErrReservedVariable`, `ErrExecutionSuperseded`, `ErrInvalidConfig`, `ErrInvalidPairingCode`, `ErrUnauthorized`, `ErrChannelNotFound`, `ErrFolderInUse`, `ErrNoSurface`, `ErrStateUnreadable`.
 
 Every sentinel has exactly one row, with a code of its own, in the table in `describe.go` beside it; the codes are the constants in `codes.go`, which the table and `apierr` both use; a test reads this package and fails for one without a row. `apperrors.Describe(err)` gives the code, the sentence and the detail to the API. The table's order is the only order: the first row that matches wins. An error about particular arrows is `apperrors.NewAffectedArrows(sentinel, namespaces)`. Any error with a `Detail() map[string]any` method puts that map in the answer's `detail`.
 
@@ -558,7 +558,7 @@ The shelf root (`shelf.go`) only orchestrates; each OS is a strategy composed on
 
 ### 15.12 Arrow catalog — `app/repositories/arrow`
 
-Injected into usecases. Methods include: `Get`, `Exists`, `List`, `GetDetail`, `ResolveManifest`, `ResolveFoundManifest` (for a member of a collection, never clones), `ResolveCatalogued`, `Add` (resolves the selector via manifold), `AddDependency`, `Adopt`, `AdoptInstalled` (declared installed state, admitted against the selector), `Remove`, `CheckAvailable`, `TargetUnmoved`, `RefreshToTarget`, `Advance`, `MarkInstalled` / `MarkUninstalled` / `MarkLastUsed`, `MeasureUsage` (the vault's count of an installed row's folder, stores nothing), `AdmitWorkDirMove` / `MoveWorkDir` (the folder to another version), `HoldBadgeWhile`, `CheckInstalledVersions`, `WatchVersions` / `StopWatchingVersions` (the periodic version check, `arrows.version_check_interval`, started by `app.Container.Start` and stopped first on shutdown), and event hooks (`OnArrowAdded`, `OnArrowUpdated`, `OnArrowRemoved`). Read the interface in `internal/app/repositories/arrow/arrow.go`.
+Injected into usecases. Methods include: `Get`, `Exists`, `List`, `GetDetail`, `ResolveManifest`, `ResolveFoundManifest` (for a member of a collection, never clones), `ResolveCatalogued`, `Add` (resolves the selector via manifold), `AddDependency`, `ResolveRelease`, `Save` (a whole row, for a switch), `Adopt`, `AdoptInstalled` (declared installed state, admitted against the selector), `Remove`, `CheckAvailable`, `TargetUnmoved`, `RefreshToTarget`, `Advance`, `MarkInstalled` / `MarkUninstalled` / `MarkLastUsed`, `MeasureUsage` (the vault's count of an installed row's folder, stores nothing), `AdmitWorkDirMove` / `MoveWorkDir` (the folder to another version), `HoldBadgeWhile`, `CheckInstalledVersions`, `WatchVersions` / `StopWatchingVersions` (the periodic version check, `arrows.version_check_interval`, started by `app.Container.Start` and stopped first on shutdown), and event hooks (`OnArrowAdded`, `OnArrowUpdated`, `OnArrowRemoved`). Read the interface in `internal/app/repositories/arrow/arrow.go`.
 
 **Do NOT:** call `asynx.Send` directly from usecases, read `domain.Arrow` from Asynx directly.
 
@@ -570,7 +570,7 @@ Injected into usecases. Methods include: `GetState`, `GetRuntime`, `BeginInstall
 
 ### 15.14 Runtime verbs + update bracket — `app/repositories/lifecycle`
 
-Injected into usecases. Methods: `Install` (with dependencies), `Uninstall`, `Execute`, `Update`, `Switch` (to another selector, keeping the folder), `Stop`, `Reset`, `Recheck` (PATCH re-check / catalog advance), `Settling`, `HoldBadge`, `Drain`, `Start` (subscribes its `runtime.ended` reaction; called by `repositories.New` through `wireLifecycle`). Read the interface in `internal/app/repositories/lifecycle/lifecycle.go`.
+Injected into usecases. Methods: `Install` (with dependencies), `Uninstall`, `Execute`, `Update`, `Switch` (to another selector: the new name, then an update), `Stop`, `Reset`, `Recheck` (PATCH re-check / catalog advance), `Settling`, `HoldBadge`, `Drain`, `Start` (subscribes its `runtime.ended` reaction; called by `repositories.New` through `wireLifecycle`). Read the interface in `internal/app/repositories/lifecycle/lifecycle.go`.
 
 **Do NOT:** orchestrate runtime verbs, take per-row locks or start goroutines in usecases; import the arrow, runtime or graph repository packages from `lifecycle` (declare the interface it needs in `lifecycle.go`).
 

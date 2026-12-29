@@ -3,16 +3,20 @@ package switching_test
 import (
 	"context"
 	"errors"
+	"maps"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/commits"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/switching"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
 const (
@@ -20,7 +24,12 @@ const (
 	nightly = domain.Namespace("github.com/user/app@nightly")
 )
 
-var errBroken = errors.New("broken")
+var (
+	errBroken  = errors.New("broken")
+	installed  = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	oldRelease = domain.Resolved{Ref: "v1.0.0", Commit: "c1", Fingerprint: "c1"}
+	newRelease = domain.Available{Ref: "nightly", Commit: "c2"}
+)
 
 type arrows struct {
 	mocks.MockArrow
@@ -37,49 +46,66 @@ type dependents struct {
 	*world
 }
 
+type updates struct {
+	bracket.Updater
+	*world
+}
+
 type world struct {
-	deps.Deps
-
-	rows    map[domain.Namespace]*domain.Arrow
-	states  map[domain.Namespace]domain.ArrowState
-	files   map[domain.Namespace]bool
-	fails   map[string]error
-	needing []domain.Namespace
-	offered *domain.Arrow
-	ended   chan domainRuntime.ArrowRuntime
-	calls   []string
-
-	unreadable string
-	answers    map[string]string
-	commits    commits.Commits
-	targets    bracket.Targets
+	rows     map[domain.Namespace]domain.Arrow
+	runtimes map[domain.Namespace]domainRuntime.ArrowRuntime
+	files    map[domain.Namespace]string
+	offered  domain.Arrow
+	fails    map[string]error
+	needing  []domain.Namespace
+	calls    []string
+	asked    map[string]string
+	commits  commits.Commits
+	targets  bracket.Targets
+	switcher switching.Switcher
+	onUpdate func()
 }
 
 func newWorld(
 	state domain.ArrowState,
 ) *world {
-	return &world{
-		rows:    map[domain.Namespace]*domain.Arrow{stable: runnable(stable)},
-		states:  map[domain.Namespace]domain.ArrowState{stable: state},
-		files:   map[domain.Namespace]bool{stable: true},
+	w := &world{
+		rows:     map[domain.Namespace]domain.Arrow{stable: installedRow()},
+		runtimes: map[domain.Namespace]domainRuntime.ArrowRuntime{stable: ranOnce(stable, state)},
+		files:    map[domain.Namespace]string{stable: "mine"},
+		offered: domain.Arrow{
+			Namespace: nightly, SelectorKind: domain.SelectorPointerChannel,
+			Resolved: domain.Resolved{Ref: newRelease.Ref, Commit: newRelease.Commit},
+			Targets:  map[domain.OS]domain.Target{domain.CurrentOS(): {}},
+		},
 		fails:   map[string]error{},
-		offered: runnable(nightly),
-		ended:   make(chan domainRuntime.ArrowRuntime, 1),
 		commits: commits.New(),
 		targets: bracket.NewTargets(),
 	}
+	w.restart()
+	return w
 }
 
-func runnable(
-	ns domain.Namespace,
-) *domain.Arrow {
-	return &domain.Arrow{
-		Namespace: ns,
-		Variables: []domain.Variable{{Name: "GREETING", Default: "hello"}, {Name: "PLACE", Default: "here"}, {Name: "KEY"}},
-		Targets: map[domain.OS]domain.Target{domain.CurrentOS(): {
-			Lifecycle: domain.TargetLifecycle{Install: domainStep.StepList{domainStep.RunStep{}}},
-		}},
+func installedRow() domain.Arrow {
+	return domain.Arrow{
+		Namespace: stable, SelectorKind: domain.SelectorOrderedChannel, Resolved: oldRelease,
+		InstalledAt: installed, UserInstalled: true, Available: &domain.Available{Ref: "v1.1.0", Commit: "c9"},
+		Netbridge: []netbridge.PortDef{{Name: "api"}},
 	}
+}
+
+func ranOnce(
+	ns domain.Namespace,
+	state domain.ArrowState,
+) domainRuntime.ArrowRuntime {
+	return domainRuntime.ArrowRuntime{Ref: ns, State: state, LastReturn: &domainRuntime.Return{
+		Method: domain.MethodExecute, Variables: map[string]string{"GREETING": "ahoy", "api": "9310"},
+	}}
+}
+
+func (w *world) restart() {
+	w.switcher = switching.New(&arrows{world: w}, &runtimes{world: w}, &dependents{world: w},
+		w.targets, w.commits, &updates{world: w}, func(context.Context) error { return w.did("finish removals") })
 }
 
 func (w *world) did(
@@ -89,14 +115,41 @@ func (w *world) did(
 	return w.fails[call]
 }
 
+func (w *world) ask(
+	ctx context.Context,
+	selector string,
+	vars map[string]string,
+) (domain.Namespace, bool, error) {
+	return w.switcher.Switch(ctx, stable, selector, vars)
+}
+
+func (w *world) snapshot() (map[domain.Namespace]domain.Arrow, map[domain.Namespace]string) {
+	return maps.Clone(w.rows), maps.Clone(w.files)
+}
+
+func (w *world) begins(
+	t *testing.T,
+) {
+	t.Helper()
+	row, updating, err := w.ask(t.Context(), "nightly", map[string]string{"PLACE": "sea"})
+	require.NoError(t, err)
+	require.True(t, updating)
+	require.Equal(t, nightly, row)
+}
+
+func (w *world) ends(
+	outcome domainRuntime.ExecutionOutcome,
+) {
+	w.runtimes[nightly] = domainRuntime.ArrowRuntime{Ref: nightly, State: domain.ArrowStateReady, LastReturn: &domainRuntime.Return{
+		Method: domain.MethodUpdate, Outcome: outcome, Variables: map[string]string{"GREETING": "ahoy", "api": "9311"},
+	}}
+}
+
 func (w *arrows) ResolveCatalogued(
 	_ context.Context,
 	ns domain.Namespace,
 ) (domain.Namespace, error) {
-	if err := w.fails["resolve "+ns.Ref()]; err != nil {
-		return "", err
-	}
-	if w.rows[ns] == nil {
+	if _, ok := w.rows[ns]; !ok {
 		return "", apperrors.ErrNotFound
 	}
 	return ns, nil
@@ -106,7 +159,21 @@ func (w *arrows) Get(
 	_ context.Context,
 	ns domain.Namespace,
 ) (*domain.Arrow, error) {
-	return w.rows[ns], w.fails["get "+ns.Ref()]
+	if err := w.fails["get "+ns.Ref()]; err != nil {
+		return nil, err
+	}
+	row, ok := w.rows[ns]
+	if !ok {
+		return nil, apperrors.ErrNotFound
+	}
+	return &row, nil
+}
+
+func (w *arrows) ResolveRelease(
+	context.Context,
+	domain.Namespace,
+) (*domain.Arrow, error) {
+	return &w.offered, w.fails["resolve"]
 }
 
 func (w *arrows) Add(
@@ -116,10 +183,23 @@ func (w *arrows) Add(
 	if err := w.did("add " + ns.Ref()); err != nil {
 		return err
 	}
-	if w.rows[ns] == nil {
+	if _, ok := w.rows[ns]; !ok {
 		w.rows[ns] = w.offered
 	}
-	w.fails[w.unreadable] = errBroken
+	return nil
+}
+
+func (w *arrows) Save(
+	ctx context.Context,
+	row domain.Arrow,
+) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err := w.did("save " + row.Namespace.Ref()); err != nil {
+		return err
+	}
+	w.rows[row.Namespace] = row
 	return nil
 }
 
@@ -136,11 +216,14 @@ func (w *arrows) Remove(
 }
 
 func (w *arrows) AdmitWorkDirMove(
-	context.Context,
-	domain.Namespace,
-	domain.Namespace,
+	_ context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
 ) error {
-	return w.fails["folders"]
+	if w.files[from] != "" && w.files[to] != "" {
+		return apperrors.ErrAlreadyExists
+	}
+	return nil
 }
 
 func (w *arrows) MoveWorkDir(
@@ -148,11 +231,13 @@ func (w *arrows) MoveWorkDir(
 	from domain.Namespace,
 	to domain.Namespace,
 ) error {
-	if err := w.did("move " + from.Ref() + " " + to.Ref()); err != nil {
+	if err := w.did("move to " + to.Ref()); err != nil {
 		return err
 	}
-	w.files[to] = w.files[to] || w.files[from]
-	delete(w.files, from)
+	if w.files[from] != "" {
+		w.files[to] = w.files[from]
+		delete(w.files, from)
+	}
 	return nil
 }
 
@@ -160,21 +245,50 @@ func (w *runtimes) GetState(
 	_ context.Context,
 	ns domain.Namespace,
 ) (domain.ArrowState, error) {
-	return w.states[ns], w.fails["state "+ns.Ref()]
+	return w.runtimes[ns].State, w.fails["state "+ns.Ref()]
 }
 
-func (w *runtimes) ListenEnded(
-	context.Context,
-	domain.Namespace,
-) (<-chan domainRuntime.ArrowRuntime, func(), error) {
-	return w.ended, func() {}, w.fails["listen"]
+func (w *runtimes) GetRuntime(
+	_ context.Context,
+	ns domain.Namespace,
+) (*domainRuntime.ArrowRuntime, error) {
+	if err := w.fails["runtime "+ns.Ref()]; err != nil {
+		return nil, err
+	}
+	rt, ok := w.runtimes[ns]
+	if !ok {
+		return nil, nil
+	}
+	return &rt, nil
+}
+
+func (w *runtimes) Inherit(
+	_ context.Context,
+	rt domainRuntime.ArrowRuntime,
+) error {
+	if err := w.did("inherit " + rt.Ref.Ref()); err != nil {
+		return err
+	}
+	w.runtimes[rt.Ref] = rt
+	return nil
 }
 
 func (w *runtimes) Forget(
 	_ context.Context,
 	ns domain.Namespace,
 ) error {
-	return w.did("forget " + ns.Ref())
+	if err := w.did("forget " + ns.Ref()); err != nil {
+		return err
+	}
+	delete(w.runtimes, ns)
+	return nil
+}
+
+func (w *runtimes) ReconcileVersionBadge(
+	_ context.Context,
+	ns domain.Namespace,
+) error {
+	return w.did("badge " + ns.Ref())
 }
 
 func (w *dependents) GetDependents(
@@ -184,51 +298,19 @@ func (w *dependents) GetDependents(
 	return w.needing, w.fails["dependents"]
 }
 
-func (w *world) Install(
+func (w *updates) UpdateTo(
 	_ context.Context,
 	ns domain.Namespace,
+	target domain.Available,
 	vars map[string]string,
-) (bool, error) {
-	w.answers = vars
-	if err := w.did("install " + ns.Ref()); err != nil {
-		return false, err
-	}
-	return w.targets.Pending(ns), nil
-}
-
-func (w *world) Uninstall(
-	_ context.Context,
-	ns domain.Namespace,
-	_ map[string]string,
 ) error {
-	return w.did("uninstall " + ns.Ref())
-}
-
-func (w *world) endsUninstall(
-	outcome domainRuntime.ExecutionOutcome,
-) {
-	state := domain.ArrowStateReady
-	if outcome == domainRuntime.ExecutionOutcomeSuccess {
-		state = domain.ArrowStateAbsent
+	w.asked = vars
+	if w.onUpdate != nil {
+		w.onUpdate()
 	}
-	w.ended <- domainRuntime.ArrowRuntime{Ref: stable, State: state, LastReturn: &domainRuntime.Return{
-		Method:    domain.MethodUninstall,
-		Outcome:   outcome,
-		Variables: map[string]string{"GREETING": "ahoy", "PLACE": "here", "KEY": "secret", "REF": "v1", "api": "9310"},
-	}}
-}
-
-func (w *world) switcher(
-	arrow switching.Arrow,
-	verbs deps.Deps,
-) switching.Switcher {
-	return switching.New(arrow, &runtimes{world: w}, &dependents{world: w}, w.targets, w.commits, verbs)
-}
-
-func (w *world) ask(
-	ctx context.Context,
-	selector string,
-	vars map[string]string,
-) (domain.Namespace, bool, error) {
-	return w.switcher(&arrows{world: w}, w).Switch(ctx, stable, selector, vars)
+	if err := w.did("update " + ns.Ref() + " to " + target.Ref); err != nil {
+		return err
+	}
+	w.runtimes[ns] = domainRuntime.ArrowRuntime{Ref: ns, State: domain.ArrowStateUpdating}
+	return nil
 }

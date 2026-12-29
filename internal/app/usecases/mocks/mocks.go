@@ -14,6 +14,14 @@ import (
 )
 
 type MockArrow struct {
+	ResolveReleaseFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error)
+	SaveFn func(
+		ctx context.Context,
+		row domain.Arrow,
+	) error
 	AdmitWorkDirMoveFn func(
 		ctx context.Context,
 		from domain.Namespace,
@@ -507,6 +515,10 @@ func (m *MockArrow) OnArrowRemoved(
 }
 
 type MockRuntime struct {
+	InheritFn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	) error
 	BeginInstallFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -1466,9 +1478,39 @@ func (m *MockLifecycle) Switch(
 	ns domain.Namespace,
 	selector string,
 	vars map[string]string,
-) (row domain.Namespace, installing bool, err error) {
+) (row domain.Namespace, updating bool, err error) {
 	if m.SwitchFn != nil {
 		return m.SwitchFn(ctx, ns, selector, vars)
 	}
 	return ns.WithRef(selector), false, nil
+}
+
+func (m *MockArrow) ResolveRelease(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	if m.ResolveReleaseFn != nil {
+		return m.ResolveReleaseFn(ctx, ns)
+	}
+	return &domain.Arrow{Namespace: ns}, nil
+}
+
+func (m *MockArrow) Save(
+	ctx context.Context,
+	row domain.Arrow,
+) error {
+	if m.SaveFn != nil {
+		return m.SaveFn(ctx, row)
+	}
+	return nil
+}
+
+func (m *MockRuntime) Inherit(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) error {
+	if m.InheritFn != nil {
+		return m.InheritFn(ctx, rt)
+	}
+	return nil
 }

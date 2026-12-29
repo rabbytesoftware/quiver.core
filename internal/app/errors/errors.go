@@ -23,6 +23,7 @@ var (
 	ErrUnauthorized         = errors.New("unauthorized")
 	ErrChannelNotFound      = errors.New("channel not found")
 	ErrNoSurface            = errors.New("arrow has no open surface")
+	ErrFolderInUse          = errors.New("the folder of this arrow can't be moved; close every program that runs in it and try again")
 
 	ErrStateUnreadable = errors.New("the state of this arrow can't be read; remove the arrow and add it again")
 )

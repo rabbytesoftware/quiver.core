@@ -5,13 +5,17 @@ package switching_test
 import (
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/suite"
 
+	dto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/tests/kit"
@@ -46,12 +50,16 @@ netbridge:
     required: true
 targets:
   "*":
+    expose:
+      cli:
+        - name: switched
+          path: "${INSTALL_PATH}/switched"
     tools:
       - quiver.test/quiver-test/tool-a@v1
     lifecycle:
       install:
         - type: run
-          command: echo "${GREETING} ${api}" > "${WORKDIR}/installed-${REF}"
+          command: echo "${REF}" > "${WORKDIR}/switched"; echo "${GREETING} ${api}" > "${WORKDIR}/installed-${REF}"
           title: Install
           timeout: 10s
           exit_on_failure: true
@@ -69,6 +77,56 @@ targets:
           exit_on_failure: false
 `
 )
+
+const (
+	updating = `      update:
+        - type: run
+          command: echo "${REF}" > "${WORKDIR}/switched"; echo "${GREETING} ${api}" > "${WORKDIR}/updated-${REF}"
+          title: Update
+          timeout: 10s
+          exit_on_failure: true
+`
+	unreachable = `      update:
+        - type: fetch
+          title: Download
+          url: http://127.0.0.1:1/app
+          to: ${WORKDIR}/switched
+          timeout: 5s
+          exit_on_failure: true
+`
+	needy = `      update:
+        - type: run
+          command: echo "${KEY}"
+          title: Update
+          timeout: 10s
+          exit_on_failure: true
+`
+	endingItsClient = `      update:
+        - type: run
+          command: kill "${CLIENT}"
+          title: End the client
+          timeout: 10s
+          exit_on_failure: true
+`
+	held = `      update:
+        - type: run
+          command: echo begun > "${BEGUN}"; read line < "${LET_GO}"
+          title: Update
+          timeout: 120s
+          exit_on_failure: true
+`
+)
+
+func withUpdate(
+	steps string,
+	variables ...string,
+) []byte {
+	content := strings.Replace(manifest, "      uninstall:\n", steps+"      uninstall:\n", 1)
+	for _, name := range variables {
+		content = strings.Replace(content, "netbridge:\n", "  - name: "+name+"\n    description: test\n    type: string\nnetbridge:\n", 1)
+	}
+	return []byte(content)
+}
 
 func TestMain(m *testing.M) { kit.Main(m) }
 
@@ -133,22 +191,143 @@ func (s *SwitchingSuite) assertFile(
 	s.Equal(want, string(got))
 }
 
-func (s *SwitchingSuite) TestSwitch_AnInstalledArrow_KeepsItsFolder() {
-	stable, beta := s.released([]byte(manifest))
+func (s *SwitchingSuite) waitSettled(
+	tc *kit.TypedClient,
+	ns string,
+	ref string,
+) dto.ArrowDetailDTO {
+	return kit.WaitForDetail(s.T(), tc, ns, "installed at "+ref, wait, func(d dto.ArrowDetailDTO, status int) bool {
+		return status == http.StatusOK && d.State == string(domain.ArrowStateReady) && d.ResolvedRef == ref
+	})
+}
+
+func (s *SwitchingSuite) command(
+	env *kit.Env,
+) string {
+	bin, err := paths.BinAt(env.Home)
+	s.Require().NoError(err)
+	return filepath.Join(bin, "switched")
+}
+
+func (s *SwitchingSuite) assertOldVersion(
+	env *kit.Env,
+	tc *kit.TypedClient,
+	stable string,
+	beta string,
+) {
+	s.waitSettled(tc, stable, "v1.0.0")
+	kit.WaitForList(s.T(), tc, "the new name gone", wait, func(rows []dto.ArrowListItemDTO, _ int) bool {
+		return !slices.ContainsFunc(rows, func(row dto.ArrowListItemDTO) bool {
+			return slices.ContainsFunc(row.Versions, func(version dto.InstalledVersionItemDTO) bool { return version.Ref == "beta" })
+		})
+	})
+	s.assertGone(tc, env, beta)
+	s.assertFile(filepath.Join(s.folder(env, stable), "save"), "kept")
+	s.assertFile(s.command(env), "v1.0.0\n")
+	s.Equal(http.StatusAccepted, tc.Execute(stable, "execute", nil))
+}
+
+func (s *SwitchingSuite) TestSwitch_AnInstalledArrow_KeepsWhatIsThePersons() {
+	testCases := []struct {
+		name string
+		next []byte
+		ran  string
+	}{
+		{name: "with update steps", next: withUpdate(updating), ran: "updated-v2.0.0-beta.1"},
+		{name: "without update steps", next: []byte(manifest), ran: "installed-v2.0.0-beta.1"},
+	}
+	for _, tc := range testCases {
+		s.Run(tc.name, func() {
+			stable, beta := s.released(tc.next)
+			env := s.NewEnv()
+			client := env.TypedClient(s.T())
+			s.install(env, client, stable, map[string]string{"GREETING": "ahoy"})
+
+			row, status := client.Switch(stable, "beta", nil)
+
+			s.Require().Equal(http.StatusAccepted, status)
+			s.Equal(beta, row)
+			detail := s.waitSettled(client, beta, "v2.0.0-beta.1")
+			s.True(detail.UserInstalled)
+			s.assertGone(client, env, stable)
+			s.assertFile(filepath.Join(s.folder(env, beta), "save"), "kept")
+			s.assertFile(filepath.Join(s.folder(env, beta), tc.ran), "ahoy 9310\n")
+			s.assertFile(s.command(env), "v2.0.0-beta.1\n")
+			s.NotContains(env.StateHistory(tool), string(domain.ArrowStateUninstalling))
+			s.NotContains(env.StateHistory(stable), string(domain.ArrowStateUninstalling))
+			env.Close()
+		})
+	}
+}
+
+func (s *SwitchingSuite) TestSwitch_ADownloadThatFails_BringsTheOldVersionBack() {
+	stable, beta := s.released(withUpdate(unreachable))
 	env := s.NewEnv()
 	tc := env.TypedClient(s.T())
 	s.install(env, tc, stable, map[string]string{"GREETING": "ahoy"})
 
-	row, status := tc.Switch(stable, "beta", nil)
+	_, status := tc.Switch(stable, "beta", nil)
 
 	s.Require().Equal(http.StatusAccepted, status)
-	s.Equal(beta, row)
-	env.WaitForState(s.T(), beta, domain.ArrowStateReady, wait)
+	back := kit.WaitForDetail(s.T(), tc, stable, "the old name with the failed run", wait, func(d dto.ArrowDetailDTO, status int) bool {
+		return status == http.StatusOK && d.LastReturn != nil && d.LastReturn.Method == domain.MethodUpdate
+	})
+	s.Equal("failed", back.LastReturn.Outcome)
+	s.assertOldVersion(env, tc, stable, beta)
+}
+
+func (s *SwitchingSuite) TestSwitch_AValueThatIsMissing_BringsTheOldVersionBack() {
+	stable, beta := s.released(withUpdate(needy, "KEY"))
+	env := s.NewEnv()
+	tc := env.TypedClient(s.T())
+	s.install(env, tc, stable, nil)
+
+	_, status := tc.Switch(stable, "beta", nil)
+
+	s.Equal(http.StatusUnprocessableEntity, status)
+	s.assertOldVersion(env, tc, stable, beta)
+}
+
+func (s *SwitchingSuite) TestSwitch_ARunThatEndsItsOwnClient_GoesOn() {
+	stable, beta := s.released(withUpdate(endingItsClient, "CLIENT"))
+	env := s.NewEnv()
+	tc := env.TypedClient(s.T())
+	s.install(env, tc, stable, nil)
+	client := exec.Command("sleep", "600")
+	s.Require().NoError(client.Start())
+
+	_, status := tc.Switch(stable, "beta", map[string]string{"CLIENT": strconv.Itoa(client.Process.Pid)})
+
+	s.Require().Equal(http.StatusAccepted, status)
+	s.Require().Error(client.Wait())
+	s.waitSettled(tc, beta, "v2.0.0-beta.1")
 	s.assertGone(tc, env, stable)
-	s.assertFile(filepath.Join(s.folder(env, beta), "save"), "kept")
-	s.assertFile(filepath.Join(s.folder(env, beta), "installed-v1.0.0"), "ahoy 9310\n")
-	s.assertFile(filepath.Join(s.folder(env, beta), "installed-v2.0.0-beta.1"), "ahoy 9310\n")
-	s.NotContains(env.StateHistory(tool), string(domain.ArrowStateUninstalling))
+}
+
+func (s *SwitchingSuite) TestSwitch_EachKindOfSelectorToEachOther() {
+	storer := kit.BuildTaggedRepo(s.T(), "v1.0.0", []byte(manifest))
+	commit := kit.TagCommit(s.T(), storer, "v1.0.0")
+	kit.AddTaggedCommitToRepo(s.T(), storer, "v2.0.0", append([]byte(manifest), "# two\n"...))
+	s.Repos.Set(key, storer)
+	s.T().Cleanup(func() { s.Repos.Delete(key) })
+	const channel, branch, tag = "stable", "master", "v1.0.0"
+	refs := map[string]string{channel: "v2.0.0", branch: branch, tag: tag, commit: commit}
+	env := s.NewEnv()
+	tc := env.TypedClient(s.T())
+	at := kit.NSFor(key, channel)
+	s.install(env, tc, at, nil)
+
+	for _, selector := range []string{
+		branch, channel, tag, channel, commit, branch, tag, branch, commit, tag, commit, channel,
+	} {
+		row, status := tc.Switch(at, selector, nil)
+		s.Require().Equal(http.StatusAccepted, status, "%s to %s", at, selector)
+		s.Equal(kit.NSFor(key, selector), row)
+		s.waitSettled(tc, row, refs[selector])
+		s.assertGone(tc, env, at)
+		s.assertFile(filepath.Join(s.folder(env, row), "save"), "kept")
+		at = row
+	}
 }
 
 func (s *SwitchingSuite) TestSwitch_AnArrowOthersNeed_IsRefusedAndKept() {
@@ -178,38 +357,35 @@ func (s *SwitchingSuite) TestSwitch_AVersionThatIsNotThere_LosesNothing() {
 	s.assertFile(filepath.Join(s.folder(env, stable), "save"), "kept")
 }
 
-func (s *SwitchingSuite) TestSwitch_CoreEndsDuringTheUninstall_IsFinishedByAskingAgain() {
-	home, held := s.T().TempDir(), kit.NewHeldStep(s.T())
-	stable, beta := s.released([]byte(manifest))
+func (s *SwitchingSuite) TestSwitch_CoreEndsDuringTheUpdate_LeavesTheFolderAtTheNewName() {
+	home, step := s.T().TempDir(), kit.NewHeldStep(s.T())
+	stable, beta := s.released(withUpdate(held))
 	before := s.NewEnvWithHome(home)
 	tc := before.TypedClient(s.T())
-	s.install(before, tc, stable, held.Vars())
-	s.Require().Equal(http.StatusCreated, tc.Add(beta))
-	s.Require().Equal(http.StatusAccepted, tc.Uninstall(stable, nil))
-	held.WaitBegun(s.T())
+	s.install(before, tc, stable, nil)
+	_, status := tc.Switch(stable, "beta", step.Vars())
+	s.Require().Equal(http.StatusAccepted, status)
+	step.WaitBegun(s.T())
 	before.CloseCrashing()
 
 	after := s.NewEnvWithHome(home)
-	after.WaitForState(s.T(), stable, domain.ArrowStateAbsent, wait)
+	after.WaitForState(s.T(), beta, domain.ArrowStateAbsent, wait)
 	tc = after.TypedClient(s.T())
-	row, status := tc.Switch(stable, "beta", nil)
 
-	s.Require().Equal(http.StatusOK, status)
-	s.Equal(beta, row)
 	s.assertGone(tc, after, stable)
 	s.assertFile(filepath.Join(s.folder(after, beta), "save"), "kept")
 	s.Equal(http.StatusAccepted, tc.Install(beta, nil))
 	after.WaitForState(s.T(), beta, domain.ArrowStateReady, wait)
 }
 
-func (s *SwitchingSuite) TestSwitch_CoreEndsBeforeTheUninstall_IsFinishedByAskingAgain() {
+func (s *SwitchingSuite) TestSwitch_ANameThatIsInTheLibrary_IsUsed() {
 	home := s.T().TempDir()
 	stable, beta := s.released([]byte(manifest))
 	before := s.NewEnvWithHome(home)
 	tc := before.TypedClient(s.T())
 	s.install(before, tc, stable, nil)
 	s.Require().Equal(http.StatusCreated, tc.Add(beta))
-	before.CloseCrashing()
+	before.Close()
 
 	after := s.NewEnvWithHome(home)
 	tc = after.TypedClient(s.T())

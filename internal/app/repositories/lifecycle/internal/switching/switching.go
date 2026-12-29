@@ -4,23 +4,31 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
+	"log/slog"
+	"maps"
+	"sync"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/commits"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/switching/internal/exchange"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-const switchTimeout = time.Hour
-
 type Arrow interface {
-	deps.Arrow
+	bracket.Arrow
+	ResolveRelease(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error)
 	Add(
 		ctx context.Context,
 		ns domain.Namespace,
+	) error
+	Save(
+		ctx context.Context,
+		row domain.Arrow,
 	) error
 	Remove(
 		ctx context.Context,
@@ -40,7 +48,18 @@ type Arrow interface {
 
 type Runtime interface {
 	bracket.Runtime
-	deps.Runtime
+	GetRuntime(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error)
+	Inherit(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	) error
+	ReconcileVersionBadge(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 }
 
 type Switcher interface {
@@ -49,16 +68,30 @@ type Switcher interface {
 		ns domain.Namespace,
 		selector string,
 		vars map[string]string,
-	) (row domain.Namespace, installing bool, err error)
+	) (row domain.Namespace, updating bool, err error)
+	Ended(
+		ctx context.Context,
+		ns domain.Namespace,
+		succeeded bool,
+	) (isSwitchedBack bool)
+}
+
+type wayBack struct {
+	old   domain.Arrow
+	known *domain.Arrow
 }
 
 type switcher struct {
-	arrow   Arrow
-	runtime Runtime
-	graph   deps.Graph
-	targets bracket.Targets
-	commits commits.Commits
-	deps    deps.Deps
+	arrow          Arrow
+	runtime        Runtime
+	graph          deps.Graph
+	targets        bracket.Targets
+	commits        commits.Commits
+	updater        bracket.Updater
+	finishRemovals func(ctx context.Context) error
+
+	mu       sync.Mutex
+	waysBack map[domain.Namespace]wayBack
 }
 
 func New(
@@ -67,9 +100,13 @@ func New(
 	graph deps.Graph,
 	targets bracket.Targets,
 	inFlight commits.Commits,
-	verbs deps.Deps,
+	updater bracket.Updater,
+	finishRemovals func(ctx context.Context) error,
 ) Switcher {
-	return &switcher{arrow: arrow, runtime: runtime, graph: graph, targets: targets, commits: inFlight, deps: verbs}
+	return &switcher{
+		arrow: arrow, runtime: runtime, graph: graph, targets: targets, commits: inFlight,
+		updater: updater, finishRemovals: finishRemovals, waysBack: map[domain.Namespace]wayBack{},
+	}
 }
 
 func (s *switcher) Switch(
@@ -77,7 +114,7 @@ func (s *switcher) Switch(
 	ns domain.Namespace,
 	selector string,
 	vars map[string]string,
-) (row domain.Namespace, installing bool, err error) {
+) (row domain.Namespace, updating bool, err error) {
 	from, err := s.arrow.ResolveCatalogued(ctx, ns)
 	if err != nil {
 		return "", false, fmt.Errorf("switch: %w", err)
@@ -86,51 +123,47 @@ func (s *switcher) Switch(
 		return "", false, fmt.Errorf("switch: %s is settling: %w", from, apperrors.ErrStateViolation)
 	}
 	defer s.commits.Done(from)
-	lasting, cancel := s.commits.Bound(context.WithoutCancel(ctx), switchTimeout)
-	defer cancel()
-
-	release, err := s.targets.Open(ctx, from)
-	if err != nil {
-		return "", false, fmt.Errorf("switch: %w", err)
-	}
-	old, next, installed, added, err := s.register(ctx, from, from.WithRef(selector))
-	if err != nil {
-		release()
-		return "", false, fmt.Errorf("switch %s: %w", from, err)
-	}
-	row = next.Namespace
-	arrived := s.targets.Put(row, domain.Available{Ref: next.Resolved.Ref, Commit: next.Resolved.Commit})
-	defer arrived()
-	lastRun, err := s.leave(lasting, from, next, installed, added)
-	release()
-	if err == nil && installed {
-		installing, err = s.deps.Install(lasting, row, exchange.Answers(old, next, lastRun, vars))
-	}
+	row, updating, err = s.change(ctx, from, selector, vars)
 	if err != nil {
 		return "", false, fmt.Errorf("switch %s: %w", from, err)
 	}
-	return row, installing, nil
+	return row, updating, nil
 }
 
-func (s *switcher) register(
+func (s *switcher) change(
 	ctx context.Context,
 	from domain.Namespace,
-	to domain.Namespace,
-) (old, next *domain.Arrow, installed, added bool, err error) {
-	if old, err = s.arrow.Get(ctx, from); err != nil {
-		return nil, nil, false, false, err
+	selector string,
+	vars map[string]string,
+) (row domain.Namespace, updating bool, err error) {
+	release, err := s.targets.Open(ctx, from)
+	if err != nil {
+		return "", false, err
 	}
-	if installed, err = s.admit(ctx, from); err != nil {
-		return nil, nil, false, false, err
+	defer release()
+	old, err := s.arrow.Get(ctx, from)
+	if err != nil {
+		return "", false, err
 	}
-	if added, err = s.admitName(ctx, from, to); err != nil {
-		return nil, nil, false, false, err
+	installed, err := s.admit(ctx, from)
+	if err != nil {
+		return "", false, err
 	}
-	if err = s.arrow.Add(ctx, to); err != nil {
-		return nil, nil, false, false, err
+	next, err := s.arrow.ResolveRelease(ctx, from.WithRef(selector))
+	if err != nil {
+		return "", false, err
 	}
-	next, err = s.arrow.Get(ctx, to)
-	return old, next, installed, added, err
+	known, isResumed, err := s.admitName(ctx, old, next.Namespace)
+	if err != nil {
+		return "", false, err
+	}
+	if installed || isResumed {
+		return next.Namespace, true, s.update(ctx, *old, next, known, vars)
+	}
+	if err := s.arrow.Add(ctx, next.Namespace); err != nil {
+		return "", false, err
+	}
+	return next.Namespace, false, s.rename(context.WithoutCancel(ctx), from, next.Namespace, nil, known)
 }
 
 func (s *switcher) admit(
@@ -141,8 +174,7 @@ func (s *switcher) admit(
 	if err != nil {
 		return false, err
 	}
-	installed = state == domain.ArrowStateReady || state == domain.ArrowStateOutdated
-	if !installed && !isAbsent(state) {
+	if !isAtRest(state) && !isAbsent(state) {
 		return false, apperrors.NewStateViolation("switch", string(state))
 	}
 	dependents, err := s.graph.GetDependents(ctx, from)
@@ -152,29 +184,13 @@ func (s *switcher) admit(
 	if len(dependents) > 0 {
 		return false, apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, dependents)
 	}
-	return installed, nil
+	return isAtRest(state), nil
 }
 
-func (s *switcher) admitName(
-	ctx context.Context,
-	from domain.Namespace,
-	to domain.Namespace,
-) (isNew bool, err error) {
-	known, err := s.arrow.ResolveCatalogued(ctx, to)
-	if errors.Is(err, apperrors.ErrNotFound) {
-		return true, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	state, err := s.runtime.GetState(ctx, known)
-	if err != nil {
-		return false, err
-	}
-	if known == from || !isAbsent(state) {
-		return false, fmt.Errorf("%s: %w", known, apperrors.ErrAlreadyExists)
-	}
-	return false, s.arrow.AdmitWorkDirMove(ctx, from, known)
+func isAtRest(
+	state domain.ArrowState,
+) bool {
+	return state == domain.ArrowStateReady || state == domain.ArrowStateOutdated
 }
 
 func isAbsent(
@@ -183,61 +199,161 @@ func isAbsent(
 	return state == "" || state == domain.ArrowStateAbsent || state == domain.ArrowStateRemoved
 }
 
-func (s *switcher) leave(
+func (s *switcher) admitName(
 	ctx context.Context,
-	from domain.Namespace,
-	next *domain.Arrow,
-	installed bool,
-	added bool,
-) (lastRun map[string]string, err error) {
-	if installed {
-		lastRun, err = s.uninstall(ctx, from, next)
-	}
-	if err != nil && added {
-		err = errors.Join(err, s.arrow.Remove(context.WithoutCancel(ctx), next.Namespace))
+	old *domain.Arrow,
+	to domain.Namespace,
+) (known *domain.Arrow, isResumed bool, err error) {
+	known, err = s.arrow.Get(ctx, to)
+	if errors.Is(err, apperrors.ErrNotFound) {
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	if err := s.runtime.Forget(ctx, from); err != nil {
-		return nil, err
+	state, err := s.runtime.GetState(ctx, to)
+	if err != nil {
+		return nil, false, err
 	}
-	if err := s.arrow.MoveWorkDir(ctx, from, next.Namespace); err != nil {
-		return nil, err
+	isCopy := to != old.Namespace && !old.InstalledAt.IsZero() && known.InstalledAt.Equal(old.InstalledAt)
+	if isCopy && (isAtRest(state) || isAbsent(state)) {
+		return nil, isAtRest(state), nil
 	}
-	return lastRun, s.arrow.Remove(ctx, from)
+	if to == old.Namespace || !isAbsent(state) {
+		return nil, false, fmt.Errorf("%s: %w", to, apperrors.ErrAlreadyExists)
+	}
+	return known, false, s.arrow.AdmitWorkDirMove(ctx, old.Namespace, to)
 }
 
-func (s *switcher) uninstall(
+func (s *switcher) update(
+	ctx context.Context,
+	old domain.Arrow,
+	next *domain.Arrow,
+	known *domain.Arrow,
+	vars map[string]string,
+) error {
+	if _, isCovered := next.Targets[domain.CurrentOS()]; !isCovered {
+		return fmt.Errorf("%s: %w", next.Namespace, apperrors.ErrPlatformNotSupported)
+	}
+	row := old
+	row.Namespace, row.SelectorKind, row.Available = next.Namespace, next.SelectorKind, nil
+	whole := context.WithoutCancel(ctx)
+	if err := s.arrow.Save(whole, row); err != nil {
+		return err
+	}
+	if err := s.rename(whole, old.Namespace, row.Namespace, nil, known); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.waysBack[row.Namespace] = wayBack{old: old, known: known}
+	s.mu.Unlock()
+	target := domain.Available{Ref: next.Resolved.Ref, Commit: next.Resolved.Commit}
+	err := s.updater.UpdateTo(ctx, row.Namespace, target, vars)
+	if err != nil {
+		s.Ended(whole, row.Namespace, false)
+	}
+	return err
+}
+
+func (s *switcher) rename(
 	ctx context.Context,
 	from domain.Namespace,
-	next *domain.Arrow,
-) (lastRun map[string]string, err error) {
-	target, isCovered := next.Targets[domain.CurrentOS()]
-	if !isCovered {
-		return nil, fmt.Errorf("%s: %w", next.Namespace, apperrors.ErrPlatformNotSupported)
+	to domain.Namespace,
+	left *domain.Arrow,
+	known *domain.Arrow,
+) error {
+	if err := s.arrow.MoveWorkDir(ctx, from, to); err != nil {
+		return errors.Join(err, s.putBack(ctx, to, known))
 	}
-	if len(target.Lifecycle.Install) > 0 {
-		err = s.runtime.Forget(ctx, next.Namespace)
+	if err := s.inherit(ctx, from, to); err != nil {
+		return err
 	}
+	if err := s.runtime.Forget(ctx, from); err != nil {
+		return err
+	}
+	return s.putBack(ctx, from, left)
+}
+
+func (s *switcher) putBack(
+	ctx context.Context,
+	ns domain.Namespace,
+	row *domain.Arrow,
+) error {
+	if row == nil {
+		return s.arrow.Remove(ctx, ns)
+	}
+	return s.arrow.Save(ctx, *row)
+}
+
+func (s *switcher) inherit(
+	ctx context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+) error {
+	rt, err := s.runtime.GetRuntime(ctx, from)
+	if err != nil || rt == nil || !isAtRest(rt.State) {
+		return err
+	}
+	row, err := s.arrow.Get(ctx, from)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	ended, stopListening, err := s.runtime.ListenEnded(ctx, from)
-	if err != nil {
-		return nil, fmt.Errorf("listen: %w", err)
+	if err := s.finishRemovals(ctx); err != nil {
+		slog.WarnContext(ctx, "switch: finish what removed arrows left", "ns", to, "err", err)
 	}
-	defer stopListening()
-	if err := s.deps.Uninstall(ctx, from, nil); err != nil {
-		return nil, err
-	}
-	select {
-	case run := <-ended:
-		if run.State != domain.ArrowStateAbsent {
-			return nil, fmt.Errorf("the uninstall of %s did not end well: %w", from, apperrors.ErrStateViolation)
+	next := *rt
+	next.Ref = to
+	if rt.LastReturn != nil {
+		lastRun := *rt.LastReturn
+		lastRun.Variables = maps.Clone(lastRun.Variables)
+		for _, port := range row.Netbridge {
+			delete(lastRun.Variables, port.Name)
 		}
-		return run.LastReturn.Variables, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
+		next.LastReturn = &lastRun
 	}
+	return s.runtime.Inherit(ctx, next)
+}
+
+func (s *switcher) Ended(
+	ctx context.Context,
+	ns domain.Namespace,
+	succeeded bool,
+) (isSwitchedBack bool) {
+	state, err := s.runtime.GetState(ctx, ns)
+	if err == nil && state == domain.ArrowStateUpdating {
+		return false
+	}
+	s.mu.Lock()
+	way, isKnown := s.waysBack[ns]
+	delete(s.waysBack, ns)
+	s.mu.Unlock()
+	if !isKnown || succeeded {
+		return false
+	}
+	if err == nil && isAtRest(state) {
+		err = s.goBack(ctx, ns, way)
+	}
+	if err != nil {
+		slog.ErrorContext(ctx, "switch: the old version keeps the new name", "ns", ns, "old", way.old.Namespace, "err", err)
+	}
+	return err == nil && isAtRest(state)
+}
+
+func (s *switcher) goBack(
+	ctx context.Context,
+	ns domain.Namespace,
+	way wayBack,
+) error {
+	old := way.old.Namespace
+	added, _, err := s.admitName(ctx, &domain.Arrow{Namespace: ns}, old)
+	if err != nil {
+		return err
+	}
+	if err := s.arrow.Save(ctx, way.old); err != nil {
+		return err
+	}
+	if err := s.rename(ctx, ns, old, way.known, added); err != nil {
+		return err
+	}
+	return s.runtime.ReconcileVersionBadge(ctx, old)
 }

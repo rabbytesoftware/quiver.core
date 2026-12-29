@@ -1017,3 +1017,50 @@ func TestUpdater_AwaitSettled(t *testing.T) {
 		})
 	}
 }
+
+func TestUpdater_UpdateTo_BeginsTowardTheGivenRelease(
+	t *testing.T,
+) {
+	const row = domain.Namespace("github.com/user/app@abcdef1")
+	target := domain.Available{Ref: "abcdef1", Commit: "abcdef1"}
+	boom := errors.New("boom")
+	testCases := []struct {
+		name   string
+		getErr error
+		held   bool
+		want   error
+	}{
+		{name: "begun"},
+		{name: "the row can't be read", getErr: boom, want: boom},
+		{name: "the row is held", held: true, want: context.Canceled},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			begun := ""
+			a := &mocks.MockArrow{GetFn: func(context.Context, domain.Namespace) (*domain.Arrow, error) {
+				return &domain.Arrow{Namespace: row}, tc.getErr
+			}}
+			rt := &mocks.MockRuntime{BeginUpdateFn: func(_ context.Context, _ domain.Namespace, vars map[string]string, ref string) error {
+				begun = ref + " " + vars["PLACE"]
+				return nil
+			}}
+			uc := newUC(a, rt, &mocks.MockGraph{})
+			ctx, leave := context.WithCancel(t.Context())
+			defer leave()
+			if tc.held {
+				release, err := uc.targets.Open(ctx, row)
+				require.NoError(t, err)
+				defer release()
+				leave()
+			}
+
+			err := uc.updater.UpdateTo(ctx, row, target, map[string]string{"PLACE": "sea"})
+
+			require.ErrorIs(t, err, tc.want)
+			if tc.want == nil {
+				assert.Equal(t, "abcdef1 sea", begun)
+				assert.True(t, uc.targets.Pending(row))
+			}
+		})
+	}
+}

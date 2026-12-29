@@ -2,8 +2,11 @@ package vault
 
 import (
 	"context"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -1036,4 +1039,46 @@ func TestMoveWorkDir_StoppedWhileLooking_MovesNothing(
 	require.ErrorIs(t, v.MoveWorkDir(ctx, movedFrom, movedTo), context.Canceled)
 
 	assert.Equal(t, "mine", kept(t, v, movedFrom))
+}
+
+func TestMoveWorkDir_AProgramRunsInTheFolder(
+	t *testing.T,
+) {
+	if os.Getenv("QUIVER_TEST_PROGRAM") != "" {
+		_, _ = os.Stdout.WriteString("started\n")
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		return
+	}
+	v, _ := newMovingVault(t)
+	keep(t, v, movedFrom, "mine")
+	dir, err := v.WorkDir(t.Context(), movedFrom)
+	require.NoError(t, err)
+	itself, err := os.ReadFile(os.Args[0])
+	require.NoError(t, err)
+	path := filepath.Join(dir, "program.exe")
+	require.NoError(t, os.WriteFile(path, itself, 0o700))
+	program := exec.Command(path, "-test.run", "^TestMoveWorkDir_AProgramRunsInTheFolder$")
+	program.Env = append(os.Environ(), "QUIVER_TEST_PROGRAM=1")
+	stdin, err := program.StdinPipe()
+	require.NoError(t, err)
+	stdout, err := program.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, program.Start())
+	_, err = io.ReadFull(stdout, make([]byte, len("started")))
+	require.NoError(t, err)
+
+	moved := v.MoveWorkDir(t.Context(), movedFrom, movedTo)
+	require.NoError(t, stdin.Close())
+	_, _ = io.Copy(io.Discard, stdout)
+	require.NoError(t, program.Wait())
+
+	if runtime.GOOS != "windows" {
+		require.NoError(t, moved)
+		assert.Equal(t, "mine", kept(t, v, movedTo))
+		return
+	}
+	require.ErrorIs(t, moved, ErrWorkDirHeld)
+	assert.Equal(t, "mine", kept(t, v, movedFrom))
+	require.NoError(t, v.MoveWorkDir(t.Context(), movedFrom, movedTo))
+	assert.Equal(t, "mine", kept(t, v, movedTo))
 }

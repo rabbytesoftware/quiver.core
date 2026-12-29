@@ -47,6 +47,25 @@ func (a *advancer) addOwned(
 	return mapSendErr("add", ns, err)
 }
 
+func (a *advancer) ResolveRelease(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	identity, arrow, err := a.store.ResolveInstall(ctx, ns)
+	if err != nil {
+		return nil, fmt.Errorf("resolve release: %w", apperrors.FromResolve(err))
+	}
+	arrow.Namespace = identity
+	return arrow, nil
+}
+
+func (a *advancer) Save(
+	ctx context.Context,
+	row domain.Arrow,
+) error {
+	return mapSendErr("save", row.Namespace, a.sendRetryingConflicts(ctx, arrowcmds.SaveArrow{Row: row}))
+}
+
 func (a *advancer) AddDependency(
 	ctx context.Context,
 	ns domain.Namespace,

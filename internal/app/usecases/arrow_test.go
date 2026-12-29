@@ -20,7 +20,7 @@ import (
 
 // newArrowUC wires the usecase to a real lifecycle over the same mocks.
 func newArrowUC(a *ucmocks.MockArrow, g *ucmocks.MockGraph, rt *ucmocks.MockRuntime) ArrowUsecase {
-	return NewArrowUsecase(a, g, rt, lifecycle.New(a, rt, g))
+	return NewArrowUsecase(a, g, rt, lifecycle.New(a, rt, g, nil))
 }
 
 // --- tests ---
@@ -841,4 +841,29 @@ func TestArrowUsecase_Switch_AReservedVariable_IsRefused(
 	_, _, err := uc.Switch(t.Context(), "github.com/user/app@stable", "nightly", map[string]string{domain.VarRef: "v1"})
 
 	assert.ErrorIs(t, err, apperrors.ErrReservedVariable)
+}
+
+func TestArrowUsecase_Switch_OutlastsItsClientAndNotCore(
+	t *testing.T,
+) {
+	core, end := context.WithCancel(t.Context())
+	client, leave := context.WithCancel(t.Context())
+	lc := &ucmocks.MockLifecycle{SwitchFn: func(
+		ctx context.Context,
+		_ domain.Namespace,
+		_ string,
+		_ map[string]string,
+	) (domain.Namespace, bool, error) {
+		leave()
+		require.NoError(t, ctx.Err())
+		end()
+		<-ctx.Done()
+		return "", false, ctx.Err()
+	}}
+	uc := NewArrowUsecase(nil, nil, nil, lc)
+	uc.Start(core)
+
+	_, _, err := uc.Switch(client, "github.com/user/app@stable", "nightly", nil)
+
+	assert.ErrorIs(t, err, context.Canceled)
 }

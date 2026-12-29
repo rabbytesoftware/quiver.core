@@ -363,6 +363,8 @@ Forget-as-a-Service (asynx v0.4.0) supplies the `OnForget` event that the arrow 
 |-------|-------|------------------|
 | `ErrNotCached` | No meta file (or no manifest content) for the namespace | Fetch from Manifold and `PutArrow` / `PutCollection` |
 | `ErrStale` | Meta exists, content exists, but `now - CachedAt > ttl` | Refresh from Manifold; if refresh fails, parse the stale content |
+| `ErrWorkDirCollision` | The workdir's path is another identity's, or `MoveWorkDir` found files in both workdirs | A conflict (409) |
+| `ErrWorkDirHeld` | `MoveWorkDir` couldn't rename the workdir: on Windows a program in it runs | Tell the person to close it (`folder_in_use`); nothing was moved |
 | `ErrInvalidNamespace` | `Namespace.Validate()` failed, or path traversal attempt detected by `acquireNamespace` | Treat as a programmer error; do not retry |
 
 All other I/O failures (read, write, marshal, rename) propagate as wrapped errors using `fmt.Errorf("vault …: %w", err)`. Deletes are idempotent — `DeleteArrow` and `DeleteCollection` swallow `os.ErrNotExist`.

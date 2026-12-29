@@ -12,26 +12,193 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-func TestSwitcher_Switch_Installed_DoesTheStepsInOrder(
+func TestSwitcher_Switch_Installed_TheNameThenTheUpdate(
 	t *testing.T,
 ) {
 	for _, state := range []domain.ArrowState{domain.ArrowStateReady, domain.ArrowStateOutdated} {
 		t.Run(string(state), func(t *testing.T) {
 			w := newWorld(state)
-			w.endsUninstall(domainRuntime.ExecutionOutcomeSuccess)
 
-			row, installing, err := w.ask(t.Context(), "nightly", map[string]string{"KEY": "asked"})
+			w.begins(t)
 
-			require.NoError(t, err)
-			assert.Equal(t, nightly, row)
-			assert.True(t, installing)
 			assert.Equal(t, []string{
-				"add nightly", "forget nightly", "uninstall stable", "forget stable",
-				"move stable nightly", "remove stable", "install nightly",
+				"save nightly", "move to nightly", "finish removals", "inherit nightly",
+				"forget stable", "remove stable", "update nightly to nightly",
 			}, w.calls)
-			assert.Equal(t, map[string]string{"GREETING": "ahoy", "KEY": "asked"}, w.answers)
-			assert.False(t, w.targets.Pending(nightly))
+			want := installedRow()
+			want.Namespace, want.SelectorKind, want.Available = nightly, domain.SelectorPointerChannel, nil
+			assert.Equal(t, map[domain.Namespace]domain.Arrow{nightly: want}, w.rows)
+			assert.Equal(t, map[domain.Namespace]string{nightly: "mine"}, w.files)
+			assert.Equal(t, map[string]string{"PLACE": "sea"}, w.asked)
 			assert.False(t, w.commits.InFlight(stable))
+		})
+	}
+}
+
+func TestSwitcher_Switch_TheLastRunGoesAlongWithoutItsPorts(
+	t *testing.T,
+) {
+	w := newWorld(domain.ArrowStateReady)
+	w.fails["forget stable"] = errBroken
+	before := w.runtimes[stable]
+
+	_, _, err := w.ask(t.Context(), "nightly", nil)
+
+	require.ErrorIs(t, err, errBroken)
+	assert.Equal(t, map[string]string{"GREETING": "ahoy"}, w.runtimes[nightly].LastReturn.Variables)
+	assert.Equal(t, map[string]string{"GREETING": "ahoy", "api": "9310"}, before.LastReturn.Variables)
+}
+
+func TestSwitcher_Switch_NeverRan_HasNoLastRunToTake(
+	t *testing.T,
+) {
+	w := newWorld(domain.ArrowStateReady)
+	w.runtimes[stable] = domainRuntime.ArrowRuntime{Ref: stable, State: domain.ArrowStateReady}
+
+	w.begins(t)
+
+	assert.Contains(t, w.calls, "inherit nightly")
+}
+
+func TestSwitcher_Ended_Succeeded_KeepsTheNewName(
+	t *testing.T,
+) {
+	w := newWorld(domain.ArrowStateReady)
+	w.begins(t)
+	w.ends(domainRuntime.ExecutionOutcomeSuccess)
+
+	assert.False(t, w.switcher.Ended(t.Context(), nightly, true))
+	assert.False(t, w.switcher.Ended(t.Context(), nightly, false))
+
+	assert.Contains(t, w.rows, nightly)
+	assert.NotContains(t, w.rows, stable)
+}
+
+func TestSwitcher_Ended_Failed_BringsTheOldNameBack(
+	t *testing.T,
+) {
+	known := domain.Arrow{Namespace: nightly, Readme: "from the library"}
+	testCases := []struct {
+		name  string
+		known *domain.Arrow
+	}{
+		{name: "the new name was not there"},
+		{name: "the new name was in the library", known: &known},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(domain.ArrowStateOutdated)
+			if tc.known != nil {
+				w.rows[nightly] = known
+			}
+			rows, files := w.snapshot()
+			w.begins(t)
+			w.ends(domainRuntime.ExecutionOutcomeFailed)
+
+			assert.True(t, w.switcher.Ended(t.Context(), nightly, false))
+
+			assert.Equal(t, rows, w.rows)
+			assert.Equal(t, files, w.files)
+			assert.NotContains(t, w.runtimes, nightly)
+			assert.Equal(t, domain.MethodUpdate, w.runtimes[stable].LastReturn.Method)
+			assert.Equal(t, "badge stable", w.calls[len(w.calls)-1])
+		})
+	}
+}
+
+func TestSwitcher_Switch_TheUpdateDoesNotBegin_BringsTheOldNameBack(
+	t *testing.T,
+) {
+	w := newWorld(domain.ArrowStateReady)
+	rows, files := w.snapshot()
+	w.fails["update nightly to nightly"] = apperrors.ErrFetchFailed
+
+	_, _, err := w.ask(t.Context(), "nightly", nil)
+
+	require.ErrorIs(t, err, apperrors.ErrFetchFailed)
+	assert.Equal(t, rows, w.rows)
+	assert.Equal(t, files, w.files)
+	assert.Equal(t, domain.ArrowStateReady, w.runtimes[stable].State)
+	assert.Equal(t, "ahoy", w.runtimes[stable].LastReturn.Variables["GREETING"])
+}
+
+func TestSwitcher_Ended_CannotGoBack_KeepsTheNewName(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name    string
+		arrange func(w *world)
+	}{
+		{name: "the person runs it", arrange: func(w *world) {
+			w.runtimes[nightly] = domainRuntime.ArrowRuntime{Ref: nightly, State: domain.ArrowStateRunning}
+		}},
+		{name: "its state can't be read", arrange: failing("state nightly", errBroken)},
+		{name: "the old name was installed meanwhile", arrange: func(w *world) {
+			w.rows[stable] = installedRow()
+			w.runtimes[stable] = ranOnce(stable, domain.ArrowStateReady)
+		}},
+		{name: "the old row can't be written", arrange: failing("save stable", errBroken)},
+		{name: "a program holds the folder", arrange: failing("move to stable", apperrors.ErrFolderInUse)},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(domain.ArrowStateReady)
+			w.begins(t)
+			w.ends(domainRuntime.ExecutionOutcomeFailed)
+			tc.arrange(w)
+
+			assert.False(t, w.switcher.Ended(t.Context(), nightly, false))
+
+			assert.Contains(t, w.rows, nightly)
+			assert.Equal(t, "mine", w.files[nightly])
+		})
+	}
+}
+
+func TestSwitcher_Ended_StillUpdating_WaitsForTheEnd(
+	t *testing.T,
+) {
+	w := newWorld(domain.ArrowStateReady)
+	w.begins(t)
+
+	assert.False(t, w.switcher.Ended(t.Context(), nightly, false))
+	w.ends(domainRuntime.ExecutionOutcomeFailed)
+	assert.True(t, w.switcher.Ended(t.Context(), nightly, false))
+
+	assert.Contains(t, w.rows, stable)
+}
+
+func TestSwitcher_Ended_AnOrdinaryUpdate_IsNoneOfItsBusiness(
+	t *testing.T,
+) {
+	w := newWorld(domain.ArrowStateReady)
+
+	assert.False(t, w.switcher.Ended(t.Context(), stable, false))
+
+	assert.Empty(t, w.calls)
+}
+
+func TestSwitcher_Switch_CoreEndsAfterAStep_AskingAgainFinishes(
+	t *testing.T,
+) {
+	for _, next := range []string{"move to nightly", "inherit nightly", "forget stable", "remove stable"} {
+		t.Run("before "+next, func(t *testing.T) {
+			w := newWorld(domain.ArrowStateReady)
+			w.fails[next] = errBroken
+			if next == "move to nightly" {
+				w.fails["remove nightly"] = errBroken
+			}
+			_, _, err := w.ask(t.Context(), "nightly", nil)
+			require.ErrorIs(t, err, errBroken)
+			clear(w.fails)
+			w.restart()
+
+			w.begins(t)
+
+			assert.NotContains(t, w.rows, stable)
+			assert.NotContains(t, w.runtimes, stable)
+			assert.Equal(t, map[domain.Namespace]string{nightly: "mine"}, w.files)
+			assert.Equal(t, oldRelease, w.rows[nightly].Resolved)
 		})
 	}
 }
@@ -43,55 +210,13 @@ func TestSwitcher_Switch_NothingInstalled_OnlyExchangesTheRows(
 		t.Run("state "+string(state), func(t *testing.T) {
 			w := newWorld(state)
 
-			row, installing, err := w.ask(t.Context(), "nightly", nil)
+			row, updating, err := w.ask(t.Context(), "nightly", nil)
 
 			require.NoError(t, err)
 			assert.Equal(t, nightly, row)
-			assert.False(t, installing)
-			assert.Equal(t, []string{"add nightly", "forget stable", "move stable nightly", "remove stable"}, w.calls)
-		})
-	}
-}
-
-func TestSwitcher_Switch_AVersionWithoutInstall_KeepsItsReadyRuntime(
-	t *testing.T,
-) {
-	w := newWorld(domain.ArrowStateReady)
-	w.offered = runnable(nightly)
-	w.offered.Targets = map[domain.OS]domain.Target{domain.CurrentOS(): {}}
-	w.endsUninstall(domainRuntime.ExecutionOutcomeSuccess)
-
-	_, _, err := w.ask(t.Context(), "nightly", nil)
-
-	require.NoError(t, err)
-	assert.NotContains(t, w.calls, "forget nightly")
-}
-
-func TestSwitcher_Switch_AskedAgainAfterAnyStep_Finishes(
-	t *testing.T,
-) {
-	testCases := []struct {
-		name    string
-		state   domain.ArrowState
-		inPlace domain.Namespace
-	}{
-		{name: "the new row was added", state: domain.ArrowStateReady, inPlace: stable},
-		{name: "the old one was uninstalled", state: domain.ArrowStateAbsent, inPlace: stable},
-		{name: "the folder was moved", state: domain.ArrowStateAbsent, inPlace: nightly},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			w := newWorld(tc.state)
-			w.rows[nightly] = runnable(nightly)
-			w.files = map[domain.Namespace]bool{tc.inPlace: true}
-			w.endsUninstall(domainRuntime.ExecutionOutcomeSuccess)
-
-			row, _, err := w.ask(t.Context(), "nightly", nil)
-
-			require.NoError(t, err)
-			assert.Equal(t, nightly, row)
-			assert.Nil(t, w.rows[stable])
-			assert.Equal(t, map[domain.Namespace]bool{nightly: true}, w.files)
+			assert.False(t, updating)
+			assert.Equal(t, []string{"add nightly", "move to nightly", "forget stable", "remove stable"}, w.calls)
+			assert.Equal(t, "mine", w.files[nightly])
 		})
 	}
 }
@@ -99,38 +224,37 @@ func TestSwitcher_Switch_AskedAgainAfterAnyStep_Finishes(
 func TestSwitcher_Switch_Refused_ChangesNothing(
 	t *testing.T,
 ) {
+	inLibrary := domain.Arrow{Namespace: nightly}
 	testCases := []struct {
-		name     string
-		state    domain.ArrowState
-		selector string
-		arrange  func(w *world)
-		want     error
+		name    string
+		state   domain.ArrowState
+		arrange func(w *world)
+		want    error
 	}{
 		{name: "not in the library", arrange: func(w *world) { delete(w.rows, stable) }, want: apperrors.ErrNotFound},
 		{name: "an update settles", arrange: func(w *world) { w.targets.Put(stable, domain.Available{}) }, want: apperrors.ErrStateViolation},
 		{name: "Core shuts down", arrange: func(w *world) { _ = w.commits.Drain(context.Background()) }, want: apperrors.ErrStateViolation},
 		{name: "running", state: domain.ArrowStateRunning, want: apperrors.ErrStateViolation},
 		{name: "opened outside", state: domain.ArrowStateDetached, want: apperrors.ErrStateViolation},
-		{name: "installing", state: domain.ArrowStateInstalling, want: apperrors.ErrStateViolation},
 		{name: "others need it", arrange: func(w *world) { w.needing = []domain.Namespace{"github.com/user/other@stable"} }, want: apperrors.ErrDependentsExist},
-		{name: "follows it already", selector: "stable", want: apperrors.ErrAlreadyExists},
-		{name: "both are installed", arrange: func(w *world) {
-			w.rows[nightly], w.states[nightly] = runnable(nightly), domain.ArrowStateReady
+		{name: "follows it already", arrange: func(w *world) { w.offered.Namespace = stable }, want: apperrors.ErrAlreadyExists},
+		{name: "the other version is installed", arrange: func(w *world) {
+			w.rows[nightly], w.runtimes[nightly] = inLibrary, ranOnce(nightly, domain.ArrowStateReady)
 		}, want: apperrors.ErrAlreadyExists},
-		{name: "both folders have files", arrange: func(w *world) {
-			w.rows[nightly], w.fails["folders"] = runnable(nightly), apperrors.ErrAlreadyExists
-		}, want: apperrors.ErrAlreadyExists},
-		{name: "only the other version is installed", state: domain.ArrowStateAbsent, arrange: func(w *world) {
-			w.rows[nightly], w.states[nightly] = runnable(nightly), domain.ArrowStateReady
-		}, want: apperrors.ErrAlreadyExists},
-		{name: "the version can't be found", arrange: failing("add nightly", apperrors.ErrNotFound), want: apperrors.ErrNotFound},
+		{name: "both folders have files", arrange: func(w *world) { w.rows[nightly], w.files[nightly] = inLibrary, "other" }, want: apperrors.ErrAlreadyExists},
+		{name: "no target for this computer", arrange: func(w *world) { w.offered.Targets = nil }, want: apperrors.ErrPlatformNotSupported},
+		{name: "the version can't be found", arrange: failing("resolve", apperrors.ErrNotFound), want: apperrors.ErrNotFound},
 		{name: "the row can't be read", arrange: failing("get stable", errBroken), want: errBroken},
 		{name: "the state can't be read", arrange: failing("state stable", errBroken), want: errBroken},
 		{name: "the dependents can't be read", arrange: failing("dependents", errBroken), want: errBroken},
-		{name: "the new name can't be read", arrange: failing("resolve nightly", errBroken), want: errBroken},
-		{name: "the new state can't be read", arrange: func(w *world) {
-			w.rows[nightly], w.fails["state nightly"] = runnable(nightly), errBroken
-		}, want: errBroken},
+		{name: "the new name can't be read", arrange: failing("get nightly", errBroken), want: errBroken},
+		{name: "the new state can't be read", arrange: func(w *world) { w.rows[nightly], w.fails["state nightly"] = inLibrary, errBroken }, want: errBroken},
+		{name: "the new row can't be written", arrange: failing("save nightly", errBroken), want: errBroken},
+		{name: "the new row can't be added", state: domain.ArrowStateAbsent, arrange: failing("add nightly", errBroken), want: errBroken},
+		{name: "a program holds the folder", arrange: failing("move to nightly", apperrors.ErrFolderInUse), want: apperrors.ErrFolderInUse},
+		{name: "a program holds the folder and the name was there", arrange: func(w *world) {
+			w.rows[nightly], w.fails["move to nightly"] = inLibrary, apperrors.ErrFolderInUse
+		}, want: apperrors.ErrFolderInUse},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -138,11 +262,14 @@ func TestSwitcher_Switch_Refused_ChangesNothing(
 			if tc.arrange != nil {
 				tc.arrange(w)
 			}
+			rows, files := w.snapshot()
 
-			_, _, err := w.ask(t.Context(), orNightly(tc.selector), nil)
+			_, _, err := w.ask(t.Context(), "nightly", nil)
 
 			require.ErrorIs(t, err, tc.want)
-			assert.Subset(t, []string{"add nightly"}, w.calls)
+			assert.Equal(t, rows, w.rows)
+			assert.Equal(t, files, w.files)
+			assert.NotContains(t, w.calls, "forget stable")
 			assert.False(t, w.commits.InFlight(stable))
 		})
 	}
@@ -157,15 +284,6 @@ func orReady(
 	return state
 }
 
-func orNightly(
-	selector string,
-) string {
-	if selector == "" {
-		return "nightly"
-	}
-	return selector
-}
-
 func failing(
 	call string,
 	err error,
@@ -173,134 +291,25 @@ func failing(
 	return func(w *world) { w.fails[call] = err }
 }
 
-func TestSwitcher_Switch_FailsBeforeTheOldOneIsGone_TakesTheNewRowBack(
-	t *testing.T,
-) {
-	testCases := []struct {
-		name    string
-		arrange func(w *world)
-		want    error
-	}{
-		{name: "the uninstall is refused", arrange: failing("uninstall stable", errBroken), want: errBroken},
-		{name: "its end can't be heard", arrange: failing("listen", errBroken), want: errBroken},
-		{name: "the uninstall fails", arrange: func(w *world) { w.endsUninstall(domainRuntime.ExecutionOutcomeFailed) }, want: apperrors.ErrStateViolation},
-		{name: "a runtime can't be forgotten", arrange: failing("forget nightly", errBroken), want: errBroken},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			w := newWorld(domain.ArrowStateReady)
-			tc.arrange(w)
-
-			_, _, err := w.ask(t.Context(), "nightly", nil)
-
-			require.ErrorIs(t, err, tc.want)
-			assert.Nil(t, w.rows[nightly])
-			assert.NotNil(t, w.rows[stable])
-			assert.True(t, w.files[stable])
-			assert.False(t, w.targets.Pending(nightly))
-		})
-	}
-}
-
-func TestSwitcher_Switch_NoTargetForThisComputer_KeepsTheOldVersion(
+func TestSwitcher_Switch_TheOldRuntimeCannotBeRead_IsAnError(
 	t *testing.T,
 ) {
 	w := newWorld(domain.ArrowStateReady)
-	w.offered = runnable(nightly)
-	w.offered.Targets = nil
-
-	_, _, err := w.ask(t.Context(), "nightly", nil)
-
-	require.ErrorIs(t, err, apperrors.ErrPlatformNotSupported)
-	assert.Equal(t, []string{"add nightly", "remove nightly"}, w.calls)
-}
-
-func TestSwitcher_Switch_TheNewRowCannotBeTakenBack_StillSaysWhy(
-	t *testing.T,
-) {
-	w := newWorld(domain.ArrowStateReady)
-	w.fails["uninstall stable"], w.fails["remove nightly"] = errBroken, apperrors.ErrStateViolation
+	w.fails["runtime stable"] = errBroken
 
 	_, _, err := w.ask(t.Context(), "nightly", nil)
 
 	require.ErrorIs(t, err, errBroken)
-	assert.NotNil(t, w.rows[stable])
+	assert.Equal(t, "mine", w.files[nightly])
 }
 
-func TestSwitcher_Switch_FailsAfterTheUninstall_NeverDeletesTheFolder(
-	t *testing.T,
-) {
-	for _, step := range []string{"forget stable", "move stable nightly", "remove stable", "install nightly"} {
-		t.Run(step, func(t *testing.T) {
-			w := newWorld(domain.ArrowStateReady)
-			w.fails[step] = errBroken
-			w.endsUninstall(domainRuntime.ExecutionOutcomeSuccess)
-
-			_, _, err := w.ask(t.Context(), "nightly", nil)
-
-			require.ErrorIs(t, err, errBroken)
-			assert.Equal(t, step, w.calls[len(w.calls)-1])
-			assert.NotNil(t, w.rows[nightly])
-			assert.True(t, w.files[stable] || w.files[nightly])
-		})
-	}
-}
-
-func TestSwitcher_Switch_TheClientLeaves_GoesOn(
-	t *testing.T,
-) {
-	ctx, leave := context.WithCancel(t.Context())
-	w := newWorld(domain.ArrowStateReady)
-	w.endsUninstall(domainRuntime.ExecutionOutcomeSuccess)
-	switcher := w.switcher(&leavingAfterAdd{arrows: arrows{world: w}, leave: leave}, w)
-
-	row, installing, err := switcher.Switch(ctx, stable, "nightly", nil)
-
-	require.NoError(t, err)
-	assert.Equal(t, nightly, row)
-	assert.True(t, installing)
-}
-
-type leavingAfterAdd struct {
-	arrows
-	leave context.CancelFunc
-}
-
-func (l *leavingAfterAdd) Add(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	defer l.leave()
-	return l.arrows.Add(ctx, ns)
-}
-
-func TestSwitcher_Switch_CoreEndsDuringTheUninstall_GivesUp(
+func TestSwitcher_Switch_RemovalsThatDoNotFinish_DoNotStopIt(
 	t *testing.T,
 ) {
 	w := newWorld(domain.ArrowStateReady)
-	expired, cancel := context.WithCancel(t.Context())
-	cancel()
-	ending := &endingAtUninstall{world: w, drained: func() { _ = w.commits.Drain(expired) }}
-	switcher := w.switcher(&arrows{world: w}, ending)
+	w.fails["finish removals"] = errBroken
 
-	_, _, err := switcher.Switch(t.Context(), stable, "nightly", nil)
-
-	require.ErrorIs(t, err, context.Canceled)
-	assert.True(t, w.files[stable])
-}
-
-type endingAtUninstall struct {
-	*world
-	drained func()
-}
-
-func (e *endingAtUninstall) Uninstall(
-	context.Context,
-	domain.Namespace,
-	map[string]string,
-) error {
-	e.drained()
-	return nil
+	w.begins(t)
 }
 
 func TestSwitcher_Switch_TheRowIsHeldAndTheClientLeaves_ChangesNothing(
@@ -319,39 +328,18 @@ func TestSwitcher_Switch_TheRowIsHeldAndTheClientLeaves_ChangesNothing(
 	assert.Empty(t, w.calls)
 }
 
-func TestSwitcher_Switch_TheNewRowCannotBeReadBack_LeavesTheOldOne(
-	t *testing.T,
-) {
-	testCases := []struct {
-		name    string
-		arrange func(w *world)
-	}{
-		{name: "its row", arrange: func(w *world) { w.unreadable = "get nightly" }},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			w := newWorld(domain.ArrowStateReady)
-			tc.arrange(w)
-
-			_, _, err := w.ask(t.Context(), "nightly", nil)
-
-			require.ErrorIs(t, err, errBroken)
-			assert.Equal(t, []string{"add nightly"}, w.calls)
-			assert.True(t, w.files[stable])
-		})
-	}
-}
-
-func TestSwitcher_Switch_FailsWithARowThatWasThere_LeavesIt(
+func TestSwitcher_Switch_CoreEndsWhileTheUpdateBegins_BringsTheOldNameBack(
 	t *testing.T,
 ) {
 	w := newWorld(domain.ArrowStateReady)
-	w.rows[nightly] = runnable(nightly)
-	w.endsUninstall(domainRuntime.ExecutionOutcomeFailed)
+	rows, files := w.snapshot()
+	ctx, end := context.WithCancel(t.Context())
+	w.onUpdate = end
+	w.fails["update nightly to nightly"] = context.Canceled
 
-	_, _, err := w.ask(t.Context(), "nightly", nil)
+	_, _, err := w.ask(ctx, "nightly", nil)
 
-	require.ErrorIs(t, err, apperrors.ErrStateViolation)
-	assert.NotNil(t, w.rows[nightly])
-	assert.NotNil(t, w.rows[stable])
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, rows, w.rows)
+	assert.Equal(t, files, w.files)
 }

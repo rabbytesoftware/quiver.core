@@ -106,5 +106,4 @@ type Brackets interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (func(), error)
-	Pending(ns domain.Namespace) bool
 }

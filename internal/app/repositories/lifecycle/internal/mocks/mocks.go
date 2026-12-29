@@ -9,6 +9,14 @@ import (
 )
 
 type MockArrow struct {
+	ResolveReleaseFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error)
+	SaveFn func(
+		ctx context.Context,
+		row domain.Arrow,
+	) error
 	AddFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -164,6 +172,10 @@ func (m *MockArrow) Advance(
 }
 
 type MockRuntime struct {
+	InheritFn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	) error
 	BeginInstallFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -429,6 +441,36 @@ func (m *MockArrow) MoveWorkDir(
 ) error {
 	if m.MoveWorkDirFn != nil {
 		return m.MoveWorkDirFn(ctx, from, to)
+	}
+	return nil
+}
+
+func (m *MockArrow) ResolveRelease(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	if m.ResolveReleaseFn != nil {
+		return m.ResolveReleaseFn(ctx, ns)
+	}
+	return &domain.Arrow{Namespace: ns}, nil
+}
+
+func (m *MockArrow) Save(
+	ctx context.Context,
+	row domain.Arrow,
+) error {
+	if m.SaveFn != nil {
+		return m.SaveFn(ctx, row)
+	}
+	return nil
+}
+
+func (m *MockRuntime) Inherit(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) error {
+	if m.InheritFn != nil {
+		return m.InheritFn(ctx, rt)
 	}
 	return nil
 }

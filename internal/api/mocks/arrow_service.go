@@ -178,6 +178,8 @@ func (m *ArrowService) Switch(
 	ns domain.Namespace,
 	selector string,
 	vars map[string]string,
-) (row domain.Namespace, installing bool, err error) {
+) (row domain.Namespace, updating bool, err error) {
 	return m.SwitchFn(ctx, ns, selector, vars)
 }
+
+func (m *ArrowService) Start(context.Context) {}

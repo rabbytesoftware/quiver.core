@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -1934,6 +1935,7 @@ func TestMoveWorkDir_AFolderThatIsTaken_IsAConflict(
 	}{
 		{name: "moved"},
 		{name: "taken", err: vault.ErrWorkDirCollision, want: apperrors.ErrAlreadyExists},
+		{name: "held by a program", err: vault.ErrWorkDirHeld, want: apperrors.ErrFolderInUse},
 		{name: "broken", err: noDisk, want: noDisk},
 	}
 	for _, tc := range testCases {
@@ -1974,6 +1976,18 @@ func TestAdmitWorkDirMove_OnlyTwoFoldersWithFilesAreAConflict(
 			cat := arrowRepo.NewTestable(&arrowStoreMocks.MockCQRS{}, newTestAsynxArrow(t), folders, nil)
 
 			require.ErrorIs(t, cat.AdmitWorkDirMove(t.Context(), installedNs, absentNs), tc.want)
+			require.ErrorIs(t, cat.AdmitWorkDirMove(t.Context(), "nonsense", installedNs), brokenIf(tc.full, installedNs))
+			require.ErrorIs(t, cat.AdmitWorkDirMove(t.Context(), installedNs, "nonsense"), vault.ErrInvalidNamespace)
 		})
 	}
+}
+
+func brokenIf(
+	full []domain.Namespace,
+	ns domain.Namespace,
+) error {
+	if slices.Contains(full, ns) {
+		return vault.ErrInvalidNamespace
+	}
+	return nil
 }

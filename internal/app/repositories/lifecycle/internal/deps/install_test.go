@@ -25,10 +25,6 @@ func (b refusedBrackets) Open(context.Context, domain.Namespace) (func(), error)
 	return nil, b.err
 }
 
-func (b refusedBrackets) Pending(domain.Namespace) bool {
-	return false
-}
-
 func TestRuntimeInstall_BracketRefused_BeginsNothing(t *testing.T) {
 	boom := errors.New("boom")
 	dep := domain.Namespace("github.com/user/dep@stable")

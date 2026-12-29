@@ -91,6 +91,14 @@ type Arrow interface {
 		ns domain.Namespace,
 		target domain.Available,
 	) (*domain.Arrow, error)
+	ResolveRelease(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error)
+	Save(
+		ctx context.Context,
+		row domain.Arrow,
+	) error
 	AddDependency(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -349,6 +357,9 @@ func (s *arrowService) MoveWorkDir(
 	err := s.vault.MoveWorkDir(ctx, from, to)
 	if errors.Is(err, vault.ErrWorkDirCollision) {
 		return fmt.Errorf("move work dir: %w: %w", apperrors.ErrAlreadyExists, err)
+	}
+	if errors.Is(err, vault.ErrWorkDirHeld) {
+		return fmt.Errorf("move work dir: %w: %w", apperrors.ErrFolderInUse, err)
 	}
 	return err
 }

@@ -127,18 +127,18 @@ func (h *Handlers) Update(
 }
 
 // @Summary      Switch arrow to another version
-// @Description  Makes the arrow follow another selector of its repository: a channel, a constraint, a tag, a branch or a commit. Registers the row of that selector, uninstalls the old one, moves its folder, removes it and begins the install of the new one. The answer comes once that install began (202), or once the row was exchanged when nothing was installed (200), and names the new row. The switch goes on when the client leaves.
+// @Description  Makes the arrow follow another selector of its repository: a channel, a constraint, a tag, a branch or a commit. The arrow gets its new name with its folder and its last run, and is then updated to the release the selector points at. The answer comes once that update began (202), or once the row was exchanged when nothing was installed (200), and names the new row. When the update fails, the old name comes back with the old version. The switch goes on when the client leaves.
 // @Tags         arrows
 // @Accept       json
 // @Produce      json
 // @Param        ns    path  string                true  "Arrow namespace (e.g. github.com/user/repo@stable)"
 // @Param        body  body  switching.RequestDTO  true  "The selector to follow, and values for the new version's variables"
-// @Success      200  {object}  libs.MutationResponse  "The row was exchanged and no install follows"
-// @Success      202  {object}  libs.MutationResponse  "The install of the new version began"
+// @Success      200  {object}  libs.MutationResponse  "The row was exchanged and nothing is installed"
+// @Success      202  {object}  libs.MutationResponse  "The update to the new version began"
 // @Failure      400  {object}  libs.ErrResponse       "Invalid namespace, a body that is not JSON, a missing selector, one that names nothing the repository has, or a reserved variable"
 // @Failure      404  {object}  libs.ErrResponse       "The arrow is not in the library, or the version cannot be found"
 // @Failure      409  {object}  libs.ErrResponse       "The new version is installed already, or both folders have files"
-// @Failure      422  {object}  libs.ErrResponse       "The arrow is not at rest, other arrows depend on it, its uninstall did not end well, or the new version has no target for this platform or misses a value"
+// @Failure      422  {object}  libs.ErrResponse       "The arrow is not at rest, other arrows depend on it, a program holds its folder, or the new version has no target for this platform or misses a value"
 // @Failure      500  {object}  libs.ErrResponse       "Internal error"
 // @Failure      502  {object}  libs.ErrResponse       "Repository unreachable"
 // @Router       /arrow/{ns}/switch [post]
@@ -156,13 +156,13 @@ func (h *Handlers) Switch(
 		libs.WriteErr(c, http.StatusBadRequest, "body must be a json object with a selector field", string(ns))
 		return
 	}
-	row, installing, err := h.svc.Switch(c.Request.Context(), ns, selector, req.Variables)
+	row, updating, err := h.svc.Switch(c.Request.Context(), ns, selector, req.Variables)
 	if err != nil {
 		libs.WriteFailure(c, err, string(ns))
 		return
 	}
 	status := http.StatusAccepted
-	if !installing {
+	if !updating {
 		status = http.StatusOK
 	}
 	libs.WriteMutationOK(c, status, string(row))

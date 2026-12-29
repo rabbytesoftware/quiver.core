@@ -375,7 +375,7 @@ func (s *store) MoveWorkDir(
 		return fmt.Errorf("workdir move %s: %w", to, err)
 	}
 	if err := os.Rename(source, target); err != nil {
-		return fmt.Errorf("workdir move %s: %w", from, err)
+		return fmt.Errorf("workdir move %s: %w: %w", from, ErrWorkDirHeld, err)
 	}
 	s.pruneParents(source)
 	return nil

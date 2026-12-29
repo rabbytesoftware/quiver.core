@@ -189,7 +189,7 @@ func TestInstall_MethodNotFound_Returns404(t *testing.T) {
 // client is told which variable was refused rather than silently ignored.
 func setupWithRealUsecase() *gin.Engine {
 	a, rt := &ucmocks.MockArrow{}, &ucmocks.MockRuntime{}
-	uc := usecases.NewRuntimeUsecase(a, rt, lifecycle.New(a, rt, &ucmocks.MockGraph{}))
+	uc := usecases.NewRuntimeUsecase(a, rt, lifecycle.New(a, rt, &ucmocks.MockGraph{}, nil))
 	r := gin.New()
 	r.UseRawPath = true
 	r.UnescapePathValues = true

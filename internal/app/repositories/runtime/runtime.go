@@ -151,6 +151,10 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	Inherit(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	) error
 	Forget(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -372,4 +376,18 @@ func (s *runtimeRepository) MarkReady(ctx context.Context, ns domain.Namespace) 
 		return fmt.Errorf("mark ready %s: %w", ns, apperrors.ErrStateViolation)
 	}
 	return fmt.Errorf("mark ready %s: %w", ns, err)
+}
+
+func (s *runtimeRepository) Inherit(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) error {
+	_, err := s.axRuntime.SendWait(ctx, runtimecmds.Inherit{Runtime: rt})
+	if errors.Is(err, asynxModels.ErrValidation) {
+		return fmt.Errorf("inherit %s: %w", rt.Ref, apperrors.ErrStateViolation)
+	}
+	if err != nil {
+		return fmt.Errorf("inherit %s: %w", rt.Ref, err)
+	}
+	return nil
 }

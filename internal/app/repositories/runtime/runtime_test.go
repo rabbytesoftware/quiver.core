@@ -824,3 +824,24 @@ func TestBeginInstall_ChecksumMismatch_ArrowUnreadableAfterRefresh_FailsWithoutR
 	}
 	assert.EqualValues(t, 1, starts.Load())
 }
+
+func TestInherit_TheOtherNameIsReady(
+	t *testing.T,
+) {
+	axRuntime := newTestAsynxRuntime(t)
+	f := catToFuncs(&runtimeMocks.MockArrow{})
+	lc, err := runtime.NewTestable(axRuntime, nil, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+	require.NoError(t, err)
+	want := domainRuntime.ArrowRuntime{Ref: testNs(), State: domain.ArrowStateReady, LastReturn: &domainRuntime.Return{Method: domain.MethodExecute}}
+
+	require.NoError(t, lc.Inherit(t.Context(), want))
+	got, err := lc.GetRuntime(t.Context(), testNs())
+	require.NoError(t, err)
+	assert.Equal(t, &want, got)
+
+	want.Execution = &domainRuntime.Execution{}
+	require.ErrorIs(t, lc.Inherit(t.Context(), want), apperrors.ErrStateViolation)
+	want.Execution = nil
+	require.NoError(t, axRuntime.Shutdown(t.Context()))
+	assert.Error(t, lc.Inherit(t.Context(), want))
+}

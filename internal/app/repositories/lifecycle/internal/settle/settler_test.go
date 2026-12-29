@@ -658,3 +658,35 @@ func TestRuntimeExecute_Update_RestoreAfterFailure_ReconcilesTheBadge(t *testing
 	assert.Equal(t, 1, reconciled, "the held check's badge is re-derived")
 	assert.False(t, uc.HoldBadge(rollingRow), "nothing stays held once the restore settled")
 }
+
+func TestOnUpdateEnded_SwitchedBack_LeavesTheRowAlone(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name    string
+		outcome domainRuntime.ExecutionOutcome
+		isBack  bool
+		want    []string
+	}{
+		{name: "back", outcome: domainRuntime.ExecutionOutcomeFailed, isBack: true},
+		{name: "not back", outcome: domainRuntime.ExecutionOutcomeFailed, want: []string{"restore c1", "reconcile badge"}},
+		{name: "succeeded", outcome: domainRuntime.ExecutionOutcomeSuccess, want: []string{"re-resolve c2", "advance c2", "reconcile badge"}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			a, rt, log := commitFixture(true, nil)
+			uc := newUC(a, rt, &mocks.MockGraph{})
+			WithSwitchBack(func(_ context.Context, ns domain.Namespace, succeeded bool) bool {
+				assert.Equal(t, rollingRow, ns)
+				assert.Equal(t, tc.outcome == domainRuntime.ExecutionOutcomeSuccess, succeeded)
+				return tc.isBack
+			})(uc.settler)
+			uc.targets.Put(rollingRow, rollingTarget())
+
+			uc.onRuntimeEnded(t.Context(), updateEnded(rollingRow, tc.outcome))
+
+			assert.Equal(t, tc.want, log.all())
+			assert.False(t, uc.Settling(rollingRow))
+		})
+	}
+}

@@ -74,6 +74,14 @@ type Advancer interface {
 		ns domain.Namespace,
 		target domain.Available,
 	) (*domain.Arrow, error)
+	ResolveRelease(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error)
+	Save(
+		ctx context.Context,
+		row domain.Arrow,
+	) error
 	// AddDependency catalogues the row a dependency declaration installs, if
 	// it is not catalogued yet, and returns its identity.
 	AddDependency(

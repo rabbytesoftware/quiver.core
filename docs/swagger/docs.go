@@ -822,7 +822,7 @@ const docTemplate = `{
         },
         "/arrow/{ns}/switch": {
             "post": {
-                "description": "Makes the arrow follow another selector of its repository: a channel, a constraint, a tag, a branch or a commit. Registers the row of that selector, uninstalls the old one, moves its folder, removes it and begins the install of the new one. The answer comes once that install began (202), or once the row was exchanged when nothing was installed (200), and names the new row. The switch goes on when the client leaves.",
+                "description": "Makes the arrow follow another selector of its repository: a channel, a constraint, a tag, a branch or a commit. The arrow gets its new name with its folder and its last run, and is then updated to the release the selector points at. The answer comes once that update began (202), or once the row was exchanged when nothing was installed (200), and names the new row. When the update fails, the old name comes back with the old version. The switch goes on when the client leaves.",
                 "consumes": [
                     "application/json"
                 ],
@@ -853,13 +853,13 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "200": {
-                        "description": "The row was exchanged and no install follows",
+                        "description": "The row was exchanged and nothing is installed",
                         "schema": {
                             "$ref": "#/definitions/libs.MutationResponse"
                         }
                     },
                     "202": {
-                        "description": "The install of the new version began",
+                        "description": "The update to the new version began",
                         "schema": {
                             "$ref": "#/definitions/libs.MutationResponse"
                         }
@@ -883,7 +883,7 @@ const docTemplate = `{
                         }
                     },
                     "422": {
-                        "description": "The arrow is not at rest, other arrows depend on it, its uninstall did not end well, or the new version has no target for this platform or misses a value",
+                        "description": "The arrow is not at rest, other arrows depend on it, a program holds its folder, or the new version has no target for this platform or misses a value",
                         "schema": {
                             "$ref": "#/definitions/libs.ErrResponse"
                         }

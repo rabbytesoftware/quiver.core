@@ -54,6 +54,7 @@ type settler struct {
 	// commitTimeout bounds a detached update commit, which has no caller
 	// whose context would end it.
 	commitTimeout time.Duration
+	switchBack    func(ctx context.Context, ns domain.Namespace, succeeded bool) bool
 }
 
 // Option configures New.
@@ -73,6 +74,12 @@ func WithCommitTimeout(
 	return func(s *settler) { s.commitTimeout = timeout }
 }
 
+func WithSwitchBack(
+	switchBack func(ctx context.Context, ns domain.Namespace, succeeded bool) bool,
+) Option {
+	return func(s *settler) { s.switchBack = switchBack }
+}
+
 func New(
 	arrow Arrow,
 	runtime Runtime,
@@ -88,6 +95,7 @@ func New(
 		holds:         &badgeHolds{dirty: map[domain.Namespace]bool{}},
 		detach:        func(fn func()) { go fn() },
 		commitTimeout: commitTimeout,
+		switchBack:    func(context.Context, domain.Namespace, bool) bool { return false },
 	}
 	for _, o := range opts {
 		o(s)
@@ -146,8 +154,11 @@ func (s *settler) OnUpdateEnded(ctx context.Context, rt domainRuntime.ArrowRunti
 	s.detach(func() {
 		settleCtx, cancel := s.commits.Bound(context.WithoutCancel(ctx), s.commitTimeout)
 		defer cancel()
-		defer s.releaseSettled(settleCtx, rt.Ref)
-		s.settleUpdate(settleCtx, rt, target, recorded)
+		if s.settleUpdate(settleCtx, rt, target, recorded) {
+			s.commits.Done(rt.Ref)
+			return
+		}
+		s.releaseSettled(settleCtx, rt.Ref)
 	})
 }
 
@@ -186,23 +197,27 @@ func (s *settler) settleUpdate(
 	rt domainRuntime.ArrowRuntime,
 	target domain.Available,
 	recorded bool,
-) {
+) (isSwitchedBack bool) {
 	succeeded := rt.LastReturn != nil && rt.LastReturn.Outcome == domainRuntime.ExecutionOutcomeSuccess
 	if !recorded {
 		if succeeded {
 			slog.WarnContext(ctx, "update: no target recorded for a finished update", "ns", rt.Ref)
 		}
-		return
+		return false
+	}
+	if s.switchBack(ctx, rt.Ref, succeeded) {
+		return true
 	}
 	if succeeded && s.commitUpdate(ctx, rt.Ref, target) {
-		return
+		return false
 	}
 	restoreCtx, cancel, ok := s.afterSettle(ctx)
 	if !ok {
-		return
+		return false
 	}
 	defer cancel()
 	s.restoreInstalled(restoreCtx, rt.Ref)
+	return false
 }
 
 // afterSettle gives the writes that close a settling their own context once

@@ -49,7 +49,7 @@ type Lifecycle interface {
 		ns domain.Namespace,
 		selector string,
 		vars map[string]string,
-	) (row domain.Namespace, installing bool, err error)
+	) (row domain.Namespace, updating bool, err error)
 	Stop(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -101,6 +101,7 @@ type Runtime interface {
 	bracket.Runtime
 	settle.Runtime
 	deps.Runtime
+	switching.Runtime
 	OnRuntimeEnded(fn func(
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
@@ -128,11 +129,17 @@ func New(
 	arrow Arrow,
 	runtime Runtime,
 	graph Graph,
+	finishRemovals func(ctx context.Context) error,
 ) Lifecycle {
 	targets := bracket.NewTargets()
 	inFlight := commits.New()
-	settler := settle.New(arrow, runtime, targets, inFlight)
+	var switcher switching.Switcher
+	settler := settle.New(arrow, runtime, targets, inFlight, settle.WithSwitchBack(func(ctx context.Context, ns domain.Namespace, succeeded bool) bool {
+		return switcher.Ended(ctx, ns, succeeded)
+	}))
 	depsRunner := deps.New(arrow, runtime, graph, targets, settler.OnUpdateEnded)
+	updater := bracket.NewUpdater(arrow, runtime, targets, settler, depsRunner)
+	switcher = switching.New(arrow, runtime, graph, targets, inFlight, updater, finishRemovals)
 
 	return &lifecycle{
 		runtime:  runtime,
@@ -140,9 +147,9 @@ func New(
 		commits:  inFlight,
 		settler:  settler,
 		deps:     depsRunner,
-		updater:  bracket.NewUpdater(arrow, runtime, targets, settler, depsRunner),
+		updater:  updater,
 		advancer: bracket.NewAdvancer(arrow, runtime, graph, targets),
-		switcher: switching.New(arrow, runtime, graph, targets, inFlight, depsRunner),
+		switcher: switcher,
 	}
 }
 
@@ -184,7 +191,7 @@ func (l *lifecycle) Switch(
 	ns domain.Namespace,
 	selector string,
 	vars map[string]string,
-) (row domain.Namespace, installing bool, err error) {
+) (row domain.Namespace, updating bool, err error) {
 	return l.switcher.Switch(ctx, ns, selector, vars)
 }
 
