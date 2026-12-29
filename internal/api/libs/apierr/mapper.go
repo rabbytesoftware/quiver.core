@@ -44,6 +44,7 @@ func statuses() map[string]int {
 		apperrors.CodeNoSurface:            http.StatusServiceUnavailable,
 
 		apperrors.CodeExtensionNotAccepted:   http.StatusUnprocessableEntity,
+		apperrors.CodeExtensionRemovalFailed: http.StatusUnprocessableEntity,
 		apperrors.CodeExtensionParentMissing: http.StatusUnprocessableEntity,
 	}
 }

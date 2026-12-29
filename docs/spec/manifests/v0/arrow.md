@@ -455,7 +455,8 @@ as a tool or a service: it isn't put anywhere on that way, so it has to be insta
 Every install, update, start and custom method asks the version it is in again, so an extension
 that an update of that arrow left behind is refused with `extension_not_accepted`. Stopping and
 uninstalling it is never refused for that reason, and `${PARENT_PATH}` is there for both. An update
-of the extended arrow isn't held back by an extension that would no longer fit.
+of the extended arrow isn't held back by an extension that would no longer fit. Uninstalling the
+extended arrow uninstalls its extensions first.
 
 A Core from before these keys refuses a manifest with either of them, because its schema refuses
 keys it doesn't know.

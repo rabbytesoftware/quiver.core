@@ -65,6 +65,7 @@ func TestDescribe_NamedErrors(
 		"ErrExtensionNotAccepted": {
 			apperrors.ErrExtensionNotAccepted, "extension_not_accepted", "the extended arrow doesn't accept this extension",
 		},
+		"ErrExtensionRemovalFailed": {apperrors.ErrExtensionRemovalFailed, "extension_removal_failed", "an extension could not be removed"},
 		"ErrExtensionParentMissing": {
 			apperrors.ErrExtensionParentMissing, "extension_parent_missing", "the arrow this one extends isn't installed or is being changed right now",
 		},

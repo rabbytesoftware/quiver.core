@@ -25,6 +25,7 @@ var (
 	ErrNoSurface            = errors.New("arrow has no open surface")
 
 	ErrExtensionNotAccepted   = errors.New("the extended arrow doesn't accept this extension")
+	ErrExtensionRemovalFailed = errors.New("an extension could not be removed")
 	ErrExtensionParentMissing = errors.New("the arrow this one extends isn't installed or is being changed right now")
 
 	ErrStateUnreadable = errors.New("the state of this arrow can't be read; remove the arrow and add it again")

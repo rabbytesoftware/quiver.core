@@ -23,5 +23,6 @@ const (
 	CodeInternal             = "internal"
 
 	CodeExtensionNotAccepted   = "extension_not_accepted"
+	CodeExtensionRemovalFailed = "extension_removal_failed"
 	CodeExtensionParentMissing = "extension_parent_missing"
 )

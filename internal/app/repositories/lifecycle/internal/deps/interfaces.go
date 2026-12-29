@@ -95,6 +95,10 @@ type Graph interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domain.Namespace, error)
+	ExtensionsOf(
+		ctx context.Context,
+		parent domain.Namespace,
+	) ([]domain.Namespace, error)
 	DiffDeps(
 		old, new *domain.Arrow,
 	) models.DepDiff

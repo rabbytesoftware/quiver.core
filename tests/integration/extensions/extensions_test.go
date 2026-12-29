@@ -117,6 +117,23 @@ func (s *ExtensionsSuite) TestExtension_LivesInItsParent() {
 	s.Empty(s.themesIn(env))
 }
 
+func (s *ExtensionsSuite) TestUninstallParent_TakesItsExtensions() {
+	env := s.NewEnv()
+	client := env.Client(s.T())
+	for _, arrow := range []struct{ ns, manifest string }{{app, appManifest}, {extension, extensionManifest}} {
+		s.read(client.Seed(arrow.ns, []byte(arrow.manifest)), http.StatusCreated)
+		s.read(client.Install(arrow.ns, nil), http.StatusAccepted)
+		env.WaitForState(s.T(), arrow.ns, domain.ArrowStateReady, readyIn)
+	}
+
+	s.read(client.Uninstall(app, nil), http.StatusAccepted)
+
+	env.WaitForState(s.T(), extension, domain.ArrowStateAbsent, readyIn)
+	env.WaitForState(s.T(), app, domain.ArrowStateAbsent, readyIn)
+	s.Empty(s.themesIn(env))
+	s.read(client.Remove(app), http.StatusOK)
+}
+
 func (s *ExtensionsSuite) TestExtension_ThatDoesNotFit_IsNotAdded() {
 	env := s.NewEnv()
 	client := env.Client(s.T())

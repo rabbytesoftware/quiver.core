@@ -143,6 +143,9 @@ func (d *deps) Uninstall(
 	if state != domain.ArrowStateReady && state != domain.ArrowStateOutdated {
 		return d.uninstallHeld(ctx, ns, vars)
 	}
+	if err := d.uninstallExtensions(ctx, ns); err != nil {
+		return fmt.Errorf("uninstall: %w", err)
+	}
 	closeBracket, err := d.brackets.Open(ctx, ns)
 	if err != nil {
 		return fmt.Errorf("uninstall: %w", err)
@@ -164,6 +167,89 @@ func (d *deps) uninstallHeld(
 		return d.refuseUninstall(ctx, ns)
 	}
 	return d.runtime.BeginUninstall(ctx, ns, vars)
+}
+
+func (d *deps) uninstallExtensions(
+	ctx context.Context,
+	parent domain.Namespace,
+) error {
+	extensions, err := d.graph.ExtensionsOf(ctx, parent)
+	if err != nil {
+		return err
+	}
+	dependents, err := d.graph.GetDependents(ctx, parent)
+	if err != nil {
+		return fmt.Errorf("name dependents: %w", err)
+	}
+	if len(dependents) > len(extensions) {
+		return nil
+	}
+	for i, extension := range extensions {
+		if err := d.uninstallAndWait(ctx, extension); err != nil {
+			return apperrors.NewExtensionRemoval(extension, extensions[:i], err)
+		}
+	}
+	return nil
+}
+
+func (d *deps) uninstallAndWait(
+	ctx context.Context,
+	extension domain.Namespace,
+) error {
+	isGone, err := d.isGone(ctx, extension)
+	if err != nil {
+		return err
+	}
+	if !isGone {
+		err = d.uninstallInstalled(ctx, extension)
+	}
+	if err != nil {
+		return err
+	}
+	return d.parents.Release(ctx, extension)
+}
+
+func (d *deps) uninstallInstalled(
+	ctx context.Context,
+	extension domain.Namespace,
+) error {
+	if err := d.StopIfRunning(ctx, extension); err != nil {
+		return err
+	}
+	ended, unsubscribe, err := d.runtime.ListenEnded(ctx, extension)
+	if err != nil {
+		return fmt.Errorf("listen: %w", err)
+	}
+	defer unsubscribe()
+	if err := d.Uninstall(ctx, extension, nil); err != nil {
+		return err
+	}
+	select {
+	case rt := <-ended:
+		return refuseIfStayed(rt)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (d *deps) isGone(
+	ctx context.Context,
+	ns domain.Namespace,
+) (bool, error) {
+	state, err := d.runtime.GetState(ctx, ns)
+	if err != nil {
+		return false, fmt.Errorf("get state: %w", err)
+	}
+	return state == "" || state == domain.ArrowStateAbsent || state == domain.ArrowStateRemoved, nil
+}
+
+func refuseIfStayed(
+	ended domainRuntime.ArrowRuntime,
+) error {
+	if ended.State == domain.ArrowStateAbsent {
+		return nil
+	}
+	return apperrors.NewStateViolation("uninstall", string(ended.State))
 }
 
 func (d *deps) refuseUninstall(

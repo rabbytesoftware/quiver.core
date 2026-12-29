@@ -28,6 +28,7 @@ func namedErrorOf(
 
 func namedErrors() []namedError {
 	return []namedError{
+		{ErrExtensionRemovalFailed, CodeExtensionRemovalFailed, nil},
 		{ErrStateUnreadable, CodeStateUnreadable, nil},
 		{ErrNotFound, CodeNotFound, nil},
 		{ErrAlreadyExists, CodeAlreadyExists, nil},

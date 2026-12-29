@@ -850,6 +850,7 @@ func (m *MockRuntime) Forget(ctx context.Context, ns domain.Namespace) error {
 }
 
 type MockGraph struct {
+	ExtensionsOfFn     func(ctx context.Context, parent domain.Namespace) ([]domain.Namespace, error)
 	PlaceExtensionFn   func(ctx context.Context, extension, parent domain.Namespace) error
 	ReleaseExtensionFn func(ctx context.Context, extension domain.Namespace) error
 	ParentOfFn         func(ctx context.Context, extension domain.Namespace) (domain.Namespace, bool, error)
@@ -1466,4 +1467,14 @@ func (m *MockGraph) ParentOf(
 		return m.ParentOfFn(ctx, extension)
 	}
 	return "", false, nil
+}
+
+func (m *MockGraph) ExtensionsOf(
+	ctx context.Context,
+	parent domain.Namespace,
+) ([]domain.Namespace, error) {
+	if m.ExtensionsOfFn != nil {
+		return m.ExtensionsOfFn(ctx, parent)
+	}
+	return nil, nil
 }

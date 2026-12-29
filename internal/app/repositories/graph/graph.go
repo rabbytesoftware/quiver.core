@@ -38,8 +38,16 @@ type Placements interface {
 	) (parent domain.Namespace, isPlaced bool, err error)
 }
 
+type Extensions interface {
+	ExtensionsOf(
+		ctx context.Context,
+		parent domain.Namespace,
+	) ([]domain.Namespace, error)
+}
+
 type Graph interface {
 	Placements
+	Extensions
 
 	Resolve(
 		ctx context.Context,
@@ -411,4 +419,22 @@ func (g *graphService) ParentOf(
 		return "", false, fmt.Errorf("parent of %s: %w", extension, err)
 	}
 	return parent, isPlaced, nil
+}
+
+func (g *graphService) ExtensionsOf(
+	ctx context.Context,
+	parent domain.Namespace,
+) ([]domain.Namespace, error) {
+	rows, err := g.edgeStore.EdgesTo(ctx, parent.BareNamespace().String(), parent.Ref())
+	if err != nil {
+		return nil, fmt.Errorf("extensions of %s: %w", parent, err)
+	}
+	var extensions []domain.Namespace
+	for _, row := range rows {
+		if row.DepType != string(domain.ExtendsDep) {
+			continue
+		}
+		extensions = append(extensions, domain.Namespace(row.FromNamespace).WithRef(row.FromVersion))
+	}
+	return extensions, nil
 }
