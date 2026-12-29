@@ -14,7 +14,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -131,7 +130,7 @@ targets:
     lifecycle:
       execute:
         - type: run
-          command: "echo begun; read go < %[1]s/go; echo one; echo two >&2; echo three; echo alive > %[1]s/said; sleep 300"
+          command: "exec 3> %[1]s/said; echo begun; read go < %[1]s/go; echo one; echo two >&2; echo three; echo alive >&3; sleep 300"
           title: Execute
           timeout: 310s
           exit_on_failure: true
@@ -143,16 +142,46 @@ targets:
           exit_on_failure: false
 `
 
-func openPipe(
+func openToSay(
 	t *testing.T,
 	path string,
 ) *os.File {
 	t.Helper()
 	require.NoError(t, syscall.Mkfifo(path, 0o600))
-	pipe, err := os.OpenFile(path, os.O_RDWR|syscall.O_NONBLOCK, 0)
+	pipe, err := os.OpenFile(path, os.O_RDWR, 0)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = pipe.Close() })
 	return pipe
+}
+
+func openToHear(
+	t *testing.T,
+	path string,
+) *os.File {
+	t.Helper()
+	require.NoError(t, syscall.Mkfifo(path, 0o600))
+	pipe, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	require.NoError(t, err)
+	require.NoError(t, syscall.SetNonblock(pipe, false))
+	heard := os.NewFile(uintptr(pipe), path)
+	t.Cleanup(func() { _ = heard.Close() })
+	return heard
+}
+
+func (c *killableCore) waitPrinted(
+	t *testing.T,
+	want string,
+) {
+	t.Helper()
+	conn, err := kit.NewClient(t, "http://localhost", filepath.Join(c.home, "quiver.sock")).FollowOutput(killedNS, "?since=0")
+	require.NoError(t, err)
+	defer conn.Close()
+	var event output.EventDTO
+	for event.Text == "" {
+		require.NoError(t, conn.ReadJSON(&event))
+		require.NotEqual(t, output.EventEnded, event.Event, "the program ended before it printed")
+	}
+	require.Equal(t, want, event.Text)
 }
 
 func isReady(
@@ -209,7 +238,7 @@ func TestKilledCore_AProgramThatPrintsRunsOn(
 	core := newKillableCore(t)
 	core.boot(t)
 	pipes := t.TempDir()
-	letGo, said := openPipe(t, filepath.Join(pipes, "go")), openPipe(t, filepath.Join(pipes, "said"))
+	letGo, said := openToSay(t, filepath.Join(pipes, "go")), openToHear(t, filepath.Join(pipes, "said"))
 	require.NoError(t, core.SeedArrowManifest(ctx, killedNS, fmt.Appendf(nil, printingArrow, pipes)))
 	core.begin(t, "install")
 	core.waitFor(t, isReady)
@@ -217,11 +246,11 @@ func TestKilledCore_AProgramThatPrintsRunsOn(
 	pid := core.waitFor(t, hasProgram).ActiveRun.PID
 	t.Cleanup(func() { _ = syscall.Kill(-pid, syscall.SIGKILL) })
 
+	core.waitPrinted(t, "begun\n")
 	core.kill(t)
 	_, err := letGo.WriteString("go\n")
 	require.NoError(t, err)
 
-	require.NoError(t, said.SetReadDeadline(time.Now().Add(10*time.Second)))
 	word := make([]byte, len("alive\n"))
 	_, err = io.ReadFull(said, word)
 	require.NoError(t, err, "the program ended when it printed")
