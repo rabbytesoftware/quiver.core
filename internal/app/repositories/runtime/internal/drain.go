@@ -187,7 +187,7 @@ func (d *drain) finish(
 	ctx context.Context,
 	exec wizardPkg.Execution,
 ) {
-	defer func() { d.report.ended.Answer(nil) }()
+	defer func() { d.report.ended.Answer(d.report.unwritten) }()
 	ctx = context.WithoutCancel(ctx)
 	outcome := exec.Outcome()
 	if d.report.goesOn || outcome == "" {
@@ -236,6 +236,7 @@ func (d *drain) closeRun(
 	left *domainRuntime.Process,
 ) {
 	isOfTheStop, err := d.writeEnd(ctx, outcome, left)
+	d.report.unwritten = err
 	if errors.Is(err, apperrors.ErrExecutionSuperseded) {
 		return
 	}

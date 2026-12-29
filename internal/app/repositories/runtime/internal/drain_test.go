@@ -261,6 +261,22 @@ func TestDrain_TheEndOfAStop_IsAnsweredOnceTheRowHasIt(
 	<-drained
 }
 
+func TestDrain_TheEndOfAStopCannotBeWritten_IsAnsweredWithTheReason(
+	t *testing.T,
+) {
+	ax := newTestAsynxRuntimeForHooks(t)
+	_, stopID := seedStoppedOverRun(t, ax, testNs())
+	require.NoError(t, ax.Shutdown(t.Context()))
+	stop, saved := newFakeExecution(domainRuntime.ExecutionOutcomeFailed), make(chan error, 1)
+	stop.emit(wizard.Event{Kind: wizard.EventKindEnded, Outcome: domainRuntime.ExecutionOutcomeFailed, Saved: saved})
+	stop.close()
+
+	runtimeinternal.SuperviseExecution(t.Context(), stop,
+		wizard.RunRequest{Namespace: testNs(), Method: domain.MethodStop}, stopID, runtimeinternal.CatalogHooks{}, &mocks.Wizard{}, ax)
+
+	assert.Error(t, <-saved)
+}
+
 func TestDrain_TheStopLeavesAProgramNobodyRuns_FollowsIt(
 	t *testing.T,
 ) {

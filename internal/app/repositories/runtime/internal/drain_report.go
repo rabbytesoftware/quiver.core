@@ -12,6 +12,7 @@ type drainReport struct {
 	surfaceReleased  bool
 	goesOn           bool
 	ended            wizardPkg.Event
+	unwritten        error
 }
 
 func (r *drainReport) observe(
