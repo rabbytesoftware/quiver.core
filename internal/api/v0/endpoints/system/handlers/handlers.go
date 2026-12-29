@@ -8,6 +8,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/libs"
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/platform"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 )
 
@@ -147,4 +148,17 @@ func (h *Handlers) Shutdown(
 	}
 
 	libs.WriteQueryOK(c, apidto.ShutdownDTOFrom(info))
+}
+
+// @Summary      Read the daemon's platform
+// @Description  Names the machine this daemon runs on as os/architecture, the same names a manifest's targets and compatible_os use.
+// @Tags         system
+// @Produce      json
+// @Success      200  {object}  libs.QueryResponse{data=platform.DTO}
+// @Failure      401  {object}  libs.ErrResponse
+// @Router       /system/platform [get]
+func (h *Handlers) Platform(
+	c *gin.Context,
+) {
+	libs.WriteQueryOK(c, platform.DTO{Platform: string(h.sysSvc.Platform(c.Request.Context()))})
 }
