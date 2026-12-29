@@ -1,6 +1,7 @@
 package starter
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -9,6 +10,8 @@ import (
 )
 
 const variable = "QUIVER_STARTED_BY"
+
+var ErrNotAnID = errors.New("starter: " + variable + " is not at most 64 letters, digits and hyphens")
 
 var shape = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 

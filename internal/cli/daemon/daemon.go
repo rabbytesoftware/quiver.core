@@ -13,12 +13,21 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/cli/daemon/internal/stop"
+	"github.com/rabbytesoftware/quiver.core/internal/cli/daemon/internal/wait"
+	"github.com/rabbytesoftware/quiver.core/internal/core/filelock"
 	"github.com/rabbytesoftware/quiver.core/internal/core/gateway"
 	"github.com/rabbytesoftware/quiver.core/internal/core/metadata"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 )
 
 const probeTimeout = 250 * time.Millisecond
+
+var (
+	ErrNotAnswering  = errors.New("daemon: Core is running but doesn't answer")
+	ErrStillStarting = errors.New("daemon: Core is still starting")
+	ErrEarlierCore   = errors.New("daemon: the Core that runs is an earlier version that can't be recognised, so it isn't stopped")
+)
 
 // stderrCaptureLimit bounds how much of the daemon's stderr file Ensure will
 // ever read into memory, so a chatty long-lived daemon cannot grow the CLI's
@@ -324,4 +333,67 @@ func (m *Manager) ReadPID() (int, error) {
 		return 0, fmt.Errorf("daemon: parse pid file: %w", err)
 	}
 	return pid, nil
+}
+
+func (m *Manager) waitLive(
+	ctx context.Context,
+) error {
+	err := wait.UntilReady(ctx, m.Socket, m.BootTimeout)
+	isStarting := errors.Is(err, wait.ErrStarting)
+	if !isStarting && !errors.Is(err, wait.ErrSilent) {
+		return err
+	}
+	if !m.IsLive() {
+		return fmt.Errorf("daemon: %s", m.bootFailure())
+	}
+	if isStarting {
+		return ErrStillStarting
+	}
+	return ErrNotAnswering
+}
+
+func (m *Manager) HasStarted() bool {
+	_, err := os.Lstat(m.PIDFile)
+	return err == nil && filepath.Dir(m.PIDFile) == filepath.Clean(m.Home)
+}
+
+func (m *Manager) Stop(
+	ctx context.Context,
+) error {
+	if !m.HasStarted() {
+		return nil
+	}
+	err := m.stopper().Stop(ctx)
+	if errors.Is(err, stop.ErrNobodyHolds) {
+		return m.earlier()
+	}
+	return err
+}
+
+func (m *Manager) ForgetUnlessHeld() error {
+	err := m.stopper().ForgetUnlessHeld()
+	if errors.Is(err, stop.ErrHeld) {
+		return m.notAnswering()
+	}
+	return err
+}
+
+func (m *Manager) stopper() stop.Stopper {
+	return stop.New(m.Socket, m.HomeLock, m.PIDFile, m.ReadPID, m.IsLive)
+}
+
+func (m *Manager) earlier() error {
+	started, err := m.ReadPID()
+	if err != nil {
+		return ErrEarlierCore
+	}
+	return fmt.Errorf("%w; if process %d is Core, end it, and the next command starts this version", ErrEarlierCore, started)
+}
+
+func (m *Manager) notAnswering() error {
+	holder, err := filelock.Holder(m.HomeLock)
+	if err != nil {
+		return ErrNotAnswering
+	}
+	return fmt.Errorf("%w (process %d)", ErrNotAnswering, holder)
 }

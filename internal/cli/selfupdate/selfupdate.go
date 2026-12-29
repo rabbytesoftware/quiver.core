@@ -20,8 +20,10 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/client"
+	"github.com/rabbytesoftware/quiver.core/internal/cli/selfupdate/internal/launch"
 	"github.com/rabbytesoftware/quiver.core/internal/core/gateway"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
+	"github.com/rabbytesoftware/quiver.core/internal/core/starter"
 )
 
 const (
@@ -32,6 +34,13 @@ const (
 	killTimeout   = 5 * time.Second
 	pollInterval  = 200 * time.Millisecond
 )
+
+type Daemon interface {
+	PID() int
+	End(
+		patience time.Duration,
+	)
+}
 
 type Updater struct {
 	Self      string
@@ -79,6 +88,29 @@ func New(
 		HealthTimeout: healthTimeout,
 		Poll:          pollInterval,
 	}, nil
+}
+
+func Detach(
+	exe string,
+	args ...string,
+) error {
+	started, err := launch.Start(exe, args, os.Environ(), detachAttempts())
+	if err != nil {
+		return err
+	}
+	return started.Release()
+}
+
+func startDetached(
+	exe string,
+	args []string,
+	startedBy string,
+) (Daemon, error) {
+	started, err := launch.Start(exe, args, starter.Environ(startedBy), detachAttempts())
+	if err != nil {
+		return nil, err
+	}
+	return started, nil
 }
 
 func (u *Updater) Run(

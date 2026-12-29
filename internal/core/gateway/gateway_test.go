@@ -168,3 +168,17 @@ func TestDialURI_AcceptedAddress_ReturnsTheHostURIAClientDials(
 		assert.Equal(t, tc.want, gateway.DialURI(tc.addr), tc.want)
 	}
 }
+
+func TestNewLender_WhatItLendsIsTheSameAddress(
+	t *testing.T,
+) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	lender := gateway.NewLender(listener)
+
+	lent := lender.Lend()
+
+	assert.Equal(t, listener.Addr(), lent.Addr())
+	assert.NoError(t, lent.Close())
+	assert.NoError(t, lender.Close())
+}

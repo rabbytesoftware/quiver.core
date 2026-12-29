@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -388,8 +390,28 @@ func TestUpdater_Run_ReportsEveryDaemonItStarts(
 	assert.Equal(t, []int{100, 202}, recorded, "the killed daemon is not recorded; the restored one is")
 }
 
+func startingError(
+	t *testing.T,
+) error {
+	t.Helper()
+	core := httptest.NewServer(http.HandlerFunc(func(
+		w http.ResponseWriter,
+		_ *http.Request,
+	) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"status":"starting","reason":"its data is being prepared"}`))
+	}))
+	defer core.Close()
+	c, err := client.New(core.URL)
+	require.NoError(t, err)
+	err = c.Health(t.Context())
+	require.True(t, client.IsStarting(err))
+	return err
+}
+
 func newStartingWorld(
 	t *testing.T,
+	isStarting error,
 	saysStarting time.Duration,
 	then error,
 ) *world {
@@ -402,7 +424,7 @@ func newStartingWorld(
 		context.Context,
 	) error {
 		if time.Since(begin) < saysStarting {
-			return &client.StartingError{Reason: "its data is being prepared"}
+			return isStarting
 		}
 		return then
 	}
@@ -412,10 +434,11 @@ func newStartingWorld(
 func TestUpdater_Run_WaitsForADaemonAsLongAsItSaysItIsStarting(
 	t *testing.T,
 ) {
+	isStarting := startingError(t)
 	synctest.Test(t, func(
 		t *testing.T,
 	) {
-		w := newStartingWorld(t, time.Hour, nil)
+		w := newStartingWorld(t, isStarting, time.Hour, nil)
 
 		require.NoError(t, w.updater.Run(t.Context(), w.newBin))
 
@@ -427,10 +450,11 @@ func TestUpdater_Run_WaitsForADaemonAsLongAsItSaysItIsStarting(
 func TestUpdater_Run_ADaemonThatFallsSilentAfterStartingIsRolledBack(
 	t *testing.T,
 ) {
+	isStarting := startingError(t)
 	synctest.Test(t, func(
 		t *testing.T,
 	) {
-		w := newStartingWorld(t, time.Hour, errNoAnswer)
+		w := newStartingWorld(t, isStarting, time.Hour, errNoAnswer)
 
 		err := w.updater.Run(t.Context(), w.newBin)
 

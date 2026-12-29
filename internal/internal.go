@@ -59,7 +59,7 @@ type Container struct {
 
 	authGate *middleware.AuthGate
 
-	listener *gateway.Lender
+	listener gateway.Lender
 
 	recommendations bool
 
@@ -67,7 +67,7 @@ type Container struct {
 
 	home io.Closer
 
-	notice *starting.Notice
+	notice starting.Notice
 }
 
 // Shutdown stops accepting requests, drains every aggregate, then releases the
@@ -112,7 +112,7 @@ func (c *Container) closeLogger(_ context.Context) error {
 
 func PrepareGateway(
 	host string,
-) (*gateway.Lender, string, error) {
+) (gateway.Lender, string, error) {
 	cfg := config.GetAPI()
 	if host != "" {
 		cfg.Host = host
@@ -196,7 +196,7 @@ type internalOpts struct {
 	channel         string
 	stop            func()
 	startedBy       string
-	listener        *gateway.Lender
+	listener        gateway.Lender
 	scheme          string
 	recommendations bool
 }
@@ -256,7 +256,7 @@ func WithStartedBy(
 }
 
 func WithGateway(
-	listener *gateway.Lender,
+	listener gateway.Lender,
 	scheme string,
 ) Option {
 	return func(
@@ -298,9 +298,9 @@ func New(
 
 func giveNotice(
 	cfg internalOpts,
-) *starting.Notice {
+) starting.Notice {
 	if cfg.listener == nil {
-		return &starting.Notice{}
+		return starting.Unheard()
 	}
 	lent := cfg.listener.Lend()
 	if cfg.scheme == remote {
@@ -312,7 +312,7 @@ func giveNotice(
 
 func endNotice(
 	ctx context.Context,
-	notice *starting.Notice,
+	notice starting.Notice,
 ) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), apiDrainTimeout)
 	defer cancel()
@@ -324,7 +324,7 @@ func endNotice(
 func holdHome(
 	ctx context.Context,
 	homeDir string,
-	notice *starting.Notice,
+	notice starting.Notice,
 ) (io.Closer, error) {
 	store, err := storeOf(homeDir)
 	if err != nil {
@@ -361,7 +361,7 @@ func build(
 	version string,
 	buildID string,
 	cfg internalOpts,
-	notice *starting.Notice,
+	notice starting.Notice,
 ) (*Container, error) {
 	var processCore *core.Core
 	var loggerShutdown func() error

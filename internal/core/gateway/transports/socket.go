@@ -12,6 +12,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/filelock"
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
+	"github.com/rabbytesoftware/quiver.core/internal/core/gateway/transports/internal/refusal"
 )
 
 const claimSuffix = ".lock"
@@ -120,10 +121,10 @@ func (s *socketTransport) handleStale() error {
 	if err == nil {
 		return errors.Join(ErrDaemonRunning, conn.Close())
 	}
-	if errors.Is(err, connectionRefused) {
+	if refusal.IsRefused(err) {
 		return s.remove(s.path)
 	}
-	if errors.Is(err, backlogFull) {
+	if refusal.IsBacklogFull(err) {
 		return ErrDaemonRunning
 	}
 	return fmt.Errorf("gateway: socket: whether somebody listens on %s: %w", s.path, err)

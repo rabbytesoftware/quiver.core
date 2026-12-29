@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/cli/client/internal/starting"
 	"github.com/rabbytesoftware/quiver.core/internal/core/gateway"
 )
 
@@ -299,4 +301,23 @@ func (c *Client) doRaw(ctx context.Context, path string, out any) error {
 		return fmt.Errorf("client: decode response: %w", err)
 	}
 	return nil
+}
+
+func IsStarting(
+	err error,
+) bool {
+	return starting.Is(err)
+}
+
+func startingOr(
+	err error,
+) error {
+	refused, isRefused := errors.AsType[*APIError](err)
+	if !isRefused {
+		return err
+	}
+	if isStarting := starting.Read(refused.Status, refused.Message); isStarting != nil {
+		return isStarting
+	}
+	return err
 }

@@ -324,7 +324,7 @@ func TestSocketTransport_Listen_OnlyARefusalMakesAFileALeftover(
 		err  error
 		want error
 	}{
-		{name: "its backlog is full", err: transports.BacklogFull, want: transports.ErrDaemonRunning},
+		{name: "its backlog is full", err: transports.BacklogFull(), want: transports.ErrDaemonRunning},
 		{name: "this process has no file left", err: syscall.EMFILE, want: syscall.EMFILE},
 	}
 	for _, tc := range testCases {

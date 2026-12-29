@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/filelock/internal/flock"
 	"github.com/rabbytesoftware/quiver.core/internal/core/tick"
 )
 
@@ -39,11 +40,24 @@ func TryHold(
 	if err != nil {
 		return nil, fmt.Errorf("filelock: %w", err)
 	}
-	if err := try(file); err != nil {
+	if err := take(file); err != nil {
 		return nil, errors.Join(fmt.Errorf("filelock: %s: %w", path, err), file.Close())
 	}
 	sign(file)
 	return file, nil
+}
+
+func take(
+	file *os.File,
+) error {
+	taken, err := flock.Try(file)
+	if err != nil {
+		return err
+	}
+	if !taken {
+		return ErrHeld
+	}
+	return nil
 }
 
 func Holder(

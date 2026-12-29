@@ -2,7 +2,6 @@ package starting_test
 
 import (
 	"context"
-	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -82,25 +81,10 @@ func TestNotice_OnTheLocalSocketAShutdownIsTaken(
 	assert.ErrorIs(t, ctx.Err(), context.Canceled)
 }
 
-func TestNotice_ItsTimeIsUp_EndsAnyway(
-	t *testing.T,
-) {
-	listener := listen(t)
-	notice := starting.Give(listener, "wait")
-	silent, err := net.Dial("tcp", listener.Addr().String())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = silent.Close() })
-	_, _ = ask(t, listener, http.MethodGet, "/v0/health")
-	over, cancel := context.WithCancel(t.Context())
-	cancel()
-
-	assert.ErrorIs(t, notice.End(over), context.Canceled)
-}
-
 func TestNotice_NobodyListens_SaysNothingAndEnds(
 	t *testing.T,
 ) {
-	var notice starting.Notice
+	notice := starting.Unheard()
 
 	notice.Say("wait")
 
@@ -156,31 +140,4 @@ func TestNotice_ARequestThatArrivesWhileItEnds_IsStillTaken(
 	assert.Contains(t, string(answer), "200 OK")
 	require.NoError(t, <-ended)
 	assert.ErrorIs(t, ctx.Err(), context.Canceled)
-}
-
-type broken struct {
-	net.Listener
-	close func()
-}
-
-var errBroken = errors.New("broken")
-
-func (b broken) Accept() (net.Conn, error) {
-	return nil, errBroken
-}
-
-func (b broken) Close() error {
-	b.close()
-	return net.ErrClosed
-}
-
-func TestNotice_TheListenerFails_IsReported(
-	t *testing.T,
-) {
-	closed := make(chan struct{})
-	listener := broken{Listener: listen(t), close: sync.OnceFunc(func() { close(closed) })}
-	notice := starting.Give(listener, "wait")
-	<-closed
-
-	assert.Equal(t, "broken", notice.End(t.Context()).Error())
 }

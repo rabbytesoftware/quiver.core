@@ -75,7 +75,7 @@ linters:
         text: 'G404:'
       - linters:
           - gosec
-        path: internal/cli/selfupdate/launch\.go
+        path: internal/cli/selfupdate/internal/launch/launch\.go
         text: '(G204|G702):'
       - linters:
           - gosec

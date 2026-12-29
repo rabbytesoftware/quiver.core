@@ -3,6 +3,8 @@ package transports
 import (
 	"net"
 	"os"
+	"runtime"
+	"syscall"
 )
 
 // SetChmod replaces the chmod function used by socketTransport for testing.
@@ -13,7 +15,12 @@ func SetChmod(fn func(string, os.FileMode) error) func() {
 	return func() { chmod = prev }
 }
 
-const BacklogFull = backlogFull
+func BacklogFull() error {
+	if runtime.GOOS == "windows" {
+		return syscall.Errno(10035)
+	}
+	return syscall.EAGAIN
+}
 
 type Seams struct {
 	Dial func(
