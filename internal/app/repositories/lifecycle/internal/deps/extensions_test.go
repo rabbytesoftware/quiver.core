@@ -28,6 +28,8 @@ type family struct {
 	stays       map[domain.Namespace]bool
 	uninstalled []domain.Namespace
 	listenErr   error
+	needed      map[domain.Namespace]domain.Namespace
+	stopped     []domain.Namespace
 	ended       chan domainRuntime.ArrowRuntime
 	silent      bool
 }
@@ -42,13 +44,16 @@ func (f *family) harness() *harness {
 			return append([]domain.Namespace{}, f.placed...), nil
 		},
 		GetDependentsFn: func(_ context.Context, ns domain.Namespace) ([]domain.Namespace, error) {
+			if user := f.needed[ns]; user != "" {
+				return []domain.Namespace{user}, nil
+			}
 			if ns != parentNs {
 				return nil, nil
 			}
 			return append(append([]domain.Namespace{}, f.placed...), f.others...), nil
 		},
 		HasDependentsFn: func(_ context.Context, ns, _ domain.Namespace) (bool, error) {
-			return ns == parentNs && len(f.placed)+len(f.others) > 0, nil
+			return f.needed[ns] != "" || ns == parentNs && len(f.placed)+len(f.others) > 0, nil
 		},
 		ReleaseExtensionFn: func(_ context.Context, extension domain.Namespace) error {
 			var left []domain.Namespace
@@ -67,6 +72,7 @@ func (f *family) harness() *harness {
 			return f.ended, func() {}, f.listenErr
 		},
 		BeginStopFn: func(_ context.Context, ns domain.Namespace) error {
+			f.stopped = append(f.stopped, ns)
 			f.end(ns, domain.ArrowStateReady)
 			return nil
 		},
@@ -243,4 +249,23 @@ func TestOnRuntimeEnded_ReleasesAnExtensionThatIsGone(
 
 		assert.Equal(t, []domain.Namespace{themeNs}, released)
 	}
+}
+
+func TestUninstall_AnExtensionAnotherArrowNeeds_GoesOnRunning(
+	t *testing.T,
+) {
+	f := &family{
+		placed: []domain.Namespace{themeNs},
+		needed: map[domain.Namespace]domain.Namespace{themeNs: otherNs},
+		states: map[domain.Namespace]domain.ArrowState{parentNs: domain.ArrowStateReady, themeNs: domain.ArrowStateRunning},
+	}
+
+	err := f.harness().Uninstall(context.Background(), parentNs, nil)
+
+	code, _, detail := apperrors.Describe(err)
+	assert.Equal(t, "extension_removal_failed", code)
+	assert.Equal(t, "other arrows depend on this arrow", detail["message"])
+	assert.ErrorContains(t, err, otherNs.String())
+	assert.Empty(t, f.stopped)
+	assert.Empty(t, f.uninstalled)
 }

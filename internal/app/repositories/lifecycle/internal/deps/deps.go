@@ -205,6 +205,13 @@ func (d *deps) uninstallAndWait(
 	if state.IsGone() {
 		return d.parents.Release(ctx, extension)
 	}
+	isNeeded, err := d.graph.HasDependents(ctx, extension, "")
+	if err != nil {
+		return err
+	}
+	if isNeeded {
+		return d.refuseUninstall(ctx, extension)
+	}
 	if err := d.StopIfRunning(ctx, extension); err != nil {
 		return err
 	}
