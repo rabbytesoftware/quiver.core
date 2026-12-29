@@ -363,7 +363,7 @@ func (m *Manager) Stop(
 	if !m.HasStarted() {
 		return nil
 	}
-	err := m.stopper().Stop(ctx)
+	err := stop.Stop(ctx, m.Socket, m.HomeLock, m.PIDFile, m.ReadPID, m.IsLive)
 	if errors.Is(err, stop.ErrNobodyHolds) {
 		return m.earlier()
 	}
@@ -371,15 +371,11 @@ func (m *Manager) Stop(
 }
 
 func (m *Manager) ForgetUnlessHeld() error {
-	err := m.stopper().ForgetUnlessHeld()
+	err := stop.ForgetUnlessHeld(m.HomeLock, m.PIDFile)
 	if errors.Is(err, stop.ErrHeld) {
 		return m.notAnswering()
 	}
 	return err
-}
-
-func (m *Manager) stopper() stop.Stopper {
-	return stop.New(m.Socket, m.HomeLock, m.PIDFile, m.ReadPID, m.IsLive)
 }
 
 func (m *Manager) earlier() error {

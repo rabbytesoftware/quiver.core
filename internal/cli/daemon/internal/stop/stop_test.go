@@ -1,6 +1,7 @@
 package stop_test
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/http"
@@ -46,8 +47,10 @@ func newHome(
 	return h
 }
 
-func (h *home) stopper() stop.Stopper {
-	return stop.New(h.socket, h.lock, h.pidFile, h.readPID, func() bool { return h.isLive })
+func (h *home) stop(
+	ctx context.Context,
+) error {
+	return stop.Stop(ctx, h.socket, h.lock, h.pidFile, h.readPID, func() bool { return h.isLive })
 }
 
 func (h *home) readPID() (int, error) {
@@ -145,7 +148,7 @@ func TestStop_AsksOnlyTheCoreTheCLIStarted(
 			tc.holds(t, h)
 			h.isLive = true
 
-			err := h.stopper().Stop(t.Context())
+			err := h.stop(t.Context())
 
 			assert.Contains(t, fmt.Sprint(err), tc.says)
 			assert.Equal(t, tc.asked, *asked)
@@ -159,7 +162,7 @@ func TestStop_CoreHasJustEnded_SaysNothing(
 ) {
 	h := newHome(t, "77")
 
-	require.NoError(t, h.stopper().Stop(t.Context()))
+	require.NoError(t, h.stop(t.Context()))
 	assert.True(t, h.isRecorded())
 }
 
@@ -169,7 +172,7 @@ func TestStop_NothingListens_KeepsTheNumber(
 	h := newHome(t, strconv.Itoa(os.Getpid()))
 	hold(t, h)
 
-	assert.ErrorContains(t, h.stopper().Stop(t.Context()), "daemon: stop: ")
+	assert.ErrorContains(t, h.stop(t.Context()), "daemon: stop: ")
 	assert.True(t, h.isRecorded())
 }
 
@@ -177,12 +180,12 @@ func TestForgetUnlessHeld_NobodyRunsCore_RemovesTheLeftOver(
 	t *testing.T,
 ) {
 	h := newHome(t, "1")
-	require.NoError(t, h.stopper().ForgetUnlessHeld())
+	require.NoError(t, stop.ForgetUnlessHeld(h.lock, h.pidFile))
 	assert.False(t, h.isRecorded())
 
 	h = newHome(t, "1")
 	h.lock = filepath.Join(t.TempDir(), "missing", "core.lock")
-	require.NoError(t, h.stopper().ForgetUnlessHeld())
+	require.NoError(t, stop.ForgetUnlessHeld(h.lock, h.pidFile))
 	assert.False(t, h.isRecorded())
 }
 
@@ -192,7 +195,7 @@ func TestForgetUnlessHeld_TheLockCannotBeOpened_Fails(
 	h := newHome(t, "1")
 	h.lock = t.TempDir()
 
-	assert.ErrorContains(t, h.stopper().ForgetUnlessHeld(), "daemon: who runs Core: ")
+	assert.ErrorContains(t, stop.ForgetUnlessHeld(h.lock, h.pidFile), "daemon: who runs Core: ")
 	assert.True(t, h.isRecorded())
 }
 
@@ -207,7 +210,7 @@ func TestForgetUnlessHeld_TheNumberCannotBeRemoved_Fails(
 	require.NoError(t, os.Chmod(folder, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(folder, 0o700) })
 
-	assert.ErrorContains(t, h.stopper().ForgetUnlessHeld(), "daemon: remove pid file: ")
+	assert.ErrorContains(t, stop.ForgetUnlessHeld(h.lock, h.pidFile), "daemon: remove pid file: ")
 }
 
 func TestForgetUnlessHeld_CoreHoldsItsHome_ChangesNothing(
@@ -216,6 +219,6 @@ func TestForgetUnlessHeld_CoreHoldsItsHome_ChangesNothing(
 	h := newHome(t, "1")
 	hold(t, h)
 
-	require.ErrorIs(t, h.stopper().ForgetUnlessHeld(), stop.ErrHeld)
+	require.ErrorIs(t, stop.ForgetUnlessHeld(h.lock, h.pidFile), stop.ErrHeld)
 	assert.True(t, h.isRecorded())
 }
