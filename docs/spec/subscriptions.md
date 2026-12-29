@@ -301,7 +301,7 @@ See [wizard.md § Shutdown](wizard.md#shutdown) and [runtime.md § Shutdown](run
 
 ### One Core for a folder
 
-Two Cores on one folder would each follow, end and record the same programs. So a Core holds its folder from before it opens a store in it until its stores are closed: an exclusive lock on `store/core.lock` (`internal/home.go`, over `core/filelock`). The system lets go of it when the process ends, however it ends, so a crash leaves nothing to clean up. The file stays, and holds the number of whoever held it last. That number is only true while somebody holds the lock, and nothing is ever signalled by it.
+Two Cores on one folder would each follow, end and record the same programs. So a Core holds its folder from before it opens a store in it until its stores are closed: an exclusive lock on `store/core.lock` (`core/filelock`, taken in `internal/internal.go`). The system lets go of it when the process ends, however it ends, so a crash leaves nothing to clean up. The file stays, and holds the number of whoever held it last. That number is only true while somebody holds the lock, and nothing is ever signalled by it.
 
 A file system without locks (some network shares) refuses the lock itself. Core then starts without it and says so in the log, since a second Core in that folder would stay unnoticed.
 
@@ -309,7 +309,7 @@ A second Core waits as long as the phases above can take, because the first one 
 
 ### What a starting Core says
 
-From the moment the socket is bound until the API serves, a small server on a loan of that listener (`gateway.Lender`, `api/v0/starting`, given by `internal/notice.go`) answers `starting` with the reason of the moment, and takes a shutdown over the local socket. So a client can tell a Core that migrates a big store from one that hangs, and the updater waits for the first as long as it says so.
+From the moment the socket is bound until the API serves, a small server on a loan of that listener (`gateway.Lender`, `api/v0/starting`, given in `internal/internal.go`) answers `starting` with the reason of the moment, and takes a shutdown over the local socket. So a client can tell a Core that migrates a big store from one that hangs, and the updater waits for the first as long as it says so.
 
 A shutdown that comes this early ends the wait for the folder at once. Data that is being opened or migrated is finished first: the engines get a context without that cancellation, and Core leaves when it has everything open, through the phases above, without having begun its work. When it comes before anything was opened, nothing is.
 

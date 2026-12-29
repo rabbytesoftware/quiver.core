@@ -5,18 +5,24 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
+	"path/filepath"
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/adapter"
 	"github.com/rabbytesoftware/quiver.core/internal/api"
 	"github.com/rabbytesoftware/quiver.core/internal/api/middleware"
 	apiv0 "github.com/rabbytesoftware/quiver.core/internal/api/v0"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/starting"
 	"github.com/rabbytesoftware/quiver.core/internal/app"
+	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	"github.com/rabbytesoftware/quiver.core/internal/core"
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
+	"github.com/rabbytesoftware/quiver.core/internal/core/filelock"
 	"github.com/rabbytesoftware/quiver.core/internal/core/gateway"
+	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/engine"
 )
@@ -33,9 +39,17 @@ const (
 	adapterCloseTimeout       = 5 * time.Second
 	homeReleaseTimeout        = 2 * time.Second
 	loggerCloseTimeout        = 2 * time.Second
+	homePatience              = apiDrainTimeout + updateCommitsDrainTimeout + appDrainTimeout +
+		engineDrainTimeout + adapterCloseTimeout + homeReleaseTimeout
 )
 
-const remote = "tcp"
+const (
+	remote      = "tcp"
+	isPreparing = "its data is being prepared"
+	homeIsHeld  = "another Core still uses this folder"
+)
+
+var ErrHomeInUse = errors.New("internal: another Quiver Core is using this folder")
 
 type Container struct {
 	Engines  *engine.Container
@@ -53,7 +67,7 @@ type Container struct {
 
 	home io.Closer
 
-	notice *notice
+	notice *starting.Notice
 }
 
 // Shutdown stops accepting requests, drains every aggregate, then releases the
@@ -121,7 +135,7 @@ func (c *Container) Start(
 	ctx context.Context,
 	host string,
 ) error {
-	listener, err := c.gatewayFor(host)
+	listener, err := c.bindGateway(host)
 	if err != nil {
 		return err
 	}
@@ -129,7 +143,7 @@ func (c *Container) Start(
 	if ctx.Err() == nil {
 		c.begin(ctx)
 	}
-	c.notice.end(ctx)
+	endNotice(ctx, c.notice)
 
 	runErr := make(chan error, 1)
 	go func() { runErr <- c.API.Run(listener) }()
@@ -159,33 +173,18 @@ func (c *Container) begin(
 	}
 }
 
-func (c *Container) gatewayFor(
+func (c *Container) bindGateway(
 	host string,
 ) (net.Listener, error) {
 	if c.listener != nil {
 		return c.listener, nil
 	}
-	return c.bindGateway(host)
-}
 
-func (c *Container) bindGateway(
-	host string,
-) (net.Listener, error) {
-	cfg := config.GetAPI()
-	if host != "" {
-		cfg.Host = host
-	}
-
-	scheme, _, err := gateway.Scheme(cfg.Host)
+	listener, scheme, err := PrepareGateway(host)
 	if err != nil {
-		return nil, fmt.Errorf("internal: gateway: %w", err)
+		return nil, err
 	}
 	c.authGate.SetRequired(scheme == remote)
-
-	listener, err := gateway.New(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("internal: gateway: %w", err)
-	}
 
 	return listener, nil
 }
@@ -291,10 +290,70 @@ func New(
 	notice := giveNotice(cfg)
 	container, err := build(ctx, version, buildID, cfg, notice)
 	if err != nil {
-		notice.end(ctx)
+		endNotice(ctx, notice)
 		return nil, err
 	}
 	return container, nil
+}
+
+func giveNotice(
+	cfg internalOpts,
+) *starting.Notice {
+	if cfg.listener == nil {
+		return &starting.Notice{}
+	}
+	lent := cfg.listener.Lend()
+	if cfg.scheme == remote {
+		return starting.Give(lent, isPreparing)
+	}
+	system := usecases.NewSystemUsecase(cfg.stop, cfg.startedBy)
+	return starting.GiveLocal(lent, isPreparing, cfg.startedBy, system)
+}
+
+func endNotice(
+	ctx context.Context,
+	notice *starting.Notice,
+) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), apiDrainTimeout)
+	defer cancel()
+	if err := notice.End(ctx); err != nil {
+		slog.WarnContext(ctx, "internal: end the notice of a start", "err", err)
+	}
+}
+
+func holdHome(
+	ctx context.Context,
+	homeDir string,
+	notice *starting.Notice,
+) (io.Closer, error) {
+	store, err := storeOf(homeDir)
+	if err != nil {
+		return nil, fmt.Errorf("internal: home: %w", err)
+	}
+	lock := filepath.Join(store, paths.HomeLock)
+	home, err := filelock.TryHold(lock)
+	if errors.Is(err, filelock.ErrHeld) {
+		slog.InfoContext(ctx, "internal: waiting for another Core to leave the folder", "folder", store)
+		notice.Say(homeIsHeld)
+		home, err = filelock.Hold(ctx, lock, homePatience)
+		notice.Say(isPreparing)
+	}
+	if errors.Is(err, filelock.ErrHeld) {
+		return nil, fmt.Errorf("%w: %s", ErrHomeInUse, filepath.Dir(store))
+	}
+	if err != nil {
+		return nil, fmt.Errorf("internal: home: %w", err)
+	}
+	return home, nil
+}
+
+func storeOf(
+	homeDir string,
+) (string, error) {
+	if homeDir == "" {
+		return paths.Store()
+	}
+	return paths.StoreAt(homeDir)
 }
 
 func build(
@@ -302,7 +361,7 @@ func build(
 	version string,
 	buildID string,
 	cfg internalOpts,
-	notice *notice,
+	notice *starting.Notice,
 ) (*Container, error) {
 	var processCore *core.Core
 	var loggerShutdown func() error
@@ -312,7 +371,7 @@ func build(
 		processCore, loggerShutdown = core.New()
 	}
 
-	home, err := holdHome(ctx, cfg, notice)
+	home, err := holdHome(ctx, cfg.homeDir, notice)
 	if err != nil {
 		_ = loggerShutdown()
 		return nil, err

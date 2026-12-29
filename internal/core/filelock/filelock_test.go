@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,10 +23,24 @@ func TestHold_SecondOwner_IsRefusedWhenItsTimeIsOver(
 	t *testing.T,
 ) {
 	path := filepath.Join(t.TempDir(), "core.lock")
-	first, err := filelock.Hold(t.Context(), path)
+	first, err := filelock.Hold(t.Context(), path, time.Hour)
 	require.NoError(t, err)
 
-	second, err := filelock.Hold(over(), path)
+	second, err := filelock.Hold(over(), path, time.Hour)
+
+	require.ErrorIs(t, err, filelock.ErrHeld)
+	assert.Nil(t, second)
+	require.NoError(t, first.Close())
+}
+
+func TestHold_SecondOwner_IsRefusedWhenItsPatienceIsOver(
+	t *testing.T,
+) {
+	path := filepath.Join(t.TempDir(), "core.lock")
+	first, err := filelock.TryHold(path)
+	require.NoError(t, err)
+
+	second, err := filelock.Hold(t.Context(), path, 0)
 
 	require.ErrorIs(t, err, filelock.ErrHeld)
 	assert.Nil(t, second)
@@ -36,11 +51,11 @@ func TestHold_SecondOwner_GetsItOnceItIsFree(
 	t *testing.T,
 ) {
 	path := filepath.Join(t.TempDir(), "core.lock")
-	first, err := filelock.Hold(t.Context(), path)
+	first, err := filelock.Hold(t.Context(), path, time.Hour)
 	require.NoError(t, err)
 	got := make(chan error, 1)
 	go func() {
-		second, err := filelock.Hold(t.Context(), path)
+		second, err := filelock.Hold(t.Context(), path, time.Hour)
 		if err == nil {
 			err = second.Close()
 		}
@@ -55,7 +70,7 @@ func TestHold_SecondOwner_GetsItOnceItIsFree(
 func TestHold_NoFolder_Fails(
 	t *testing.T,
 ) {
-	held, err := filelock.Hold(t.Context(), filepath.Join(t.TempDir(), "missing", "core.lock"))
+	held, err := filelock.Hold(t.Context(), filepath.Join(t.TempDir(), "missing", "core.lock"), time.Hour)
 
 	require.ErrorContains(t, err, "filelock: ")
 	assert.Nil(t, held)

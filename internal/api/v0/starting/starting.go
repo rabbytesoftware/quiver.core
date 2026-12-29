@@ -66,6 +66,9 @@ func (n *Notice) said() string {
 func (n *Notice) End(
 	ctx context.Context,
 ) error {
+	if n.listener == nil {
+		return nil
+	}
 	closed := unlessClosed(n.listener.Close())
 	served := unlessClosed(<-n.over)
 	return errors.Join(closed, served, n.drain(ctx))

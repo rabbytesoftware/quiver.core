@@ -238,6 +238,16 @@ func WithStop(stop func()) Option {
 	return func(o *appOpts) { o.stop = stop }
 }
 
+func WithStartedBy(
+	id string,
+) Option {
+	return func(
+		o *appOpts,
+	) {
+		o.startedBy = id
+	}
+}
+
 // WithVersionCheckInterval overrides arrows.version_check_interval, the
 // period of the installed rows' version check; zero turns it off.
 func WithVersionCheckInterval(d time.Duration) Option {
@@ -249,7 +259,10 @@ func New(
 	adapters *adapter.Container,
 	opts ...Option,
 ) (*Container, error) {
-	cfg := resolveOpts(opts)
+	cfg := appOpts{}
+	for _, o := range opts {
+		o(&cfg)
+	}
 
 	os := domain.CurrentOS()
 

@@ -74,7 +74,7 @@ apiv0.New(appContainer)
 api.New(appContainer.Hub, buildInfo, v0Container)
 ```
 
-Read `internal/internal.go` for the current wiring. Before `engine.New` and until the API serves, `internal/notice.go` lends the listener to `api/v0/starting`, which answers `GET /v0/health` with `starting` and a reason and takes a local shutdown (`docs/spec/subscriptions.md` § What a starting Core says).
+Read `internal/internal.go` for the current wiring. Before `engine.New` and until the API serves, it lends the listener to `api/v0/starting`, which answers `GET /v0/health` with `starting` and a reason and takes a local shutdown (`docs/spec/subscriptions.md` § What a starting Core says).
 
 ---
 

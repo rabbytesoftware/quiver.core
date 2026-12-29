@@ -21,7 +21,10 @@ var ErrHeld = errors.New("filelock: held by someone else")
 func Hold(
 	ctx context.Context,
 	path string,
+	patience time.Duration,
 ) (io.Closer, error) {
+	ctx, cancel := context.WithTimeout(ctx, patience)
+	defer cancel()
 	held, err := TryHold(path)
 	for errors.Is(err, ErrHeld) && tick.Pause(ctx, interval) {
 		held, err = TryHold(path)

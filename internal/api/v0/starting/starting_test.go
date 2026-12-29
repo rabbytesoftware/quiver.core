@@ -97,6 +97,16 @@ func TestNotice_ItsTimeIsUp_EndsAnyway(
 	assert.ErrorIs(t, notice.End(over), context.Canceled)
 }
 
+func TestNotice_NobodyListens_SaysNothingAndEnds(
+	t *testing.T,
+) {
+	var notice starting.Notice
+
+	notice.Say("wait")
+
+	assert.NoError(t, notice.End(t.Context()))
+}
+
 type announced struct {
 	net.Listener
 	accepted chan struct{}
