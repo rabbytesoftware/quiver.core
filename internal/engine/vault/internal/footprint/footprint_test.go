@@ -69,7 +69,7 @@ func measure(
 	path string,
 ) size {
 	t.Helper()
-	bytes, files, err := New().Count(ctx, path)
+	bytes, files, err := Count(ctx, path)
 	require.NoError(t, err)
 	return size{bytes: bytes, files: files}
 }
@@ -186,7 +186,7 @@ func TestCount_AFolderThatCannotBeReadItselfIsAnError(
 	require.NoError(t, os.Chmod(root, 0o000))
 	t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
 
-	_, _, err := New().Count(context.Background(), root)
+	_, _, err := Count(context.Background(), root)
 
 	require.ErrorIs(t, err, os.ErrPermission)
 }
@@ -197,7 +197,7 @@ func TestCount_AFolderThatIsALinkToNothingIsAnError(
 	moved := filepath.Join(t.TempDir(), "moved")
 	link(t, filepath.Join(t.TempDir(), "unplugged"), moved)
 
-	_, _, err := New().Count(context.Background(), moved)
+	_, _, err := Count(context.Background(), moved)
 
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
@@ -250,7 +250,7 @@ func TestCount_StopsWhenNobodyWaits(
 		}
 	}}
 
-	bytes, files, err := New().Count(ctx, root)
+	bytes, files, err := Count(ctx, root)
 
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, size{}, size{bytes: bytes, files: files})

@@ -32,7 +32,6 @@ type store struct {
 	sweepInterval  time.Duration
 	clock          func() time.Time
 	idx            *index
-	footprint      footprint.Footprint
 	idxMu          sync.Mutex
 	closed         bool
 	mu             sync.RWMutex
@@ -97,7 +96,6 @@ func newStore(
 		sweepInterval:  sweepInterval,
 		clock:          clock,
 		idx:            idx,
-		footprint:      footprint.New(),
 		locks:          make(map[string]*sync.Mutex),
 	}, nil
 }
@@ -237,7 +235,7 @@ func (s *store) Usage(
 		return diskusage.Usage{}, err
 	}
 	begun := s.clock().UTC()
-	bytes, files, err := s.footprint.Count(ctx, dir)
+	bytes, files, err := footprint.Count(ctx, dir)
 	if err != nil {
 		return diskusage.Usage{}, fmt.Errorf("workdir usage %s: %w", ns, err)
 	}
