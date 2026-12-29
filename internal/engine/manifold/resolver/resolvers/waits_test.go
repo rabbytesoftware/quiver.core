@@ -36,7 +36,7 @@ func TestStillAsked(
 			t *testing.T,
 		) {
 			start := time.Unix(1_000_000, 0)
-			w := &throttle.Waits{}
+			w := throttle.NewWaits(0)
 			w.Note(hostOf("https://raw.example.org/a"), tc.answer, start)
 
 			assert.Equal(t, tc.left, leftOf(StillAsked(w, tc.asked, start.Add(tc.after))))
@@ -49,7 +49,7 @@ func TestStillAsked_TheLongestWaitCounts(
 ) {
 	const address = "https://raw.example.org/a"
 	start := time.Unix(1_000_000, 0)
-	w := &throttle.Waits{}
+	w := throttle.NewWaits(0)
 	for _, wait := range []time.Duration{time.Second, time.Minute, 0} {
 		w.Note(hostOf(address), &HostBusyError{RetryAfter: wait}, start)
 	}

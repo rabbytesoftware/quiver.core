@@ -23,6 +23,7 @@ func NewHTTP(
 ) Fetcher {
 	return &httpFetcher{
 		hosts: hosts.Or(lookup),
+		waits: throttle.NewWaits(0),
 	}
 }
 
@@ -101,7 +102,7 @@ func (h *httpFetcher) fetchRawFile(
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrFetchFailed, err)
 	}
-	if err := StillAsked(&h.waits, rawURL, time.Now()); err != nil {
+	if err := StillAsked(h.waits, rawURL, time.Now()); err != nil {
 		return nil, err
 	}
 	data, err := fetchHTTP(ctx, rawURL, timeout)

@@ -42,6 +42,7 @@ func newRepoMetadataCache(
 	return &repoMetadataCache{
 		entries: make(map[string]*repoMetadataEntry),
 		host:    host,
+		waits:   throttle.NewWaits(0),
 		now:     now,
 	}
 }
@@ -51,7 +52,7 @@ func (c *repoMetadataCache) get(
 	key string,
 	load repoMetadataLoad,
 ) (domain.RepoMetadata, error) {
-	if limit := stillLimited(&c.waits, c.host, c.now()); limit != nil {
+	if limit := stillLimited(c.waits, c.host, c.now()); limit != nil {
 		return domain.RepoMetadata{}, limit
 	}
 	entry, owner := c.claim(key)

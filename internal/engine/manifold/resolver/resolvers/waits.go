@@ -9,7 +9,7 @@ import (
 )
 
 func StillAsked(
-	waits *throttle.Waits,
+	waits throttle.Waits,
 	address string,
 	now time.Time,
 ) error {

@@ -28,7 +28,7 @@ func (e *RateLimitedError) Error() string {
 }
 
 func stillLimited(
-	waits *throttle.Waits,
+	waits throttle.Waits,
 	host string,
 	now time.Time,
 ) error {

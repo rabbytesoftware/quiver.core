@@ -23,7 +23,7 @@ type transport struct {
 	// already whatever the host would have replied.
 	follow DoFunc
 	now    func() time.Time
-	waits  *throttle.Waits
+	waits  throttle.Waits
 }
 
 func newTransport(
@@ -44,7 +44,7 @@ func newTransport(
 		do:      do,
 		follow:  follow,
 		now:     now,
-		waits:   &throttle.Waits{Shortest: time.Minute},
+		waits:   throttle.NewWaits(time.Minute),
 	}
 }
 

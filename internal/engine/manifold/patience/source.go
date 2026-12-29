@@ -6,7 +6,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-type Source interface {
+type source interface {
 	Snapshot(
 		ctx context.Context,
 		ns domain.Namespace,

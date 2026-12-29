@@ -35,7 +35,7 @@ type constraintResolver struct {
 }
 
 func NewConstraintResolver(timeout time.Duration) ConstraintResolver {
-	return &constraintResolver{timeout: timeout}
+	return &constraintResolver{timeout: timeout, waits: throttle.NewWaits(0)}
 }
 
 func (c *constraintResolver) Refs(
@@ -49,7 +49,7 @@ func (c *constraintResolver) refsWithCloneURL(
 	ctx context.Context,
 	cloneURL string,
 ) (domain.RefSnapshot, error) {
-	if err := StillAsked(&c.waits, cloneURL, time.Now()); err != nil {
+	if err := StillAsked(c.waits, cloneURL, time.Now()); err != nil {
 		return domain.RefSnapshot{}, fmt.Errorf("refs: list refs: %w", err)
 	}
 	refs, err := c.listRefsPeeling(ctx, cloneURL, gogit.AppendPeeled)

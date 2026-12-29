@@ -71,9 +71,9 @@ func TestStars(
 		t.Run(tc.name, func(
 			t *testing.T,
 		) {
-			m := stars.New(tc.host.lookup, func() time.Time { return now })
+			clock := func() time.Time { return now }
 
-			got, askedAt, err := m.Stars(context.Background(), tc.ns, new(100), tc.checkedAt)
+			got, askedAt, err := stars.Of(context.Background(), tc.host.lookup, clock, tc.ns, new(100), tc.checkedAt)
 
 			require.ErrorIs(t, err, tc.err)
 			assert.Equal(t, tc.stars, got)
@@ -104,9 +104,9 @@ func TestStars_AHostThatNeverAnswers(
 		) {
 			ctx, leave := tc.leave(context.Background())
 			host := &starHost{unanswered: leave}
-			m := stars.New(host.lookup, func() time.Time { return now })
+			clock := func() time.Time { return now }
 
-			_, askedAt, err := m.Stars(ctx, "github.com/u/r@stable", nil, time.Time{})
+			_, askedAt, err := stars.Of(ctx, host.lookup, clock, "github.com/u/r@stable", nil, time.Time{})
 
 			require.ErrorIs(t, err, tc.err)
 			assert.Equal(t, tc.askedAt, askedAt)

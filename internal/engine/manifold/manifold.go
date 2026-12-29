@@ -155,7 +155,7 @@ type manifold struct {
 	timeout   time.Duration
 	fl        fletcher.Fletcher
 	snapshots versioning.Snapshots
-	stars     stars.Stars
+	clock     func() time.Time
 	patient   patience.Patient
 }
 
@@ -209,7 +209,7 @@ func newManifold(
 		hosts:     lookup,
 		timeout:   fetchTimeout,
 		snapshots: versioning.New(crs, clock, cacheTTL),
-		stars:     stars.New(lookup, clock),
+		clock:     clock,
 	}, opts)
 }
 
@@ -242,7 +242,7 @@ func NewWithResolversAndClock(
 		rls:       ruleset.New(),
 		hosts:     hosts.Or(lookup),
 		snapshots: versioning.New(crs, clock, defaultManifoldCacheTTL),
-		stars:     stars.New(lookup, clock),
+		clock:     clock,
 	}, opts)
 }
 
@@ -466,8 +466,8 @@ func (m *manifold) Stars(
 	ns domain.Namespace,
 	known *int,
 	checkedAt time.Time,
-) (stars *int, askedAt time.Time, err error) {
-	return m.stars.Stars(ctx, ns, known, checkedAt)
+) (count *int, askedAt time.Time, err error) {
+	return stars.Of(ctx, m.hosts, m.clock, ns, known, checkedAt)
 }
 
 func (m *manifold) ResolveCollection(
