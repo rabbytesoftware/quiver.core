@@ -3176,10 +3176,22 @@ const docTemplate = `{
         "dto.CollectionArrowDTO": {
             "type": "object",
             "properties": {
+                "accepts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/extension.TypeDTO"
+                    }
+                },
                 "confidence": {
                     "type": "string"
                 },
                 "description": {
+                    "type": "string"
+                },
+                "extends": {
+                    "type": "string"
+                },
+                "extension_type": {
                     "type": "string"
                 },
                 "host_confidence": {
@@ -3195,6 +3207,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "origin": {
+                    "type": "string"
+                },
+                "parent": {
                     "type": "string"
                 },
                 "resolved": {

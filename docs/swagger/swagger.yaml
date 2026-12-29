@@ -598,9 +598,17 @@ definitions:
     type: object
   dto.CollectionArrowDTO:
     properties:
+      accepts:
+        items:
+          $ref: '#/definitions/extension.TypeDTO'
+        type: array
       confidence:
         type: string
       description:
+        type: string
+      extends:
+        type: string
+      extension_type:
         type: string
       host_confidence:
         type: string
@@ -611,6 +619,8 @@ definitions:
       namespace:
         type: string
       origin:
+        type: string
+      parent:
         type: string
       resolved:
         type: boolean
