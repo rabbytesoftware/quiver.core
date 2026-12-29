@@ -21,8 +21,8 @@ import (
 // streamRun drives one method to completion and renders its progress.
 //
 // The subscription opens before the method is fired so no step event can be
-// missed in the gap between the two. The arrow's last return is read in that
-// same gap: the stream may replay it, and it is not this run's end.
+// missed in the gap between the two. What the arrow is and was doing is read
+// in that same gap: the stream may replay it, and it is not this run's end.
 func (c *commands) streamRun(cmd *cobra.Command, ns, op string, vars map[string]string) error {
 	r, err := c.rb.Build(cmd, c.sess.IsTTY())
 	if err != nil {
@@ -42,7 +42,7 @@ func (c *commands) streamRun(cmd *cobra.Command, ns, op string, vars map[string]
 		return err
 	}
 
-	previous := lastReturn(ctx, cli, ns)
+	previous := before(ctx, cli, ns)
 
 	started, err := cli.ExecuteMethod(ctx, ns, apiMethod(op), vars)
 	if err != nil {
@@ -77,7 +77,7 @@ func translateRun(
 	ctx context.Context,
 	events <-chan apidto.ArrowRuntimeDTO,
 	ns, op string,
-	previous *apidto.ReturnDTO,
+	previous apidto.ArrowRuntimeDTO,
 ) <-chan flow.Event[output.Run] {
 	out := make(chan flow.Event[output.Run])
 
@@ -87,11 +87,12 @@ func translateRun(
 		seen := map[int]string{}
 
 		res, err := lifecycle.Wait(ctx, events, op, previous, func(evt apidto.ArrowRuntimeDTO) {
-			if evt.ActiveRun == nil {
+			run := lifecycle.RunOf(evt, op)
+			if run == nil {
 				return
 			}
 
-			for _, s := range evt.ActiveRun.Steps {
+			for _, s := range run.Steps {
 				if seen[s.Index] == s.Status {
 					continue
 				}
@@ -131,15 +132,16 @@ func translateRun(
 	return out
 }
 
-// lastReturn reads ns's last return, nil when it has none. A read that fails
-// is nil too: the run then waits for any return of its method, as it would
-// on a first run.
-func lastReturn(ctx context.Context, cli *client.Client, ns string) *apidto.ReturnDTO {
+func before(
+	ctx context.Context,
+	cli *client.Client,
+	ns string,
+) apidto.ArrowRuntimeDTO {
 	rt, err := cli.GetRuntime(ctx, ns)
 	if err != nil {
-		return nil
+		return apidto.ArrowRuntimeDTO{}
 	}
-	return rt.LastReturn
+	return rt
 }
 
 func runFrom(res lifecycle.Result, ns, op string) output.Run {
