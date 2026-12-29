@@ -39,6 +39,12 @@ targets:
           title: Execute
           timeout: 60s
           exit_on_failure: true
+      stop:
+        - type: signal
+          signal: kill
+          title: Stop
+          timeout: 5s
+          exit_on_failure: false
 `
 )
 
@@ -103,6 +109,25 @@ func (s *OutputSuite) TestOutput_IsReadAndFollowedWithoutItsSecret() {
 	s.Equal([]output.EventDTO{{Event: "output", Text: "done\n", Next: 18}, {Event: "ended"}}, events)
 
 	env.WaitForState(s.T(), printing, domain.ArrowStateReady, wait)
-	_, after := s.read(client, "?wait=true")
-	s.Equal(output.DTO{Method: "execute", Text: "key [redacted]\ndone\n", Next: 18}, after)
+	_, after := s.read(client, "?since=6")
+	s.Equal(output.DTO{Method: "execute", Text: "\ndone\n", Next: 18}, after, "the rest of a secret isn't given either")
+}
+
+func (s *OutputSuite) TestOutput_KeepsItsSecretAfterAStop() {
+	env, held := s.NewEnv(), kit.NewHeldStep(s.T())
+	client, tc := env.Client(s.T()), env.TypedClient(s.T())
+	client.Seed(printing, []byte(manifest)).Body.Close()
+	s.Require().Equal(http.StatusAccepted, tc.Install(printing, nil))
+	env.WaitForState(s.T(), printing, domain.ArrowStateReady, wait)
+	vars := held.Vars()
+	vars["KEY"] = "hunter22"
+	s.Require().Equal(http.StatusAccepted, tc.Execute(printing, "execute", vars))
+	held.WaitBegun(s.T())
+	env.WaitForActivePID(s.T(), printing, wait)
+
+	client.Stop(printing).Body.Close()
+	env.WaitForState(s.T(), printing, domain.ArrowStateReady, wait)
+
+	_, stopped := s.read(client, "")
+	s.Equal("key [redacted]\n", stopped.Text)
 }

@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
-	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -18,73 +18,88 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
-func readingFrom(
-	t *testing.T,
-	rowErr error,
-	arrowErr error,
-	w *mocks.Wizard,
-) runtime.Runtime {
-	t.Helper()
-	ax := &appMocks.AsynxRuntime{GetFn: func(context.Context, string) (domainRuntime.ArrowRuntime, error) {
-		return domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{
-			Variables: map[string]string{"KEY": "hunter22", "PORT": "8080"},
-		}}, rowErr
-	}}
-	getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) {
-		return &domain.Arrow{Variables: []domain.Variable{
-			{Name: "KEY", Default: "changeme", Sensitive: true}, {Name: "PORT"},
-		}}, arrowErr
-	}
-	repo, err := runtime.New(getArrow, getArrow, ax, w, nil, nil, nil, nil, nil, nil, nil, nil, domain.OSLinuxAMD64, nil, nil)
-	require.NoError(t, err)
-	return repo
-}
-
-func TestReadOutput_AsksTheWizardWithTheSecretsOfTheRow(
+func TestReadOutput(
 	t *testing.T,
 ) {
+	broken := errors.New("disk gone")
 	printed := domainRuntime.Output{Text: "ready\n", Next: 9}
-	var asked wizard.OutputQuery
-	repo := readingFrom(t, nil, nil, &mocks.Wizard{ReadOutputFn: func(_ context.Context, query wizard.OutputQuery) (domainRuntime.Output, error) {
-		asked = query
-		return printed, nil
-	}})
-
-	got, err := repo.ReadOutput(t.Context(), testNs(), domain.MethodExecute, 3, true)
-
-	require.NoError(t, err)
-	assert.Equal(t, printed, got)
-	assert.Equal(t, wizard.OutputQuery{
-		Namespace: testNs(), Method: domain.MethodExecute, Since: 3, Wait: true, Secrets: []string{"changeme", "hunter22"},
-	}, asked)
-}
-
-func TestReadOutput_Refused(
-	t *testing.T,
-) {
-	broken := errors.New("store down")
 	testCases := []struct {
-		name      string
-		rowErr    error
-		arrowErr  error
-		wizardErr error
-		want      error
+		name string
+		err  error
+		want error
 	}{
-		{name: "it never ran", rowErr: asynxModels.ErrNotFound, want: apperrors.ErrOutputNotFound},
-		{name: "the row can't be read", rowErr: broken, want: broken},
-		{name: "who knows the secrets is gone", arrowErr: asynxModels.ErrNotFound, want: apperrors.ErrNotFound},
-		{name: "this method never ran", wizardErr: wizard.ErrNoOutput, want: apperrors.ErrOutputNotFound},
-		{name: "the file can't be read", wizardErr: broken, want: broken},
+		{name: "printed"},
+		{name: "this method never ran", err: wizard.ErrNoOutput, want: apperrors.ErrOutputNotFound},
+		{name: "the file can't be read", err: broken, want: broken},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			repo := readingFrom(t, tc.rowErr, tc.arrowErr, &mocks.Wizard{ReadOutputFn: func(context.Context, wizard.OutputQuery) (domainRuntime.Output, error) {
-				return domainRuntime.Output{}, tc.wizardErr
-			}})
+			var asked wizard.OutputQuery
+			w := &mocks.Wizard{ReadOutputFn: func(_ context.Context, query wizard.OutputQuery) (domainRuntime.Output, error) {
+				asked = query
+				return printed, tc.err
+			}}
+			repo, err := runtime.New(nil, nil, &appMocks.AsynxRuntime{}, w, nil, nil, nil, nil, nil, nil, nil, nil, domain.OSLinuxAMD64, nil, nil)
+			require.NoError(t, err)
 
-			_, err := repo.ReadOutput(t.Context(), testNs(), domain.MethodExecute, 0, false)
+			got, err := repo.ReadOutput(t.Context(), testNs(), domain.MethodExecute, 3, true)
 
 			require.ErrorIs(t, err, tc.want)
+			assert.Equal(t, tc.want == nil, got == printed)
+			assert.Equal(t, wizard.OutputQuery{Namespace: testNs(), Method: domain.MethodExecute, Since: 3, Wait: true}, asked)
 		})
 	}
+}
+
+func TestBegun_TheWizardIsToldTheSecretsOfTheRun(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name string
+		err  error
+		want []string
+	}{
+		{name: "what the manifest calls sensitive", want: []string{"hunter22"}},
+		{name: "everything, when the manifest can't be read", err: errors.New("store down"), want: []string{"hunter22", "8080"}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			told := make(chan []string, 1)
+			w := &mocks.Wizard{StartFn: func(_ context.Context, req wizard.RunRequest) wizard.Execution {
+				told <- req.Secrets
+				return mocks.NewDoneExecution(domainRuntime.ExecutionOutcomeSuccess)
+			}}
+			getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) {
+				return &domain.Arrow{Variables: []domain.Variable{{Name: "KEY", Sensitive: true}, {Name: "PORT"}}}, tc.err
+			}
+			ax := newTestAsynxRuntime(t)
+			t.Cleanup(func() { _ = ax.Shutdown(context.Background()) })
+			nothing := func(context.Context, domain.Namespace, time.Time) error { return nil }
+			_, err := runtime.New(getArrow, getArrow, ax, w, nil, nil, nil, nothing, nil, nothing, nil, nil, domain.OSLinuxAMD64, nil, nil)
+			require.NoError(t, err)
+
+			_, err = ax.Send(t.Context(), beginWith{variables: map[string]string{"KEY": "hunter22", "PORT": "8080"}})
+
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tc.want, <-told)
+		})
+	}
+}
+
+type beginWith struct {
+	variables map[string]string
+}
+
+func (beginWith) AggregateID() string { return testNs().String() }
+
+func (beginWith) EventName() string { return "runtime.begun." + testNs().String() }
+
+func (beginWith) ShouldSnapshot() bool { return true }
+
+func (beginWith) Validate(*domainRuntime.ArrowRuntime) error { return nil }
+
+func (c beginWith) EmitEvent(*domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
+	return domainRuntime.ArrowRuntime{Ref: testNs(), State: domain.ArrowStateRunning, Execution: &domainRuntime.Execution{
+		ID: "run", Method: domain.MethodExecute, Variables: c.variables,
+	}}
 }

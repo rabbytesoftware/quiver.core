@@ -1,34 +1,31 @@
 package hold
 
 import (
+	"context"
 	"errors"
 	"os"
 	"time"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/rabbytesoftware/quiver.core/internal/core/tick"
 )
 
 const askEvery = 250 * time.Millisecond
 
-func mark(
+func watch(
 	_ *os.File,
-) error {
-	return nil
-}
-
-func awaitFree(
 	path string,
-) {
+) (awaitReleased func(), forget func(), err error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
-		return
+		return nil, nil, err
 	}
-	asks := time.NewTicker(askEvery)
-	defer asks.Stop()
-
-	for isHeld(name) {
-		<-asks.C
-	}
+	return func() {
+		for isHeld(name) {
+			tick.Pause(context.Background(), askEvery)
+		}
+	}, func() {}, nil
 }
 
 func isHeld(

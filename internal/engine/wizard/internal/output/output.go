@@ -9,20 +9,23 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/tick"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/output/internal/note"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/output/internal/part"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/output/internal/redact"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/output/internal/trim"
 )
 
 const (
 	folderName = "output"
+	noteSuffix = ".json"
 	folderMode = 0o700
 	fileMode   = 0o600
 	limit      = 8 << 20
@@ -35,14 +38,12 @@ const (
 type Output interface {
 	Begin(
 		ctx context.Context,
-		ns domain.Namespace,
-		method string,
+		req models.RunRequest,
 		ended <-chan struct{},
 	) string
 	TakeUp(
 		ctx context.Context,
-		ns domain.Namespace,
-		method string,
+		req models.RunRequest,
 		ended <-chan struct{},
 	)
 	Read(
@@ -58,200 +59,209 @@ type Output interface {
 type output struct {
 	logs func() (string, error)
 
-	mu   sync.Mutex
-	runs map[string]<-chan struct{}
+	mu      sync.Mutex
+	running map[string]<-chan struct{}
 }
 
 func New(
 	logs func() (string, error),
 ) Output {
-	return &output{logs: logs, runs: make(map[string]<-chan struct{})}
+	return &output{logs: logs, running: make(map[string]<-chan struct{})}
 }
 
 func (o *output) Begin(
 	ctx context.Context,
-	ns domain.Namespace,
-	method string,
+	req models.RunRequest,
 	ended <-chan struct{},
 ) string {
-	path, err := o.begin(ns, method, ended)
+	file, err := o.begin(req)
 	if err != nil {
-		slog.WarnContext(ctx, "wizard: no file for what a method prints", "ns", ns, "method", method, "err", err)
+		slog.WarnContext(ctx, "wizard: what the method prints is thrown away", "ns", req.Namespace, "method", req.Method, "err", err)
 		return ""
 	}
-	go keepInLimit(ctx, path, ended)
-	return path
+	o.keep(ctx, req, file, ended)
+	return file
 }
 
 func (o *output) TakeUp(
 	ctx context.Context,
-	ns domain.Namespace,
-	method string,
+	req models.RunRequest,
 	ended <-chan struct{},
 ) {
-	path, err := o.pathOf(ns, method)
+	_, known, err := o.newest(req.Namespace, req.Method)
 	if err != nil {
+		slog.WarnContext(ctx, "wizard: no output to take up", "ns", req.Namespace, "method", req.Method, "err", err)
 		return
 	}
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	o.runs[path] = ended
-	go keepInLimit(ctx, path, ended)
+	o.keep(ctx, req, known.File, ended)
 }
 
 func (o *output) Read(
 	ctx context.Context,
 	query models.OutputQuery,
 ) (domainRuntime.Output, error) {
-	path, err := o.pathOf(query.Namespace, query.Method)
-	if err != nil {
-		return domainRuntime.Output{}, err
-	}
-	run := o.runOf(path)
-	looks := time.NewTicker(readEvery)
-	defer looks.Stop()
-
-	for {
-		output, err := o.readPart(path, run, query)
-		isNews := output.Text != "" || output.Reset || !output.Running
-		if err != nil || !query.Wait || isNews {
-			return output, err
-		}
-		select {
-		case <-ctx.Done():
+	printed, err := o.read(query)
+	for err == nil && query.Wait && !isNews(printed) {
+		if !tick.Pause(ctx, readEvery) {
 			return domainRuntime.Output{}, ctx.Err()
-		case <-run:
-		case <-looks.C:
 		}
+		printed, err = o.read(query)
 	}
-}
-
-func (o *output) readPart(
-	path string,
-	run <-chan struct{},
-	query models.OutputQuery,
-) (domainRuntime.Output, error) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-
-	if o.runs[path] != run {
-		return domainRuntime.Output{Reset: true, Running: true}, nil
-	}
-	isRunning := isOpen(run)
-	piece, err := part.Read(path, query.Since, partSize, isRunning)
-	if errors.Is(err, os.ErrNotExist) {
-		return domainRuntime.Output{}, fmt.Errorf("%s of %s: %w", query.Method, query.Namespace, models.ErrNoOutput)
-	}
-	if err != nil {
-		return domainRuntime.Output{}, err
-	}
-	return domainRuntime.Output{
-		Text:    redact.Values(piece.Text, query.Secrets),
-		Next:    piece.Next,
-		Reset:   piece.Reset,
-		Running: isRunning,
-	}, nil
-}
-
-func (o *output) runOf(
-	path string,
-) <-chan struct{} {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	return o.runs[path]
-}
-
-func isOpen(
-	run <-chan struct{},
-) bool {
-	if run == nil {
-		return false
-	}
-	select {
-	case <-run:
-		return false
-	default:
-		return true
-	}
-}
-
-func keepInLimit(
-	ctx context.Context,
-	path string,
-	ended <-chan struct{},
-) {
-	looks := time.NewTicker(lookEvery)
-	defer looks.Stop()
-
-	for isTimeToLook(ended, looks.C) {
-		err := trim.ToTail(path, limit, tail)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			slog.WarnContext(ctx, "wizard: output over its limit", "file", path, "err", err)
-		}
-	}
+	return printed, err
 }
 
 func (o *output) Drop(
 	ctx context.Context,
 	ns domain.Namespace,
 ) {
-	if err := o.drop(ns); err != nil {
+	folder, err := o.folder()
+	if err == nil {
+		err = sweep(folder, short(ns.String())+".")
+	}
+	if err != nil {
 		slog.WarnContext(ctx, "wizard: output not removed", "ns", ns, "err", err)
 	}
 }
 
 func (o *output) begin(
-	ns domain.Namespace,
-	method string,
-	ended <-chan struct{},
+	req models.RunRequest,
 ) (string, error) {
-	path, err := o.pathOf(ns, method)
+	folder, err := o.folder()
 	if err != nil {
 		return "", err
+	}
+	if err := os.MkdirAll(folder, folderMode); err != nil {
+		return "", fmt.Errorf("output folder: %w", err)
+	}
+
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	notePath, start := notePathIn(folder, req.Namespace, req.Method), int64(0)
+	if before, err := note.Load(notePath); err == nil {
+		start = before.Start + sizeOf(before.File) + 1
+	}
+	base := strings.TrimSuffix(notePath, noteSuffix)
+	leftOver := sweep(folder, filepath.Base(base)+".")
+	file := base + "." + strconv.FormatInt(start, 10) + ".log"
+	if err := os.WriteFile(file, nil, fileMode); err != nil {
+		return "", fmt.Errorf("new output: %w", errors.Join(err, leftOver))
+	}
+	if err := note.Save(notePath, note.Note{File: file, Start: start, Secrets: req.Secrets}); err != nil {
+		return "", errors.Join(err, os.Remove(file))
+	}
+	return file, nil
+}
+
+func (o *output) keep(
+	ctx context.Context,
+	req models.RunRequest,
+	file string,
+	ended <-chan struct{},
+) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.running[file] = ended
+	go o.keepInLimit(ctx, req, file, ended)
+}
+
+func (o *output) keepInLimit(
+	ctx context.Context,
+	req models.RunRequest,
+	file string,
+	ended <-chan struct{},
+) {
+	looks := time.NewTicker(lookEvery)
+	defer looks.Stop()
+
+	for isTimeToLook(ended, looks.C) {
+		if err := o.trim(req, file); err != nil && !errors.Is(err, os.ErrNotExist) {
+			slog.WarnContext(ctx, "wizard: output over its limit", "ns", req.Namespace, "method", req.Method, "err", err)
+		}
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.runs[path] = ended
-	if err := os.MkdirAll(filepath.Dir(path), folderMode); err != nil {
-		return "", fmt.Errorf("output folder: %w", err)
-	}
-	_ = os.Remove(path)
-	if err := os.WriteFile(path, nil, fileMode); err != nil {
-		return "", fmt.Errorf("empty output: %w", err)
-	}
-	return path, nil
+	delete(o.running, file)
 }
 
-func (o *output) drop(
-	ns domain.Namespace,
+func (o *output) trim(
+	req models.RunRequest,
+	file string,
 ) error {
-	logs, err := o.logs()
-	if err != nil {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
+	notePath, known, err := o.newest(req.Namespace, req.Method)
+	if err != nil || known.File != file {
 		return err
 	}
-	folder := filepath.Join(logs, folderName)
-	files, err := os.ReadDir(folder)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("list output: %w", err)
+	removed, err := trim.ToTail(file, limit, tail)
+	if removed == 0 {
+		return err
 	}
-	var refused error
-	for _, file := range files {
-		if strings.HasPrefix(file.Name(), short(ns.String())+".") {
-			refused = errors.Join(refused, os.Remove(filepath.Join(folder, file.Name())))
-		}
-	}
-	return refused
+	known.Start += removed
+	return errors.Join(err, note.Save(notePath, known))
 }
 
-func (o *output) pathOf(
+func (o *output) read(
+	query models.OutputQuery,
+) (domainRuntime.Output, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
+	_, known, err := o.newest(query.Namespace, query.Method)
+	if errors.Is(err, os.ErrNotExist) {
+		return domainRuntime.Output{}, fmt.Errorf("%s of %s: %w", query.Method, query.Namespace, models.ErrNoOutput)
+	}
+	if err != nil {
+		return domainRuntime.Output{}, err
+	}
+
+	from, isGone := query.Since-known.Start, false
+	if query.Since == models.NewestOutput {
+		from = part.Newest
+	} else if from < 0 || from > sizeOf(known.File) {
+		from, isGone = 0, true
+	}
+	isRunning := isOpen(o.running[known.File])
+	printed, err := part.Read(known.File, from, partSize, isRunning, known.Secrets)
+	if err != nil {
+		return domainRuntime.Output{}, err
+	}
+	return domainRuntime.Output{
+		Text:    printed.Text,
+		Next:    known.Start + printed.Next,
+		Reset:   isGone,
+		Running: isRunning,
+	}, nil
+}
+
+func (o *output) newest(
 	ns domain.Namespace,
 	method string,
-) (string, error) {
+) (string, note.Note, error) {
+	folder, err := o.folder()
+	if err != nil {
+		return "", note.Note{}, err
+	}
+	path := notePathIn(folder, ns, method)
+	known, err := note.Load(path)
+	return path, known, err
+}
+
+func (o *output) folder() (string, error) {
 	logs, err := o.logs()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("output folder: %w", err)
 	}
-	return filepath.Join(logs, folderName, short(ns.String())+"."+short(method)+".log"), nil
+	return filepath.Join(logs, folderName), nil
+}
+
+func notePathIn(
+	folder string,
+	ns domain.Namespace,
+	method string,
+) string {
+	return filepath.Join(folder, short(ns.String())+"."+short(method)+noteSuffix)
 }
 
 func short(
@@ -259,6 +269,50 @@ func short(
 ) string {
 	sum := sha256.Sum256([]byte(name))
 	return hex.EncodeToString(sum[:6])
+}
+
+func sweep(
+	folder string,
+	prefix string,
+) error {
+	files, err := os.ReadDir(folder)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("sweep output: %w", err)
+	}
+	var refused error
+	for _, file := range files {
+		if strings.HasPrefix(file.Name(), prefix) {
+			refused = errors.Join(refused, os.Remove(filepath.Join(folder, file.Name())))
+		}
+	}
+	return refused
+}
+
+func sizeOf(
+	file string,
+) int64 {
+	info, err := os.Stat(file)
+	if err != nil {
+		return 0
+	}
+	return info.Size()
+}
+
+func isNews(
+	printed domainRuntime.Output,
+) bool {
+	return printed.Text != "" || printed.Reset || !printed.Running
+}
+
+func isOpen(
+	ended <-chan struct{},
+) bool {
+	select {
+	case <-ended:
+		return false
+	default:
+		return ended != nil
+	}
 }
 
 func isTimeToLook(

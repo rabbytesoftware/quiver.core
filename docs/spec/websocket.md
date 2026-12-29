@@ -154,18 +154,19 @@ Streams the verified results of one discovery pass (`POST /v0/search/discover` r
 
 ### 3.5 Output Channel — `/v0/runtime/{namespace}/output`
 
-What one method of one arrow prints. The query is that of the [GET](http-api.md) (`method`, `since`), without `wait`. The namespace is one arrow here and not a glob. What the GET refuses is refused before the upgrade, with the same status and code.
+What one method of one arrow prints. The query is that of the [GET](http-api.md). The namespace is one arrow here and not a glob. What the GET refuses is refused before the upgrade, with the same status and code.
 
 ```json
 { "event": "output", "text": "Listening on 8080\n", "next": 18 }
-{ "event": "output", "reset": true }
+{ "event": "output", "next": 19, "reset": true }
 { "event": "ended" }
 ```
 
 - The first `output` is what is there from `since` on, and comes also when that is nothing. Then one comes whenever something was printed, up to 250 ms later. `text`, `next` and `reset` are left out when they are empty, 0 and false.
 - After `reset` the text starts anew.
 - `ended` comes once, when the run is over and all of its output was sent, and the connection closes. A connection that closes without it was cut off: connect again with `since` set to the last `next`.
-- It doesn't go through the hub. Each connection reads the file by itself, so a slow client loses nothing and holds nobody up.
+- It doesn't go through the hub. Each connection reads the file by itself, so a slow client holds nobody up. One that is slower than the limit of the file gets a `reset`.
+- It begins with what is there, and a closed connection can be taken up without a gap: the two differ from the other channels (§1) in that. Core pings every 30 seconds and gives a client up that hasn't answered for 60.
 
 ---
 

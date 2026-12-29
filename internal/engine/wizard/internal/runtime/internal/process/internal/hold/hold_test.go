@@ -190,9 +190,3 @@ func TestStart_AProgramThatDoesNotExist(
 	require.ErrorIs(t, err, os.ErrNotExist)
 	assert.False(t, isTaken(t, s.output))
 }
-
-func TestAwaitFree_AFileThatIsGoneIsFree(
-	t *testing.T,
-) {
-	awaitFree(filepath.Join(t.TempDir(), "gone"))
-}

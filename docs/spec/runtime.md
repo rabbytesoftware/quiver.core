@@ -102,7 +102,7 @@ stateDiagram-v2
     running --> finished: process exits naturally
     stopping --> finished: SIGTERM honored / timeout
     killing --> finished: SIGKILL honored / timeout
-    finished --> [*]: Close
+    finished --> [*]
 ```
 
 The wait goroutine launched by `startCommon` is the single source of the `finished` transition. It waits until nobody holds the output any more, calls `cmd.Wait()`, then under lock sets `exitCode` from `cmd.ProcessState.ExitCode()`, sets status to `finished`, and closes the `done` channel. The shell of a step is only reaped then, so its pid can't be given to a stranger while a signal may still go to its group.
@@ -209,22 +209,26 @@ Whether a pid is in use, without saying by whom. `Take` asks it only for a pid s
 
 A program prints into a file, both kinds of output alike, and Core holds no end of it. With a pipe of Core's, a program that prints would be ended by its next line once Core is gone, and couldn't be taken back after a restart.
 
-**The file** is the wizard's (`wizard/internal/output`): `<logs dir>/output/<12 hex of the namespace>.<12 hex of the method>.log`, the hash as in the socket names of [surface.md](surface.md). Its mode is 0600 in a folder of 0700, because a program may print secrets. Every run of a method begins a new one, and all steps of the run print into it. Forgetting the runtime removes the files of the arrow.
+**The file** is the wizard's (`wizard/internal/output`), in `<logs dir>/output`. Every run of a method has one of its own, `<12 hex of the namespace>.<12 hex of the method>.<offset>.log`, the hash as in the socket names of [surface.md](surface.md), and all steps of the run print into it. The file of the run before is removed then. On Windows that is refused while a program that was left behind still has it open; the two don't meet, and the file goes with the next run or with the arrow. Forgetting the runtime removes all files of the arrow.
+
+Beside it lies a note, `<namespace>.<method>.json`: which file is the newest run's, the offset it begins at, and the values that are secret in it. The offset goes on from run to run and over a cut, so an offset a client has means one place or none. The secrets are the run's own, so they are known as long as its text is, whatever the row says by then: a stop or a crash of Core changes nothing. If the manifest can't be read when a run begins, the values of all its variables are taken for secrets.
+
+Files are 0600 in a folder of 0700: what a program prints is kept as it is, and `events.db` holds the same values.
 
 **A step lasts as long as anybody holds its output** (`process/internal/hold`). So `server &` keeps the step open until the server ends, and `server >/dev/null 2>&1 &` doesn't. How that is known:
 
 | System | How |
 |---|---|
-| Linux, macOS | The file is locked with `flock` before the program gets it. Such a lock belongs to the opening, and everybody who inherited it shares it. Core closes its own and waits for the lock on a second opening |
+| Linux, macOS | The file is locked with `flock` before the program gets it. Such a lock belongs to the opening, and everybody who inherited it shares it. Core closes its own and waits for the lock on a second opening. When the lock can't be had, it is printed all the same and the step ends with its shell |
 | Windows | Core asks every 250 ms to open the file without allowing others to write, which Windows refuses while somebody has it open for writing |
 
 Who only reads the file holds nothing.
 
-**The limit** is 8 MB. While a run is on, also one that was taken back after a restart, the wizard looks every second, and cuts a file above it down to its last 1 MB, from the start of a line on. A line that is printed in that very moment may be lost or come before older ones. Nobody looks while Core is down, or at a program Core couldn't take back (`detached`).
+**The limit** (`limit`, 8 MB). While a run is on, also one that was taken back after a restart, the wizard looks every second (`lookEvery`) and cuts a file above the limit in place down to its last 1 MB (`tail`), from the start of a line on. A program that prints a lot within a second is over the limit for that long. A line that is printed in the very moment of the cut may be lost or come before older ones. Nobody looks while Core is down, or at a program Core couldn't take back (`detached`).
 
-**Reading** (`wizard.ReadOutput`) opens the file anew each time, from an offset on, and holds nothing in between. A caller may let it wait: it then looks four times a second, until there is something new, the run ended or the caller left. The repository finds the row and names the values that are secret; they are taken out of the text here. The contract is in [http-api.md](http-api.md).
+**Reading** (`wizard.ReadOutput`) opens the file anew each time, from an offset on, and holds nothing in between. A caller may let it wait: it then looks four times a second, until there is something new, the run ended or the caller left. The secrets of the run are taken out here, also where a part begins or ends within one. The contract is in [http-api.md](http-api.md).
 
-**Without the file the program runs all the same.** When it can't be made or opened (no rights, a full disk), what is printed is thrown away, Core's log says so, and the step ends with its shell.
+**Without the file the program runs all the same.** When it can't be made or opened (no rights, a full disk), what is printed is thrown away, Core's log says so, and the step ends with its shell. A probe (`preinstalled`) has no file at all.
 
 On Linux a script that writes to `/dev/stderr` or `/dev/stdout` by path opens the file anew and empties it. `>&2` doesn't.
 

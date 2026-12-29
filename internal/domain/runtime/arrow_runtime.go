@@ -16,14 +16,27 @@ type DepSyncInfo struct {
 }
 
 func (r *ArrowRuntime) ValuesOf(
-	variable string,
+	isWanted func(variable string) bool,
 ) []string {
 	var values []string
 	for run := r.Execution; run != nil; run = run.Stopping {
-		values = append(values, run.Variables[variable])
+		values = append(values, valuesIn(run.Variables, isWanted)...)
 	}
 	if r.LastReturn != nil {
-		values = append(values, r.LastReturn.Variables[variable])
+		values = append(values, valuesIn(r.LastReturn.Variables, isWanted)...)
+	}
+	return values
+}
+
+func valuesIn(
+	variables map[string]string,
+	isWanted func(variable string) bool,
+) []string {
+	var values []string
+	for name, value := range variables {
+		if isWanted(name) {
+			values = append(values, value)
+		}
 	}
 	return values
 }

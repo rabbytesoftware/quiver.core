@@ -344,17 +344,16 @@ Pure WebSocket endpoints — `dispatch` is not used because there is no REST equ
 { "method": "execute", "text": "Listening on 8080\n", "next": 18, "reset": false, "running": true }
 ```
 
-- `text` is what the newest run of the method printed from `since` on, normal and error output together, at most 256 KB at a time. Without `since`, or with 0, it is the newest 256 KB, from the start of a line on. While the run goes on only whole lines are given; a line that alone fills the 256 KB is the exception.
-- `next` is what to send as `since` to go on. It stays right over a restart of Core.
-- `reset` is true when what `since` meant is gone: the output was cut to its limit, or another run began. What was read before doesn't belong to what comes. Offsets are only told apart by the end of the file, so a client that comes back late, after the output was cut and has grown beyond its offset again, isn't told.
-- `running` says whether the run still goes on. It is false for a program Core couldn't take back (`detached`).
-- With `wait=true` the answer comes once there is something new or the run ended.
+- `text` is what the newest run of the method printed from `since` on, normal and error output together, at most 256 KB at a time. Without `since` it is the newest 256 KB. While the run goes on or more follows, only whole lines are given; a line that alone fills the 256 KB is the exception.
+- `next` is what to send as `since` to go on. It stays right over a restart of Core, and it isn't a length: the first run of a method begins at 0, a later one where the one before ended.
+- `reset` is true when what `since` meant is gone, because the output was cut to its limit or another run began. The oldest text that is there is given then, and what was read before doesn't belong to it.
+- `running` says whether the run still goes on. It is false for a program Core couldn't take back (`detached`). All of the output was read when it is false and `text` is empty.
 
-A run has its output from the moment on at which `active_run` shows a `pid`. Between the 202 of the POST and that, the output of the run before is still there, or none.
+A run has its output from the moment on at which `active_run` shows a `pid`. Between the 202 of the POST and that, the output of the run before is still there, or none. An `_install` or `_update` that is repeated after a checksum mismatch is two runs here.
 
-**Secrets.** The values a variable that the manifest declares `sensitive` has in the runs of the row (the one that goes on and the last return), and its default, become `[redacted]`, each line of a longer one by itself. Values of fewer than 4 characters stay, and so does what a program prints in another form (encoded, or broken over two lines), what a dependency exports, and a value an older run of another method had. The file on disk holds what was printed as it is ([runtime.md](runtime.md#what-a-program-prints)).
+**Secrets.** The values of the variables the manifest declares `sensitive` become `[redacted]`, each line of a longer one by itself, wherever `since` points. A secret that begins before `since` isn't shown from there on. Values of fewer than 4 characters stay, and so does what a program prints in another form (encoded, or broken over two lines), and what a dependency exports.
 
-Errors: 400 (`since` or `wait` is invalid), 404 (`not_found`: no such arrow; `output_not_found`: the method never ran, or its output was removed), 500. With `Upgrade: websocket` it is followed: [websocket.md §3.5](websocket.md#35-output-channel--v0runtimenamespaceoutput).
+Errors: 400 (`since` is invalid), 404 (`not_found`: no such arrow; `output_not_found`: the method never ran, or its output was removed), 500. With `Upgrade: websocket` it is followed: [websocket.md §3.5](websocket.md#35-output-channel--v0runtimenamespaceoutput).
 
 ### 6.3.1 UI
 

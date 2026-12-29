@@ -17,31 +17,54 @@ func TestRead(
 	testCases := []struct {
 		name    string
 		printed string
-		since   int64
+		from    int64
 		mayGrow bool
+		secrets []string
 		want    part.Part
 	}{
 		{name: "nothing yet"},
-		{name: "all of it", printed: "one\ntwo\n", want: part.Part{Text: "one\ntwo\n", Next: 8}},
-		{name: "the newest whole lines", printed: "first\nsecond\nlast\n", want: part.Part{Text: "last\n", Next: 18}},
-		{name: "the newest of one long line", printed: "0123456789abc", want: part.Part{Text: "3456789abc", Next: 13}},
-		{name: "from an offset on", printed: "one\ntwo\n", since: 4, want: part.Part{Text: "two\n", Next: 8}},
-		{name: "no more than fits", printed: "one\ntwo\nthree\nfour\n", since: 4, want: part.Part{Text: "two\nthree\n", Next: 14}},
-		{name: "nothing new", printed: "one\n", since: 4, want: part.Part{Next: 4}},
-		{name: "beyond the end", printed: "one\n", since: 99, want: part.Part{Text: "one\n", Next: 4, Reset: true}},
+		{name: "from the start", printed: "one\ntwo\n", want: part.Part{Text: "one\ntwo\n", Next: 8}},
+		{name: "the newest whole lines", printed: "first\nsecond\nlast\n", from: part.Newest, want: part.Part{Text: "last\n", Next: 18}},
+		{name: "the newest of one long line", printed: "0123456789abc", from: part.Newest, want: part.Part{Text: "3456789abc", Next: 13}},
+		{name: "the newest when all fits", printed: "one\n", from: part.Newest, want: part.Part{Text: "one\n", Next: 4}},
+		{name: "from an offset on", printed: "one\ntwo", from: 4, want: part.Part{Text: "two", Next: 7}},
+		{name: "whole lines when there is more", printed: "one\ntwo\nthirteen\n", from: 4, want: part.Part{Text: "two\n", Next: 8}},
+		{name: "nothing new", printed: "one\n", from: 4, want: part.Part{Next: 4}},
 		{name: "a line that may go on is kept back", printed: "one\ntw", mayGrow: true, want: part.Part{Text: "one\n", Next: 4}},
-		{name: "unless it is too long to wait for", printed: "0123456789", mayGrow: true, want: part.Part{Text: "0123456789", Next: 10}},
+		{name: "unless it is too long to wait for", printed: "0123456789", mayGrow: true, want: part.Part{Text: "012345678", Next: 9}},
+		{name: "never within a letter", printed: "01234567€€", want: part.Part{Text: "01234567", Next: 8}},
+		{name: "a secret from its middle on", printed: "my key1 is", from: 5, secrets: []string{"key1"}, want: part.Part{Text: " is", Next: 10}},
+		{name: "a secret at the cut", printed: "012345key1789", secrets: []string{"key1"}, want: part.Part{Text: "012345", Next: 6}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "output.log")
 			require.NoError(t, os.WriteFile(path, []byte(tc.printed), 0o600))
 
-			got, err := part.Read(path, tc.since, 10, tc.mayGrow)
+			got, err := part.Read(path, tc.from, 10, tc.mayGrow, tc.secrets)
 
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
 		})
+	}
+}
+
+func TestRead_NoCutShowsAnythingOfASecret(
+	t *testing.T,
+) {
+	const printed = "aaaaaaaahunter22bbbbbbbbbbbbbhunter22cc"
+	path := filepath.Join(t.TempDir(), "output.log")
+	require.NoError(t, os.WriteFile(path, []byte(printed), 0o600))
+
+	for size := int64(1); size <= int64(len(printed)); size++ {
+		shown, next := "", int64(0)
+		for next < int64(len(printed)) {
+			got, err := part.Read(path, next, size, false, []string{"hunter22"})
+			require.NoError(t, err)
+			require.Greater(t, got.Next, next)
+			shown, next = shown+got.Text, got.Next
+		}
+		assert.Equal(t, "aaaaaaaa[redacted]bbbbbbbbbbbbb[redacted]cc", shown, size)
 	}
 }
 
@@ -50,8 +73,8 @@ func TestRead_WhatCannotBeRead(
 ) {
 	folder := t.TempDir()
 
-	_, gone := part.Read(filepath.Join(folder, "gone"), 0, 10, false)
-	_, unreadable := part.Read(folder, 0, 10, false)
+	_, gone := part.Read(filepath.Join(folder, "gone"), 0, 10, false, nil)
+	_, unreadable := part.Read(folder, 0, 10, false, nil)
 
 	require.ErrorIs(t, gone, os.ErrNotExist)
 	require.Error(t, unreadable)

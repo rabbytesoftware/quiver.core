@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 
 	"github.com/char2cs/asynx"
@@ -171,7 +172,6 @@ type runtimeRepository struct {
 	axRuntime             asynx.Asynx[domainRuntime.ArrowRuntime]
 	reconcileBadge        func(ctx context.Context, ns domain.Namespace) error
 	wizard                wizardPkg.Wizard
-	getArrow              GetArrowFn
 	hasDependents         HasDependentsFn
 	listArrows            ListArrowsFn
 	listRuntimeAggregates ListRuntimeAggregatesFn
@@ -209,7 +209,6 @@ func New(
 		Hooks:                 runtimeinternal.NewHooks(axRuntime),
 		axRuntime:             axRuntime,
 		wizard:                w,
-		getArrow:              getArrow,
 		netbridge:             nb,
 		hasDependents:         hasDependents,
 		listArrows:            listArrows,
@@ -227,6 +226,7 @@ func New(
 		Reassemble:            repo.Reassemble,
 		SurfaceReady:          surfaceReady,
 		CloseSurface:          closeSurface,
+		IsSensitive:           sensitivityOf(getArrow),
 	}
 
 	if err := runtimeinternal.RegisterReactions(axRuntime, repo.hooks, w, repo.tryAddDrain); err != nil {
@@ -234,6 +234,19 @@ func New(
 	}
 
 	return repo, nil
+}
+
+func sensitivityOf(
+	getArrow GetArrowFn,
+) func(ctx context.Context, ns domain.Namespace) func(variable string) bool {
+	return func(ctx context.Context, ns domain.Namespace) func(string) bool {
+		arrow, err := getArrow(ctx, ns)
+		if err != nil {
+			slog.WarnContext(ctx, "runtime: every variable is taken for a secret", "ns", ns, "err", err)
+			return func(string) bool { return true }
+		}
+		return arrow.IsSensitive
+	}
 }
 
 func (s *runtimeRepository) RuntimeExists(
@@ -348,25 +361,7 @@ func (s *runtimeRepository) ReadOutput(
 	since int64,
 	wait bool,
 ) (domainRuntime.Output, error) {
-	row, err := s.GetRuntime(ctx, ns)
-	if err != nil {
-		return domainRuntime.Output{}, fmt.Errorf("read output: %w", err)
-	}
-	if row == nil {
-		return domainRuntime.Output{}, fmt.Errorf("read output: %s has not run: %w", ns, apperrors.ErrOutputNotFound)
-	}
-	arrow, err := s.getArrow(ctx, ns)
-	if err != nil {
-		return domainRuntime.Output{}, fmt.Errorf("read output: %w", apperrors.FromRead(err))
-	}
-
-	output, err := s.wizard.ReadOutput(ctx, wizardPkg.OutputQuery{
-		Namespace: ns,
-		Method:    method,
-		Since:     since,
-		Wait:      wait,
-		Secrets:   secretsOf(arrow, row),
-	})
+	output, err := s.wizard.ReadOutput(ctx, wizardPkg.OutputQuery{Namespace: ns, Method: method, Since: since, Wait: wait})
 	if errors.Is(err, wizardPkg.ErrNoOutput) {
 		return domainRuntime.Output{}, fmt.Errorf("%w: %w", apperrors.ErrOutputNotFound, err)
 	}
@@ -374,19 +369,6 @@ func (s *runtimeRepository) ReadOutput(
 		return domainRuntime.Output{}, fmt.Errorf("read output of %s: %w", ns, err)
 	}
 	return output, nil
-}
-
-func secretsOf(
-	arrow *domain.Arrow,
-	row *domainRuntime.ArrowRuntime,
-) []string {
-	var secrets []string
-	for _, variable := range arrow.Variables {
-		if variable.Sensitive {
-			secrets = append(append(secrets, variable.Default), row.ValuesOf(variable.Name)...)
-		}
-	}
-	return secrets
 }
 
 func (s *runtimeRepository) ListenEnded(

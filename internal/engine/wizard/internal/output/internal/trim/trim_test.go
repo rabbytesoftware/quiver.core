@@ -33,7 +33,9 @@ func TestToTail(
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = program.Close() })
 
-			require.NoError(t, trim.ToTail(path, 10, 8))
+			removed, err := trim.ToTail(path, 10, 8)
+			require.NoError(t, err)
+			assert.Equal(t, int64(len(tc.printed)-len(tc.want)), removed)
 			_, err = program.WriteString("next\n")
 			require.NoError(t, err)
 
@@ -47,7 +49,9 @@ func TestToTail(
 func TestToTail_AFileThatIsGone(
 	t *testing.T,
 ) {
-	require.ErrorIs(t, trim.ToTail(filepath.Join(t.TempDir(), "gone"), 1, 1), os.ErrNotExist)
+	_, err := trim.ToTail(filepath.Join(t.TempDir(), "gone"), 1, 1)
+
+	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
 func TestToTail_WhatCannotBeCut(
@@ -56,5 +60,7 @@ func TestToTail_WhatCannotBeCut(
 	folder := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(folder, "file"), nil, 0o600))
 
-	require.Error(t, trim.ToTail(folder, 0, 0))
+	_, err := trim.ToTail(folder, 0, 0)
+
+	require.Error(t, err)
 }

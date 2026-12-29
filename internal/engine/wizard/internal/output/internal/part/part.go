@@ -7,68 +7,82 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"unicode/utf8"
+
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/output/internal/redact"
 )
 
+const Newest = -1
+
 type Part struct {
-	Text  string
-	Next  int64
-	Reset bool
+	Text string
+	Next int64
 }
 
 func Read(
 	path string,
-	since int64,
+	from int64,
 	size int64,
 	mayGrow bool,
+	secrets []string,
 ) (Part, error) {
 	file, err := os.Open(filepath.Clean(path))
 	if err != nil {
 		return Part{}, fmt.Errorf("read output: %w", err)
 	}
-	info, err := file.Stat()
-	if err != nil {
-		return Part{}, fmt.Errorf("read output: %w", errors.Join(err, file.Close()))
+	end, err := file.Seek(0, io.SeekEnd)
+	isNewest := from == Newest
+	if isNewest {
+		from = max(0, end-size)
 	}
 
-	isReset := since > info.Size()
-	isNewest := isReset || since == 0
-	from := since
-	if isNewest {
-		from = max(0, info.Size()-size)
-	}
-	text, err := io.ReadAll(io.NewSectionReader(file, from, size))
-	if err := errors.Join(err, file.Close()); err != nil {
+	pieces := redact.Pieces(secrets)
+	margin := marginOf(pieces)
+	start := max(0, from-margin)
+	window, readErr := io.ReadAll(io.NewSectionReader(file, start, from-start+size+margin))
+	if err := errors.Join(err, readErr, file.Close()); err != nil {
 		return Part{}, fmt.Errorf("read output: %w", err)
 	}
 
+	first := int(from - start)
+	last := min(len(window), first+int(size))
 	if isNewest && from > 0 {
-		whole := fromLineStart(text)
-		from += int64(len(text) - len(whole))
-		text = whole
+		first += lineStartIn(window[first:last])
 	}
-	if mayGrow {
-		text = wholeLines(text, size)
+	isCut := start+int64(last) < end
+	if isCut || mayGrow {
+		last = first + wholeIn(window[first:last], size, margin)
 	}
-	return Part{Text: string(text), Next: from + int64(len(text)), Reset: isReset}, nil
+	return Part{Text: redact.Between(window, first, last, pieces), Next: start + int64(last)}, nil
 }
 
-func fromLineStart(
+func marginOf(
+	pieces []string,
+) int64 {
+	if len(pieces) == 0 {
+		return 0
+	}
+	return int64(len(pieces[0]))
+}
+
+func lineStartIn(
 	text []byte,
-) []byte {
-	_, lines, found := bytes.Cut(text, []byte("\n"))
-	if !found {
-		return text
-	}
-	return lines
+) int {
+	return bytes.IndexByte(text, '\n') + 1
 }
 
-func wholeLines(
+func wholeIn(
 	text []byte,
 	size int64,
-) []byte {
-	end := bytes.LastIndexByte(text, '\n') + 1
-	if end == 0 && int64(len(text)) == size {
-		return text
+	margin int64,
+) int {
+	lines := bytes.LastIndexByte(text, '\n') + 1
+	if lines > 0 || int64(len(text)) < size {
+		return lines
 	}
-	return text[:end]
+	cut := len(text) - max(1, int(margin))
+	for cut > 1 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return max(1, cut)
 }

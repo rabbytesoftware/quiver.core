@@ -47,6 +47,9 @@ func onBegun(
 	}
 
 	request := requestOf(rt)
+	if hooks.IsSensitive != nil {
+		request.Secrets = rt.ValuesOf(hooks.IsSensitive(ctx, rt.Ref))
+	}
 	exec := w.Start(context.WithoutCancel(ctx), request)
 	superviseInBackground(context.WithoutCancel(ctx), exec, request, rt.Execution.ID, hooks, w, axRuntime, tryAddDrain)
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -33,10 +34,22 @@ func over() <-chan struct{} {
 	return ended
 }
 
-func wanting(
-	since int64,
+func runOf(
+	ns domain.Namespace,
+	method string,
+	secrets ...string,
+) models.RunRequest {
+	return models.RunRequest{Namespace: ns, Method: method, Secrets: secrets}
+}
+
+func execute() models.RunRequest {
+	return runOf(game, domain.MethodExecute)
+}
+
+func since(
+	offset int64,
 ) models.OutputQuery {
-	return models.OutputQuery{Namespace: game, Method: domain.MethodExecute, Since: since}
+	return models.OutputQuery{Namespace: game, Method: domain.MethodExecute, Since: offset}
 }
 
 func say(
@@ -52,6 +65,17 @@ func say(
 	require.NoError(t, program.Close())
 }
 
+func read(
+	t *testing.T,
+	o output.Output,
+	query models.OutputQuery,
+) domainRuntime.Output {
+	t.Helper()
+	printed, err := o.Read(t.Context(), query)
+	require.NoError(t, err)
+	return printed
+}
+
 func inFolder(
 	logs string,
 ) func() (string, error) {
@@ -61,30 +85,28 @@ func inFolder(
 func filesIn(
 	t *testing.T,
 	logs string,
+	ending string,
 ) []string {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join(logs, "output", "*"))
+	files, err := filepath.Glob(filepath.Join(logs, "output", "*"+ending))
 	require.NoError(t, err)
 	return files
 }
 
-func TestBegin_OneEmptyFileForEachMethod(
+func TestBegin_EachRunHasAFileOfItsOwnAndTheOldOneGoes(
 	t *testing.T,
 ) {
 	logs := t.TempDir()
 	o := output.New(inFolder(logs))
 
-	started := o.Begin(t.Context(), game, domain.MethodExecute, over())
-	require.NoError(t, os.WriteFile(started, []byte("from the last run"), 0o600))
-	again := o.Begin(t.Context(), game, domain.MethodExecute, over())
-	stopped := o.Begin(t.Context(), game, domain.MethodStop, over())
-	elsewhere := o.Begin(t.Context(), other, domain.MethodExecute, over())
+	first := o.Begin(t.Context(), execute(), over())
+	second := o.Begin(t.Context(), execute(), over())
+	stopped := o.Begin(t.Context(), runOf(game, domain.MethodStop), over())
+	elsewhere := o.Begin(t.Context(), runOf(other, domain.MethodExecute), over())
 
-	assert.Equal(t, started, again)
-	assert.ElementsMatch(t, []string{again, stopped, elsewhere}, filesIn(t, logs))
-	printed, err := os.ReadFile(again)
-	require.NoError(t, err)
-	assert.Empty(t, printed)
+	assert.NotEqual(t, first, second)
+	assert.ElementsMatch(t, []string{second, stopped, elsewhere}, filesIn(t, logs, ".log"))
+	assert.Len(t, filesIn(t, logs, ".json"), 3)
 }
 
 func TestBegin_OnlyTheUserMayRead(
@@ -93,7 +115,7 @@ func TestBegin_OnlyTheUserMayRead(
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows has no such modes")
 	}
-	path := output.New(inFolder(t.TempDir())).Begin(t.Context(), game, domain.MethodExecute, over())
+	path := output.New(inFolder(t.TempDir())).Begin(t.Context(), execute(), over())
 
 	file, err := os.Stat(path)
 	require.NoError(t, err)
@@ -115,24 +137,32 @@ func TestOutput_WithoutAFolderNothingFails(
 		t.Run(name, func(t *testing.T) {
 			o := output.New(logs)
 
-			assert.Empty(t, o.Begin(t.Context(), game, domain.MethodExecute, over()))
-			o.TakeUp(t.Context(), game, domain.MethodExecute, over())
-			_, err := o.Read(t.Context(), wanting(0))
+			assert.Empty(t, o.Begin(t.Context(), execute(), over()))
+			o.TakeUp(t.Context(), execute(), over())
+			_, err := o.Read(t.Context(), since(0))
 			require.Error(t, err)
 			o.Drop(t.Context(), game)
 		})
 	}
 }
 
-func TestBegin_WhatStandsInTheWayOfTheFile(
+func TestBegin_WhatStandsInTheWay(
 	t *testing.T,
 ) {
-	o := output.New(inFolder(t.TempDir()))
-	path := o.Begin(t.Context(), game, domain.MethodExecute, over())
-	require.NoError(t, os.Remove(path))
-	require.NoError(t, os.MkdirAll(filepath.Join(path, "full"), 0o700))
+	for _, ending := range []string{".0.log", ".json.new"} {
+		t.Run(ending, func(t *testing.T) {
+			logs := t.TempDir()
+			o := output.New(inFolder(logs))
+			path := o.Begin(t.Context(), execute(), over())
+			o.Drop(t.Context(), game)
+			blocked := strings.TrimSuffix(path, ".0.log") + ending
+			require.NoError(t, os.MkdirAll(filepath.Join(blocked, "full"), 0o700))
 
-	assert.Empty(t, o.Begin(t.Context(), game, domain.MethodExecute, over()))
+			assert.Empty(t, o.Begin(t.Context(), execute(), over()))
+			_, err := o.Read(t.Context(), since(0))
+			require.ErrorIs(t, err, models.ErrNoOutput)
+		})
+	}
 }
 
 func TestDrop_RemovesWhatOneArrowPrinted(
@@ -141,16 +171,17 @@ func TestDrop_RemovesWhatOneArrowPrinted(
 	logs := t.TempDir()
 	o := output.New(inFolder(logs))
 	o.Drop(t.Context(), game)
-	o.Begin(t.Context(), game, domain.MethodExecute, over())
-	o.Begin(t.Context(), game, domain.MethodInstall, over())
-	kept := o.Begin(t.Context(), other, domain.MethodExecute, over())
+	o.Begin(t.Context(), execute(), over())
+	o.Begin(t.Context(), runOf(game, domain.MethodInstall), over())
+	kept := o.Begin(t.Context(), runOf(other, domain.MethodExecute), over())
 
 	o.Drop(t.Context(), game)
 
-	assert.Equal(t, []string{kept}, filesIn(t, logs))
+	assert.Equal(t, []string{kept}, filesIn(t, logs, ".log"))
+	assert.Len(t, filesIn(t, logs, ""), 2)
 }
 
-func TestKeepInLimit_CutsOnlyWhatIsTooLongAndEndsWithTheRun(
+func TestLimit_CutsOnlyWhatIsTooLongAndOffsetsStayTrue(
 	t *testing.T,
 ) {
 	line := append(bytes.Repeat([]byte("x"), 1023), '\n')
@@ -158,43 +189,44 @@ func TestKeepInLimit_CutsOnlyWhatIsTooLongAndEndsWithTheRun(
 		name  string
 		lines int
 		left  int
+		early bool
 	}{
 		{name: "at 8 MB", lines: 8 << 10, left: 8 << 10},
-		{name: "above", lines: 8<<10 + 1, left: 1<<10 - 1},
+		{name: "above", lines: 8<<10 + 1, left: 1<<10 - 1, early: true},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := t.TempDir()
 			synctest.Test(t, func(t *testing.T) {
-				o := output.New(inFolder(logs))
-				path := o.Begin(t.Context(), game, domain.MethodExecute, over())
-				require.NoError(t, os.WriteFile(path, bytes.Repeat(line, tc.lines), 0o600))
-				ended := make(chan struct{})
-				o.TakeUp(t.Context(), game, domain.MethodExecute, ended)
+				o, ended := output.New(inFolder(logs)), make(chan struct{})
+				path := o.Begin(t.Context(), execute(), ended)
+				say(t, path, string(bytes.Repeat(line, tc.lines)))
 
 				time.Sleep(1500 * time.Millisecond)
-				synctest.Wait()
-				close(ended)
 				synctest.Wait()
 
 				left, err := os.ReadFile(path)
 				require.NoError(t, err)
 				assert.Equal(t, tc.left, bytes.Count(left, []byte("\n")))
+				say(t, path, "last\n")
+				end := int64(tc.lines) << 10
+				assert.Equal(t, domainRuntime.Output{Text: "last\n", Next: end + 5, Running: true}, read(t, o, since(end)))
+				assert.Equal(t, tc.early, read(t, o, since(1<<10)).Reset)
+				close(ended)
+				synctest.Wait()
 			})
 		})
 	}
 }
 
-func TestKeepInLimit_SomethingElseInItsPlaceIsLeftAlone(
+func TestLimit_AFileThatIsGoneIsLeftAlone(
 	t *testing.T,
 ) {
 	logs := t.TempDir()
 	synctest.Test(t, func(t *testing.T) {
-		o := output.New(inFolder(logs))
-		path := o.Begin(t.Context(), game, domain.MethodExecute, over())
-		require.NoError(t, os.Remove(path))
-		ended := make(chan struct{})
-		o.TakeUp(t.Context(), game, domain.MethodExecute, ended)
+		o, ended := output.New(inFolder(logs)), make(chan struct{})
+		path := o.Begin(t.Context(), execute(), ended)
+		o.Drop(t.Context(), game)
 
 		time.Sleep(1500 * time.Millisecond)
 		synctest.Wait()
@@ -204,48 +236,57 @@ func TestKeepInLimit_SomethingElseInItsPlaceIsLeftAlone(
 	})
 }
 
-func TestRead_WhatWasPrintedSinceThenWithoutTheSecrets(
+func TestRead_WhatWasPrintedSinceThenWithoutTheSecretsOfItsRun(
 	t *testing.T,
 ) {
 	ended := make(chan struct{})
 	o := output.New(inFolder(t.TempDir()))
-	path := o.Begin(t.Context(), game, domain.MethodExecute, ended)
+	path := o.Begin(t.Context(), runOf(game, domain.MethodExecute, "hunter22"), ended)
 	say(t, path, "one\nmy hunter22 key\nhalf")
-	query := wanting(4)
-	query.Secrets = []string{"hunter22"}
+	o.Begin(t.Context(), runOf(game, domain.MethodStop), over())
 
-	during, err := o.Read(t.Context(), query)
-	require.NoError(t, err)
+	during := read(t, o, since(4))
 	close(ended)
-	query.Since = during.Next
-	after, err := o.Read(t.Context(), query)
-	require.NoError(t, err)
+	after := read(t, o, since(during.Next))
 
 	assert.Equal(t, domainRuntime.Output{Text: "my [redacted] key\n", Next: 20, Running: true}, during)
 	assert.Equal(t, domainRuntime.Output{Text: "half", Next: 24}, after)
 }
 
-func TestRead_AfterARestartWhatWasTakenUpIsRunning(
+func TestRead_AnotherRunIsToldApartWhateverItPrinted(
+	t *testing.T,
+) {
+	o := output.New(inFolder(t.TempDir()))
+	say(t, o.Begin(t.Context(), execute(), over()), "old\n")
+	before := read(t, o, since(models.NewestOutput))
+	say(t, o.Begin(t.Context(), execute(), over()), "a much longer text\n")
+
+	after := read(t, o, since(before.Next))
+
+	assert.Equal(t, domainRuntime.Output{Text: "a much longer text\n", Next: 24, Reset: true}, after)
+	assert.Equal(t, domainRuntime.Output{Next: 24}, read(t, o, since(after.Next)))
+}
+
+func TestRead_AfterARestart(
 	t *testing.T,
 ) {
 	logs := t.TempDir()
-	say(t, output.New(inFolder(logs)).Begin(t.Context(), game, domain.MethodExecute, over()), "before\n")
+	path := output.New(inFolder(logs)).Begin(t.Context(), runOf(game, domain.MethodExecute, "hunter22"), over())
+	say(t, path, "it is hunter22\n")
 	restarted := output.New(inFolder(logs))
 
-	unknown, err := restarted.Read(t.Context(), wanting(0))
-	require.NoError(t, err)
-	restarted.TakeUp(t.Context(), game, domain.MethodExecute, t.Context().Done())
-	taken, err := restarted.Read(t.Context(), wanting(0))
-	require.NoError(t, err)
+	unknown := read(t, restarted, since(0))
+	restarted.TakeUp(t.Context(), execute(), t.Context().Done())
+	taken := read(t, restarted, since(0))
 
-	assert.Equal(t, domainRuntime.Output{Text: "before\n", Next: 7}, unknown)
-	assert.Equal(t, domainRuntime.Output{Text: "before\n", Next: 7, Running: true}, taken)
+	assert.Equal(t, domainRuntime.Output{Text: "it is [redacted]\n", Next: 15}, unknown)
+	assert.Equal(t, domainRuntime.Output{Text: "it is [redacted]\n", Next: 15, Running: true}, taken)
 }
 
 func TestRead_WhatNeverPrinted(
 	t *testing.T,
 ) {
-	_, err := output.New(inFolder(t.TempDir())).Read(t.Context(), wanting(0))
+	_, err := output.New(inFolder(t.TempDir())).Read(t.Context(), since(0))
 
 	require.ErrorIs(t, err, models.ErrNoOutput)
 }
@@ -253,15 +294,22 @@ func TestRead_WhatNeverPrinted(
 func TestRead_WhatCannotBeRead(
 	t *testing.T,
 ) {
-	o := output.New(inFolder(t.TempDir()))
-	path := o.Begin(t.Context(), game, domain.MethodExecute, over())
-	require.NoError(t, os.Remove(path))
-	require.NoError(t, os.Mkdir(path, 0o700))
+	for name, spoil := range map[string]func(path string) error{
+		"the note": func(path string) error {
+			return os.WriteFile(strings.TrimSuffix(path, ".0.log")+".json", []byte("{"), 0o600)
+		},
+		"the file": os.Remove,
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := output.New(inFolder(t.TempDir()))
+			require.NoError(t, spoil(o.Begin(t.Context(), execute(), over())))
 
-	_, err := o.Read(t.Context(), wanting(0))
+			_, err := o.Read(t.Context(), since(0))
 
-	require.Error(t, err)
-	assert.NotErrorIs(t, err, models.ErrNoOutput)
+			require.Error(t, err)
+			assert.NotErrorIs(t, err, models.ErrNoOutput)
+		})
+	}
 }
 
 type waiting struct {
@@ -293,9 +341,9 @@ func TestRead_Waiting(
 		{
 			name: "until another run begins",
 			meantime: func(t *testing.T, w waiting) {
-				w.output.Begin(t.Context(), game, domain.MethodExecute, w.next)
+				w.output.Begin(t.Context(), execute(), w.next)
 			},
-			want: domainRuntime.Output{Reset: true, Running: true},
+			want: domainRuntime.Output{Next: 1, Reset: true, Running: true},
 		},
 		{
 			name:     "until the reader leaves",
@@ -311,8 +359,8 @@ func TestRead_Waiting(
 				ended, next := make(chan struct{}), make(chan struct{})
 				end := sync.OnceFunc(func() { close(ended) })
 				o := output.New(inFolder(logs))
-				path := o.Begin(ctx, game, domain.MethodExecute, ended)
-				query := wanting(0)
+				path := o.Begin(ctx, execute(), ended)
+				query := since(0)
 				query.Wait = true
 				answers := make(chan domainRuntime.Output, 1)
 				var err error

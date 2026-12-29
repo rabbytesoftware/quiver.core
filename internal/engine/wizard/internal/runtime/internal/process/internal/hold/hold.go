@@ -2,7 +2,6 @@ package hold
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -18,29 +17,23 @@ func Start(
 	if outputPath == "" {
 		return func() {}, cmd.Start()
 	}
-	output, err := open(outputPath)
+	outputPath = filepath.Clean(outputPath)
+	output, err := os.OpenFile(outputPath, os.O_WRONLY|os.O_APPEND, 0)
 	if err != nil {
 		slog.WarnContext(ctx, "runtime: what the program prints is thrown away", "err", err)
 		return func() {}, cmd.Start()
 	}
 	defer func() { _ = output.Close() }()
 
+	awaitReleased, forget, err := watch(output, outputPath)
+	if err != nil {
+		slog.WarnContext(ctx, "runtime: nobody can tell who holds the output, the step ends with its shell", "err", err)
+		awaitReleased, forget = func() {}, func() {}
+	}
 	cmd.Stdout, cmd.Stderr = output, output
 	if err := cmd.Start(); err != nil {
-		return nil, err
+		forget()
+		return nil, fmt.Errorf("start program: %w", err)
 	}
-	return func() { awaitFree(outputPath) }, nil
-}
-
-func open(
-	path string,
-) (*os.File, error) {
-	output, err := os.OpenFile(filepath.Clean(path), os.O_WRONLY|os.O_APPEND, 0)
-	if err != nil {
-		return nil, fmt.Errorf("open output: %w", err)
-	}
-	if err := mark(output); err != nil {
-		return nil, fmt.Errorf("hold output: %w", errors.Join(err, output.Close()))
-	}
-	return output, nil
+	return awaitReleased, nil
 }

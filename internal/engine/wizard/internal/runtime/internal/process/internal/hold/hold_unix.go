@@ -5,27 +5,27 @@ package hold
 import (
 	"errors"
 	"os"
-	"path/filepath"
 
 	"golang.org/x/sys/unix"
 )
 
-func mark(
+func watch(
 	output *os.File,
-) error {
-	return unix.Flock(int(output.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-}
-
-func awaitFree(
 	path string,
-) {
-	asking, err := os.Open(filepath.Clean(path))
+) (awaitReleased func(), forget func(), err error) {
+	asking, err := os.Open(path)
 	if err != nil {
-		return
+		return nil, nil, err
 	}
-	defer func() { _ = asking.Close() }()
-
-	for errors.Is(unix.Flock(int(asking.Fd()), unix.LOCK_EX), unix.EINTR) {
+	forget = func() { _ = asking.Close() }
+	if err := unix.Flock(int(output.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		forget()
+		return nil, nil, err
 	}
-	_ = unix.Flock(int(asking.Fd()), unix.LOCK_UN)
+	return func() {
+		defer forget()
+		for errors.Is(unix.Flock(int(asking.Fd()), unix.LOCK_EX), unix.EINTR) {
+		}
+		_ = unix.Flock(int(asking.Fd()), unix.LOCK_UN)
+	}, forget, nil
 }

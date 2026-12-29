@@ -1822,7 +1822,7 @@ const docTemplate = `{
         },
         "/runtime/{ns}/output": {
             "get": {
-                "description": "Answers what the newest run of a method printed, normal and error output together, from the offset since on. since 0 answers the newest 256 KB. next is the offset to go on from. reset is true when since is beyond the end, because the output was cut or a new run began: the newest text is answered then. running says whether that run still goes on. Values of variables the manifest declares sensitive are replaced. With wait the answer comes once there is something new or the run ended. With a WebSocket upgrade the output is followed: ` + "`" + `output` + "`" + ` messages, then one ` + "`" + `ended` + "`" + `.",
+                "description": "Answers what the newest run of a method printed, normal and error output together, from the offset since on, or without since the newest 256 KB. next is the offset to go on from. reset is true when what since meant is gone, because the output was cut or another run began: the oldest text that is there is answered then. running says whether that run still goes on. Values of variables the manifest declares sensitive are replaced. With a WebSocket upgrade the output is followed: ` + "`" + `output` + "`" + ` messages, then one ` + "`" + `ended` + "`" + `.",
                 "produces": [
                     "application/json"
                 ],
@@ -1847,16 +1847,8 @@ const docTemplate = `{
                     },
                     {
                         "type": "integer",
-                        "default": 0,
-                        "description": "Offset to read from",
+                        "description": "Offset to read from; the newest text without it",
                         "name": "since",
-                        "in": "query"
-                    },
-                    {
-                        "type": "boolean",
-                        "default": false,
-                        "description": "Answer only once there is something new",
-                        "name": "wait",
                         "in": "query"
                     }
                 ],
@@ -1880,7 +1872,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "since or wait is invalid",
+                        "description": "since is invalid",
                         "schema": {
                             "$ref": "#/definitions/libs.ErrResponse"
                         }

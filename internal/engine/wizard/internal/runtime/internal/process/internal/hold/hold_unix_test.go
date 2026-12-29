@@ -3,7 +3,6 @@
 package hold
 
 import (
-	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -24,19 +23,22 @@ func isTaken(
 	return errors.Is(unix.Flock(int(asking.Fd()), unix.LOCK_EX|unix.LOCK_NB), unix.EWOULDBLOCK)
 }
 
-func TestStart_AFileSomebodyElseHoldsIsNotUsed(
+func TestStart_WhereSomebodyElseHoldsTheFileItIsPrintedAllTheSame(
 	t *testing.T,
 ) {
 	s := newStage(t)
-	other, err := open(s.output)
+	other, err := os.OpenFile(s.output, os.O_WRONLY|os.O_APPEND, 0)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = other.Close() })
+	require.NoError(t, unix.Flock(int(other.Fd()), unix.LOCK_EX))
+	program := exec.Command("echo", "kept")
 
-	awaitReleased, err := Start(context.Background(), exec.Command("echo", "lost"), s.output)
+	awaitReleased, err := Start(t.Context(), program, s.output)
 
 	require.NoError(t, err)
 	awaitReleased()
+	require.NoError(t, program.Wait())
 	printed, err := os.ReadFile(s.output)
 	require.NoError(t, err)
-	require.Empty(t, printed)
+	require.Equal(t, "kept\n", string(printed))
 }

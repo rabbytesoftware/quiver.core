@@ -371,20 +371,19 @@ func TestReadOutput(
 		body   string
 	}{
 		{
-			name: "execute from the start", asked: []askedOutput{{"github.com/user/repo", "_execute", 0, false}}, status: http.StatusOK,
+			name: "the newest of execute", asked: []askedOutput{{"github.com/user/repo", "_execute", -1, false}}, status: http.StatusOK,
 			body: `{"success":true,"error":null,"data":{"method":"execute","text":"hi\n","next":3,"reset":false,"running":true}}`,
 		},
 		{
-			name: "a method of its own, waiting", query: "?method=backup&since=7&wait=true",
-			asked: []askedOutput{{"github.com/user/repo", "backup", 7, true}}, status: http.StatusOK,
+			name: "a method of its own from an offset on", query: "?method=backup&since=0",
+			asked: []askedOutput{{"github.com/user/repo", "backup", 0, false}}, status: http.StatusOK,
 			body: `{"success":true,"error":null,"data":{"method":"backup","text":"hi\n","next":3,"reset":false,"running":true}}`,
 		},
 		{
-			name: "never ran", err: apperrors.ErrOutputNotFound, asked: []askedOutput{{"github.com/user/repo", "_execute", 0, false}}, status: http.StatusNotFound,
+			name: "never ran", err: apperrors.ErrOutputNotFound, asked: []askedOutput{{"github.com/user/repo", "_execute", -1, false}}, status: http.StatusNotFound,
 			body: `{"success":false,"error":"method has no output","code":"output_not_found","namespace":"github.com/user/repo"}`,
 		},
 		{name: "no offset", query: "?since=-1", status: http.StatusBadRequest, body: `{"success":false,"error":"since must be an offset","namespace":"github.com/user/repo"}`},
-		{name: "no choice", query: "?wait=maybe", status: http.StatusBadRequest, body: `{"success":false,"error":"wait must be true or false","namespace":"github.com/user/repo"}`},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -406,21 +405,6 @@ func TestReadOutput(
 	}
 }
 
-func TestReadOutput_AClientThatLeftGetsNoAnswer(
-	t *testing.T,
-) {
-	h, _ := setup(printing(nil, make(chan askedOutput, 1), nil))
-	ctx, leave := context.WithCancel(t.Context())
-	leave()
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
-
-	h.ReadOutput(c)
-
-	assert.Empty(t, w.Body.String())
-}
-
 func follow(
 	t *testing.T,
 	srv *httptest.Server,
@@ -433,11 +417,12 @@ func follow(
 func TestFollowOutput_UntilTheRunEnds(
 	t *testing.T,
 ) {
-	parts, asked := make(chan domainRuntime.Output, 4), make(chan askedOutput, 4)
+	parts, asked := make(chan domainRuntime.Output, 5), make(chan askedOutput, 5)
 	parts <- domainRuntime.Output{Text: "one\n", Next: 4, Running: true}
-	parts <- domainRuntime.Output{Reset: true, Running: true}
-	parts <- domainRuntime.Output{Text: "two\n", Next: 4, Running: true}
-	parts <- domainRuntime.Output{Next: 4}
+	parts <- domainRuntime.Output{Next: 5, Reset: true, Running: true}
+	parts <- domainRuntime.Output{Text: "a lot at\n", Next: 14}
+	parts <- domainRuntime.Output{Text: "the end\n", Next: 22}
+	parts <- domainRuntime.Output{Next: 22}
 	conn, _, err := follow(t, outputServer(t, printing(parts, asked, nil)), "")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
@@ -453,13 +438,20 @@ func TestFollowOutput_UntilTheRunEnds(
 
 	assert.Equal(t, []output.EventDTO{
 		{Event: "output", Text: "one\n", Next: 4},
-		{Event: "output", Reset: true},
-		{Event: "output", Text: "two\n", Next: 4},
+		{Event: "output", Next: 5, Reset: true},
+		{Event: "output", Text: "a lot at\n", Next: 14},
+		{Event: "output", Text: "the end\n", Next: 22},
 		{Event: "ended"},
 	}, events)
-	assert.Equal(t, askedOutput{"github.com/user/repo", "_execute", 0, false}, <-asked)
-	assert.Equal(t, askedOutput{"github.com/user/repo", "_execute", 4, true}, <-asked)
-	assert.Equal(t, askedOutput{"github.com/user/repo", "_execute", 0, true}, <-asked)
+	for _, want := range []askedOutput{
+		{"github.com/user/repo", "_execute", -1, false},
+		{"github.com/user/repo", "_execute", 4, true},
+		{"github.com/user/repo", "_execute", 5, true},
+		{"github.com/user/repo", "_execute", 14, true},
+		{"github.com/user/repo", "_execute", 22, true},
+	} {
+		assert.Equal(t, want, <-asked)
+	}
 }
 
 func TestFollowOutput_AClientThatLeavesEndsTheReading(

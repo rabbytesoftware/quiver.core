@@ -29,6 +29,8 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/supervision"
 )
 
+const NewestOutput = models.NewestOutput
+
 // maxProbeDuration bounds every Probe call regardless of what its steps'
 // manifest declares, or fails to declare. A probe runs synchronously on
 // Add's own request goroutine (POST /v0/arrow/:ns), not on a supervised,
@@ -226,7 +228,7 @@ func (w *wizard) Start(
 	if oneShot {
 		w.wg.Add(1)
 	}
-	req.OutputPath = w.output.Begin(context.WithoutCancel(ctx), req.Namespace, req.Method, exec.Done())
+	req.OutputPath = w.output.Begin(context.WithoutCancel(ctx), req, exec.Done())
 	go func() {
 		if oneShot {
 			defer w.wg.Done()
@@ -416,7 +418,7 @@ func (w *wizard) Resume(
 	req RunRequest,
 ) Execution {
 	exec := supervision.Resume(ctx, w.runtime, req, opensSurface)
-	w.output.TakeUp(context.WithoutCancel(ctx), req.Namespace, req.Method, exec.Done())
+	w.output.TakeUp(context.WithoutCancel(ctx), req, exec.Done())
 	return exec
 }
 
