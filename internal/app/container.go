@@ -19,6 +19,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/bind"
 	"github.com/rabbytesoftware/quiver.core/internal/app/hub"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/device"
 	"github.com/rabbytesoftware/quiver.core/internal/app/selfarrow"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
@@ -29,6 +30,8 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine"
 )
+
+const stoppingParts = 4
 
 type Container struct {
 	Arrow      usecases.ArrowUsecase
@@ -111,8 +114,7 @@ func (c *Container) promoteRunningBinary(ctx context.Context) {
 func (c *Container) Shutdown(ctx context.Context) error {
 	var errs []error
 
-	c.stopWatchingVersions()
-	if err := c.stopRenewal(ctx); err != nil {
+	if err := c.stopBackground(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("app container: renewal of ports: %w", err))
 	}
 
@@ -135,13 +137,16 @@ func (c *Container) Shutdown(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// stopWatchingVersions ends the version check before anything drains: a
-// check writes to both aggregates.
-func (c *Container) stopWatchingVersions() {
+func (c *Container) stopBackground(
+	ctx context.Context,
+) error {
 	if c.repos == nil {
-		return
+		return nil
 	}
 	c.repos.Arrow.StopWatchingVersions()
+	part, release := shutdown.Share(ctx, stoppingParts)
+	defer release()
+	return c.repos.Runtime.StopRenewal(part)
 }
 
 // DrainUpdates waits for the update commits still in flight; see
@@ -246,13 +251,6 @@ func WithVersionCheckInterval(d time.Duration) Option {
 	return func(o *appOpts) { o.versionCheckInterval = &d }
 }
 
-// New constructs Arrow, Runtime, and Quiver usecases wired to the provided engine
-// and adapter containers. Callers are responsible for opening and managing the event stores.
-//
-// This function sits close to golangci-lint's funlen limit (100 lines) after
-// listRuntimeAggregates was extracted out of it to fix a violation the
-// feature/cli merge introduced. The next addition here is likely to trip it
-// again — extract another helper rather than letting this grow further.
 func New(
 	engines *engine.Container,
 	adapters *adapter.Container,
@@ -326,7 +324,7 @@ func New(
 		return nil, fmt.Errorf("app container: repositories: %w", err)
 	}
 
-	deviceDB = retireLegacyDeviceDB(deviceDB, storePath)
+	deviceDB = device.RetireLegacy(deviceDB, storePath)
 
 	if err := repos.RegisterHubProjections(h); err != nil {
 		discardRepos(repos, db, deviceDB)
@@ -419,12 +417,6 @@ func listRuntimeAggregates(
 	}
 }
 
-// newAuthStores builds the pairing-code and device asynx instances plus the
-// device read-model's own db file (separate from arrows.db per CLAUDE.md
-// §4.6 — never point two asynx instances at the same store). The device
-// asynx instance succeeding but its db file failing to open would otherwise
-// leak that instance with nothing to release it; both are cheap to construct
-// so failing either one is reported as a single error rather than half-built.
 func newAuthStores(
 	adapters *adapter.Container,
 	storePath string,
@@ -439,9 +431,9 @@ func newAuthStores(
 		return nil, nil, nil, fmt.Errorf("app container: asynx device: %w", err)
 	}
 
-	deviceDB, err := openLegacyDeviceDB(storePath)
+	deviceDB, err := device.OpenLegacy(storePath)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, fmt.Errorf("app container: %w", err)
 	}
 
 	return axPairingCode, axDevice, deviceDB, nil
@@ -501,40 +493,4 @@ func newAsynx[T any](
 			slog.ErrorContext(ctx, "asynx publish failed; event is durable but was not delivered",
 				"aggregate", evt.AggregateID, "event", evt.EventName, "version", evt.Version, "err", err)
 		}), s.Events, s.Snapshots)
-}
-
-const legacyDeviceDBFile = "device_store.db"
-
-func openLegacyDeviceDB(
-	storePath string,
-) (*gormdb.DB, error) {
-	path := filepath.Join(storePath, legacyDeviceDBFile)
-	_, err := os.Stat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("app container: stat device db: %w", err)
-	}
-	db, err := adapterSqlite.OpenDB(path)
-	if err != nil {
-		return nil, fmt.Errorf("app container: open device db: %w", err)
-	}
-	return db, nil
-}
-
-func retireLegacyDeviceDB(
-	db *gormdb.DB,
-	storePath string,
-) *gormdb.DB {
-	if db == nil {
-		return nil
-	}
-	err := adapterSqlite.CloseDB(db)
-	if err != nil {
-		slog.WarnContext(context.Background(), "app container: close legacy device db", "err", err)
-		return nil
-	}
-	adapterSqlite.SetAsideLegacyFile(filepath.Join(storePath, legacyDeviceDBFile))
-	return nil
 }

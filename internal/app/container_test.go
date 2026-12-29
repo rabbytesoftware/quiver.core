@@ -14,7 +14,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/adapter"
 	"github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
-	adapterSqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
@@ -499,65 +499,27 @@ func TestWithVersionAndCommit_SetOptions(t *testing.T) {
 	assert.Equal(t, "abc123", cfg.commit)
 }
 
-func TestOpenLegacyDeviceDB_AbsentFile_ReturnsNil(t *testing.T) {
-	db, err := openLegacyDeviceDB(t.TempDir())
-	require.NoError(t, err)
-	assert.Nil(t, db)
-}
-
-func TestOpenLegacyDeviceDB_UnstatablePath_ReturnsError(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows reports a path under a file as not found")
-	}
-	blocker := filepath.Join(t.TempDir(), "file")
-	require.NoError(t, os.WriteFile(blocker, nil, 0o600))
-
-	_, err := openLegacyDeviceDB(filepath.Join(blocker, "store"))
-	require.Error(t, err)
-}
-
-func TestRetireLegacyDeviceDB(t *testing.T) {
-	testCases := []struct {
-		name         string
-		withFile     bool
-		wantMigrated bool
-	}{
-		{name: "no legacy database is a no-op"},
-		{name: "legacy database is closed and set aside", withFile: true, wantMigrated: true},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			var db *gormdb.DB
-			if tc.withFile {
-				var err error
-				db, err = adapterSqlite.OpenDB(filepath.Join(dir, legacyDeviceDBFile))
-				require.NoError(t, err)
-				require.NoError(t, db.Exec("CREATE TABLE t (id INTEGER)").Error)
-			}
-
-			assert.Nil(t, retireLegacyDeviceDB(db, dir))
-
-			_, err := os.Stat(filepath.Join(dir, legacyDeviceDBFile+".migrated"))
-			assert.Equal(t, tc.wantMigrated, err == nil)
-		})
-	}
-}
-
-func TestRetireLegacyDeviceDB_FileGone_StillReleasesTheHandle(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows cannot delete a file that is still open")
-	}
-	dir := t.TempDir()
-	db, err := adapterSqlite.OpenDB(filepath.Join(dir, legacyDeviceDBFile))
-	require.NoError(t, err)
-	require.NoError(t, db.Exec("CREATE TABLE t (id INTEGER)").Error)
-	require.NoError(t, os.Remove(filepath.Join(dir, legacyDeviceDBFile)))
-
-	assert.Nil(t, retireLegacyDeviceDB(db, dir))
-}
-
 func TestDiscardDB_Nil_IsANoOp(t *testing.T) {
 	assert.NotPanics(t, func() { discardDB(nil) })
+}
+
+func TestContainer_StopsTheVersionChecksAndTheRenewalOfPorts(
+	t *testing.T,
+) {
+	var stopped []string
+	c := &Container{repos: &repositories.Container{
+		Arrow: &ucmocks.MockArrow{StopWatchingVersionsFn: func() { stopped = append(stopped, "version checks") }},
+		Runtime: &ucmocks.MockRuntime{
+			StopRenewalFn: func(
+				context.Context,
+			) error {
+				stopped = append(stopped, "renewal of ports")
+				return assert.AnError
+			},
+		},
+	}}
+
+	require.ErrorIs(t, c.stopBackground(t.Context()), assert.AnError)
+
+	assert.Equal(t, []string{"version checks", "renewal of ports"}, stopped)
 }
