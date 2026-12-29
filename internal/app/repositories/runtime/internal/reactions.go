@@ -7,6 +7,7 @@ import (
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
@@ -40,22 +41,34 @@ func onBegun(
 	ctx = context.WithoutCancel(ctx)
 	run := *rt.Execution
 	request := wizardPkg.RunRequest{
+		ID:        run.ID,
 		Namespace: rt.Ref,
 		Method:    run.Method,
 		Steps:     run.PlannedSteps(),
 		Variables: run.Variables,
 		WorkDir:   run.WorkDir,
-		PID:       run.PID,
+	}
+	if run.Method == domain.MethodStop {
+		request.Process = toStop(rt)
 	}
 	exec := w.Start(ctx, request)
 
 	drainRun := func(ctx context.Context) {
 		superviseExecution(ctx, exec, request, run.ID, hooks, w, axRuntime)
 	}
-	if wizardPkg.IsOneShotMethod(run.Method) {
+	if wizardPkg.EndsWithCore(request) {
 		drainRun = toItsEnd(drainRun)
 	}
 	hooks.Drains.Go(ctx, drainRun)
+}
+
+func toStop(
+	rt domainRuntime.ArrowRuntime,
+) (process domainRuntime.Process) {
+	if rt.Process != nil {
+		process = *rt.Process
+	}
+	return process
 }
 
 func toItsEnd(

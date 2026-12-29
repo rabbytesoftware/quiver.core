@@ -186,7 +186,7 @@ func (e *Env) TypedClient(t *testing.T) *TypedClient {
 // needed because RecordDetached clears Execution the moment an arrow lands
 // Detached, leaving no read-model field left to compare a captured PID against.
 func (e *Env) ProcessAlive(pid int) bool {
-	return e.wizard.ProcessAlive(pid)
+	return e.wizard.IsTaken(pid)
 }
 
 // KillDetachedProcess force-kills pid directly at the OS level: a Detached
@@ -194,7 +194,7 @@ func (e *Env) ProcessAlive(pid int) bool {
 // a test that captured the PID before detaching must clean it up this way.
 func (e *Env) KillDetachedProcess(t *testing.T, pid int) {
 	t.Helper()
-	if !e.wizard.ProcessAlive(pid) {
+	if !e.wizard.IsTaken(pid) {
 		return
 	}
 	killProcessGroup(pid)

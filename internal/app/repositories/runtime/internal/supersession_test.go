@@ -104,6 +104,30 @@ func TestDrainExecution_Superseded_LeavesTakeoverExecutionUntouched(t *testing.T
 	assert.Nil(t, got.Execution.Steps[0].Error)
 }
 
+func TestDrainExecution_Superseded_StopsSendingAfterTakeover(
+	t *testing.T,
+) {
+	ns := domain.Namespace("github.com/user/superseded-pid@v1.0.0")
+	axRuntime := newTestAsynxRuntimeForHooks(t)
+	runID, _ := seedStoppedOverRun(t, axRuntime, ns)
+
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeCancelled)
+	exec.emit(wizard.Event{Kind: wizard.EventKindPID, Process: started(4242)})
+	exec.emit(wizard.Event{Kind: wizard.EventKindStepCompleted, StepIndex: 0})
+	exec.close()
+
+	runtimeinternal.DrainExecution(
+		context.Background(), exec, ns.String(), runID, domain.MethodExecute, noopMarkInstalled, noopMarkUninstalled, noopMarkLastUsed, axRuntime,
+	)
+	axRuntime.WaitPublish()
+
+	got, err := axRuntime.Get(context.Background(), ns.String())
+	require.NoError(t, err)
+	require.NotNil(t, got.Execution)
+	assert.False(t, got.Execution.IsIdentified(), "the superseded run must not record its PID on the stop execution")
+	assert.Equal(t, domainRuntime.StepStatusPending, got.Execution.Steps[0].Status)
+}
+
 func TestDrainExecution_Superseded_DoesNotEndTheTakeoverExecution(t *testing.T) {
 	ns := domain.Namespace("github.com/user/superseded-end@v1.0.0")
 	axRuntime := newTestAsynxRuntimeForHooks(t)

@@ -1,11 +1,10 @@
 package models
 
-import (
-	"testing"
-	"time"
-)
+import "testing"
 
-func TestNewConfig_Defaults(t *testing.T) {
+func TestNewConfig_Defaults(
+	t *testing.T,
+) {
 	cmd := []string{"echo", "hello"}
 	c := NewConfig(cmd)
 
@@ -17,12 +16,6 @@ func TestNewConfig_Defaults(t *testing.T) {
 	}
 	if c.Env == nil {
 		t.Error("Env should be initialized")
-	}
-	if c.KillTimeout != 30*time.Second {
-		t.Errorf("KillTimeout = %v, want 30s", c.KillTimeout)
-	}
-	if c.StopTimeout != 30*time.Second {
-		t.Errorf("StopTimeout = %v, want 30s", c.StopTimeout)
 	}
 }
 
@@ -36,24 +29,6 @@ func TestConfig_Validate_EmptyCommand(t *testing.T) {
 func TestConfig_Validate_NegativeTimeout(t *testing.T) {
 	c := NewConfig([]string{"echo"})
 	c.Timeout = -1
-
-	if err := c.Validate(); err != ErrInvalidTimeout {
-		t.Errorf("Validate() = %v, want ErrInvalidTimeout", err)
-	}
-}
-
-func TestConfig_Validate_NegativeKillTimeout(t *testing.T) {
-	c := NewConfig([]string{"echo"})
-	c.KillTimeout = -1
-
-	if err := c.Validate(); err != ErrInvalidTimeout {
-		t.Errorf("Validate() = %v, want ErrInvalidTimeout", err)
-	}
-}
-
-func TestConfig_Validate_NegativeStopTimeout(t *testing.T) {
-	c := NewConfig([]string{"echo"})
-	c.StopTimeout = -1
 
 	if err := c.Validate(); err != ErrInvalidTimeout {
 		t.Errorf("Validate() = %v, want ErrInvalidTimeout", err)

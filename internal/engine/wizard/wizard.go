@@ -7,9 +7,9 @@ import (
 	"os"
 	goruntime "runtime"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -51,6 +51,7 @@ const (
 	EventKindStepCompleted = models.EventKindStepCompleted
 	EventKindStepFailed    = models.EventKindStepFailed
 	EventKindPID           = models.EventKindPID
+	EventKindUnended       = models.EventKindUnended
 	EventKindEnded         = models.EventKindEnded
 	EventKindSurface       = models.EventKindSurface
 	EventKindSurfaceClosed = models.EventKindSurfaceClosed
@@ -66,7 +67,13 @@ var (
 	ErrChecksumMismatch = stepdownload.ErrChecksumMismatch
 )
 
+const (
+	stepPatience = 30 * time.Second
+)
+
 type Wizard interface {
+	Processes
+
 	// Start executes req.Steps in a background goroutine and returns immediately.
 	// Events are delivered on the returned Execution; the goroutine exits when all
 	// steps finish or ctx is cancelled.
@@ -93,18 +100,15 @@ type Wizard interface {
 		req RunRequest,
 	) error
 
-	// Shutdown cancels every active one-shot execution (_install, _uninstall,
-	// _update, _stop) and waits for those goroutines to exit. It neither
-	// cancels nor waits for an _execute or custom-method execution — those
-	// are supervised processes meant to outlive the daemon's own shutdown.
-	// If ctx expires before every one-shot goroutine finishes, Shutdown
+	// Shutdown cancels every active execution that ends with the daemon (see
+	// EndsWithCore) and waits for those goroutines to exit. It neither
+	// cancels nor waits for any other _execute or custom-method execution —
+	// those are supervised processes meant to outlive the daemon's own shutdown.
+	// If ctx expires before every one of those goroutines finishes, Shutdown
 	// returns ctx.Err() but cleanup continues in the background.
 	Shutdown(
 		ctx context.Context,
 	) error
-
-	// ProcessAlive reports whether the process with the given PID is still running.
-	ProcessAlive(pid int) bool
 
 	PathStatus(
 		ctx context.Context,
@@ -118,21 +122,18 @@ type Wizard interface {
 type DispatchFn = func(context.Context, wizstep.Request, domainstep.Step) error
 
 type wizard struct {
-	dispatch     map[domainstep.StepType]DispatchFn
-	runtime      wizrt.Runtime
-	shelf        shelf.Shelf
-	exposer      stepexpose.Handler
-	shutdownCtx  context.Context
-	cancel       context.CancelFunc
-	wg           sync.WaitGroup // tracks one-shot executions and probes; see IsOneShotMethod
-	shutdownOnce sync.Once
-	done         chan struct{}
-	mu           sync.Mutex
-	shutting     bool
+	dispatch map[domainstep.StepType]DispatchFn
+	runtime  wizrt.Runtime
+	shelf    shelf.Shelf
+	exposer  stepexpose.Handler
+	patience time.Duration
+	work     shutdown.Group
 }
 
 type options struct {
-	shelf []shelf.Option
+	shelf    []shelf.Option
+	ticker   wizrt.Ticker
+	patience time.Duration
 }
 
 type Option func(*options)
@@ -152,32 +153,29 @@ func New(
 	extractMaxBytes int64,
 	opts ...Option,
 ) (Wizard, error) {
-	rt, err := wizrt.New()
-	if err != nil {
-		return nil, err
-	}
-
-	cfg := options{}
+	cfg := options{ticker: wizrt.NewTicker, patience: stepPatience}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
+
+	rt, err := wizrt.New(cfg.ticker)
+	if err != nil {
+		return nil, err
+	}
 	sh := shelf.New(cfg.shelf...)
 
-	shutdownCtx, cancel := context.WithCancel(context.Background()) // #nosec G118 -- cancel is stored in w.cancel and called in Shutdown
-
 	w := &wizard{
-		runtime:     rt,
-		shelf:       sh,
-		exposer:     stepexpose.NewHandler(sh),
-		shutdownCtx: shutdownCtx,
-		cancel:      cancel,
-		dispatch:    make(map[domainstep.StepType]DispatchFn),
-		done:        make(chan struct{}),
+		runtime:  rt,
+		shelf:    sh,
+		exposer:  stepexpose.NewHandler(sh),
+		patience: cfg.patience,
+		work:     shutdown.NewGroup(),
+		dispatch: make(map[domainstep.StepType]DispatchFn),
 	}
 
 	adapt(w.dispatch, domainstep.StepTypeRun, steprun.NewHandler(rt))
 	adapt(w.dispatch, domainstep.StepTypeFetch, stepdownload.NewHandler())
-	adapt(w.dispatch, domainstep.StepTypeSignal, stepsignal.NewHandler(rt))
+	adapt(w.dispatch, domainstep.StepTypeSignal, stepsignal.NewHandler())
 	adapt(w.dispatch, domainstep.StepTypeDependencies, stepdeps.NewHandler(depExec))
 	adapt(w.dispatch, domainstep.StepTypeExtract, stepextract.NewHandler(extractMaxBytes))
 	adapt(w.dispatch, domainstep.StepTypePortable, stepportable.NewHandler(extractMaxBytes))
@@ -190,53 +188,11 @@ func (w *wizard) Start(
 	ctx context.Context,
 	req RunRequest,
 ) Execution {
-	exec := models.NewExecution()
-
-	w.mu.Lock()
-	if w.shutting {
-		w.mu.Unlock()
+	exec := models.NewExecution(len(req.Steps))
+	run := func(ctx context.Context) { w.perform(ctx, req, exec) }
+	if !w.work.Go(ctx, admitted(ctx, req, run)) {
 		exec.Finish(domainRuntime.ExecutionOutcomeCancelled)
-		return exec
 	}
-	// A supervised process — the standard _execute method, or any custom
-	// method a manifest declares under `methods:` — must outlive the
-	// daemon's own shutdown: that is the entire premise the crash-recovery
-	// path (RecoverTransients / RecordDetached) is built on, since it only
-	// makes sense if such a process can already be alive-but-unmonitored
-	// when the daemon comes back. Only the four one-shot lifecycle methods
-	// are cancelled on shutdown; every other method name, known or custom,
-	// survives by default. A surviving execution is counted in neither w.wg
-	// nor w.shutdownCtx's cancellation, so Shutdown neither waits for it nor
-	// asks it to exit.
-	//
-	// An execution that holds a ui surface is the exception: its interface is
-	// reached only through this daemon's proxy and crash recovery cannot hand
-	// the surface to the next daemon (RecordDetached drops the execution, and
-	// with it the surface and the pid a stop would signal). Surviving would
-	// leave an arrow app running that nothing can reach or stop, so it ends
-	// with the daemon, like a one-shot method.
-	oneShot := IsOneShotMethod(req.Method) || opensSurface(req.Steps)
-	if oneShot {
-		w.wg.Add(1)
-	}
-	go func() {
-		if oneShot {
-			defer w.wg.Done()
-		}
-
-		runCtx, runCancel := context.WithCancel(ctx)
-		defer runCancel()
-
-		if oneShot {
-			stop := context.AfterFunc(w.shutdownCtx, runCancel)
-			defer stop()
-		}
-
-		outcome := w.runSteps(runCtx, req, exec)
-		exec.Finish(outcome)
-	}()
-	w.mu.Unlock()
-
 	return exec
 }
 
@@ -251,11 +207,20 @@ func (w *wizard) Probe(
 		return err
 	}
 
-	if err := w.enterProbe(); err != nil {
-		return err
+	answer := make(chan error, 1)
+	started := w.work.Go(ctx, func(ctx context.Context) {
+		answer <- w.probe(ctx, req)
+	})
+	if !started {
+		return ErrShuttingDown
 	}
-	defer w.wg.Done()
+	return <-answer
+}
 
+func (w *wizard) probe(
+	ctx context.Context,
+	req RunRequest,
+) error {
 	if req.WorkDir == "" {
 		scratch, err := os.MkdirTemp("", "quiver-probe-*")
 		if err != nil {
@@ -267,14 +232,12 @@ func (w *wizard) Probe(
 
 	runCtx, cancel := context.WithTimeout(ctx, maxProbeDuration)
 	defer cancel()
-	stop := context.AfterFunc(w.shutdownCtx, cancel)
-	defer stop()
 
 	for i, s := range req.Steps {
 		if err := runCtx.Err(); err != nil {
 			return fmt.Errorf("probe step %d: %w", i, err)
 		}
-		if err := w.executeStep(runCtx, req, s, nil); err != nil {
+		if err := w.executeStep(runCtx, w.stepRequest(req, nil, nil), s); err != nil {
 			return fmt.Errorf("probe step %d: %w", i, err)
 		}
 	}
@@ -316,30 +279,6 @@ func currentOSArch() domain.OS {
 	return domain.OS(goruntime.GOOS + "/" + goruntime.GOARCH)
 }
 
-// enterProbe claims a slot in the shutdown wait group, or refuses when the
-// wizard is already shutting down. The caller owns w.wg.Done on success.
-func (w *wizard) enterProbe() error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-
-	if w.shutting {
-		return ErrShuttingDown
-	}
-	w.wg.Add(1)
-
-	return nil
-}
-
-// opensSurface reports whether any of steps gives its run an interface.
-func opensSurface(steps []domainstep.Step) bool {
-	for _, s := range steps {
-		if run, ok := s.(domainstep.RunStep); ok && run.UI != nil {
-			return true
-		}
-	}
-	return false
-}
-
 // IsOneShotMethod reports whether method is one of the four one-shot
 // lifecycle methods the wizard cancels on shutdown and waits for in
 // Shutdown. Every other method name — including _execute and any
@@ -369,10 +308,6 @@ func Plan(
 	return stepexpose.Plan(method, arrow.Targets[os].Expose, arrow.Media.Icon, steps)
 }
 
-func (w *wizard) ProcessAlive(pid int) bool {
-	return w.runtime.ProcessAlive(pid)
-}
-
 func (w *wizard) PathStatus(
 	ctx context.Context,
 ) (PathStatus, error) {
@@ -388,28 +323,13 @@ func (w *wizard) SetupPath(
 func (w *wizard) Shutdown(
 	ctx context.Context,
 ) error {
-	w.shutdownOnce.Do(func() {
-		w.mu.Lock()
-		w.shutting = true
-		w.cancel()
-		w.mu.Unlock()
-		go func() {
-			w.wg.Wait()
-			close(w.done)
-		}()
-	})
-
-	select {
-	case <-w.done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	return w.work.Stop(ctx)
 }
 
 func (w *wizard) runSteps(
 	ctx context.Context,
 	req RunRequest,
+	target models.Target,
 	exec *models.ExecutionImpl,
 ) domainRuntime.ExecutionOutcome {
 	for i := 0; i < len(req.Steps); i++ {
@@ -418,14 +338,16 @@ func (w *wizard) runSteps(
 		}
 
 		if batch := leadingExposeSteps(req.Steps[i:]); len(batch) > 0 {
-			w.expose(ctx, req, i, batch, exec)
+			w.expose(ctx, req, target, i, batch, exec)
 			i += len(batch) - 1
 			continue
 		}
 
 		s := req.Steps[i]
 		exec.Emit(Event{Kind: EventKindStepStarted, StepIndex: i})
-		err := w.executeStep(ctx, req, s, exec.Emit)
+		sr := w.stepRequest(req, target, exec.Emit)
+		sr.Record = exec.Record
+		err := w.executeStep(ctx, sr, s)
 
 		if err == nil {
 			exec.Emit(Event{Kind: EventKindStepCompleted, StepIndex: i})
@@ -450,21 +372,16 @@ func (w *wizard) runSteps(
 	return domainRuntime.ExecutionOutcomeSuccess
 }
 
-// executeStep dispatches one step. emit may be nil, which is how a probe runs:
-// there is no Execution to carry mid-step events on, and handlers already treat
-// a nil Emit as "nobody is listening".
 func (w *wizard) executeStep(
 	ctx context.Context,
-	req RunRequest,
+	sr wizstep.Request,
 	s domainstep.Step,
-	emit func(models.Event),
 ) error {
 	fn, ok := w.dispatch[s.Type()]
 	if !ok {
 		return ErrUnknownStepType
 	}
 
-	sr := stepRequest(req, emit)
 	if err := w.provisionApp(ctx, &sr, s); err != nil {
 		return err
 	}
@@ -496,17 +413,21 @@ func (w *wizard) provisionApp(
 	return nil
 }
 
-func stepRequest(
+func (w *wizard) stepRequest(
 	req RunRequest,
-	emit func(models.Event),
+	target models.Target,
+	emit func(
+		models.Event,
+	),
 ) wizstep.Request {
 	return wizstep.Request{
-		NSKey:   req.Namespace.String(),
-		WorkDir: req.WorkDir,
-		Vars:    req.Variables,
-		OSArch:  currentOSArch(),
-		PID:     req.PID,
-		Emit:    emit,
+		NSKey:    req.Namespace.String(),
+		WorkDir:  req.WorkDir,
+		Vars:     req.Variables,
+		OSArch:   currentOSArch(),
+		Target:   target,
+		Emit:     emit,
+		Patience: w.patienceOf(req.Method),
 	}
 }
 
@@ -527,11 +448,12 @@ func leadingExposeSteps(
 func (w *wizard) expose(
 	ctx context.Context,
 	req RunRequest,
+	target models.Target,
 	first int,
 	batch []domainstep.ExposeStep,
 	exec *models.ExecutionImpl,
 ) {
-	results := w.exposer.Expose(ctx, stepRequest(req, exec.Emit), batch)
+	results := w.exposer.Expose(ctx, w.stepRequest(req, target, exec.Emit), batch)
 	for k, res := range results {
 		exec.Emit(Event{Kind: EventKindStepStarted, StepIndex: first + k})
 		if res.Err != nil {

@@ -9,6 +9,7 @@ const (
 	EventKindStepCompleted EventKind = "step.completed"
 	EventKindStepFailed    EventKind = "step.failed"
 	EventKindPID           EventKind = "pid"
+	EventKindUnended       EventKind = "unended"
 	EventKindEnded         EventKind = "ended"
 	EventKindSurface       EventKind = "surface"
 	// EventKindSurfaceClosed says the run that opened the surface has ended.
@@ -18,10 +19,18 @@ const (
 type Event struct {
 	Kind      EventKind
 	StepIndex int
-	PID       int
+	Process   domainRuntime.Process
 	Err       error
 	Note      string
 	Outcome   domainRuntime.ExecutionOutcome
-	// Surface is set on EventKindSurface: the interface the execution opened.
-	Surface *domainRuntime.Surface
+	Surface   *domainRuntime.Surface
+	Saved     chan<- error
+}
+
+func (e Event) Answer(
+	err error,
+) {
+	if e.Saved != nil {
+		e.Saved <- err
+	}
 }

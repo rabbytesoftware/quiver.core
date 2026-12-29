@@ -422,6 +422,10 @@ type stalledExecution struct {
 func (e *stalledExecution) Events() <-chan wizardPkg.Event { return e.events }
 func (e *stalledExecution) Done() <-chan struct{}          { return e.done }
 
+func (e *stalledExecution) Left() *domainRuntime.Process {
+	return nil
+}
+
 func (e *stalledExecution) Outcome() domainRuntime.ExecutionOutcome {
 	return domainRuntime.ExecutionOutcomeSuccess
 }
@@ -1797,8 +1801,12 @@ func newScriptedExecution(
 	return e
 }
 
-func (e *scriptedExecution) Events() <-chan wizardPkg.Event          { return e.events }
-func (e *scriptedExecution) Done() <-chan struct{}                   { return e.done }
+func (e *scriptedExecution) Events() <-chan wizardPkg.Event { return e.events }
+func (e *scriptedExecution) Done() <-chan struct{}          { return e.done }
+func (e *scriptedExecution) Left() *domainRuntime.Process {
+	return nil
+}
+
 func (e *scriptedExecution) Outcome() domainRuntime.ExecutionOutcome { return e.outcome }
 
 func TestBeginInstall_ChecksumMismatch_RefreshesManifestAndRetriesWithItsSteps(t *testing.T) {

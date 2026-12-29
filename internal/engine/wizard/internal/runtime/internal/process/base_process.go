@@ -1,168 +1,225 @@
 package process
 
 import (
-	"bufio"
-	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 	"time"
 
-	"github.com/google/uuid"
-
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/program"
 )
 
-// outputHandler buffers process stdout/stderr and exposes streaming channels.
-type outputHandler struct {
-	output  *bytes.Buffer
-	errBuf  *bytes.Buffer
-	outChan chan string
-	errChan chan string
-	mu      sync.RWMutex
-	closed  bool
-	closeMu sync.Mutex
-}
-
-func newOutputHandler(
-	outChanSize int,
-	errChanSize int,
-) *outputHandler {
-	return &outputHandler{
-		output:  &bytes.Buffer{},
-		errBuf:  &bytes.Buffer{},
-		outChan: make(chan string, outChanSize),
-		errChan: make(chan string, errChanSize),
-	}
-}
-
-func (h *outputHandler) writeOutput(
-	line string,
-) {
-	h.mu.Lock()
-	h.output.WriteString(line + "\n")
-	h.mu.Unlock()
-
-	h.closeMu.Lock()
-	defer h.closeMu.Unlock()
-
-	if h.closed {
-		return
-	}
-	select {
-	case h.outChan <- line:
-	default:
-		slog.Warn("output channel full, dropping line")
-	}
-}
-
-func (h *outputHandler) writeError(
-	line string,
-) {
-	h.mu.Lock()
-	h.errBuf.WriteString(line + "\n")
-	h.mu.Unlock()
-
-	h.closeMu.Lock()
-	defer h.closeMu.Unlock()
-
-	if h.closed {
-		return
-	}
-	select {
-	case h.errChan <- line:
-	default:
-		slog.Warn("error channel full, dropping line")
-	}
-}
-
-func (h *outputHandler) getOutput() string {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	return h.output.String()
-}
-
-func (h *outputHandler) getError() string {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	return h.errBuf.String()
-}
-
-func (h *outputHandler) close() {
-	h.closeMu.Lock()
-	defer h.closeMu.Unlock()
-
-	if h.closed {
-		return
-	}
-	h.closed = true
-	close(h.outChan)
-	close(h.errChan)
-}
-
-// cancelGrace bounds how long Wait waits for a cancelled process to be gone.
-const cancelGrace = 5 * time.Second
+const (
+	followPoll = 100 * time.Millisecond
+	stillGoing = -1
+)
 
 type baseProcess struct {
-	id       string
-	cmd      *exec.Cmd
-	config   *models.Config
-	status   models.Status
-	exitCode int
-	output   *outputHandler
-	done     chan struct{}
-	mu       sync.RWMutex
+	cmd        *exec.Cmd
+	await      func() error
+	awaitFirst func(
+		pid int,
+	) error
+	endAlone func(
+		first *os.Process,
+	) error
+	open     Open
+	patience time.Duration
+	grace    time.Duration
+	isApart  func(
+		entry proclist.Entry,
+	) bool
+	record func(
+		process domainRuntime.Process,
+	) error
+	started domainRuntime.Process
+	within  func(
+		ctx context.Context,
+	) context.Context
+	unwatch func() bool
+	ended   chan struct{}
+	moved   chan domainRuntime.Process
+	done    chan struct{}
+	left    []domainRuntime.ProcessID
+
+	isKilled atomic.Bool
+
+	mu          sync.RWMutex
+	isFirstOver bool
+	current     domainRuntime.Process
+	exitCode    int
+}
+
+func New(
+	ctx context.Context,
+	config *models.Config,
+	identify Identify,
+	open Open,
+	grace time.Duration,
+) (Process, error) {
+	if err := config.Validate(); err != nil {
+		return nil, err
+	}
+
+	p := newBaseProcess(ctx, config, open, grace)
+	if err := p.start(ctx, identify); err != nil {
+		return nil, err
+	}
+	return p, nil
 }
 
 func newBaseProcess(
 	ctx context.Context,
 	config *models.Config,
-) (*baseProcess, error) {
-	if err := config.Validate(); err != nil {
-		return nil, err
+	open Open,
+	grace time.Duration,
+) *baseProcess {
+	cmd := commandOf(ctx, config)
+	return &baseProcess{
+		cmd:        cmd,
+		await:      cmd.Wait,
+		awaitFirst: awaitFirst,
+		endAlone:   endAlone,
+		open:       open,
+		patience:   config.Patience,
+		grace:      grace,
+		isApart:    config.IsApart,
+		record:     config.Record,
+		within:     config.Within,
+		ended:      make(chan struct{}),
+		moved:      make(chan domainRuntime.Process, 1),
+		done:       make(chan struct{}),
+		exitCode:   stillGoing,
 	}
+}
 
-	// #nosec G204 -- command is validated before execution
-	cmd := exec.CommandContext(ctx, config.Command[0], config.Command[1:]...)
+func commandOf(
+	ctx context.Context,
+	config *models.Config,
+) *exec.Cmd {
+	args := argsOf(config)
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), args[0], args[1:]...)
 	cmd.Dir = config.WorkDir
-
+	cmd.SysProcAttr = attributesOf(config)
 	if len(config.Env) > 0 {
 		cmd.Env = append(cmd.Environ(), envMapToSlice(config.Env)...)
 	}
-
-	outSize := 200
-	errSize := 100
-	if config.BufferSize > 0 {
-		outSize = config.BufferSize
-		errSize = config.BufferSize / 2
-	}
-
-	return &baseProcess{
-		id:       uuid.New().String(),
-		cmd:      cmd,
-		config:   config,
-		status:   models.StatusPrepared,
-		exitCode: -1,
-		output:   newOutputHandler(outSize, errSize),
-		done:     make(chan struct{}),
-	}, nil
+	return cmd
 }
 
-func (p *baseProcess) ID() string { return p.id }
-
-func (p *baseProcess) PID() int {
-	if p.cmd.Process == nil {
-		return 0
+func (p *baseProcess) start(
+	ctx context.Context,
+	identify Identify,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	return p.cmd.Process.Pid
+	if err := p.cmd.Start(); err != nil {
+		return fmt.Errorf("process: start: %w", err)
+	}
+	release, err := p.meet(ctx, identify)
+	if err != nil {
+		defer release()
+		return p.giveUp(ctx, err)
+	}
+	running := p.within(ctx)
+	p.watch(running)
+	go p.watchExit(running, release)
+	return nil
 }
 
-func (p *baseProcess) Status() models.Status {
+func (p *baseProcess) meet(
+	ctx context.Context,
+	identify Identify,
+) (release func(), err error) {
+	identity, err := identify(p.cmd.Process.Pid)
+	if err != nil {
+		return func() {}, fmt.Errorf("process: identify: %w", err)
+	}
+	p.started.ProcessID, p.started.Group = identity, identity.PID
+	p.current = p.started
+	release, err = keepTogether(identity)
+	if err != nil {
+		return release, fmt.Errorf("process: hold %d: %w", identity.PID, err)
+	}
+	if err := p.record(p.started); err != nil {
+		return release, fmt.Errorf("process: record %d: %w", identity.PID, err)
+	}
+	return release, nil
+}
+
+func (p *baseProcess) giveUp(
+	ctx context.Context,
+	cause error,
+) error {
+	err := p.endAll(ctx)
+	if err != nil {
+		go p.collect()
+		return errors.Join(cause, err)
+	}
+	p.collect()
+	return cause
+}
+
+func (p *baseProcess) watch(
+	ctx context.Context,
+) {
+	p.unwatch = context.AfterFunc(ctx, func() {
+		defer close(p.ended)
+		p.kill(ctx)
+	})
+}
+
+func (p *baseProcess) collect() {
+	p.reap()
+	p.awaitKill()
+}
+
+func (p *baseProcess) reap() {
+	_ = p.await()
+}
+
+func (p *baseProcess) awaitKill() {
+	isBeingKilled := p.unwatch != nil && !p.unwatch()
+	if isBeingKilled {
+		<-p.ended
+	}
+}
+
+func (p *baseProcess) noteFirstOver() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.isFirstOver = true
+}
+
+func (p *baseProcess) isToldOver() bool {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return p.status
+	return p.isFirstOver
+}
+
+func (p *baseProcess) openKnown(
+	process domainRuntime.Process,
+) program.Program {
+	known := p.open(process)
+	if p.isToldOver() {
+		known.NoteFirstOver()
+	}
+	return known
+}
+
+func (p *baseProcess) latest() domainRuntime.Process {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.current
 }
 
 func (p *baseProcess) ExitCode() int {
@@ -173,148 +230,179 @@ func (p *baseProcess) ExitCode() int {
 
 func (p *baseProcess) Done() <-chan struct{} { return p.done }
 
-func (p *baseProcess) Output() string              { return p.output.getOutput() }
-func (p *baseProcess) Error() string               { return p.output.getError() }
-func (p *baseProcess) StreamOutput() <-chan string { return p.output.outChan }
-func (p *baseProcess) StreamError() <-chan string  { return p.output.errChan }
+func (p *baseProcess) Wait(
+	ctx context.Context,
+	moved func(
+		process domainRuntime.Process,
+	),
+) error {
+	for {
+		isOver, err := p.next(ctx, moved)
+		if isOver {
+			return err
+		}
+	}
+}
 
-// setStatus records a transition, except out of Finished: the exit watcher sets
-// it as soon as the process is gone, which can happen between a stop signal being
-// sent and the stop marking the process Stopping. Letting that late write win left
-// an exited process reported as stopping for good.
-func (p *baseProcess) setStatus(
-	status models.Status,
+func (p *baseProcess) next(
+	ctx context.Context,
+	moved func(
+		process domainRuntime.Process,
+	),
+) (isOver bool, err error) {
+	select {
+	case <-p.done:
+		return true, p.howItEnded(ctx)
+	case process := <-p.moved:
+		moved(process)
+		return false, nil
+	case <-ctx.Done():
+		return true, p.howItEnded(ctx)
+	}
+}
+
+func (p *baseProcess) howItEnded(
+	ctx context.Context,
+) error {
+	if ctx.Err() == nil {
+		return nil
+	}
+	<-p.done
+	wentOnWithoutUs := !p.isKilled.Load() && isToGoOnWithoutUs(ctx)
+	if wentOnWithoutUs {
+		return nil
+	}
+	return ctx.Err()
+}
+
+func (p *baseProcess) watchExit(
+	ctx context.Context,
+	release func(),
+) {
+	defer release()
+	defer close(p.done)
+	told := make(chan struct{})
+	go func() {
+		defer close(told)
+		p.learnEndOfFirst(ctx)
+	}()
+	if !p.isFirstGone(ctx, told) {
+		p.leaveFirst(told)
+		return
+	}
+	p.awaitRest(ctx)
+	p.collectFirst()
+}
+
+func (p *baseProcess) learnEndOfFirst(
+	ctx context.Context,
+) {
+	if err := p.awaitFirst(p.started.PID); err != nil {
+		slog.WarnContext(ctx, "wizard: the end of a program is looked for instead of waited for", "pid", p.started.PID, "err", err)
+		return
+	}
+	p.noteFirstOver()
+}
+
+func (p *baseProcess) isFirstGone(
+	ctx context.Context,
+	told <-chan struct{},
+) bool {
+	select {
+	case <-told:
+		return true
+	case <-ctx.Done():
+	}
+
+	lingering, enough := context.WithCancel(context.WithoutCancel(ctx))
+	defer enough()
+	isOver := make(chan bool, 1)
+	go func() { isOver <- p.open(p.latest()).Linger(lingering, followPoll, p.grace, tellNobody) }()
+	select {
+	case <-told:
+		enough()
+		<-isOver
+		return true
+	case isGone := <-isOver:
+		if !p.isToldOver() && (!isGone || !hasEnded(p.started.PID)) {
+			return false
+		}
+		<-told
+		return true
+	}
+}
+
+func tellNobody(
+	domainRuntime.Process,
+) {
+}
+
+func (p *baseProcess) noteExit(
+	code int,
 ) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.status.IsFinished() {
+	p.exitCode = code
+}
+
+func (p *baseProcess) awaitRest(
+	ctx context.Context,
+) {
+	if p.patience <= 0 {
+		p.followAll(ctx)
 		return
 	}
-	p.status = status
+
+	rest := p.openKnown(p.started).Without(p.isApart)
+	isOver := rest.Linger(ctx, followPoll, p.patience, p.move)
+	isCancelled := ctx.Err() != nil && !isToGoOnWithoutUs(ctx)
+	isNobodyToGoOn := p.isKilled.Load() || (!isOver && isCancelled)
+	if isNobodyToGoOn {
+		p.followToTheEnd(ctx)
+		return
+	}
+	p.left = rest.Present()
+	for _, entry := range rest.Rest() {
+		slog.InfoContext(ctx, "wizard: a step goes on without a program it started", "pid", entry.PID, "name", entry.Name)
+	}
 }
 
-func (p *baseProcess) Wait(
+func (p *baseProcess) followAll(
 	ctx context.Context,
-) error {
-	select {
-	case <-p.done:
-		return nil
-	case <-ctx.Done():
-		p.awaitKilled()
-		return ctx.Err()
+) {
+	all := p.openKnown(p.latest())
+	if !all.Follow(ctx, followPoll, p.move) {
+		p.followToTheEnd(ctx)
+		return
 	}
+	p.left = all.Present()
 }
 
-// awaitKilled gives a process whose context was cancelled the time its kill
-// needs. exec.CommandContext starts the kill when the context ends, but only
-// in its own goroutine: returning at once lets the caller go on, and a daemon
-// shutting down exit, before a tree kill that is still running (taskkill on
-// Windows) has reached the arrow's children, which are then left orphaned.
-func (p *baseProcess) awaitKilled() {
-	timer := time.NewTimer(cancelGrace)
-	defer timer.Stop()
+func (p *baseProcess) followToTheEnd(
+	ctx context.Context,
+) {
+	all := p.openKnown(p.latest())
+	all.Linger(context.WithoutCancel(ctx), followPoll, p.grace, p.move)
+	p.left = all.Present()
+}
+
+func (p *baseProcess) move(
+	process domainRuntime.Process,
+) {
+	p.note(process)
 	select {
-	case <-p.done:
-	case <-timer.C:
+	case <-p.moved:
+	default:
 	}
+	p.moved <- process
 }
 
-func (p *baseProcess) Close() error {
-	p.output.close()
-	return nil
-}
-
-func (p *baseProcess) startCommon() error {
+func (p *baseProcess) note(
+	process domainRuntime.Process,
+) {
 	p.mu.Lock()
-	if p.status != models.StatusPrepared {
-		p.mu.Unlock()
-		return models.ErrInvalidState
-	}
-	p.mu.Unlock()
-
-	stdoutPipe, err := p.cmd.StdoutPipe()
-	if err != nil {
-		return fmt.Errorf("stdout pipe: %w", err)
-	}
-
-	stderrPipe, err := p.cmd.StderrPipe()
-	if err != nil {
-		return fmt.Errorf("stderr pipe: %w", err)
-	}
-
-	if err := p.cmd.Start(); err != nil {
-		return fmt.Errorf("failed to start: %w", err)
-	}
-
-	p.setStatus(models.StatusRunning)
-
-	var wg sync.WaitGroup
-	wg.Add(2)
-
-	go func() {
-		defer wg.Done()
-		scanner := bufio.NewScanner(stdoutPipe)
-		scanner.Buffer(make([]byte, 0, 64*1024), 10*1024*1024)
-		for scanner.Scan() {
-			p.output.writeOutput(scanner.Text())
-		}
-	}()
-
-	go func() {
-		defer wg.Done()
-		scanner := bufio.NewScanner(stderrPipe)
-		scanner.Buffer(make([]byte, 0, 64*1024), 10*1024*1024)
-		for scanner.Scan() {
-			p.output.writeError(scanner.Text())
-		}
-	}()
-
-	go func() {
-		wg.Wait()
-		_ = p.cmd.Wait() // #nosec G104 -- exit code is read from ProcessState below
-
-		p.mu.Lock()
-		if p.cmd.ProcessState != nil {
-			p.exitCode = p.cmd.ProcessState.ExitCode()
-		}
-		p.status = models.StatusFinished
-		p.mu.Unlock()
-
-		p.output.close()
-		close(p.done)
-	}()
-
-	return nil
-}
-
-func (p *baseProcess) stopWithTimeout(
-	ctx context.Context,
-	timeout time.Duration,
-	send func() error,
-	transitioning models.Status,
-) error {
-	if err := send(); err != nil {
-		return err
-	}
-
-	p.setStatus(transitioning)
-
-	timeoutCtx := ctx
-	var cancel context.CancelFunc
-	if timeout > 0 {
-		timeoutCtx, cancel = context.WithTimeout(ctx, timeout)
-		defer cancel()
-	}
-
-	select {
-	case <-p.done:
-		return nil
-	case <-timeoutCtx.Done():
-		if timeout > 0 && timeoutCtx.Err() == context.DeadlineExceeded {
-			return fmt.Errorf("timeout after %v: %w", timeout, models.ErrKillTimeout)
-		}
-		return timeoutCtx.Err()
-	}
+	defer p.mu.Unlock()
+	p.current = process
 }
 
 func envMapToSlice(

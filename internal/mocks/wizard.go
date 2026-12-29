@@ -9,12 +9,17 @@ import (
 
 // Wizard is a test double for wizard.Wizard.
 type Wizard struct {
-	StartFn        func(ctx context.Context, req wizard.RunRequest) wizard.Execution
-	ProbeFn        func(ctx context.Context, req wizard.RunRequest) error
-	ShutdownFn     func(ctx context.Context) error
-	ProcessAliveFn func(pid int) bool
-	PathStatusFn   func(ctx context.Context) (wizard.PathStatus, error)
-	SetupPathFn    func(ctx context.Context) (wizard.PathStatus, error)
+	StartFn    func(ctx context.Context, req wizard.RunRequest) wizard.Execution
+	ProbeFn    func(ctx context.Context, req wizard.RunRequest) error
+	ShutdownFn func(ctx context.Context) error
+	IsTakenFn  func(
+		pid int,
+	) bool
+	PathStatusFn func(ctx context.Context) (wizard.PathStatus, error)
+	SetupPathFn  func(ctx context.Context) (wizard.PathStatus, error)
+	LivingFn     func(
+		process domainRuntime.Process,
+	) *domainRuntime.Process
 	// BlockStart, when non-nil, blocks Start until the channel is closed.
 	BlockStart chan struct{}
 }
@@ -51,11 +56,22 @@ func (m *Wizard) Shutdown(ctx context.Context) error {
 	return nil
 }
 
-func (m *Wizard) ProcessAlive(pid int) bool {
-	if m.ProcessAliveFn != nil {
-		return m.ProcessAliveFn(pid)
+func (m *Wizard) IsTaken(
+	pid int,
+) bool {
+	if m.IsTakenFn != nil {
+		return m.IsTakenFn(pid)
 	}
 	return false
+}
+
+func (m *Wizard) Living(
+	process domainRuntime.Process,
+) *domainRuntime.Process {
+	if m.LivingFn != nil {
+		return m.LivingFn(process)
+	}
+	return nil
 }
 
 func (m *Wizard) PathStatus(
@@ -100,3 +116,7 @@ func NewDoneExecution(
 func (e *doneExecution) Events() <-chan wizard.Event             { return e.events }
 func (e *doneExecution) Done() <-chan struct{}                   { return e.done }
 func (e *doneExecution) Outcome() domainRuntime.ExecutionOutcome { return e.outcome }
+
+func (e *doneExecution) Left() *domainRuntime.Process {
+	return nil
+}

@@ -129,6 +129,20 @@ func TestRecordReady_SurvivesATransientVersionConflict(
 	assert.Equal(t, 3, ax.sendsOf("commands.SetSurface"))
 }
 
+func TestSendPID_SurvivesATransientVersionConflict(
+	t *testing.T,
+) {
+	ax := withConflicts(newTestRuntime(t), map[string]int{"commands.RecordPID": 2})
+
+	superseded := drainOnly(t, ax, wizard.Event{Kind: wizard.EventKindPID, Process: started(22502)})
+
+	assert.False(t, superseded)
+	rt, err := ax.Get(t.Context(), probeNs.String())
+	require.NoError(t, err)
+	assert.Equal(t, program(22502), rt.Execution.ProcessID)
+	assert.Equal(t, 3, ax.sendsOf("commands.RecordPID"))
+}
+
 func TestSendStep_SurvivesATransientVersionConflict(t *testing.T) {
 	ax := withConflicts(newTestRuntime(t), map[string]int{"commands.AdvanceStep": 2})
 
@@ -182,6 +196,24 @@ func TestSendEndExecution_SurvivesATransientVersionConflict(t *testing.T) {
 	assert.Equal(t, 3, ax.sendsOf("commands.EndExecution"))
 }
 
+func TestSendPID_PersistentVersionConflict_GivesUpBoundedAndLogsOnce(
+	t *testing.T,
+) {
+	logs := captureLogs(t)
+	ax := withConflicts(newTestRuntime(t), map[string]int{"commands.RecordPID": persistentConflict})
+
+	start := time.Now()
+	superseded := drainOnly(t, ax, wizard.Event{Kind: wizard.EventKindPID, Process: started(42)})
+
+	assert.False(t, superseded)
+	assert.Less(t, time.Since(start), 5*time.Second)
+	assert.Equal(t, runtimeinternal.ConflictRetryAttempts, ax.sendsOf("commands.RecordPID"))
+	assert.Equal(t, 1, logs.count("runtime: recording an event failed"))
+	rt, err := ax.Get(t.Context(), probeNs.String())
+	require.NoError(t, err)
+	assert.Zero(t, rt.Execution.PID)
+}
+
 func TestRecordReady_PersistentVersionConflict_GivesUpBoundedAndLogsOnce(
 	t *testing.T,
 ) {
@@ -195,6 +227,21 @@ func TestRecordReady_PersistentVersionConflict_GivesUpBoundedAndLogsOnce(
 
 	assert.Equal(t, runtimeinternal.ConflictRetryAttempts, ax.sendsOf("commands.SetSurface"))
 	assert.Equal(t, 1, logs.count("runtime: recording surface ready failed"))
+}
+
+func TestSendPID_Superseded_IsNotRetried(
+	t *testing.T,
+) {
+	ax := withConflicts(newTestRuntime(t), map[string]int{})
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
+	exec.emit(wizard.Event{Kind: wizard.EventKindPID, Process: started(42)})
+	exec.close()
+
+	superseded := runtimeinternal.DrainEvents(t.Context(), exec, probeNs.String(), "an-older-execution",
+		runtimeinternal.CatalogHooks{}, ax)
+
+	assert.True(t, superseded)
+	assert.Equal(t, 1, ax.sendsOf("commands.RecordPID"))
 }
 
 func TestSendRetryingConflicts_StopsWaitingWhenTheContextEnds(
@@ -244,6 +291,39 @@ func (d *dispatcherClosedRuntime) Send(
 		return evt, err
 	}
 	return evt, fmt.Errorf("%w: %w", asynxModels.ErrPipelineFailed, asynxModels.ErrDispatcherClosed)
+}
+
+func TestConcurrentWriters_DrainAndProbe_NeitherIsLost(
+	t *testing.T,
+) {
+	hooks := runtimeinternal.CatalogHooks{
+		SurfaceReady: func(context.Context, domain.Namespace, domainRuntime.Surface) bool { return true },
+	}
+	for range 20 {
+		ax := newTestRuntime(t)
+		s := domainRuntime.Surface{Mode: domainRuntime.SurfaceModeListen, Path: "/"}
+		_, err := ax.Send(t.Context(), commands.SetSurface{Namespace: probeNs, ExecutionID: testExecutionID, Surface: s})
+		require.NoError(t, err)
+
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			drainOnly(t, ax,
+				wizard.Event{Kind: wizard.EventKindStepStarted, StepIndex: 0},
+				wizard.Event{Kind: wizard.EventKindPID, Process: started(4242)},
+			)
+		})
+		wg.Go(func() {
+			runtimeinternal.ProbeSurface(t.Context(), hooks, ax, probeNs, testExecutionID, s, atOnce)
+		})
+		wg.Wait()
+
+		rt, err := ax.Get(t.Context(), probeNs.String())
+		require.NoError(t, err)
+		require.Equal(t, program(4242), rt.Execution.ProcessID)
+		require.NotNil(t, rt.Execution.Surface)
+		require.True(t, rt.Execution.Surface.Ready)
+		require.Equal(t, domainRuntime.StepStatusRunning, rt.Execution.Steps[0].Status)
+	}
 }
 
 // failingSnapshots fails every snapshot write once armed, after the event

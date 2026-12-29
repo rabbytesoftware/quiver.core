@@ -122,7 +122,7 @@ func recoverRunning(
 		pid = rt.Execution.PID
 	}
 
-	if pid > 0 && w.ProcessAlive(pid) {
+	if pid > 0 && w.IsTaken(pid) {
 		cmd := runtimecmds.RecordDetached{Namespace: ns}
 		if _, err := axRuntime.SendWait(ctx, cmd); err != nil {
 			slog.WarnContext(

@@ -150,3 +150,35 @@ func TestOnBegun_CoreStops_WaitsForARunThatEndsWithIt(
 		})
 	}
 }
+
+func TestOnBegun_CoreStops_RecordsWhatHasAlreadyHappened(
+	t *testing.T,
+) {
+	drains, run := shutdown.NewGroup(), newFakeExecution("")
+	run.emit(wizard.Event{Kind: wizard.EventKindPID, Process: started(4821)})
+	ax := begun(t, runtimeinternal.CatalogHooks{Drains: drains}, startsOnly(run), domain.MethodExecute, plainSteps())
+
+	require.NoError(t, drains.Stop(t.Context()))
+
+	got, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, new(started(4821)), got.Process)
+}
+
+func TestOnBegun_CoreStops_LeavesARunThatOutlivesIt(
+	t *testing.T,
+) {
+	drains, run := shutdown.NewGroup(), newFakeExecution("")
+	ax := begun(t, runtimeinternal.CatalogHooks{Drains: drains}, startsOnly(run), domain.MethodExecute, plainSteps())
+	before, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+
+	require.NoError(t, drains.Stop(t.Context()))
+	run.emit(wizard.Event{Kind: wizard.EventKindPID, Process: started(4821)})
+	run.close()
+
+	ax.WaitPublish()
+	after, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+}

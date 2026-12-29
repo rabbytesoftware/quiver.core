@@ -100,7 +100,7 @@ func (e *pidSniffingExecution) Events() <-chan wizard.Event {
 			defer close(e.teed)
 			for ev := range e.Execution.Events() {
 				if ev.Kind == wizard.EventKindPID {
-					e.pids.record(e.ns, ev.PID)
+					e.pids.record(e.ns, ev.Process.PID)
 				}
 				e.teed <- ev
 			}
@@ -121,7 +121,7 @@ func killSurvivingProcesses(states *stateWatcher, pids *pidRegistry, wiz wizard.
 	waitForPendingPIDs(states, pids, wiz, pidWaitTimeout)
 
 	for _, pid := range pids.snapshot() {
-		if !wiz.ProcessAlive(pid) {
+		if !wiz.IsTaken(pid) {
 			continue
 		}
 		killProcessGroup(pid)
@@ -137,7 +137,7 @@ func waitForPendingPIDs(states *stateWatcher, pids *pidRegistry, wiz wizard.Wiza
 		pending := false
 		for _, ns := range states.namespacesInState(domain.ArrowStateRunning) {
 			pid, ok := pids.get(ns)
-			if !ok || !wiz.ProcessAlive(pid) {
+			if !ok || !wiz.IsTaken(pid) {
 				pending = true
 				break
 			}

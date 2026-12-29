@@ -172,7 +172,7 @@ func TestRecoverTransients_RunningWithLivePID_Detach(t *testing.T) {
 
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
 	w := &mocks.Wizard{
-		ProcessAliveFn: func(pid int) bool { return true },
+		IsTakenFn: func(pid int) bool { return true },
 	}
 
 	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
@@ -190,7 +190,7 @@ func TestRecoverTransients_RunningWithDeadPID_RecoverInterrupted(t *testing.T) {
 
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
 	w := &mocks.Wizard{
-		ProcessAliveFn: func(pid int) bool { return false },
+		IsTakenFn: func(pid int) bool { return false },
 	}
 
 	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
@@ -274,7 +274,7 @@ func TestRecoverTransients_LivePID_Detaches(t *testing.T) {
 
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
 	w := &mocks.Wizard{
-		ProcessAliveFn: func(pid int) bool { return true },
+		IsTakenFn: func(pid int) bool { return true },
 	}
 
 	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
@@ -342,7 +342,7 @@ func TestRecoverRunning_SendWaitDetachError_LogsAndReturns(t *testing.T) {
 	_ = axRuntime.Shutdown(context.Background())
 
 	w := &mocks.Wizard{
-		ProcessAliveFn: func(pid int) bool { return true },
+		IsTakenFn: func(pid int) bool { return true },
 	}
 
 	// Should not panic — error is logged.
@@ -435,7 +435,7 @@ func recoverWithCloseSurface(
 	t.Helper()
 	var closed []domain.Namespace
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
-	w := &mocks.Wizard{ProcessAliveFn: func(int) bool { return alive }}
+	w := &mocks.Wizard{IsTakenFn: func(int) bool { return alive }}
 	runtimeinternal.RecoverTransients(
 		context.Background(),
 		cat.listFn(),

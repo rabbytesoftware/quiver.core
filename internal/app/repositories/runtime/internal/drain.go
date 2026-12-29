@@ -75,8 +75,13 @@ func (d *drain) apply(
 	ctx context.Context,
 	evt wizardPkg.Event,
 ) {
+	if evt.Kind == wizardPkg.EventKindUnended {
+		d.recordUnended(ctx, evt.Process)
+		return
+	}
 	d.report.observe(evt)
 	if d.report.superseded {
+		evt.Answer(apperrors.ErrExecutionSuperseded)
 		return
 	}
 	switch evt.Kind {
@@ -93,7 +98,7 @@ func (d *drain) apply(
 	case wizardPkg.EventKindSurfaceClosed:
 		d.report.superseded = closeSurface(ctx, d.hooks, d.axRuntime, d.ns, d.executionID)
 		d.report.surfaceReleased = !d.report.superseded
-	case wizardPkg.EventKindEnded:
+	case wizardPkg.EventKindUnended, wizardPkg.EventKindEnded:
 	}
 }
 
@@ -124,8 +129,9 @@ func (d *drain) pid(
 	err := SendRetryingConflicts(ctx, d.axRuntime, runtimecmds.RecordPID{
 		Namespace:   d.ns,
 		ExecutionID: d.executionID,
-		Process:     domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: evt.PID}}},
+		Process:     evt.Process,
 	})
+	evt.Answer(err)
 	d.dropped(ctx, "pid", err)
 }
 
@@ -186,6 +192,14 @@ func (d *drain) finish(
 		return
 	}
 	d.conclude(ctx, outcome)
+}
+
+func (d *drain) recordUnended(
+	ctx context.Context,
+	process domainRuntime.Process,
+) {
+	err := SendRetryingConflicts(ctx, d.axRuntime, runtimecmds.RecordUnended{Namespace: d.ns, Process: process})
+	d.logFailure(ctx, "unended", err)
 }
 
 func (d *drain) logFailure(

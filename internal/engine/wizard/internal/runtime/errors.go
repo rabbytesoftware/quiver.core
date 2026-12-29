@@ -4,18 +4,13 @@ import (
 	"errors"
 
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/program"
 )
 
 var (
-	ErrUnsupportedOS = errors.New("unsupported operating system")
-	ErrInvalidSignal = models.ErrInvalidSignal
-)
-
-// Re-exported process-level errors for callers that check via errors.Is.
-var (
+	ErrUnsupportedOS  = errors.New("unsupported operating system")
+	ErrNotRunning     = program.ErrNotRunning
+	ErrStillRunning   = program.ErrStillRunning
 	ErrEmptyCommand   = models.ErrEmptyCommand
-	ErrInvalidState   = models.ErrInvalidState
-	ErrNoProcess      = models.ErrNoProcess
-	ErrKillTimeout    = models.ErrKillTimeout
 	ErrInvalidTimeout = models.ErrInvalidTimeout
 )

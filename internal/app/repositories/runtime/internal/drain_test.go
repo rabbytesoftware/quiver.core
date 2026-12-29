@@ -11,7 +11,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
@@ -27,6 +29,26 @@ func TestDrainExecution_StepStarted_SendsAdvanceStepRunning(
 
 	exec := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
 	exec.emit(wizard.Event{Kind: wizard.EventKindStepStarted, StepIndex: 0})
+	exec.close()
+
+	runtimeinternal.DrainExecution(context.Background(), exec, ns.String(), testExecutionID, domain.MethodExecute, noopMarkInstalled, noopMarkUninstalled, noopMarkLastUsed, axRuntime)
+	axRuntime.WaitPublish()
+
+	got, err := axRuntime.Get(context.Background(), ns.String())
+	require.NoError(t, err)
+	assert.Equal(t, domain.ArrowStateReady, got.State)
+}
+
+func TestDrainExecution_PIDEvent_SendsRecordPID(
+	t *testing.T,
+) {
+	ns := domain.Namespace("github.com/user/repo@v1.0.0")
+	axRuntime := newTestAsynxRuntimeForHooks(t)
+
+	seedRunningRuntimeForHooks(t, axRuntime, ns)
+
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
+	exec.emit(wizard.Event{Kind: wizard.EventKindPID, Process: started(42)})
 	exec.close()
 
 	runtimeinternal.DrainExecution(context.Background(), exec, ns.String(), testExecutionID, domain.MethodExecute, noopMarkInstalled, noopMarkUninstalled, noopMarkLastUsed, axRuntime)
@@ -134,6 +156,21 @@ func TestSendStep_SendError_NoopAndLogged(
 	runtimeinternal.DrainExecution(context.Background(), exec, ns.String(), testExecutionID, domain.MethodExecute, noopMarkInstalled, noopMarkUninstalled, noopMarkLastUsed, axRuntime)
 }
 
+func TestSendPID_SendError_NoopAndLogged(
+	t *testing.T,
+) {
+	ns := domain.Namespace("github.com/user/sendpid@v1.0.0")
+	axRuntime := newTestAsynxRuntimeForHooks(t)
+	seedRunningRuntimeForHooks(t, axRuntime, ns)
+	_ = axRuntime.Shutdown(context.Background())
+
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
+	exec.emit(wizard.Event{Kind: wizard.EventKindPID, Process: started(42)})
+	exec.close()
+
+	runtimeinternal.DrainExecution(context.Background(), exec, ns.String(), testExecutionID, domain.MethodExecute, noopMarkInstalled, noopMarkUninstalled, noopMarkLastUsed, axRuntime)
+}
+
 func TestSendEndExecution_SendError_NoopAndLogged(
 	t *testing.T,
 ) {
@@ -166,6 +203,110 @@ func stoppedAndGoingOn(
 	got, err := ax.Get(t.Context(), testNs().String())
 	require.NoError(t, err)
 	return got
+}
+
+func TestDrain_ANumber_IsAnsweredOnceTheRowHasIt(
+	t *testing.T,
+) {
+	ns := domain.Namespace("github.com/user/repo@v1.0.0")
+	tests := map[string]struct {
+		executionID string
+		want        error
+		saved       domainRuntime.ProcessID
+	}{
+		"its own run":                {testExecutionID, nil, program(42)},
+		"another run took its place": {"another", apperrors.ErrExecutionSuperseded, domainRuntime.ProcessID{}},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			ax := newTestAsynxRuntimeForHooks(t)
+			seedRunningRuntimeForHooks(t, ax, ns)
+			exec, saved := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess), make(chan error, 1)
+			again := make(chan error, 1)
+			exec.emit(wizard.Event{Kind: wizard.EventKindPID, Process: started(42), Saved: saved})
+			exec.emit(wizard.Event{Kind: wizard.EventKindPID, Process: started(42), Saved: again})
+			exec.close()
+
+			runtimeinternal.DrainEvents(t.Context(), exec, ns.String(), tc.executionID, runtimeinternal.CatalogHooks{}, ax)
+
+			require.ErrorIs(t, <-saved, tc.want)
+			require.ErrorIs(t, <-again, tc.want)
+			got, err := ax.Get(t.Context(), ns.String())
+			require.NoError(t, err)
+			assert.Equal(t, tc.saved, got.Execution.ProcessID)
+		})
+	}
+}
+
+func TestDrain_AStepWhoseProgramCouldNotBeEnded_IsRemembered(
+	t *testing.T,
+) {
+	ax := newTestAsynxRuntimeForHooks(t)
+	seedInstallingRuntimeForHooks(t, ax, testNs())
+	living := started(43)
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeFailed)
+	exec.emit(wizard.Event{Kind: wizard.EventKindPID, Process: started(42)})
+	exec.emit(wizard.Event{Kind: wizard.EventKindUnended, Process: living})
+	exec.close()
+
+	runtimeinternal.DrainExecution(t.Context(), exec, testNs().String(), testExecutionID, domain.MethodInstall,
+		noopMarkInstalled, noopMarkUninstalled, noopMarkLastUsed, ax)
+
+	got, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, domain.ArrowStateAbsent, got.State)
+	assert.Equal(t, domainRuntime.Processes{living}, got.Unended)
+}
+
+func TestDrain_AProgramThatCouldNotBeEnded_IsRememberedDuringAStop(
+	t *testing.T,
+) {
+	ax := newTestAsynxRuntimeForHooks(t)
+	seedRunningRuntimeForHooks(t, ax, testNs())
+	_, err := ax.SendWait(t.Context(), commands.BeginStop{Namespace: testNs(), ExecutionID: "stop"})
+	require.NoError(t, err)
+	living := started(43)
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeFailed)
+	exec.emit(wizard.Event{Kind: wizard.EventKindUnended, Process: living})
+	exec.close()
+
+	runtimeinternal.DrainExecution(t.Context(), exec, testNs().String(), testExecutionID, domain.MethodExecute,
+		noopMarkInstalled, noopMarkUninstalled, noopMarkLastUsed, ax)
+
+	got, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, domain.ArrowStateStopping, got.State)
+	assert.Equal(t, domainRuntime.Processes{living}, got.Unended)
+}
+
+func TestDrain_AProgramThatCouldNotBeEnded_IsRememberedAfterItsRunLeftTheRow(
+	t *testing.T,
+) {
+	ax := newTestAsynxRuntimeForHooks(t)
+	seedRunningRuntimeForHooks(t, ax, testNs())
+	_, err := ax.SendWait(t.Context(), commands.EndExecution{
+		Namespace: testNs(), ExecutionID: testExecutionID, Outcome: domainRuntime.ExecutionOutcomeCancelled,
+	})
+	require.NoError(t, err)
+	before, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	living := started(43)
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeFailed)
+	exec.emit(wizard.Event{Kind: wizard.EventKindStepFailed})
+	exec.emit(wizard.Event{Kind: wizard.EventKindUnended, Process: living})
+	exec.close()
+
+	runtimeinternal.DrainExecution(t.Context(), exec, testNs().String(), testExecutionID, domain.MethodExecute,
+		noopMarkInstalled, noopMarkUninstalled, noopMarkLastUsed, ax)
+
+	want := before
+	want.Unended = domainRuntime.Processes{living}
+	got, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
 }
 
 func TestDrainExecution_InstallSuccess_CallsMarkInstalled(
