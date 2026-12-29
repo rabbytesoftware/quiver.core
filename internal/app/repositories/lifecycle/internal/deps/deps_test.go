@@ -2040,3 +2040,67 @@ func TestRuntimeInstall_MarkUserInstalledError(t *testing.T) {
 		t.Fatalf("expected %v, got %v", expected, err)
 	}
 }
+
+func stopEndingAs(
+	before domain.ArrowState,
+	after domain.ArrowState,
+) *mocks.MockRuntime {
+	told := make(chan domainRuntime.ArrowRuntime, 1)
+	told <- domainRuntime.ArrowRuntime{State: after}
+	return &mocks.MockRuntime{
+		GetStateFn: func(
+			context.Context,
+			domain.Namespace,
+		) (domain.ArrowState, error) {
+			return before, nil
+		},
+		ListenEndedFn: func(
+			context.Context,
+			domain.Namespace,
+		) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+			return told, func() {}, nil
+		},
+	}
+}
+
+func TestStopIfRunning_SaysWhetherTheProgramGoesOn(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		before domain.ArrowState
+		after  domain.ArrowState
+		want   error
+	}{
+		"it is stopped":                 {domain.ArrowStateRunning, domain.ArrowStateReady, nil},
+		"it goes on":                    {domain.ArrowStateRunning, domain.ArrowStateRunning, apperrors.ErrStateViolation},
+		"nobody knows whose it is":      {domain.ArrowStateRunning, domain.ArrowStateDetached, apperrors.ErrStateViolation},
+		"it was detached and is still":  {domain.ArrowStateDetached, domain.ArrowStateDetached, apperrors.ErrStateViolation},
+		"it was detached and has ended": {domain.ArrowStateDetached, domain.ArrowStateReady, nil},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			err := newUC(&mocks.MockArrow{}, stopEndingAs(tc.before, tc.after), &mocks.MockGraph{}).deps.StopIfRunning(t.Context(), rollingRow)
+
+			assert.ErrorIs(t, err, tc.want)
+		})
+	}
+}
+
+func TestOnRuntimeEnded_TheProgramGoesOn_LeavesWhatItNeeds(
+	t *testing.T,
+) {
+	graph := &mocks.MockGraph{ResolveFn: func(
+		context.Context,
+		domain.Namespace,
+	) (models.Plan, error) {
+		t.Error("what an arrow needs is looked at while it runs")
+		return nil, nil
+	}}
+
+	newUC(&mocks.MockArrow{}, &mocks.MockRuntime{}, graph).onRuntimeEnded(t.Context(), domainRuntime.ArrowRuntime{
+		Ref: rollingRow, State: domain.ArrowStateRunning, LastReturn: &domainRuntime.Return{Method: domain.MethodStop},
+	})
+}

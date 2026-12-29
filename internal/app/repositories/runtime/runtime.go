@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/appwatch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
@@ -25,6 +27,8 @@ import (
 )
 
 type Runtime interface {
+	appwatch.AppWatch
+
 	RequireFree(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -181,6 +185,7 @@ type Runtime interface {
 type runtimeRepository struct {
 	launch.Launch
 	runtimeinternal.Hooks
+	appwatch.AppWatch
 	remnant.Remnant
 
 	axRuntime             asynx.Asynx[domainRuntime.ArrowRuntime]
@@ -211,6 +216,7 @@ func New(
 	os domain.OS,
 	listRuntimeAggregates ListRuntimeAggregatesFn,
 	refreshManifest RefreshManifestFn,
+	appWatchInterval *time.Duration,
 ) (Runtime, error) {
 	planned := plannedAssembler{assembler.New(assembler.GetArrowFn(getArrow), assembler.GetArrowFn(getDepArrow), axRuntime, v, nb, surfaces, os), getArrow, os}
 	repo := &runtimeRepository{
@@ -223,6 +229,9 @@ func New(
 		listRuntimeAggregates: listRuntimeAggregates,
 		reconcileBadge:        ReconcileVersionBadge(getArrow, axRuntime),
 		drains:                shutdown.NewGroup(),
+		AppWatch: appwatch.New(
+			axRuntime, w, v, listArrows, os, appwatch.Every(appwatch.Interval(appWatchInterval)),
+		),
 	}
 	repo.Remnant = remnant.New(repo.GetRuntime, w)
 	repo.Launch = launch.Guarded(launch.New(axRuntime, planned, repo.GetRuntime), repo.RequireEnded)

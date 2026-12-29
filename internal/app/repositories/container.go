@@ -57,6 +57,7 @@ type Container struct {
 
 type repoOpts struct {
 	versionCheckInterval *time.Duration
+	appWatchInterval     *time.Duration
 }
 
 // Option configures repositories.New.
@@ -68,6 +69,16 @@ func WithVersionCheckInterval(
 	d time.Duration,
 ) Option {
 	return func(o *repoOpts) { o.versionCheckInterval = &d }
+}
+
+func WithAppWatchInterval(
+	d time.Duration,
+) Option {
+	return func(
+		o *repoOpts,
+	) {
+		o.appWatchInterval = &d
+	}
 }
 
 func resolveOpts(
@@ -123,7 +134,7 @@ func New(
 	}
 
 	targets := &updateTargets{}
-	rt, err := newRuntime(cat, axArrow, axRuntime, w, surfaces, nb, v, g, os, listRuntimeAggregates, targets.lookup)
+	rt, err := newRuntime(cat, axArrow, axRuntime, w, surfaces, nb, v, g, os, listRuntimeAggregates, targets.lookup, cfg.appWatchInterval)
 	if err != nil {
 		discardCollection(coll)
 		return nil, fmt.Errorf("repositories: runtime: %w", err)
@@ -201,6 +212,7 @@ func newRuntime(
 	os domain.OS,
 	listRuntimeAggregates runtime.ListRuntimeAggregatesFn,
 	updateTarget func(domain.Namespace) (domain.Available, bool),
+	appWatchInterval *time.Duration,
 ) (runtime.Runtime, error) {
 	return runtime.New(
 		arrowGetter(axArrow),
@@ -218,6 +230,7 @@ func newRuntime(
 		os,
 		listRuntimeAggregates,
 		manifestRefresher(cat, updateTarget),
+		appWatchInterval,
 	)
 }
 
