@@ -11,6 +11,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/fletcher/internal/forge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/fletcher/internal/media"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/fletcher/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/fletcher/internal/naming"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/fletcher/internal/picker"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/fletcher/internal/readme"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/hosts"
@@ -25,7 +26,8 @@ type Drafter interface {
 }
 
 const (
-	heuristics    = "fletcher/1"
+	heuristics    = "fletcher/2"
+	earlier       = "fletcher/1"
 	standInDigest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
 )
 
@@ -50,6 +52,12 @@ func New(
 	}
 }
 
+func IsEarlierDraft(
+	arrow domain.Arrow,
+) bool {
+	return arrow.Generator != nil && arrow.Generator.Name == earlier
+}
+
 func (d *drafter) Draft(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -63,10 +71,10 @@ func (d *drafter) Draft(
 	if err != nil {
 		return nil, err
 	}
-	_, repo := coordinates(ns)
+	owner, repo := coordinates(ns)
 	return draft(forge.Input{
 		Repo:        repo,
-		Name:        repo,
+		Name:        naming.Name(owner, repo, readme.Title(src.readme), src.products()),
 		Description: src.page.description,
 		URL:         host.RepoPageURL(ns),
 		Media:       media.Resolve(ctx, d.fetch.prefixOf(maxProbeBytes), src.page.socialImage, src.icon, src.avatar),

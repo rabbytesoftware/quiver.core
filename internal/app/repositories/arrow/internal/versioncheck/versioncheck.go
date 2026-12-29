@@ -67,6 +67,19 @@ func (c *versionCheck) check(
 ) {
 	bounded(ctx, arrow, c.checkDrift)
 	bounded(ctx, arrow, c.checkStars)
+	bounded(ctx, arrow, c.renewDraft)
+}
+
+func (c *versionCheck) renewDraft(
+	ctx context.Context,
+	arrow domain.Arrow,
+) {
+	if !manifold.IsEarlierDraft(arrow) {
+		return
+	}
+	if err := c.advance.RenewDraft(ctx, arrow.Namespace); err != nil {
+		slog.WarnContext(ctx, "arrow version check: renew the draft", "ns", arrow.Namespace, "err", err)
+	}
 }
 
 func bounded(

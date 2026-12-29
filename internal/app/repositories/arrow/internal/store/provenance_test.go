@@ -252,3 +252,21 @@ func TestCheckDrift_ASweepListsRefsOnly(t *testing.T) {
 	assert.Equal(t, rows, m.FreshSnapshotCalls)
 	assert.Zero(t, fetches)
 }
+
+func TestResolveInstall_AnEarlierDraftInTheVault_IsDraftedAgain(
+	t *testing.T,
+) {
+	v := realVault(t)
+	cachedAt(t, v, selectorBare.WithRef("v2.0.0"), stableTarget)
+	fetches := 0
+	reader := countingFetches(selectorSnapshot(), nil, &fetches)
+	reader.ParseArrowFn = func([]byte) (*domain.Arrow, error) {
+		return &domain.Arrow{ArrowMeta: domain.ArrowMeta{Generator: &domain.ArrowGenerator{Name: "fletcher/1"}}}, nil
+	}
+	r := newTestReaderWithVaultManifold(t, v, reader)
+
+	_, _, err := r.ResolveInstall(context.Background(), selectorBare, store.CacheWhenAbsent(absent))
+
+	require.NoError(t, err)
+	assert.Equal(t, 1, fetches)
+}
