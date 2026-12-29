@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/char2cs/asynx"
@@ -1611,15 +1612,16 @@ func (a announcements) BroadcastCollection(
 ) {
 }
 
-func TestNew_ARefreshedManifestIsAnnounced(
+func TestNew_ARefreshedManifestIsAnnouncedWithItsStars(
 	t *testing.T,
 ) {
 	db, err := adapterSQLite.OpenDB(":memory:")
 	require.NoError(t, err)
 	hub := make(announcements, 1)
 	cat, err := arrowRepo.New(db, newTestAsynxArrow(t), &mocks.Vault{
-		GetArrowErr:  vault.ErrStale,
-		GetArrowFile: vault.ManifestFile{Content: []byte("stale")},
+		GetArrowErr:     vault.ErrStale,
+		GetArrowFile:    vault.ManifestFile{Content: []byte("stale")},
+		FindStarsResult: new(42),
 	}, &mocks.Manifold{
 		ParseArrowResult:   &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: "Stale"}},
 		ResolveArrowResult: &domain.Arrow{ArrowMeta: domain.ArrowMeta{Name: "Fresh"}},
@@ -1631,8 +1633,167 @@ func TestNew_ARefreshedManifestIsAnnounced(
 	require.NoError(t, err)
 	assert.Equal(t, apphub.ArrowEvent{
 		Kind:  apphub.CatalogUpserted,
-		Arrow: domain.Arrow{Namespace: testNs(), ArrowMeta: domain.ArrowMeta{Name: "Fresh"}},
+		Arrow: domain.Arrow{Namespace: testNs(), ArrowMeta: domain.ArrowMeta{Name: "Fresh"}, Stars: new(42)},
 	}, <-hub)
+}
+
+func holdingDetail(
+	arrow domain.Arrow,
+) *arrowStoreMocks.MockCQRS {
+	return &arrowStoreMocks.MockCQRS{
+		GetDetailFn: func(
+			context.Context,
+			domain.Namespace,
+		) (*models.ArrowDetailView, error) {
+			return &models.ArrowDetailView{Metadata: arrow}, nil
+		},
+		KnownStarsFn: func(
+			context.Context,
+			domain.Namespace,
+		) (*int, time.Time) {
+			return new(42), time.Time{}
+		},
+	}
+}
+
+func TestGetDetail_ShowsStars(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name string
+		row  *int
+		want *int
+	}{
+		{name: "the row's own", row: new(120), want: new(120)},
+		{name: "what a search found when the row has none", want: new(42)},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			row := domain.Arrow{Namespace: testNs(), Stars: tc.row}
+			cat := arrowRepo.NewTestable(holdingDetail(row), newTestAsynxArrow(t), nil, nil)
+
+			view, err := cat.GetDetail(context.Background(), testNs())
+
+			require.NoError(t, err)
+			assert.Equal(t, &models.ArrowDetailView{Metadata: domain.Arrow{Namespace: testNs(), Stars: tc.want}}, view)
+		})
+	}
+}
+
+func TestGetDetail_ChecksTheStarsOfACataloguedArrow(
+	t *testing.T,
+) {
+	ns := testNs()
+	axArrow := newTestAsynxArrow(t)
+	_, err := axArrow.SendWait(context.Background(), arrowcmds.AddArrow{Namespace: ns})
+	require.NoError(t, err)
+	r := holdingDetail(domain.Arrow{Namespace: ns})
+	r.NeedsVersionCheckFn = func(
+		context.Context,
+		domain.Namespace,
+		time.Time,
+	) (bool, error) {
+		return true, nil
+	}
+	r.ListRepositoryFn = func(
+		context.Context,
+		domain.Namespace,
+	) ([]domain.Arrow, error) {
+		return []domain.Arrow{{Namespace: ns}}, nil
+	}
+	hub := make(announcements, 1)
+	m := &mocks.Manifold{RepoMetadataResult: domain.RepoMetadata{Stars: new(120)}}
+	cat, err := arrowRepo.NewTestableProjecting(r, axArrow, &mocks.Vault{}, m, hub)
+	require.NoError(t, err)
+	before := time.Now()
+
+	_, err = cat.GetDetail(context.Background(), ns)
+
+	require.NoError(t, err)
+	got := <-hub
+	assert.Equal(t, new(120), got.Stars)
+	assert.False(t, got.StarsCheckedAt.Before(before))
+}
+
+type heldFolders struct {
+	*mocks.Vault
+
+	asked chan struct{}
+	letGo chan struct{}
+}
+
+func drainedAfter(
+	drained chan<- time.Duration,
+) *arrowMocks.AsynxArrow {
+	return &arrowMocks.AsynxArrow{ShutdownFn: func(ctx context.Context) error {
+		deadline, _ := ctx.Deadline()
+		drained <- time.Until(deadline)
+		return ctx.Err()
+	}}
+}
+
+func holdAStarCheck(
+	folders *heldFolders,
+	axArrow *arrowMocks.AsynxArrow,
+) arrowRepo.Arrow {
+	r := holdingDetail(domain.Arrow{Namespace: testNs(), Stars: new(100)})
+	r.NeedsVersionCheckFn = func(context.Context, domain.Namespace, time.Time) (bool, error) { return true, nil }
+	r.ListRepositoryFn = func(context.Context, domain.Namespace) ([]domain.Arrow, error) {
+		folders.asked <- struct{}{}
+		<-folders.letGo
+		return nil, nil
+	}
+	cat := arrowRepo.NewTestable(r, axArrow, folders, &mocks.Manifold{})
+	_, _ = cat.GetDetail(context.Background(), testNs())
+	return cat
+}
+
+func TestShutdown_WhatDoesNotEndLeavesHalfTheTimeToDrain(
+	t *testing.T,
+) {
+	tests := map[string]func(
+		folders *heldFolders,
+		axArrow *arrowMocks.AsynxArrow,
+	) arrowRepo.Arrow{
+		"a star check": holdAStarCheck,
+	}
+	for name, hold := range tests {
+		t.Run(name, leavingHalfTheTime(hold))
+	}
+}
+
+func leavingHalfTheTime(
+	hold func(
+		folders *heldFolders,
+		axArrow *arrowMocks.AsynxArrow,
+	) arrowRepo.Arrow,
+) func(t *testing.T) {
+	return func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) { checkHalfTheTime(t, hold) })
+	}
+}
+
+func checkHalfTheTime(
+	t *testing.T,
+	hold func(
+		folders *heldFolders,
+		axArrow *arrowMocks.AsynxArrow,
+	) arrowRepo.Arrow,
+) {
+	drained := make(chan time.Duration, 1)
+	folders := &heldFolders{Vault: &mocks.Vault{}, asked: make(chan struct{}, 1), letGo: make(chan struct{})}
+	cat := hold(folders, drainedAfter(drained))
+	<-folders.asked
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	err := cat.Shutdown(ctx)
+
+	require.NoError(t, err)
+	assert.Equal(t, time.Second, <-drained)
+	close(folders.letGo)
 }
 
 func TestRemove_NotFound(

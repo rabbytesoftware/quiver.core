@@ -2225,6 +2225,9 @@ const docTemplate = `{
                 "self_update_channel": {
                     "type": "string"
                 },
+                "star_ttl": {
+                    "type": "string"
+                },
                 "version_check_interval": {
                     "type": "string"
                 },

@@ -242,6 +242,7 @@ func (s *arrowService) announceRefreshed(
 	if hub == nil {
 		return
 	}
+	arrow.Stars, _ = s.store.KnownStars(context.Background(), arrow.Namespace)
 	hub.BroadcastArrow(apphub.ArrowEvent{Kind: apphub.CatalogUpserted, Arrow: arrow})
 }
 
@@ -276,8 +277,18 @@ func (s *arrowService) GetDetail(
 	}
 	if view != nil {
 		s.CheckStale(ctx, view.Metadata, view.LastVersionCheckAt)
+		s.showStars(ctx, &view.Metadata)
 	}
 	return view, nil
+}
+
+func (s *arrowService) showStars(
+	ctx context.Context,
+	arrow *domain.Arrow,
+) {
+	if arrow.Stars == nil {
+		arrow.Stars, _ = s.store.KnownStars(ctx, arrow.Namespace)
+	}
 }
 
 func (s *arrowService) WatchVersions(

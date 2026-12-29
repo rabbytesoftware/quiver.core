@@ -381,7 +381,8 @@ The runtime badge is then reconciled from the row (§3).
 - **An update that settles keeps its badge** (`HoldBadgeWhile`). Its row still names the target
   it is about to stamp, and the update sets the badge itself once its commit has landed.
 - **No answer writes nothing.** A host that can't be reached says neither "current" nor "behind".
-- **A check outlives the request that started it,** for 30 seconds at most. It reads its row from
+- **A check outlives the request that started it,** for 30 seconds at most, and so does
+  the question for the stars after it. It reads its row from
   the aggregate, because a command that just changed the row may not have reached the read model.
 
 A check reads refs only: whether a target's manifest can be fetched is learned when someone acts

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
@@ -94,6 +95,63 @@ func TestAdd_NewArrow(
 	exists, err := axArrow.Exists(context.Background(), ns.String())
 	require.NoError(t, err)
 	assert.True(t, exists)
+}
+
+func TestAdd_ANewRowStartsWithTheStarsKnown(
+	t *testing.T,
+) {
+	const ns = domain.Namespace("github.com/user/repo@v1.0.0")
+	checkedAt := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	kept := domain.Arrow{Namespace: ns, ArrowMeta: domain.ArrowMeta{Name: "Test Arrow"}, Stars: new(120), StarsCheckedAt: checkedAt}
+	owned := kept
+	owned.UserInstalled = true
+	adopted := owned
+	adopted.SelectorKind, adopted.Resolved = domain.SelectorChannel, domain.Resolved{Ref: "v1.0.0", Commit: "c1"}
+	testCases := []struct {
+		name string
+		add  func(
+			cat advance.Advancer,
+		) error
+		want domain.Arrow
+	}{
+		{name: "added by a person", add: added, want: owned},
+		{name: "a dependency", add: addedAsDependency, want: kept},
+		{name: "adopted", add: adoptedInstalled, want: adopted},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			axArrow := newTestAsynxArrow(t)
+			cat := newTestable(knowingStars(120, checkedAt), axArrow, &mocks.Vault{}, failOnNetworkManifold(t, testArrow()))
+
+			require.NoError(t, tc.add(cat))
+
+			got, err := axArrow.Get(context.Background(), ns.String())
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func knowingStars(
+	stars int,
+	checkedAt time.Time,
+) *arrowStoreMocks.MockCQRS {
+	return &arrowStoreMocks.MockCQRS{
+		ResolveInstallFn: func(
+			_ context.Context,
+			ns domain.Namespace,
+		) (domain.Namespace, *domain.Arrow, error) {
+			return ns, testArrow(), nil
+		},
+		KnownStarsFn: func(
+			context.Context,
+			domain.Namespace,
+		) (*int, time.Time) {
+			return &stars, checkedAt
+		},
+	}
 }
 
 func added(

@@ -23,6 +23,7 @@ func changedConfig() ConfigData {
 		Arrows: Arrows{
 			VersionCheckTTL:      "1s",
 			VersionCheckInterval: "1s",
+			StarTTL:              "1s",
 			SelfUpdateChannel:    "rc",
 			ExtractMaxBytes:      1,
 		},
@@ -57,6 +58,7 @@ func TestKeys_CoverEveryDocumentedSetting(t *testing.T) {
 		"vault.index_ttl",
 		"arrows.version_check_ttl",
 		"arrows.version_check_interval",
+		"arrows.star_ttl",
 		"arrows.self_update_channel",
 		"arrows.extract_max_bytes",
 		"search.per_provider_limit",
@@ -150,6 +152,15 @@ func TestSetField_DecodesEveryType(
 			want: func(c ConfigData) bool { return c.Arrows.VersionCheckInterval == "0s" },
 		},
 		{
+			key: "arrows.star_ttl",
+			raw: `"12h"`,
+			want: func(
+				c ConfigData,
+			) bool {
+				return c.Arrows.StarTTL == "12h"
+			},
+		},
+		{
 			key: "manifold.fletcher.enabled",
 			raw: "false",
 			want: func(
@@ -223,6 +234,11 @@ func TestValidate_ReportsOffendingKey(t *testing.T) {
 		{"version check ttl", func(c *ConfigData) { c.Arrows.VersionCheckTTL = "" }, "arrows.version_check_ttl"},
 		{"version check interval", func(c *ConfigData) { c.Arrows.VersionCheckInterval = "-1h" }, "arrows.version_check_interval"},
 		{"version check interval unreadable", func(c *ConfigData) { c.Arrows.VersionCheckInterval = "often" }, "arrows.version_check_interval"},
+		{"star ttl", func(
+			c *ConfigData,
+		) {
+			c.Arrows.StarTTL = "0s"
+		}, "arrows.star_ttl"},
 		{"extract max bytes", func(c *ConfigData) { c.Arrows.ExtractMaxBytes = 0 }, "arrows.extract_max_bytes"},
 		{"per provider limit", func(c *ConfigData) { c.Search.PerProviderLimit = 0 }, "search.per_provider_limit"},
 		{"fetch concurrency", func(c *ConfigData) { c.Search.FetchConcurrency = 0 }, "search.fetch_concurrency"},

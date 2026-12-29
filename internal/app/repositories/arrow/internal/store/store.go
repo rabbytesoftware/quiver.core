@@ -28,6 +28,7 @@ type ResolveFunc func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, 
 type Store interface {
 	Found
 	Rows
+	Stars
 
 	List(
 		ctx context.Context,

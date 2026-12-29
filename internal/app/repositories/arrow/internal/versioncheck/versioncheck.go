@@ -69,6 +69,7 @@ func (c *versionCheck) check(
 	arrow domain.Arrow,
 ) {
 	bounded(ctx, arrow, c.checkDrift)
+	bounded(ctx, arrow, c.checkStars)
 }
 
 func bounded(

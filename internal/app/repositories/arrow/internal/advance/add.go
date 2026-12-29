@@ -84,16 +84,19 @@ func (a *advancer) create(
 	ns domain.Namespace,
 	arrow *domain.Arrow,
 ) error {
+	stars, checkedAt := a.store.KnownStars(ctx, ns)
 	_, err := a.axArrow.SendWait(ctx, arrowcmds.AddArrow{
-		Namespace:     ns,
-		ArrowMeta:     arrow.ArrowMeta,
-		Variables:     arrow.Variables,
-		Netbridge:     arrow.Netbridge,
-		Targets:       arrow.Targets,
-		Readme:        arrow.Readme,
-		DirectInstall: arrow.UserInstalled,
-		SelectorKind:  arrow.SelectorKind,
-		Resolved:      arrow.Resolved,
+		Namespace:      ns,
+		ArrowMeta:      arrow.ArrowMeta,
+		Variables:      arrow.Variables,
+		Netbridge:      arrow.Netbridge,
+		Targets:        arrow.Targets,
+		Readme:         arrow.Readme,
+		DirectInstall:  arrow.UserInstalled,
+		SelectorKind:   arrow.SelectorKind,
+		Resolved:       arrow.Resolved,
+		Stars:          stars,
+		StarsCheckedAt: checkedAt,
 	})
 	return err
 }

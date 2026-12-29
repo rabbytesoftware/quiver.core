@@ -149,6 +149,7 @@ func TestSaveAt_EveryFieldRoundTrips(t *testing.T) {
 		Arrows: Arrows{
 			VersionCheckTTL:      "2h",
 			VersionCheckInterval: "3h",
+			StarTTL:              "12h",
 			ExtractMaxBytes:      1073741824,
 		},
 		Search: Search{
