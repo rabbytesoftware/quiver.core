@@ -160,7 +160,7 @@ The Wizard's run-step handler always sets `ShellWrap = true` so that `&&`, redir
 | Method | Behavior |
 |--------|----------|
 | `HasEnded(ctx)` | Whether the program has ended: on Unix once no member of its process group runs, on Windows once the process itself has ended. A zombie doesn't count as running. When the system can't be read, it hasn't ended. |
-| `Signal(ctx, kind)` | Signals the program after checking that it is still the same one; `ErrProgramGone` otherwise. |
+| `Signal(ctx, kind)` | Signals the program after checking that it is still the same one; `ErrProgramGone` otherwise. On macOS a child that is being started in that very moment can miss the signal; it goes on, so the stop fails and can be repeated, and the signal is not sent again by itself. |
 | `StopWithin(limit)` | Replaces the 30 seconds `AwaitStop` waits. The signal step passes its `timeout`. |
 | `AwaitStop(ctx)` | Waits until the program has ended, looking every 100 ms; `ErrStillRunning` with the pid when the limit is over. |
 | `AwaitEnd(ctx)` | Waits without a limit, looking once a second, also for a program that isn't Quiver's child. Returns the outcome `unknown` once it has ended, `cancelled` when `ctx` ended first. |

@@ -28,7 +28,7 @@ targets:
           exit_on_failure: true
       execute:
         - type: run
-          command: echo $$ > "${WORKDIR}/serve.pid"; trap 'echo stop-signalled >> "${WORKDIR}/events"; exit 0' TERM; sleep 3600 & wait
+          command: echo $$ > "${WORKDIR}/serve.pid"; trap 'echo stop-signalled >> "${WORKDIR}/events"; exit 0' TERM; (echo begun > "${BEGUN}"; exec sleep 3600) & wait
           title: Serve
           timeout: 3700s
           exit_on_failure: false

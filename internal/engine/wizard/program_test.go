@@ -49,6 +49,20 @@ func startProgram(
 	return nil, Event{}
 }
 
+func startProgramWithChild(
+	t *testing.T,
+	w Wizard,
+	childFirst string,
+) (Execution, Event) {
+	t.Helper()
+	begun := filepath.Join(t.TempDir(), "begun")
+	require.NoError(t, syscall.Mkfifo(begun, 0o600))
+	run, program := startProgram(t, w, "("+childFirst+"echo ready > "+begun+"; exec sleep 300) & wait")
+	_, err := os.ReadFile(begun)
+	require.NoError(t, err)
+	return run, program
+}
+
 func stopRequest(
 	program Event,
 	kind domainstep.SignalKind,
@@ -80,7 +94,7 @@ func TestWizard_Stop_WhenTheProgramEnds_Succeeds(
 	t *testing.T,
 ) {
 	w := newWizard(t)
-	run, program := startProgram(t, w, "sleep 300 & wait")
+	run, program := startProgramWithChild(t, w, "")
 
 	rec := collectEvents(w.Start(context.Background(), stopRequest(program, domainstep.SignalKindGraceful, "")))
 
@@ -92,11 +106,7 @@ func TestWizard_Stop_AMemberOfTheGroupGoesOn_FailsAndCanBeRepeated(
 	t *testing.T,
 ) {
 	w := newWizard(t)
-	begun := filepath.Join(t.TempDir(), "begun")
-	require.NoError(t, syscall.Mkfifo(begun, 0o600))
-	run, program := startProgram(t, w, "(trap '' TERM; echo ready > "+begun+"; exec sleep 300) & wait")
-	_, err := os.ReadFile(begun)
-	require.NoError(t, err)
+	run, program := startProgramWithChild(t, w, "trap '' TERM; ")
 
 	stop := w.Start(context.Background(), stopRequest(program, domainstep.SignalKindGraceful, "1ms"))
 	still, reason := failedStop(t, stop)
