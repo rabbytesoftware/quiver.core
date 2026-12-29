@@ -12,6 +12,10 @@ type Platform struct {
 	Desktop  models.Exposer
 	Path     models.PathManager
 	SafeName func(name string) bool
+	Former   func(
+		l models.Layout,
+		workdir string,
+	) []string
 }
 
 type Seams struct {
@@ -31,4 +35,11 @@ func ForOS(
 		return windows(h, seams)
 	}
 	return linux(h)
+}
+
+func leavesNone(
+	_ models.Layout,
+	_ string,
+) []string {
+	return nil
 }

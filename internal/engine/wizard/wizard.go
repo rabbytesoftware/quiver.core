@@ -47,6 +47,9 @@ type (
 	Execution  = models.Execution
 	RunRequest = models.RunRequest
 	PathStatus = shelf.PathStatus
+
+	DetectRequest = models.DetectRequest
+	Detection     = models.Detection
 )
 
 const (
@@ -170,7 +173,7 @@ func New(
 	if err != nil {
 		return nil, err
 	}
-	sh := shelf.New(cfg.shelf...)
+	sh := shelf.New(append(cfg.shelf, shelf.WithUse(sighting.UseIn(rt)))...)
 
 	w := &wizard{
 		runtime:  rt,
@@ -429,12 +432,15 @@ func (w *wizard) stepRequest(
 	),
 ) wizstep.Request {
 	return wizstep.Request{
-		NSKey:    req.Namespace.String(),
-		WorkDir:  req.WorkDir,
-		Vars:     req.Variables,
-		OSArch:   currentOSArch(),
-		Target:   target,
-		Emit:     emit,
+		NSKey:   req.Namespace.String(),
+		WorkDir: req.WorkDir,
+		Vars:    req.Variables,
+		OSArch:  currentOSArch(),
+		Target:  target,
+		Emit:    emit,
+		Placed: func(ctx context.Context) []string {
+			return w.shelf.Expected(ctx, req.WorkDir, desktopOf(req.Steps))
+		},
 		Patience: w.patienceOf(req.Method),
 	}
 }

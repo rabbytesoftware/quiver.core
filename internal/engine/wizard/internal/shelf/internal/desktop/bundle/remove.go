@@ -13,43 +13,64 @@ import (
 )
 
 func (e *exposer) Remove(
-	_ context.Context,
+	ctx context.Context,
 	l models.Layout,
 	claim models.Claim,
 	keep map[string]bool,
 ) error {
-	var errs []error
-	for _, dir := range l.Apps {
-		errs = append(errs, e.removeAppsIn(dir, claim, keep))
-	}
-	return errors.Join(errs...)
+	claimed, err := e.claimedBy(l, claim)
+	return errors.Join(err, e.setAside(claimed, keep), e.clearClaimed(ctx, l, claim))
 }
 
-func (e *exposer) removeAppsIn(
+func (e *exposer) claimedBy(
+	l models.Layout,
+	claim models.Claim,
+) (claimed []string, err error) {
+	return e.claimedAs(l, claim, isBundle)
+}
+
+func isBundle(
+	name string,
+) bool {
+	return strings.HasSuffix(name, models.BundleExt)
+}
+
+func (e *exposer) claimedAs(
+	l models.Layout,
+	claim models.Claim,
+	isWanted func(
+		name string,
+	) bool,
+) (claimed []string, err error) {
+	failures := []error{}
+	for _, dir := range l.Apps {
+		found, err := e.claimedIn(dir, claim, isWanted)
+		claimed = append(claimed, found...)
+		failures = append(failures, err)
+	}
+	return claimed, errors.Join(failures...)
+}
+
+func (e *exposer) claimedIn(
 	dir string,
 	claim models.Claim,
-	keep map[string]bool,
-) error {
+	isWanted func(
+		name string,
+	) bool,
+) (claimed []string, err error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return fmt.Errorf("list %s: %w", dir, err)
+		return nil, fmt.Errorf("list %s: %w", dir, err)
 	}
-
-	var errs []error
 	for _, d := range entries {
 		path := filepath.Join(dir, d.Name())
-		if keep[path] || !d.IsDir() || !strings.HasSuffix(d.Name(), models.BundleExt) {
+		if !d.IsDir() || !isWanted(d.Name()) || !e.bundles.Owner(path).ClaimedBy(claim) {
 			continue
 		}
-		if !e.bundles.Owner(path).ClaimedBy(claim) {
-			continue
-		}
-		if err := os.RemoveAll(path); err != nil {
-			errs = append(errs, fmt.Errorf("remove %s: %w", path, err))
-		}
+		claimed = append(claimed, path)
 	}
-	return errors.Join(errs...)
+	return claimed, nil
 }

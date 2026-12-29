@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/sighting"
 	wizstep "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step"
 )
 
@@ -54,6 +56,7 @@ func (h *handler) Execute(
 	config.ShellWrap = true
 	config.WorkDir = req.WorkDir
 	config.Patience = req.Patience
+	config.IsApart = isPlaced(ctx, req)
 
 	var latest domainRuntime.Process
 	config.Record = func(
@@ -113,6 +116,23 @@ func record(
 	}
 	emit(req, models.Event{Kind: models.EventKindPID, Process: process})
 	return nil
+}
+
+func isPlaced(
+	ctx context.Context,
+	req wizstep.Request,
+) func(
+	program runtime.Entry,
+) bool {
+	if req.Placed == nil {
+		return nil
+	}
+	placed := sync.OnceValue(func() []string { return req.Placed(context.WithoutCancel(ctx)) })
+	return func(
+		program runtime.Entry,
+	) bool {
+		return sighting.IsFrom(program, placed())
+	}
 }
 
 func limitOf(

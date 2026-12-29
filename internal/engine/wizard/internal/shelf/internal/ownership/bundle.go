@@ -10,6 +10,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/workfs"
 )
 
 type Tagger interface {
@@ -114,7 +115,7 @@ func bundleTagHolder(
 	bundle string,
 ) Holder {
 	fields := strings.SplitN(tag, "\n", 3)
-	if len(fields) < 2 || fields[1] != filepath.Base(bundle) {
+	if len(fields) < 2 || fields[1] != filepath.Base(PlacedAs(bundle)) {
 		return Holder{}
 	}
 	h := Holder{Exists: true, Namespace: domain.Namespace(fields[0])}
@@ -122,4 +123,21 @@ func bundleTagHolder(
 		h.Target = fields[2]
 	}
 	return h
+}
+
+func IsBundleAside(
+	name string,
+) bool {
+	return PlacedAs(name) != name
+}
+
+func PlacedAs(
+	bundle string,
+) string {
+	folder, name := filepath.Split(bundle)
+	placed, _, isAside := strings.Cut(name, models.BundleExt+workfs.AsideSuffix)
+	if !isAside {
+		return bundle
+	}
+	return folder + placed + models.BundleExt
 }

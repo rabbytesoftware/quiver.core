@@ -24,6 +24,7 @@ func windows(
 		Desktop:  lnk.New(scan),
 		Path:     pathenv.NewWindows(h, editor),
 		SafeName: windowsSafeName,
+		Former:   leavesNone,
 	}
 }
 

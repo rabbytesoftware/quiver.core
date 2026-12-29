@@ -24,6 +24,10 @@ type Wizard struct {
 		ctx context.Context,
 		process domainRuntime.Process,
 	) wizard.Execution
+	DetectFn func(
+		ctx context.Context,
+		requests []wizard.DetectRequest,
+	) ([]wizard.Detection, error)
 	EndProcessFn func(
 		ctx context.Context,
 		process domainRuntime.Process,
@@ -90,6 +94,16 @@ func (m *Wizard) Attach(
 		return m.AttachFn(ctx, process)
 	}
 	return NewDoneExecution(domainRuntime.ExecutionOutcomeUnknown)
+}
+
+func (m *Wizard) Detect(
+	ctx context.Context,
+	requests []wizard.DetectRequest,
+) ([]wizard.Detection, error) {
+	if m.DetectFn != nil {
+		return m.DetectFn(ctx, requests)
+	}
+	return nil, nil
 }
 
 func (m *Wizard) EndProcess(

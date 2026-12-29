@@ -185,6 +185,36 @@ func TestResolveInside(t *testing.T) {
 	}
 }
 
+func TestStaysIn_FolderThatIsALinkItself_HoldsNothing(
+	t *testing.T,
+) {
+	mocks.RequireUnixHost(t)
+	root := t.TempDir()
+	mocks.WriteFile(t, filepath.Join(root, "Tool.app", "tool"), "x", 0o755)
+	mocks.WriteFile(t, filepath.Join(root, "other"), "x", 0o755)
+	require.NoError(t, os.Symlink(filepath.Join(root, "Tool.app"), filepath.Join(root, "Link.app")))
+	require.NoError(t, os.Symlink(filepath.Join(root, "other"), filepath.Join(root, "Tool.app", "escape")))
+	tests := map[string]struct {
+		folder string
+		target string
+		want   bool
+	}{
+		"a file in it":           {"Tool.app", filepath.Join("Tool.app", "tool"), true},
+		"a link that leads out":  {"Tool.app", filepath.Join("Tool.app", "escape"), false},
+		"the folder is a link":   {"Link.app", filepath.Join("Link.app", "tool"), false},
+		"nothing is there":       {"Tool.app", filepath.Join("Tool.app", "gone"), false},
+		"the folder's isn't one": {filepath.Join("gone", "Tool.app"), "other", false},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			assert.Equal(t, tc.want, StaysIn(filepath.Join(root, tc.folder), filepath.Join(root, tc.target)))
+		})
+	}
+}
+
 func TestUnsafePath(t *testing.T) {
 	testCases := []struct {
 		name     string

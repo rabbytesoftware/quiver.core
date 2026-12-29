@@ -10,11 +10,14 @@ import (
 )
 
 type Request struct {
-	NSKey    string
-	WorkDir  string
-	Vars     map[string]string
-	OSArch   domain.OS
-	Target   models.Target
+	NSKey   string
+	WorkDir string
+	Vars    map[string]string
+	OSArch  domain.OS
+	Target  models.Target
+	Placed  func(
+		ctx context.Context,
+	) []string
 	Patience time.Duration
 	Record   func(
 		ctx context.Context,

@@ -1,6 +1,7 @@
 package host
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/workfs"
 )
 
 type Host struct {
@@ -21,6 +23,7 @@ type Host struct {
 	Commander   Commander
 	Rename      func(string, string) error
 	Chmod       func(string, os.FileMode) error
+	IsUsed      workfs.InUse
 }
 
 func New() Host {
@@ -30,7 +33,15 @@ func New() Host {
 		Commander: NewCommander(),
 		Rename:    os.Rename,
 		Chmod:     os.Chmod,
+		IsUsed:    isNeverUsed,
 	}
+}
+
+func isNeverUsed(
+	_ context.Context,
+	_ string,
+) bool {
+	return false
 }
 
 func (h Host) Layout() (models.Layout, error) {

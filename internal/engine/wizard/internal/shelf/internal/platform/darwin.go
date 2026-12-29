@@ -16,11 +16,13 @@ func darwin(
 ) Platform {
 	bundles := ownership.NewBundles(seams.Tagger)
 	scan := discover.Scan{Rule: discover.ExecBits(), Opaque: discover.IsBundle}
+	commands, apps := cli.NewSymlink(h, scan, darwinSigner(h), bundles.Enclosing), bundle.New(h, bundles)
 	return Platform{
-		CLI:      cli.NewSymlink(h, scan, darwinSigner(h), bundles.Enclosing),
-		Desktop:  bundle.New(h, bundles),
+		CLI:      commands,
+		Desktop:  apps,
 		Path:     pathenv.NewRC(h, "zsh", []string{".bashrc", ".bash_profile"}),
 		SafeName: fsguard.SafeName,
+		Former:   apps.Former,
 	}
 }
 

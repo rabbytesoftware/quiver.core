@@ -26,7 +26,7 @@ type exposer struct {
 func New(
 	h host.Host,
 	bundles ownership.Bundles,
-) models.Exposer {
+) *exposer {
 	return &exposer{host: h, bundles: bundles}
 }
 
@@ -186,11 +186,12 @@ func (e *exposer) swapBundle(
 	workdir string,
 ) error {
 	staged := dest + fsguard.StagedSuffix
-	retired := dest + workfs.AsideSuffix
-	for _, leftover := range []string{staged, retired} {
-		if err := os.RemoveAll(leftover); err != nil {
-			return fmt.Errorf("clear %s: %w", leftover, err)
-		}
+	if err := os.RemoveAll(staged); err != nil {
+		return fmt.Errorf("clear %s: %w", staged, err)
+	}
+	aside := workfs.Aside(dest)
+	if err := workfs.Retire(ctx, aside, e.host.IsUsed, e.host.Rename); err != nil {
+		return err
 	}
 	if err := e.host.Rename(src, staged); err != nil {
 		return fmt.Errorf("move %s: %w", src, err)
@@ -198,11 +199,11 @@ func (e *exposer) swapBundle(
 	if err := e.bundles.Tag(staged, bare, workdir, dest); err != nil {
 		return errors.Join(fmt.Errorf("tag %s: %w", staged, err), e.host.Rename(staged, src))
 	}
-	if err := workfs.Swap(staged, dest, retired, e.host.Rename); err != nil {
+	if err := workfs.Swap(staged, dest, aside, e.host.Rename); err != nil {
 		return errors.Join(err, e.host.Rename(staged, src))
 	}
-	if err := os.RemoveAll(retired); err != nil {
-		slog.WarnContext(ctx, "shelf: replaced bundle left behind", "path", retired, "err", err)
+	if err := workfs.Retire(ctx, aside, e.host.IsUsed, e.host.Rename); err != nil {
+		slog.WarnContext(ctx, "shelf: replaced bundle left behind", "path", dest, "err", err)
 	}
 	return nil
 }

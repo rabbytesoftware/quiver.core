@@ -7,9 +7,12 @@ import (
 	"log/slog"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf/internal/discover"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf/internal/fsguard"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf/internal/host"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf/internal/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf/internal/ownership"
@@ -49,6 +52,19 @@ type Shelf interface {
 		ctx context.Context,
 		workdir string,
 	) (string, error)
+	Programs(
+		ctx context.Context,
+		workdir string,
+		desktop []domain.ExposeEntry,
+	) []string
+	Expected(
+		ctx context.Context,
+		workdir string,
+		desktop []domain.ExposeEntry,
+	) []string
+	Former(
+		workdir string,
+	) []string
 }
 
 type shelf struct {
@@ -57,6 +73,7 @@ type shelf struct {
 }
 
 type config struct {
+	goos  string
 	host  host.Host
 	seams platform.Seams
 }
@@ -67,13 +84,14 @@ func New(
 	opts ...Option,
 ) Shelf {
 	cfg := config{
+		goos:  runtime.GOOS,
 		host:  host.New(),
 		seams: platform.Seams{Tagger: ownership.NewTagger(), UserPath: userpath.New()},
 	}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	return newShelf(runtime.GOOS, cfg.host, cfg.seams)
+	return newShelf(cfg.goos, cfg.host, cfg.seams)
 }
 
 func WithSandboxHome(
@@ -85,6 +103,16 @@ func WithSandboxHome(
 		c.host.SandboxHome = home
 		c.host.AppsDirs = []string{filepath.Join(home, "Applications")}
 		c.seams.UserPath = userpath.NewFile(filepath.Join(home, "user-path"))
+	}
+}
+
+func WithUse(
+	isUsed workfs.InUse,
+) Option {
+	return func(
+		c *config,
+	) {
+		c.host.IsUsed = isUsed
 	}
 }
 
@@ -139,7 +167,7 @@ func (s *shelf) Remove(
 		return fmt.Errorf("shelf: remove %s: %w", workdir, ErrNotAWorkdir)
 	}
 
-	if err := s.prune(ctx, l, models.WorkdirClaim(bare, clean), nil); err != nil {
+	if err := errors.Join(s.prune(ctx, l, models.WorkdirClaim(bare, clean), nil), s.clearFormer(ctx, clean)); err != nil {
 		return fmt.Errorf("shelf: remove %s: %w", workdir, err)
 	}
 	return nil
@@ -322,4 +350,105 @@ func (s *shelf) prune(
 	cliErr := s.platform.CLI.Remove(ctx, l, claim, keep)
 	desktopErr := s.platform.Desktop.Remove(ctx, l, claim, keep)
 	return errors.Join(cliErr, desktopErr)
+}
+
+func (s *shelf) Programs(
+	ctx context.Context,
+	workdir string,
+	desktop []domain.ExposeEntry,
+) []string {
+	l, err := s.host.Layout()
+	if err != nil {
+		slog.WarnContext(ctx, "shelf: the folders of apps can't be found", "err", err)
+		return nil
+	}
+	req := models.Request{Layout: l, Workdir: filepath.Clean(workdir)}
+	app, err := appTarget(l, req.Workdir)
+	if err != nil {
+		return nil
+	}
+
+	var programs []string
+	for i, entry := range desktop {
+		programs = appendProgram(programs, req, i, entry, app)
+	}
+	return slices.DeleteFunc(programs, func(
+		program string,
+	) bool {
+		return !isItsOwn(l, req.Workdir, app, program)
+	})
+}
+
+func isItsOwn(
+	l models.Layout,
+	workdir string,
+	app string,
+	program string,
+) bool {
+	if _, ok := fsguard.ResolveInside(workdir, program); ok {
+		return true
+	}
+	if strings.EqualFold(filepath.Ext(app), models.BundleExt) && fsguard.StaysIn(app, program) {
+		return true
+	}
+	return isExternal(l, program)
+}
+
+func appendProgram(
+	programs []string,
+	req models.Request,
+	index int,
+	entry domain.ExposeEntry,
+	app string,
+) []string {
+	if entry.Process != "" {
+		return appendNamed(programs, req, entry, app)
+	}
+	if index != 0 {
+		return programs
+	}
+	program, err := appExecutable(app)
+	if err != nil {
+		return programs
+	}
+	return append(programs, program)
+}
+
+func appendNamed(
+	programs []string,
+	req models.Request,
+	entry domain.ExposeEntry,
+	app string,
+) []string {
+	if program, ok := movedProgram(req.Workdir, entry.Process, app); ok {
+		return append(programs, program)
+	}
+	found, reason, err := discover.Declared(req, domain.ExposeEntry{Name: entry.Name, Path: entry.Process})
+	if err != nil {
+		slog.Warn("shelf: a program that is named can't be looked for", "workdir", req.Workdir, "program", entry.Process, "err", err)
+	}
+	if err != nil || reason != "" {
+		return programs
+	}
+	return append(programs, found[0].Target)
+}
+
+func movedProgram(
+	workdir string,
+	process string,
+	app string,
+) (string, bool) {
+	if !strings.EqualFold(filepath.Ext(app), models.BundleExt) || workfs.Inside(workdir, app) {
+		return "", false
+	}
+	rel, err := filepath.Rel(workdir, fsguard.ExpandPath(process, workdir))
+	if err != nil {
+		return "", false
+	}
+	_, inside, ok := strings.Cut(rel, models.BundleExt+string(filepath.Separator))
+	if !ok {
+		return "", false
+	}
+	program := filepath.Join(app, inside)
+	return program, workfs.Inside(app, program)
 }

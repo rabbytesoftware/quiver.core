@@ -28,6 +28,38 @@ func TestWizard_EndProcess_EndsIt(
 	assert.Equal(t, domainRuntime.ExecutionOutcomeFailed, collectEvents(run).Outcome)
 }
 
+func TestWizard_Detect_FindsTheAppQuiverPlaced(
+	t *testing.T,
+) {
+	home := t.TempDir()
+	w, err := New(nil, testExtractMaxBytes, WithSandboxHome(home))
+	require.NoError(t, err)
+	const opened, closed domain.Namespace = "github.com/acme/opened@v1", "github.com/acme/closed@v1"
+	openedDir, openedProgram := installApp(t, w, home, opened, "Opened")
+	closedDir, _ := installApp(t, w, home, closed, "Closed")
+	child := startWaiter(t, openedProgram)
+	desktop := []domain.ExposeEntry{{Name: "App", Path: "auto"}}
+
+	found, err := w.Detect(t.Context(), []DetectRequest{
+		{Namespace: closed, WorkDir: closedDir, Desktop: desktop},
+		{Namespace: opened, WorkDir: openedDir, Desktop: desktop},
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, []Detection{{Namespace: opened, Process: domainRuntime.Process{
+		Family: domainRuntime.Family{ProcessID: child.process},
+	}}}, found)
+
+	child.quit()
+	found, err = w.Detect(t.Context(), []DetectRequest{{Namespace: opened, WorkDir: openedDir, Desktop: desktop}})
+	require.NoError(t, err)
+	assert.Empty(t, found)
+
+	found, err = w.Detect(t.Context(), nil)
+	require.NoError(t, err)
+	assert.Empty(t, found)
+}
+
 func TestWizard_Attach_ProcessEnds_OutcomeIsUnknown(
 	t *testing.T,
 ) {
