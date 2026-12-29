@@ -61,6 +61,16 @@ type Graph interface {
 	DiffDeps(
 		old, new *domain.Arrow,
 	) DepDiff
+
+	Services(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Namespace, error)
+
+	ServiceDependents(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Namespace, error)
 }
 
 type graphService struct {
