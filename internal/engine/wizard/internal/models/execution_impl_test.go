@@ -3,6 +3,8 @@ package models
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -93,4 +95,22 @@ func TestExecution_Deliver_AFullChannel_WaitsForTheReader(
 	if !delivered {
 		t.Error("Deliver() lost its event")
 	}
+}
+
+func TestExecutionImpl_Emit_ProgressLeavesRoomForTheSteps(
+	t *testing.T,
+) {
+	exec := NewExecution()
+	for range 100 {
+		exec.Emit(Event{Kind: EventKindStepProgress})
+	}
+
+	exec.Emit(Event{Kind: EventKindStepCompleted})
+	exec.Finish(domainRuntime.ExecutionOutcomeSuccess)
+
+	counted := map[EventKind]int{}
+	for ev := range exec.Events() {
+		counted[ev.Kind]++
+	}
+	assert.Equal(t, map[EventKind]int{EventKindStepProgress: 8, EventKindStepCompleted: 1, EventKindEnded: 1}, counted)
 }

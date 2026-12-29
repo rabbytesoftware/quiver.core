@@ -3,18 +3,25 @@ package config
 import (
 	"net/http"
 	"time"
+
+	"github.com/rabbytesoftware/quiver.core/internal/core/fns/internal/line"
 )
 
 const (
 	DefaultMaxMemorySize = 20 * 1024 * 1024
 	DefaultBufferSize    = 32 * 1024
 	DefaultHTTPTimeout   = 30 * time.Second
+
+	MarkSuffix = ".mark"
 )
 
 type Config struct {
 	MaxMemorySize int64
 	HTTPClient    *http.Client
 	BufferSize    int
+	Line          line.Line
+	Owner         string
+	TurnTimeout   time.Duration
 }
 
 func Default() Config {
@@ -48,6 +55,15 @@ func WithHTTPClient(client *http.Client) Option {
 func WithTimeout(d time.Duration) Option {
 	return func(c *Config) {
 		c.HTTPClient.Timeout = d
+	}
+}
+
+func WithTurnTimeout(
+	limit time.Duration,
+) Option {
+	return func(c *Config) {
+		c.HTTPClient.Timeout = 0
+		c.TurnTimeout = limit
 	}
 }
 

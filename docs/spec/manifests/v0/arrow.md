@@ -1000,10 +1000,12 @@ other scheme or a path is refused instead of being copied from the local machine
 The handler computes the downloaded file's own SHA-256 and compares it against the digest, and
 removes the downloaded file when the two differ. Any other algorithm prefix (`sha512:`, `md5:`,
 ...) is rejected with an "unsupported checksum algorithm" error rather than reported as a
-mismatch. The download timeout is governed by the step's `timeout` and applied at the
-resolver layer.
+mismatch. Core downloads one file at a time, and the `fetch` steps of other runs wait their turn.
+A `timeout` bounds the download while it has its turn, and then the check; waiting and a pause
+don't count. Without one a download may take as long as it needs, and ends only when the server
+sends nothing for 30 seconds.
 
-The download is written to a uniquely named file beside `to`, verified there, and only then
+The download is written to a file beside `to` (`.<name>.fetch-half`), verified there, and only then
 renamed over `to` in one step, taking the mode of the file it replaces (an executable
 fetched again stays executable). A download that fails (transport, timeout, checksum) never
 touches `to`, so whatever it held before stays. Renaming, rather than writing into `to`,
@@ -1011,10 +1013,21 @@ also replaces a file that is being executed: a process running the old file keep
 image (writing into a running executable fails on Linux with "text file busy" — quiver.core's
 second self-update in one daemon lifetime downloads over the binary it is running). Where
 the OS refuses to replace a file in use (a running executable on Windows), the old file is
-renamed aside first. Staging files a crashed download left and files moved aside are removed
-by a later fetch of the same `to` once they are more than a day old and nothing uses them,
-so a concurrent fetch of the same `to` never loses the staging file it is writing. A `to` naming a directory is
-refused.
+renamed aside first. Files moved aside are removed by a later fetch of the same `to` once they
+are more than a day old and nothing uses them. A `to` naming a directory is refused.
+
+A download that is cut off, by an error, the `timeout`, a cancel or the end of Core, leaves its half
+where it is, with a `.mark` beside it that says of which address and which version it is (a strong
+`ETag`, or else `Last-Modified`). The next fetch of the same `url` and `to` asks for the rest only
+(`Range` with `If-Range`). It starts again when the file changed, when the server can't send the
+rest, or when the `url` is another one. An answer that names no version leaves no half behind. The
+checksum is always that of the whole file, and a wrong one throws it away. While one fetch writes to
+that file, another of the same `to` stages under a name of its own and leaves nothing.
+
+A half goes when the download is whole, when somebody cancels it, when the next fetch of the same `to` writes over it, when a
+run succeeds (it removes every unused half in the folders its `fetch` steps write to), and with the
+workdir when the arrow is removed. A half beside an absolute `to` outside the workdir, of a run that
+never succeeded, stays until one of the first four.
 
 #### `extract` — archive extraction
 
