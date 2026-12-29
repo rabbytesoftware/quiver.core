@@ -26,7 +26,6 @@ func TestWait_CancelledContextReturnsOnlyOnceTheProcessIsGone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newProcess() error = %v", err)
 	}
-	t.Cleanup(func() { _ = proc.Close() })
 	pid := proc.PID()
 
 	waited := make(chan error, 1)

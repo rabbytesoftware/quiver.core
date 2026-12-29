@@ -3,6 +3,7 @@ package mocks
 import (
 	"context"
 
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
@@ -14,6 +15,7 @@ type Wizard struct {
 	ShutdownFn   func(ctx context.Context) error
 	PathStatusFn func(ctx context.Context) (wizard.PathStatus, error)
 	SetupPathFn  func(ctx context.Context) (wizard.PathStatus, error)
+	DropOutputFn func(ctx context.Context, ns domain.Namespace)
 	BlockStart   chan struct{}
 }
 
@@ -57,6 +59,15 @@ func (m *Wizard) Shutdown(ctx context.Context) error {
 		return m.ShutdownFn(ctx)
 	}
 	return nil
+}
+
+func (m *Wizard) DropOutput(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	if m.DropOutputFn != nil {
+		m.DropOutputFn(ctx, ns)
+	}
 }
 
 func (m *Wizard) PathStatus(

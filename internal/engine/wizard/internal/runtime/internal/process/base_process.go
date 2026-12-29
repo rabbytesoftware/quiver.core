@@ -1,8 +1,6 @@
 package process
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
@@ -13,95 +11,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/process/internal/hold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/process/internal/program"
 )
-
-// outputHandler buffers process stdout/stderr and exposes streaming channels.
-type outputHandler struct {
-	output  *bytes.Buffer
-	errBuf  *bytes.Buffer
-	outChan chan string
-	errChan chan string
-	mu      sync.RWMutex
-	closed  bool
-	closeMu sync.Mutex
-}
-
-func newOutputHandler(
-	outChanSize int,
-	errChanSize int,
-) *outputHandler {
-	return &outputHandler{
-		output:  &bytes.Buffer{},
-		errBuf:  &bytes.Buffer{},
-		outChan: make(chan string, outChanSize),
-		errChan: make(chan string, errChanSize),
-	}
-}
-
-func (h *outputHandler) writeOutput(
-	line string,
-) {
-	h.mu.Lock()
-	h.output.WriteString(line + "\n")
-	h.mu.Unlock()
-
-	h.closeMu.Lock()
-	defer h.closeMu.Unlock()
-
-	if h.closed {
-		return
-	}
-	select {
-	case h.outChan <- line:
-	default:
-		slog.Warn("output channel full, dropping line")
-	}
-}
-
-func (h *outputHandler) writeError(
-	line string,
-) {
-	h.mu.Lock()
-	h.errBuf.WriteString(line + "\n")
-	h.mu.Unlock()
-
-	h.closeMu.Lock()
-	defer h.closeMu.Unlock()
-
-	if h.closed {
-		return
-	}
-	select {
-	case h.errChan <- line:
-	default:
-		slog.Warn("error channel full, dropping line")
-	}
-}
-
-func (h *outputHandler) getOutput() string {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	return h.output.String()
-}
-
-func (h *outputHandler) getError() string {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	return h.errBuf.String()
-}
-
-func (h *outputHandler) close() {
-	h.closeMu.Lock()
-	defer h.closeMu.Unlock()
-
-	if h.closed {
-		return
-	}
-	h.closed = true
-	close(h.outChan)
-	close(h.errChan)
-}
 
 // cancelGrace bounds how long Wait waits for a cancelled process to be gone.
 const cancelGrace = 5 * time.Second
@@ -113,7 +25,6 @@ type baseProcess struct {
 	config    *models.Config
 	status    models.Status
 	exitCode  int
-	output    *outputHandler
 	done      chan struct{}
 	mu        sync.RWMutex
 }
@@ -134,20 +45,12 @@ func newBaseProcess(
 		cmd.Env = append(cmd.Environ(), envMapToSlice(config.Env)...)
 	}
 
-	outSize := 200
-	errSize := 100
-	if config.BufferSize > 0 {
-		outSize = config.BufferSize
-		errSize = config.BufferSize / 2
-	}
-
 	return &baseProcess{
 		id:       uuid.New().String(),
 		cmd:      cmd,
 		config:   config,
 		status:   models.StatusPrepared,
 		exitCode: -1,
-		output:   newOutputHandler(outSize, errSize),
 		done:     make(chan struct{}),
 	}, nil
 }
@@ -186,11 +89,6 @@ func (p *baseProcess) ExitCode() int {
 }
 
 func (p *baseProcess) Done() <-chan struct{} { return p.done }
-
-func (p *baseProcess) Output() string              { return p.output.getOutput() }
-func (p *baseProcess) Error() string               { return p.output.getError() }
-func (p *baseProcess) StreamOutput() <-chan string { return p.output.outChan }
-func (p *baseProcess) StreamError() <-chan string  { return p.output.errChan }
 
 // setStatus records a transition, except out of Finished: the exit watcher sets
 // it as soon as the process is gone, which can happen between a stop signal being
@@ -233,11 +131,6 @@ func (p *baseProcess) awaitKilled() {
 	}
 }
 
-func (p *baseProcess) Close() error {
-	p.output.close()
-	return nil
-}
-
 func (p *baseProcess) startCommon() error {
 	p.mu.Lock()
 	if p.status != models.StatusPrepared {
@@ -246,46 +139,16 @@ func (p *baseProcess) startCommon() error {
 	}
 	p.mu.Unlock()
 
-	stdoutPipe, err := p.cmd.StdoutPipe()
+	awaitReleased, err := hold.Start(context.Background(), p.cmd, p.config.OutputPath)
 	if err != nil {
-		return fmt.Errorf("stdout pipe: %w", err)
-	}
-
-	stderrPipe, err := p.cmd.StderrPipe()
-	if err != nil {
-		return fmt.Errorf("stderr pipe: %w", err)
-	}
-
-	if err := p.cmd.Start(); err != nil {
 		return fmt.Errorf("failed to start: %w", err)
 	}
 
 	p.recordStart(context.Background())
 	p.setStatus(models.StatusRunning)
 
-	var wg sync.WaitGroup
-	wg.Add(2)
-
 	go func() {
-		defer wg.Done()
-		scanner := bufio.NewScanner(stdoutPipe)
-		scanner.Buffer(make([]byte, 0, 64*1024), 10*1024*1024)
-		for scanner.Scan() {
-			p.output.writeOutput(scanner.Text())
-		}
-	}()
-
-	go func() {
-		defer wg.Done()
-		scanner := bufio.NewScanner(stderrPipe)
-		scanner.Buffer(make([]byte, 0, 64*1024), 10*1024*1024)
-		for scanner.Scan() {
-			p.output.writeError(scanner.Text())
-		}
-	}()
-
-	go func() {
-		wg.Wait()
+		awaitReleased()
 		_ = p.cmd.Wait() // #nosec G104 -- exit code is read from ProcessState below
 
 		p.mu.Lock()
@@ -295,7 +158,6 @@ func (p *baseProcess) startCommon() error {
 		p.status = models.StatusFinished
 		p.mu.Unlock()
 
-		p.output.close()
 		close(p.done)
 	}()
 

@@ -51,7 +51,7 @@ func newProcess(
 			Timeout:     config.Timeout,
 			KillTimeout: config.KillTimeout,
 			StopTimeout: config.StopTimeout,
-			BufferSize:  config.BufferSize,
+			OutputPath:  config.OutputPath,
 		}
 	}
 

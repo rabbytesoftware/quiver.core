@@ -24,7 +24,6 @@ func TestNew_ValidCommand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
-	defer proc.Close()
 
 	if proc.ID() == "" {
 		t.Error("New() returned process with empty ID")
@@ -69,7 +68,6 @@ func TestIsAlive_RunningProcess_ReturnsTrue(t *testing.T) {
 		t.Fatalf("New() error = %v", err)
 	}
 	defer proc.Kill(context.Background())
-	defer proc.Close()
 
 	pid := proc.PID()
 	if pid <= 0 {
@@ -87,7 +85,6 @@ func TestIsAlive_DeadProcess_ReturnsFalse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
-	defer proc.Close()
 
 	proc.Wait(context.Background())
 	pid := proc.PID()

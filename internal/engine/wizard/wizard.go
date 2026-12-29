@@ -10,10 +10,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/output"
 	wizrt "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf"
 	wizstep "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step"
@@ -111,6 +113,11 @@ type Wizard interface {
 		ctx context.Context,
 	) error
 
+	DropOutput(
+		ctx context.Context,
+		ns domain.Namespace,
+	)
+
 	PathStatus(
 		ctx context.Context,
 	) (PathStatus, error)
@@ -127,6 +134,7 @@ type wizard struct {
 	runtime      wizrt.Runtime
 	shelf        shelf.Shelf
 	exposer      stepexpose.Handler
+	output       output.Output
 	shutdownCtx  context.Context
 	cancel       context.CancelFunc
 	wg           sync.WaitGroup // tracks one-shot executions and probes; see IsOneShotMethod
@@ -138,6 +146,7 @@ type wizard struct {
 
 type options struct {
 	shelf []shelf.Option
+	logs  func() (string, error)
 }
 
 type Option func(*options)
@@ -147,7 +156,10 @@ type Option func(*options)
 func WithSandboxHome(
 	home string,
 ) Option {
-	return func(o *options) { o.shelf = append(o.shelf, shelf.WithSandboxHome(home)) }
+	return func(o *options) {
+		o.shelf = append(o.shelf, shelf.WithSandboxHome(home))
+		o.logs = func() (string, error) { return paths.LogsAt(home) }
+	}
 }
 
 // depExec is the app-layer function that resolves DependenciesSteps;
@@ -162,7 +174,7 @@ func New(
 		return nil, err
 	}
 
-	cfg := options{}
+	cfg := options{logs: paths.Logs}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
@@ -174,6 +186,7 @@ func New(
 		runtime:     rt,
 		shelf:       sh,
 		exposer:     stepexpose.NewHandler(sh),
+		output:      output.New(cfg.logs),
 		shutdownCtx: shutdownCtx,
 		cancel:      cancel,
 		dispatch:    make(map[domainstep.StepType]DispatchFn),
@@ -224,6 +237,7 @@ func (w *wizard) Start(
 		exec.Finish(outcome)
 	}()
 	w.mu.Unlock()
+	go w.output.KeepInLimit(context.WithoutCancel(ctx), req.Namespace, req.Method, exec.Done())
 
 	return exec
 }
@@ -395,7 +409,16 @@ func (w *wizard) Resume(
 	ctx context.Context,
 	req RunRequest,
 ) Execution {
-	return supervision.Resume(ctx, w.runtime, req, opensSurface)
+	exec := supervision.Resume(ctx, w.runtime, req, opensSurface)
+	go w.output.KeepInLimit(context.WithoutCancel(ctx), req.Namespace, req.Method, exec.Done())
+	return exec
+}
+
+func (w *wizard) DropOutput(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	w.output.Drop(ctx, ns)
 }
 
 func (w *wizard) runSteps(
@@ -406,6 +429,7 @@ func (w *wizard) runSteps(
 ) domainRuntime.ExecutionOutcome {
 	stepReq := stepRequest(req, exec.Emit)
 	stepReq.Program = program
+	stepReq.OutputPath = w.output.Begin(ctx, req.Namespace, req.Method)
 
 	for i := 0; i < len(req.Steps); i++ {
 		if ctx.Err() != nil {

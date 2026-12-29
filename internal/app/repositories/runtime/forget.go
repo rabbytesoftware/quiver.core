@@ -26,7 +26,13 @@ func (s *runtimeRepository) Forget(
 	if !exists {
 		return nil
 	}
-	return s.forgetRow(ctx, ns)
+	if err := s.forgetRow(ctx, ns); err != nil {
+		return err
+	}
+	if s.wizard != nil {
+		s.wizard.DropOutput(ctx, ns)
+	}
+	return nil
 }
 
 func (s *runtimeRepository) forgetRow(

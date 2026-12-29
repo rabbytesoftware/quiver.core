@@ -26,12 +26,12 @@ func runShellWrapped(
 
 	config := models.NewConfig([]string{command})
 	config.ShellWrap = true
+	config.OutputPath = newOutput(t)
 
 	proc, err := newProcess(context.Background(), config)
 	if err != nil {
 		t.Fatalf("newProcess(%s) error = %v", command, err)
 	}
-	t.Cleanup(func() { _ = proc.Close() })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -115,7 +115,7 @@ func TestWindowsProcess_ShellWrap_LeadingQuotedCommandIsFound(t *testing.T) {
 	if got := proc.ExitCode(); got != 0 {
 		t.Errorf("ExitCode = %d, want 0 for %s", got, command)
 	}
-	if got := proc.Output(); !strings.Contains(got, "found-the-nested-invocation") {
+	if got := printedBy(t, proc); !strings.Contains(got, "found-the-nested-invocation") {
 		t.Errorf("Output = %q, want it to contain %q", got, "found-the-nested-invocation")
 	}
 }
@@ -143,8 +143,8 @@ func TestWindowsProcess_ShellWrap_UnquotedCommandsStillRun(t *testing.T) {
 			if got := proc.ExitCode(); got != tc.wantExit {
 				t.Errorf("ExitCode = %d, want %d for %s", got, tc.wantExit, tc.command)
 			}
-			if tc.wantOut != "" && !strings.Contains(proc.Output(), tc.wantOut) {
-				t.Errorf("Output = %q, want it to contain %q", proc.Output(), tc.wantOut)
+			if tc.wantOut != "" && !strings.Contains(printedBy(t, proc), tc.wantOut) {
+				t.Errorf("Output = %q, want it to contain %q", printedBy(t, proc), tc.wantOut)
 			}
 		})
 	}
@@ -160,7 +160,6 @@ func TestWindowsProcess_ShellWrap_SetsCmdLine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newProcess() error = %v", err)
 	}
-	t.Cleanup(func() { _ = proc.Close() })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -189,7 +188,6 @@ func TestWindowsProcess_WithoutShellWrap_LeavesCmdLineEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newProcess() error = %v", err)
 	}
-	t.Cleanup(func() { _ = proc.Close() })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -231,7 +229,6 @@ func TestWindowsProcess_StepsAreCreatedWithoutAConsoleWindow(t *testing.T) {
 			if err != nil {
 				t.Fatalf("newProcess() error = %v", err)
 			}
-			t.Cleanup(func() { _ = proc.Close() })
 
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
@@ -304,7 +301,6 @@ func TestWindowsProcess_Stop_KillsTheWholeTree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newProcess() error = %v", err)
 	}
-	t.Cleanup(func() { _ = proc.Close() })
 
 	var child int
 	deadline := time.Now().Add(15 * time.Second)
