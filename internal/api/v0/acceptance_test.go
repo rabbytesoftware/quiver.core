@@ -167,13 +167,6 @@ func (m *countingManifold) ResolveArrowAtCommit(
 	return arrow, raw, filename, nil
 }
 
-func (m *countingManifold) counts() (resolves, parses int) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.resolves, m.parses
-}
-
-// blockingProvider answers one candidate, but not until the test releases it.
 func (m *countingManifold) RepoMetadata(
 	_ context.Context,
 	ns domain.Namespace,
@@ -181,6 +174,13 @@ func (m *countingManifold) RepoMetadata(
 	return domain.RepoMetadata{}, fmt.Errorf("manifold: no repo metadata of %s", ns)
 }
 
+func (m *countingManifold) counts() (resolves, parses int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.resolves, m.parses
+}
+
+// blockingProvider answers one candidate, but not until the test releases it.
 // Holding the pass open is what makes subscribing to its stream deterministic:
 // nothing can be verified before there is a subscriber to receive it.
 type blockingProvider struct {
@@ -395,14 +395,11 @@ func decodeInto(
 	require.NoError(t, json.Unmarshal(env.Data, data))
 }
 
-// TestAcceptance_SearchDiscoverStreamAddSearch is the branch's acceptance test.
-// It walks the whole lifecycle — search, find, add — and asserts the payoff
-// explicitly: adding a discovered arrow costs no second request, because
-// discovery already proved and cached its manifest.
-func TestAcceptance_SearchDiscoverStreamAddSearch(t *testing.T) {
+func TestAcceptance_SearchDiscoverStreamAddSearch(
+	t *testing.T,
+) {
 	env := newAcceptanceEnv(t)
 
-	// 1. A fresh install knows nothing.
 	status, body := env.get(t, "/v0/search?q="+acceptanceQuery)
 	require.Equal(t, http.StatusOK, status)
 
@@ -410,8 +407,6 @@ func TestAcceptance_SearchDiscoverStreamAddSearch(t *testing.T) {
 	decodeInto(t, body, &local)
 	assert.Empty(t, local, "a fresh install has nothing to answer with")
 
-	// 2. Discovery starts and answers immediately, without waiting for the
-	//    provider that is still blocked.
 	status, body = env.postJSON(t, "/v0/search/discover", `{"q":"`+acceptanceQuery+`"}`)
 	require.Equal(t, http.StatusAccepted, status)
 
@@ -420,7 +415,6 @@ func TestAcceptance_SearchDiscoverStreamAddSearch(t *testing.T) {
 	require.NotEmpty(t, started.JobID)
 	assert.Equal(t, acceptanceQuery, started.Query)
 
-	// 3. Subscribe, then let the provider answer, and receive verified results.
 	conn := dialJob(t, env.srv, started.JobID)
 	env.ws.Discovery.WaitRegistered()
 	close(env.provider.release)
@@ -430,10 +424,9 @@ func TestAcceptance_SearchDiscoverStreamAddSearch(t *testing.T) {
 	assert.Equal(t, "Chromatic", streamed.Name)
 	assert.Equal(t, []string{acceptanceBranch}, streamed.Versions)
 	assert.Equal(t, models.ProvenanceSeen, streamed.Provenance)
-	assert.Equal(t, 128, streamed.Stars)
+	assert.Equal(t, new(128), streamed.Stars)
 	assert.False(t, streamed.Installed)
 
-	// 4. The socket closes and the summary is read once.
 	require.NoError(t, conn.Close())
 
 	summary := waitForSummary(t, env, started.JobID)
@@ -454,8 +447,6 @@ func TestAcceptance_SearchDiscoverStreamAddSearch(t *testing.T) {
 	require.Equal(t, 1, resolvesAfterDiscovery, "discovery proves each candidate exactly once")
 	require.Equal(t, 2, env.provider.searches(), "one search per pass")
 
-	// 5. Adding the discovered arrow fetches its manifest once more, at the
-	//    exact commit the install records, and asks no provider anything.
 	discoveredNS := acceptanceBareNS + "@" + acceptanceBranch
 	status, body = env.postJSON(t, "/v0/arrow/"+url.PathEscape(discoveredNS), "")
 	require.Equal(t, http.StatusCreated, status, "body: %s", body)
@@ -466,10 +457,6 @@ func TestAcceptance_SearchDiscoverStreamAddSearch(t *testing.T) {
 	assert.Equal(t, 2, env.provider.searches(),
 		"add must not ask any provider anything")
 
-	// 6. The arrow is now a local result. The add is accepted before the
-	//    catalog projection has run, so until it does the same arrow answers
-	//    from the vault index as a merely seen result — correct, just not yet
-	//    the whole truth.
 	require.Eventually(t, func() bool {
 		st, b := env.get(t, "/v0/search?q="+acceptanceQuery)
 		if st != http.StatusOK {
@@ -489,10 +476,8 @@ func TestAcceptance_SearchDiscoverStreamAddSearch(t *testing.T) {
 	assert.True(t, local[0].Installed)
 	assert.Equal(t, models.ProvenanceInstalled, local[0].Provenance)
 
-	// 7. The added row reads back in the selector model's wire shape.
 	assertAddedWireShape(t, env, discoveredNS)
 
-	// Nothing after the add reached a provider or fetched a manifest again.
 	finalResolves, _ := env.manifold.counts()
 	assert.Equal(t, resolvesAfterAdd, finalResolves)
 	assert.Equal(t, 2, env.provider.searches())

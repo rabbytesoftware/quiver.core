@@ -86,7 +86,7 @@ func TestSearchHandler_ReturnsResults(
 		CompatibleOS: []domain.OS{domain.OSLinuxAMD64},
 		Provenance:   models.ProvenanceInstalled,
 		Installed:    true,
-		Stars:        42,
+		Stars:        new(42),
 		Source:       "github",
 	}}}
 
@@ -103,7 +103,7 @@ func TestSearchHandler_ReturnsResults(
 	assert.Equal(t, []string{"linux/amd64"}, results[0].CompatibleOS)
 	assert.Equal(t, "installed", results[0].Provenance)
 	assert.True(t, results[0].Installed)
-	assert.Equal(t, 42, results[0].Stars)
+	assert.Equal(t, new(42), results[0].Stars)
 	assert.Equal(t, "repo", svc.SearchQuery.Text)
 }
 

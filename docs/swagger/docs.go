@@ -2828,14 +2828,12 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "outdated": {
-                    "description": "Outdated is true exactly when Available is set.",
                     "type": "boolean"
                 },
                 "resolved_ref": {
                     "type": "string"
                 },
                 "selector_kind": {
-                    "description": "SelectorKind is one of \"pin\", \"channel\", \"constraint\" or \"commit\".",
                     "type": "string",
                     "enum": [
                         "pin",
@@ -2843,6 +2841,9 @@ const docTemplate = `{
                         "constraint",
                         "commit"
                     ]
+                },
+                "stars": {
+                    "type": "integer"
                 },
                 "state": {
                     "type": "string"
@@ -2861,10 +2862,19 @@ const docTemplate = `{
         "dto.ArrowListItemDTO": {
             "type": "object",
             "properties": {
+                "compatible_os": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "confidence": {
                     "type": "string"
                 },
                 "description": {
+                    "type": "string"
+                },
+                "host_confidence": {
                     "type": "string"
                 },
                 "media": {
@@ -2878,6 +2888,9 @@ const docTemplate = `{
                 },
                 "origin": {
                     "type": "string"
+                },
+                "stars": {
+                    "type": "integer"
                 },
                 "tags": {
                     "type": "array",
@@ -3543,7 +3556,6 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "compatible_os": {
-                    "description": "CompatibleOS is a denormalised projection of the last compile and is\nadvisory: install-time re-resolution is authoritative.",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -3555,21 +3567,17 @@ const docTemplate = `{
                 "description": {
                     "type": "string"
                 },
+                "host_confidence": {
+                    "type": "string"
+                },
                 "installed": {
-                    "description": "Installed says the catalog holds the arrow, which is the only thing that\nseparates what you have from what you could have. It is narrower than\nKnown and never follows from it: an arrow can be on this machine because\na search once cached its manifest, which installs nothing.",
                     "type": "boolean"
                 },
                 "known": {
-                    "description": "Known says the arrow is already on this machine by either route — the\ncatalog holds it, or the vault index cached its manifest. Every GET\n/v0/search result is known by construction. A client merging streamed\nresults over an already-rendered list must keep its own row when this is\ntrue, or it will overwrite a correct provenance with a less specific one.",
                     "type": "boolean"
                 },
                 "media": {
-                    "description": "Media is the icon/banner pair declared by the manifest.",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/domain.ArrowMedia"
-                        }
-                    ]
+                    "$ref": "#/definitions/domain.ArrowMedia"
                 },
                 "name": {
                     "type": "string"
@@ -3581,7 +3589,6 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "provenance": {
-                    "description": "Provenance is empty when the server cannot say: a streamed result the\ncatalog already holds is known to be yours, but discovery does not know\nwhich provenance your catalog recorded for it.",
                     "type": "string"
                 },
                 "source": {
@@ -3597,7 +3604,6 @@ const docTemplate = `{
                     }
                 },
                 "versions": {
-                    "description": "Versions are the refs known locally, not every ref that exists upstream.",
                     "type": "array",
                     "items": {
                         "type": "string"
