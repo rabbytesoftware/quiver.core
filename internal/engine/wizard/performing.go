@@ -15,7 +15,7 @@ func (w *wizard) perform(
 	exec *models.ExecutionImpl,
 ) {
 	if req.Method == domain.MethodStop {
-		w.finish(req, exec, w.stop(ctx, req, exec))
+		w.stop(ctx, req, exec)
 		return
 	}
 	w.finish(req, exec, w.runSteps(ctx, req, w.targetOf(req.Process), exec))
@@ -53,12 +53,23 @@ func (w *wizard) stop(
 	ctx context.Context,
 	req RunRequest,
 	exec *models.ExecutionImpl,
-) domainRuntime.ExecutionOutcome {
+) {
 	found, _ := w.running.Load(req.Stops)
 	stopped, _ := found.(*models.ExecutionImpl)
-	outcome := w.stopping.Stop(ctx, req, stopped, exec)
-	if stopped != nil && exec.Left() != nil {
-		stopped.Lift()
+	w.finish(req, exec, w.stopping.Stop(ctx, req, stopped, exec))
+	if stopped != nil {
+		tellVerdict(ctx, stopped, exec)
 	}
-	return outcome
+}
+
+func tellVerdict(
+	ctx context.Context,
+	stopped *models.ExecutionImpl,
+	stop *models.ExecutionImpl,
+) {
+	if stop.Left() == nil || stop.AwaitSaved(ctx) != nil || ctx.Err() != nil {
+		stopped.Uphold()
+		return
+	}
+	stopped.Lift()
 }

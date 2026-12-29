@@ -101,7 +101,9 @@ func (d *drain) apply(
 	case wizardPkg.EventKindSurfaceClosed:
 		d.report.superseded = closeSurface(ctx, d.hooks, d.axRuntime, d.ns, d.executionID)
 		d.report.surfaceReleased = !d.report.superseded
-	case wizardPkg.EventKindUnended, wizardPkg.EventKindEnded:
+	case wizardPkg.EventKindEnded:
+		d.report.ended = evt
+	case wizardPkg.EventKindUnended:
 	}
 }
 
@@ -185,6 +187,7 @@ func (d *drain) finish(
 	ctx context.Context,
 	exec wizardPkg.Execution,
 ) {
+	defer func() { d.report.ended.Answer(nil) }()
 	ctx = context.WithoutCancel(ctx)
 	outcome := exec.Outcome()
 	if d.report.goesOn || outcome == "" {

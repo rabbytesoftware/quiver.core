@@ -7,17 +7,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
 )
 
-func isHalted(
-	exec *models.ExecutionImpl,
-) bool {
-	select {
-	case <-exec.Halted():
-		return true
-	default:
-		return false
-	}
-}
-
 func (w *wizard) executeUntilHalted(
 	ctx context.Context,
 	req RunRequest,

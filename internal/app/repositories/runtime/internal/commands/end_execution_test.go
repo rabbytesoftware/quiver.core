@@ -83,18 +83,19 @@ func TestEndExecution_TheProgramGoesOn_IsRunningAgain(
 	}
 }
 
-func TestEndExecution_TheRunHasStartedItsNextProgram_KeepsThatOne(
+func TestEndExecution_TheStepOfTheProgramHasEnded_IsRunningWithoutOne(
 	t *testing.T,
 ) {
 	running := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
 	stopping := stoppingRow(running)
-	next := started(4900)
-	row := commands.RecordPID{ExecutionID: "main", Process: next}.EmitEvent(&stopping)
+	row := commands.AdvanceStep{ExecutionID: "main", ToStatus: domainRuntime.StepStatusCompleted}.EmitEvent(&stopping)
 
 	got := commands.EndExecution{ExecutionID: "stop", Left: heldProcess()}.EmitEvent(&row)
 
-	assert.Equal(t, &next, got.Process)
-	assert.Equal(t, next.Family, got.Execution.Family)
+	assert.Equal(t, domain.ArrowStateRunning, got.State)
+	assert.Equal(t, "main", got.Execution.ID)
+	assert.Empty(t, got.Execution.Family)
+	assert.Nil(t, got.Process)
 }
 
 func TestEndExecution_TheProgramGoesOn_KeepsItsInterface(

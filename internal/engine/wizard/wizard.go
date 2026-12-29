@@ -346,7 +346,7 @@ func (w *wizard) runSteps(
 	exec *models.ExecutionImpl,
 ) domainRuntime.ExecutionOutcome {
 	for i := 0; i < len(req.Steps); i++ {
-		if ctx.Err() != nil || isHalted(exec) {
+		if ctx.Err() != nil || !exec.AwaitVerdict(ctx) {
 			return domainRuntime.ExecutionOutcomeCancelled
 		}
 

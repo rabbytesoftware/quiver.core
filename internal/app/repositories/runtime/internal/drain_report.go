@@ -11,6 +11,7 @@ type drainReport struct {
 	checksumMismatch bool
 	surfaceReleased  bool
 	goesOn           bool
+	ended            wizardPkg.Event
 }
 
 func (r *drainReport) observe(

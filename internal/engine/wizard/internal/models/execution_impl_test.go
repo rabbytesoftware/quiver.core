@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -66,6 +67,7 @@ func TestExecution_NobodyListensYet_KeepsEveryEventOfItsSteps(
 	}
 
 	assert.Equal(t, steps*len(perStep)+2, count)
+	last.Saved = nil
 	assert.Equal(t, Event{Kind: EventKindEnded, Outcome: domainRuntime.ExecutionOutcomeFailed}, last)
 }
 
@@ -139,13 +141,16 @@ func TestHalt_WaitsUntilTheRunKnowsItsProgramOrIsOver(
 	}
 }
 
+func withAProgram() *ExecutionImpl {
+	exec := NewExecution(2)
+	exec.Emit(Event{Kind: EventKindPID, Process: domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 42, Birth: "1"}}}})
+	return exec
+}
+
 func TestLift_AnotherHaltIsHeardAnew(
 	t *testing.T,
 ) {
-	exec := NewExecution(2)
-	exec.Emit(Event{Kind: EventKindPID, Process: domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 42, Birth: "1"}}}})
-	exec.Lift()
-	exec.Halt()
+	exec := withAProgram()
 	exec.Halt()
 	first := exec.Halted()
 	<-first
@@ -153,9 +158,77 @@ func TestLift_AnotherHaltIsHeardAnew(
 	exec.Lift()
 	second := exec.Halted()
 	assert.NotEqual(t, first, second)
+	assert.True(t, exec.AwaitVerdict(t.Context()))
 
 	exec.Halt()
 	<-second
+}
+
+func TestAwaitVerdict_WaitsForTheStopThatHaltedIt(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		say  func(*ExecutionImpl)
+		want bool
+	}{
+		"lifted":                       {(*ExecutionImpl).Lift, true},
+		"upheld":                       {(*ExecutionImpl).Uphold, false},
+		"upheld, whatever comes after": {func(e *ExecutionImpl) { e.Uphold(); e.Uphold(); e.Lift() }, false},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			exec := NewExecution(2)
+			halted := halting(exec)
+			<-exec.Halted()
+			goesOn := make(chan bool, 1)
+			go func() { goesOn <- exec.AwaitVerdict(t.Context()) }()
+			assert.Empty(t, <-halted, "a run that waits has no program")
+
+			tc.say(exec)
+
+			assert.Equal(t, tc.want, <-goesOn)
+		})
+	}
+}
+
+func TestLift_OneOfTwoStops_TheOtherStillHolds(
+	t *testing.T,
+) {
+	exec := withAProgram()
+	exec.Halt()
+	exec.Halt()
+
+	exec.Lift()
+
+	<-exec.Halted()
+	exec.Uphold()
+	assert.False(t, exec.AwaitVerdict(t.Context()))
+}
+
+func TestAwaitVerdict_TheContextEnds_DoesNotGoOn(
+	t *testing.T,
+) {
+	exec := withAProgram()
+	exec.Halt()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	assert.False(t, exec.AwaitVerdict(ctx))
+}
+
+func TestAwaitSaved_AnswersWhatTheReaderOfTheEndSays(
+	t *testing.T,
+) {
+	exec := NewExecution(2)
+	exec.Finish(domainRuntime.ExecutionOutcomeFailed)
+	(<-exec.Events()).Answer(assert.AnError)
+	require.ErrorIs(t, exec.AwaitSaved(t.Context()), assert.AnError)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	assert.ErrorIs(t, exec.AwaitSaved(ctx), context.Canceled)
 }
 
 func TestLeave_SaysWhatIsStillRunning(

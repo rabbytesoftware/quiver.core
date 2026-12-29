@@ -237,6 +237,30 @@ func TestDrain_TheStopLeavesTheProgram_ItsRunGoesOn(
 	assert.Equal(t, 1, closed)
 }
 
+func TestDrain_TheEndOfAStop_IsAnsweredOnceTheRowHasIt(
+	t *testing.T,
+) {
+	ax := newTestAsynxRuntime(t)
+	_, stopID := seedStoppedOverRun(t, ax, testNs())
+	stop, saved := newFakeExecution(domainRuntime.ExecutionOutcomeFailed), make(chan error)
+	stop.left = &domainRuntime.Process{Family: domainRuntime.Family{ProcessID: program(4822), Group: 4821}}
+	stop.emit(wizard.Event{Kind: wizard.EventKindEnded, Outcome: domainRuntime.ExecutionOutcomeFailed, Saved: saved})
+	stop.close()
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		runtimeinternal.SuperviseExecution(context.Background(), stop,
+			wizard.RunRequest{Namespace: testNs(), Method: domain.MethodStop}, stopID, runtimeinternal.CatalogHooks{}, &mocks.Wizard{}, ax)
+	}()
+
+	require.NoError(t, <-saved)
+
+	got, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, domain.ArrowStateRunning, got.State)
+	<-drained
+}
+
 func TestDrain_TheStopLeavesAProgramNobodyRuns_FollowsIt(
 	t *testing.T,
 ) {

@@ -14,11 +14,15 @@ const (
 
 type ExecutionImpl struct {
 	events chan Event
+	saved  chan error
 	done   chan struct{}
 
 	mu       sync.RWMutex
 	halted   chan struct{}
-	isHalted bool
+	verdict  chan struct{}
+	halts    int
+	isParked bool
+	isUpheld bool
 	outcome  domainRuntime.ExecutionOutcome
 	left     *domainRuntime.Process
 	process  domainRuntime.Process
@@ -31,7 +35,9 @@ func NewExecution(
 	return &ExecutionImpl{
 		events:   make(chan Event, steps*eventsOfAStep+eventsOfTheEnd),
 		done:     make(chan struct{}),
+		saved:    make(chan error, 1),
 		halted:   make(chan struct{}),
+		verdict:  make(chan struct{}),
 		recorded: make(chan struct{}),
 	}
 }
@@ -89,6 +95,10 @@ func (e *ExecutionImpl) note(
 		return
 	}
 	e.process = ev.Process
+	e.tell()
+}
+
+func (e *ExecutionImpl) tell() {
 	close(e.recorded)
 	e.recorded = make(chan struct{})
 }
@@ -105,7 +115,7 @@ func (e *ExecutionImpl) Finish(
 	outcome domainRuntime.ExecutionOutcome,
 ) {
 	e.finish(outcome)
-	e.events <- Event{Kind: EventKindEnded, Outcome: outcome}
+	e.events <- Event{Kind: EventKindEnded, Outcome: outcome, Saved: e.saved}
 	e.Release()
 }
 
@@ -131,7 +141,7 @@ func (e *ExecutionImpl) Halted() <-chan struct{} {
 func (e *ExecutionImpl) Halt() domainRuntime.Process {
 	e.hold()
 	process, recorded := e.current()
-	for !process.IsIdentified() && e.awaits(recorded) {
+	for recorded != nil && e.awaits(recorded) {
 		process, recorded = e.current()
 	}
 	return process
@@ -140,26 +150,81 @@ func (e *ExecutionImpl) Halt() domainRuntime.Process {
 func (e *ExecutionImpl) hold() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.isHalted {
-		return
+	e.halts++
+	if e.halts == 1 {
+		close(e.halted)
 	}
-	e.isHalted = true
-	close(e.halted)
 }
 
 func (e *ExecutionImpl) Lift() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !e.isHalted {
+	e.halts--
+	if e.halts > 0 || e.isUpheld {
 		return
 	}
-	e.isHalted = false
-	e.halted = make(chan struct{})
+	close(e.verdict)
+	e.halted, e.verdict, e.isParked = make(chan struct{}), make(chan struct{}), false
+}
+
+func (e *ExecutionImpl) Uphold() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.isUpheld {
+		return
+	}
+	e.isUpheld = true
+	close(e.verdict)
+}
+
+func (e *ExecutionImpl) AwaitVerdict(
+	ctx context.Context,
+) (isLifted bool) {
+	verdict := e.park()
+	if verdict == nil {
+		return true
+	}
+	select {
+	case <-verdict:
+	case <-ctx.Done():
+	}
+	return !e.isHeld()
+}
+
+func (e *ExecutionImpl) park() <-chan struct{} {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.halts == 0 && !e.isUpheld {
+		return nil
+	}
+	e.isParked = true
+	e.tell()
+	return e.verdict
+}
+
+func (e *ExecutionImpl) isHeld() bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.halts > 0 || e.isUpheld
+}
+
+func (e *ExecutionImpl) AwaitSaved(
+	ctx context.Context,
+) error {
+	select {
+	case err := <-e.saved:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (e *ExecutionImpl) current() (domainRuntime.Process, <-chan struct{}) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
+	if e.process.IsIdentified() || e.isParked {
+		return e.process, nil
+	}
 	return e.process, e.recorded
 }
 

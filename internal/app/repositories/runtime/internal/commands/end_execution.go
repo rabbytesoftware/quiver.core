@@ -1,6 +1,8 @@
 package commands
 
 import (
+	"slices"
+
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -48,21 +50,24 @@ func goingOn(
 	if !left.IsIdentified() {
 		return detached(current, left)
 	}
-	if hasStartedAnother(current, left) {
-		return takenBack(current, *current.Process)
+	next := takenBack(current, left)
+	if current.Process == nil && isBetweenSteps(*next.Execution) {
+		next.Process, next.Execution.Family = nil, domainRuntime.Family{}
 	}
-	return takenBack(current, left)
+	return next
 }
 
-func hasStartedAnother(
-	current *domainRuntime.ArrowRuntime,
-	left domainRuntime.Process,
+func isBetweenSteps(
+	run domainRuntime.Execution,
 ) bool {
-	stopped := current.Execution.Stops
-	if stopped == nil || !stopped.IsIdentified() || current.Process == nil {
+	if run.IsOver || len(run.Steps) == 0 || run.Steps[0].Status == domainRuntime.StepStatusPending {
 		return false
 	}
-	return stopped.FirstOne() != left.FirstOne()
+	return !slices.ContainsFunc(run.Steps, func(
+		step domainRuntime.StepProgress,
+	) bool {
+		return step.Status == domainRuntime.StepStatusRunning
+	})
 }
 
 func stateAfterEnd(method string, outcome domainRuntime.ExecutionOutcome) domain.ArrowState {
