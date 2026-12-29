@@ -13,6 +13,16 @@ import (
 	psprocess "github.com/shirou/gopsutil/v3/process"
 )
 
+func addressOf(
+	pid int,
+) int {
+	group, err := syscall.Getpgid(pid)
+	if err == nil && group != pid {
+		return pid
+	}
+	return -pid
+}
+
 func membersOf(
 	ctx context.Context,
 	leader int32,
@@ -38,7 +48,7 @@ func anyRuns(
 	leader int32,
 	members []int32,
 ) bool {
-	err := syscall.Kill(-int(leader), 0)
+	err := syscall.Kill(addressOf(int(leader)), 0)
 	if errors.Is(err, syscall.ESRCH) {
 		return false
 	}

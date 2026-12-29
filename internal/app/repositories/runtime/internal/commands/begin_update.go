@@ -26,7 +26,7 @@ func (c BeginUpdate) Validate(current *domainRuntime.ArrowRuntime) error {
 	if current == nil || current.Ref == "" {
 		return fmt.Errorf("begin update: %w", asynxModels.ErrValidation)
 	}
-	if current.State != domain.ArrowStateOutdated && current.State != domain.ArrowStateReady {
+	if state := current.StateAtRest(); state != domain.ArrowStateOutdated && state != domain.ArrowStateReady {
 		return fmt.Errorf("begin update: %w", asynxModels.ErrValidation)
 	}
 	return nil

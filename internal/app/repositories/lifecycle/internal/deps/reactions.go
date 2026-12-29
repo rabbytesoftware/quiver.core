@@ -62,10 +62,11 @@ func (d *deps) onUninstallEnded(ctx context.Context, rt domainRuntime.ArrowRunti
 		if catErr != nil {
 			continue
 		}
-		state, stateErr := d.runtime.GetState(ctx, depNs)
+		row, stateErr := d.runtime.GetRuntime(ctx, depNs)
 		if stateErr != nil {
 			continue
 		}
+		state := row.StateAtRest()
 		if state == domain.ArrowStateAbsent || state == domain.ArrowStateRemoved || state == "" {
 			continue
 		}

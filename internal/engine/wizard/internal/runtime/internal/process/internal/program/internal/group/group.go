@@ -2,6 +2,12 @@ package group
 
 import "context"
 
+func AddressOf(
+	pid int,
+) int {
+	return addressOf(pid)
+}
+
 func MembersOf(
 	ctx context.Context,
 	leader int32,

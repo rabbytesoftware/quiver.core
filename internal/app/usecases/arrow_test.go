@@ -40,6 +40,21 @@ func TestArrowRemove_StateViolationGuard(t *testing.T) {
 	}
 }
 
+func TestArrowRemove_AnAppOpenedByHand_DoesntHoldIt(
+	t *testing.T,
+) {
+	rt := &ucmocks.MockRuntime{
+		GetRuntimeFn: func(_ context.Context, ns domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+			run := &domainRuntime.Execution{Method: domain.MethodExecute, PID: 7}
+			return &domainRuntime.ArrowRuntime{Ref: ns, State: domain.ArrowStateRunning, Execution: run}, nil
+		},
+	}
+
+	if err := newArrowUC(&ucmocks.MockArrow{}, &ucmocks.MockGraph{}, rt).Remove(t.Context(), "test/arrow@v1"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
 func TestArrowRemove_SuccessWhenAbsent(t *testing.T) {
 	removeCalled := false
 

@@ -10,10 +10,11 @@ import (
 )
 
 type (
-	Process = process.Process
-	Program = process.Program
-	Status  = models.Status
-	Config  = models.Config
+	Process  = process.Process
+	Program  = process.Program
+	Identity = process.Identity
+	Status   = models.Status
+	Config   = models.Config
 )
 
 const (
@@ -35,6 +36,11 @@ type Runtime interface {
 		pid int,
 		startedAt string,
 	) (Program, error)
+
+	OpenedFrom(
+		ctx context.Context,
+		executables []string,
+	) (map[string]Identity, error)
 }
 
 func NewConfig(
@@ -90,6 +96,13 @@ func (r *runtime) Take(
 	startedAt string,
 ) (Program, error) {
 	return process.Take(ctx, pid, startedAt)
+}
+
+func (r *runtime) OpenedFrom(
+	ctx context.Context,
+	executables []string,
+) (map[string]Identity, error) {
+	return process.OpenedFrom(ctx, executables)
 }
 
 func isSupportedOS(os string) bool {

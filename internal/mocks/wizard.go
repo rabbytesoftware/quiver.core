@@ -26,6 +26,9 @@ type Wizard struct {
 	SetupPathFn  func(ctx context.Context) (wizard.PathStatus, error)
 	BlockStart   chan struct{}
 	PlacedIn     []string
+
+	Library       wizard.Library
+	LookForAppsFn func(ctx context.Context)
 }
 
 func (m *Wizard) Downloads() fns.LineControl {
@@ -87,6 +90,21 @@ func (m *Wizard) Shutdown(ctx context.Context) error {
 		return m.ShutdownFn(ctx)
 	}
 	return nil
+}
+
+func (m *Wizard) WatchApps(
+	_ context.Context,
+	library wizard.Library,
+) {
+	m.Library = library
+}
+
+func (m *Wizard) LookForApps(
+	ctx context.Context,
+) {
+	if m.LookForAppsFn != nil {
+		m.LookForAppsFn(ctx)
+	}
 }
 
 func (m *Wizard) PathStatus(

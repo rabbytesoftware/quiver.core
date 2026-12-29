@@ -169,3 +169,27 @@ func TestLifecycle_Switch_ExchangesTheRow(
 	assert.Equal(t, row.WithRef("nightly"), next)
 	assert.Equal(t, []domain.Namespace{row, next}, moved)
 }
+
+func TestLifecycle_Execute_LooksForTheAppFirst(
+	t *testing.T,
+) {
+	for method, want := range map[string][]string{
+		domain.MethodExecute: {"look", "begin"},
+		"backup":             {"begin"},
+	} {
+		t.Run(method, func(t *testing.T) {
+			var calls []string
+			runtime := &mocks.MockRuntime{
+				LookForAppsFn: func(context.Context) { calls = append(calls, "look") },
+				BeginExecutionFn: func(context.Context, domain.Namespace, string, map[string]string) error {
+					calls = append(calls, "begin")
+					return nil
+				},
+			}
+
+			require.NoError(t, lifecycle.New(&mocks.MockArrow{}, runtime, &mocks.MockGraph{}).Execute(t.Context(), row, method, nil))
+
+			assert.Equal(t, want, calls)
+		})
+	}
+}

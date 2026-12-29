@@ -12,15 +12,7 @@ import (
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
-type BeginBeside struct {
-	Namespace   domain.Namespace
-	ExecutionID string
-	Method      string
-	AvailableIn []domain.ArrowState
-	Steps       []domainStep.Step
-	Variables   map[string]string
-	WorkDir     string
-}
+type BeginBeside BeginExecution
 
 func (c BeginBeside) AggregateID() string {
 	return c.Namespace.String()
@@ -41,7 +33,7 @@ func (c BeginBeside) Validate(
 	if !isRunning || current.Execution.ID == "" || current.Execution.Beside != nil {
 		return fmt.Errorf("begin beside: %w", asynxModels.ErrValidation)
 	}
-	if !slices.Contains(c.AvailableIn, domain.ArrowStateRunning) || slices.ContainsFunc(c.Steps, hasSurface) {
+	if !slices.Contains(c.AvailableIn, domain.ArrowStateRunning) || slices.ContainsFunc(c.Steps, HasSurface) {
 		return fmt.Errorf("begin beside: %w", asynxModels.ErrValidation)
 	}
 	return nil
@@ -72,7 +64,7 @@ func (c BeginBeside) withValuesOf(
 	return values
 }
 
-func hasSurface(
+func HasSurface(
 	step domainStep.Step,
 ) bool {
 	run, isRun := step.(domainStep.RunStep)

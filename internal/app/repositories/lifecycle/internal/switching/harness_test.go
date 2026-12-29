@@ -58,6 +58,7 @@ type world struct {
 	offered  domain.Arrow
 	fails    map[string]error
 	needing  []domain.Namespace
+	onSave   func()
 	calls    []string
 	asked    map[string]string
 	commits  commits.Commits
@@ -190,6 +191,9 @@ func (w *arrows) Save(
 	if err := w.did("save " + row.Namespace.Ref()); err != nil {
 		return err
 	}
+	if w.onSave != nil {
+		w.onSave()
+	}
 	w.rows[row.Namespace] = row
 	return nil
 }
@@ -235,7 +239,11 @@ func (w *runtimes) GetRuntime(
 	_ context.Context,
 	ns domain.Namespace,
 ) (*domainRuntime.ArrowRuntime, error) {
-	if err := w.fails["runtime "+ns.Ref()]; err != nil {
+	err := w.fails["state "+ns.Ref()]
+	if _, isMoved := w.files[nightly]; isMoved {
+		err = errors.Join(err, w.fails["runtime "+ns.Ref()])
+	}
+	if err != nil {
 		return nil, err
 	}
 	rt, ok := w.runtimes[ns]

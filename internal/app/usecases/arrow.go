@@ -172,12 +172,12 @@ func (u *arrowUsecase) Remove(
 		return fmt.Errorf("remove: %w", err)
 	}
 
-	state, err := u.runtime.GetState(ctx, ns)
+	rt, err := u.runtime.GetRuntime(ctx, ns)
 	if err != nil && !errors.Is(err, apperrors.ErrStateUnreadable) {
 		return fmt.Errorf("remove: get state: %w", err)
 	}
 
-	if state.IsActive() {
+	if rt.StateAtRest().IsActive() {
 		return fmt.Errorf("remove: %w", apperrors.ErrStateViolation)
 	}
 

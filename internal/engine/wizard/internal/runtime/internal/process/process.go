@@ -8,7 +8,10 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/process/internal/program"
 )
 
-type Program = program.Program
+type (
+	Program  = program.Program
+	Identity = program.Identity
+)
 
 type Process interface {
 	ID() string
@@ -36,6 +39,13 @@ func New(
 	config *models.Config,
 ) (Process, error) {
 	return newProcess(ctx, config)
+}
+
+func OpenedFrom(
+	ctx context.Context,
+	executables []string,
+) (map[string]Identity, error) {
+	return program.OpenedFrom(ctx, executables)
 }
 
 func Take(

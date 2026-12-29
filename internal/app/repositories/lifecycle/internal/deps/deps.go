@@ -175,11 +175,11 @@ func (d *deps) StopIfRunning(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	state, err := d.runtime.GetState(ctx, ns)
+	row, err := d.runtime.GetRuntime(ctx, ns)
 	if err != nil {
 		return fmt.Errorf("get state: %w", err)
 	}
-	if state != domain.ArrowStateRunning {
+	if row.StateAtRest() != domain.ArrowStateRunning {
 		return nil
 	}
 

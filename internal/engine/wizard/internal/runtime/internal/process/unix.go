@@ -12,6 +12,7 @@ import (
 
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/process/internal/program"
 )
 
 type unixProcess struct {
@@ -193,7 +194,7 @@ func signalPID(
 		return fmt.Errorf("unsupported signal: %s: %w", sig, models.ErrInvalidSignal)
 	}
 
-	err := signalGroup(pid, osSig)
+	err := syscall.Kill(program.AddressOf(pid), osSig)
 	if errors.Is(err, syscall.ESRCH) {
 		return fmt.Errorf("signalPID %d: %w: %w", pid, models.ErrProgramGone, err)
 	}

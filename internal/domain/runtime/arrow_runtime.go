@@ -10,6 +10,16 @@ type ArrowRuntime struct {
 	PendingDepSync *DepSyncInfo
 }
 
+func (r *ArrowRuntime) StateAtRest() domain.ArrowState {
+	if r == nil {
+		return domain.ArrowStateAbsent
+	}
+	if r.State == domain.ArrowStateRunning && r.Execution.WasOpenedByHand() {
+		return domain.ArrowStateReady
+	}
+	return r.State
+}
+
 type DepSyncInfo struct {
 	AddedDeps   []domain.Namespace
 	RemovedDeps []domain.Namespace
