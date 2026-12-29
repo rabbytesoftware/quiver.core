@@ -358,6 +358,16 @@ func TestStopUnneeded_WhoStillNeedsAService(
 	}
 }
 
+func TestStopUnneeded_ADetachedService_IsStoppedToo(
+	t *testing.T,
+) {
+	q := newFakeQuiver(states{database: detached, cache: ready})
+
+	StopUnneeded(context.Background(), q, q, q, endOf(domain.MethodStop, ready))
+
+	assert.Equal(t, []domain.Namespace{database}, q.stopped)
+}
+
 func TestStopUnneeded_ThePlanCannotBeTold_StopsNothing(
 	t *testing.T,
 ) {

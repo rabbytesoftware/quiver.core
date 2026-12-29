@@ -227,7 +227,7 @@ func stopUnneeded(
 ) {
 	for _, service := range services {
 		state, err := runtime.GetState(ctx, service)
-		if err != nil || state != domain.ArrowStateRunning || isNeeded(ctx, runtime, graph, service) {
+		if err != nil || !isUp(state) || isNeeded(ctx, runtime, graph, service) {
 			continue
 		}
 		if err := runtime.BeginStop(ctx, service); err != nil {
