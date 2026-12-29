@@ -54,7 +54,7 @@ switched this way, and nothing is uninstalled. The order is in `lifecycle/intern
 | 1 | Admit it, resolve the selector and read its manifest. Nothing is written | Nothing changed |
 | 2 | `vault.MoveWorkDir` renames the folder | The old row says installed, its folder has the new name. Switch again |
 | 3 | `Arrow.Save` writes the new row: the old one with the new selector, its kind, and the release it goes to as `Available` | Both rows, the old one installed. Switch again |
-| 4 | `Runtime.TakeOver` marks the new row ready with the last run, and places its commands and shortcuts for the new folder | Both rows read installed. Switch again |
+| 4 | `Runtime.TakeOver` marks the new row ready with the last run, and places its commands and shortcuts for the new folder. Then the extensions in the arrow are recorded in the new row, and an arrow that is an extension itself keeps its parent | Both rows read installed. Switch again |
 | 5 | The old runtime is forgotten, which frees its ports, and the old row removed | The old version, installed and working under the new name |
 | 6 | The update (§8.2, `Updater.UpdateTo`): stage the manifest, sync the dependencies, run the steps, settle | As for any update that is cut off |
 
@@ -75,8 +75,9 @@ and the switch goes on. A row without an install time (a program that was found 
 can't be told apart, and the switch is refused until one of the two is removed.
 
 **What refuses it.** Only an arrow at rest switches (`ready`, `outdated`, or not installed), and not
-while an update of it settles. An arrow others depend on is refused as its removal is. So is a new
-version that is installed. One that is only in the library is used, unless its folder and the old
+while an update of it settles. An arrow others depend on is refused as its removal is; its
+own extensions don't count for that, but each of them must be at rest too, because their steps use
+the folder that is renamed. So is a new version that is installed. One that is only in the library is used, unless its folder and the old
 one both have files. The new version must have a target for this computer. A folder that can't be
 renamed, on Windows because a program uses it as its current directory, is refused. A program that
 was only started from the folder doesn't stop the rename. The rename is the first change, so all of
@@ -90,6 +91,12 @@ name, so the old ones are freed and the new row asks for the defaults of its man
 **What an update means here.** A version without `update:` steps runs its `install:` steps again,
 in place. An older version runs its own `update:` steps on a newer install. What the old version
 put outside its folder stays, as with every update.
+
+**Extensions.** Nothing of an extension runs in a switch of its parent: its files are in the folder
+that moves, and it is in the new row from step 4 on, also when the update fails. The new version
+isn't asked whether it accepts the extension, as in an update: one that doesn't fit stays, doesn't run any
+more and can be uninstalled. When the extension is what is switched, the versions of its parent are
+asked in step 1, so a release they don't accept changes nothing.
 
 An arrow that isn't installed has nothing to update: its row is exchanged and keeps the folder.
 

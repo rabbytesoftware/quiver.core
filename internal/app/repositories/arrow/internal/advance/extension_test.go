@@ -57,7 +57,7 @@ func resolvingTo(
 	return store
 }
 
-func TestAdd_AsksTheExtendedArrow(
+func TestAdd_AndTheReleaseOfASwitch_AskTheExtendedArrow(
 	t *testing.T,
 ) {
 	testCases := []struct {
@@ -78,9 +78,11 @@ func TestAdd_AsksTheExtendedArrow(
 
 			addErr := cat.Add(ctx, stableNs())
 			_, dependencyErr := cat.AddDependency(ctx, stableNs())
+			_, releaseErr := cat.ResolveRelease(ctx, stableNs())
 
 			require.ErrorIs(t, addErr, tc.want)
 			require.ErrorIs(t, dependencyErr, tc.want)
+			require.ErrorIs(t, releaseErr, tc.want)
 			exists, err := axArrow.Exists(ctx, stableNs().String())
 			require.NoError(t, err)
 			assert.Equal(t, tc.want == nil, exists)

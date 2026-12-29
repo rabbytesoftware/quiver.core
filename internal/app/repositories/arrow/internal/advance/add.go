@@ -66,6 +66,9 @@ func (a *advancer) ResolveRelease(
 	if err != nil {
 		return nil, fmt.Errorf("resolve release: %w", apperrors.FromResolve(err))
 	}
+	if err := a.requireAccepted(ctx, identity, &domain.Arrow{}, arrow, arrow.Resolved.Ref); err != nil {
+		return nil, fmt.Errorf("resolve release: %w", err)
+	}
 	arrow.Namespace = identity
 	return arrow, nil
 }

@@ -58,6 +58,7 @@ type world struct {
 	offered  domain.Arrow
 	fails    map[string]error
 	needing  []domain.Namespace
+	placed   map[domain.Namespace]domain.Namespace
 	calls    []string
 	asked    map[string]string
 	commits  commits.Commits
@@ -78,6 +79,7 @@ func newWorld(
 			Targets:  map[domain.OS]domain.Target{domain.CurrentOS(): {}},
 		},
 		fails:   map[string]error{},
+		placed:  map[domain.Namespace]domain.Namespace{},
 		commits: commits.New(),
 		targets: bracket.NewTargets(),
 	}
@@ -272,7 +274,46 @@ func (w *dependents) GetDependents(
 	context.Context,
 	domain.Namespace,
 ) ([]domain.Namespace, error) {
-	return w.needing, w.fails["dependents"]
+	return append(w.placedIn(stable), w.needing...), w.fails["dependents"]
+}
+
+func (w *world) placedIn(
+	parent domain.Namespace,
+) []domain.Namespace {
+	var extensions []domain.Namespace
+	for extension, in := range w.placed {
+		if in == parent {
+			extensions = append(extensions, extension)
+		}
+	}
+	return extensions
+}
+
+func (w *dependents) ExtensionsOf(
+	_ context.Context,
+	parent domain.Namespace,
+) ([]domain.Namespace, error) {
+	return w.placedIn(parent), w.fails["extensions"]
+}
+
+func (w *dependents) ParentOf(
+	_ context.Context,
+	extension domain.Namespace,
+) (parent domain.Namespace, isPlaced bool, err error) {
+	parent, isPlaced = w.placed[extension]
+	return parent, isPlaced, w.fails["parent"]
+}
+
+func (w *dependents) PlaceExtension(
+	_ context.Context,
+	extension domain.Namespace,
+	parent domain.Namespace,
+) error {
+	if err := w.did("place " + extension.Ref() + " in " + parent.Ref()); err != nil {
+		return err
+	}
+	w.placed[extension] = parent
+	return nil
 }
 
 func (w *updates) UpdateTo(

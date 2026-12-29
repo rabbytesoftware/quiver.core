@@ -116,6 +116,7 @@ type Graph interface {
 	bracket.Graph
 	deps.Graph
 	parent.Graph
+	switching.Graph
 }
 
 type lifecycle struct {
