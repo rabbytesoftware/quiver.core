@@ -24,6 +24,7 @@ import (
 	stepportable "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/portable"
 	steprun "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/run"
 	stepsignal "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/signal"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/supervision"
 )
 
 // maxProbeDuration bounds every Probe call regardless of what its steps'
@@ -123,7 +124,7 @@ type DispatchFn = func(context.Context, wizstep.Request, domainstep.Step) error
 
 type wizard struct {
 	dispatch     map[domainstep.StepType]DispatchFn
-	runtime      wizrt.Runtime
+	supervision  supervision.Supervision
 	shelf        shelf.Shelf
 	exposer      stepexpose.Handler
 	shutdownCtx  context.Context
@@ -170,7 +171,7 @@ func New(
 	shutdownCtx, cancel := context.WithCancel(context.Background()) // #nosec G118 -- cancel is stored in w.cancel and called in Shutdown
 
 	w := &wizard{
-		runtime:     rt,
+		supervision: supervision.New(rt, opensSurface),
 		shelf:       sh,
 		exposer:     stepexpose.NewHandler(sh),
 		shutdownCtx: shutdownCtx,
@@ -202,23 +203,6 @@ func (w *wizard) Start(
 		exec.Finish(domainRuntime.ExecutionOutcomeCancelled)
 		return exec
 	}
-	// A supervised process — the standard _execute method, or any custom
-	// method a manifest declares under `methods:` — must outlive the
-	// daemon's own shutdown: that is the entire premise the crash-recovery
-	// path (RecoverTransients / RecordDetached) is built on, since it only
-	// makes sense if such a process can already be alive-but-unmonitored
-	// when the daemon comes back. Only the four one-shot lifecycle methods
-	// are cancelled on shutdown; every other method name, known or custom,
-	// survives by default. A surviving execution is counted in neither w.wg
-	// nor w.shutdownCtx's cancellation, so Shutdown neither waits for it nor
-	// asks it to exit.
-	//
-	// An execution that holds a ui surface is the exception: its interface is
-	// reached only through this daemon's proxy and crash recovery cannot hand
-	// the surface to the next daemon (RecordDetached drops the execution, and
-	// with it the surface and the pid a stop would signal). Surviving would
-	// leave an arrow app running that nothing can reach or stop, so it ends
-	// with the daemon, like a one-shot method.
 	oneShot := IsOneShotMethod(req.Method) || opensSurface(req.Steps)
 	if oneShot {
 		w.wg.Add(1)
@@ -236,7 +220,7 @@ func (w *wizard) Start(
 			defer stop()
 		}
 
-		outcome := w.runSteps(runCtx, req, exec)
+		outcome := w.supervision.Run(runCtx, req, exec, w.runSteps)
 		exec.Finish(outcome)
 	}()
 	w.mu.Unlock()
@@ -407,12 +391,22 @@ func (w *wizard) Shutdown(
 	}
 }
 
-func (w *wizard) runEachStep(
+func (w *wizard) Resume(
 	ctx context.Context,
 	req RunRequest,
-	stepReq wizstep.Request,
+) Execution {
+	return w.supervision.Resume(ctx, req)
+}
+
+func (w *wizard) runSteps(
+	ctx context.Context,
+	req RunRequest,
+	program wizrt.Program,
 	exec *models.ExecutionImpl,
 ) domainRuntime.ExecutionOutcome {
+	stepReq := stepRequest(req, exec.Emit)
+	stepReq.Program = program
+
 	for i := 0; i < len(req.Steps); i++ {
 		if ctx.Err() != nil {
 			return domainRuntime.ExecutionOutcomeCancelled

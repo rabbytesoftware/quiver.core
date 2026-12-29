@@ -10,9 +10,9 @@ The package layout under `internal/engine/wizard/`:
 
 | Path | Role |
 |------|------|
-| `wizard.go` | Public `Wizard` interface, `New` + `WithSandboxHome`, `Start`, `Probe`, `Shutdown`, `PathStatus`, `SetupPath`, and the `Plan` function |
-| `program.go` | `Resume`, and what a `_stop` does about its program: takes it, waits for it, reports when it goes on |
+| `wizard.go` | Public `Wizard` interface, `New` + `WithSandboxHome`, `Start`, `Resume`, `Probe`, `Shutdown`, `PathStatus`, `SetupPath`, and the `Plan` function |
 | `internal/models/` | `RunRequest`, `Event`, `EventKind`, `Execution`, `ExecutionImpl` |
+| `internal/supervision/` | What the wizard does about a program that was started earlier: `Resume`, and for a `_stop` taking its program, waiting for it and reporting when it goes on |
 | `internal/step/` | `Handler[S]` generic interface, `Request` carrier |
 | `internal/step/run/` | `RunStep` handler — spawns OS processes |
 | `internal/step/download/` | `FetchStep` handler — HTTP download via `internal/core/fns` |
@@ -443,6 +443,8 @@ sequenceDiagram
 ```
 
 After the first `Shutdown`, the `shutting` flag short-circuits new `Start` calls — they receive an `Execution` already finished with `Cancelled`, no goroutine is spawned, and no handler runs.
+
+Only `_install`, `_uninstall`, `_update` and `_stop` are cancelled and waited for. `_execute` and every custom method outlive the daemon: a program that still runs when it comes back is what `Resume` is for. An execution whose steps open an interface is the exception and ends with the daemon, because the interface is reached only through this daemon's proxy and can't be handed to the next one.
 
 ---
 

@@ -1,4 +1,4 @@
-package wizard
+package supervision
 
 import (
 	"context"
@@ -6,19 +6,50 @@ import (
 	"log/slog"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
 	wizrt "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
 )
 
-func (w *wizard) Resume(
+type Supervision interface {
+	Resume(
+		ctx context.Context,
+		req models.RunRequest,
+	) models.Execution
+	Run(
+		ctx context.Context,
+		req models.RunRequest,
+		exec *models.ExecutionImpl,
+		runSteps func(
+			ctx context.Context,
+			req models.RunRequest,
+			program wizrt.Program,
+			exec *models.ExecutionImpl,
+		) domainRuntime.ExecutionOutcome,
+	) domainRuntime.ExecutionOutcome
+}
+
+type supervision struct {
+	runtime      wizrt.Runtime
+	opensSurface func(steps []domainstep.Step) bool
+}
+
+func New(
+	runtime wizrt.Runtime,
+	opensSurface func(steps []domainstep.Step) bool,
+) Supervision {
+	return &supervision{runtime: runtime, opensSurface: opensSurface}
+}
+
+func (s *supervision) Resume(
 	ctx context.Context,
-	req RunRequest,
-) Execution {
+	req models.RunRequest,
+) models.Execution {
 	exec := models.NewExecution()
-	program, err := w.runtime.Take(ctx, req.PID, req.StartedAt)
-	livesOnDetached := errors.Is(err, wizrt.ErrStartUnknown) || err == nil && opensSurface(req.Steps)
+	program, err := s.runtime.Take(ctx, req.PID, req.StartedAt)
+	livesOnDetached := errors.Is(err, wizrt.ErrStartUnknown) || err == nil && s.opensSurface(req.Steps)
 	if livesOnDetached {
-		exec.Emit(Event{Kind: EventKindDetached})
+		exec.Emit(models.Event{Kind: models.EventKindDetached})
 	}
 	if err != nil || livesOnDetached {
 		slog.InfoContext(ctx, "wizard: program not taken back", "ns", req.Namespace, "pid", req.PID, "err", err)
@@ -32,29 +63,33 @@ func (w *wizard) Resume(
 	return exec
 }
 
-func (w *wizard) runSteps(
+func (s *supervision) Run(
 	ctx context.Context,
-	req RunRequest,
+	req models.RunRequest,
 	exec *models.ExecutionImpl,
+	runSteps func(
+		ctx context.Context,
+		req models.RunRequest,
+		program wizrt.Program,
+		exec *models.ExecutionImpl,
+	) domainRuntime.ExecutionOutcome,
 ) domainRuntime.ExecutionOutcome {
-	stepReq := stepRequest(req, exec.Emit)
-	stepReq.Program = w.programToStop(ctx, req)
-
-	outcome := w.runEachStep(ctx, req, stepReq, exec)
-	if stepReq.Program == nil {
+	program := s.programToStop(ctx, req)
+	outcome := runSteps(ctx, req, program, exec)
+	if program == nil {
 		return outcome
 	}
-	return settleStop(ctx, req, stepReq.Program, outcome, exec)
+	return settleStop(ctx, req, program, outcome, exec)
 }
 
-func (w *wizard) programToStop(
+func (s *supervision) programToStop(
 	ctx context.Context,
-	req RunRequest,
+	req models.RunRequest,
 ) wizrt.Program {
 	if req.PID <= 0 {
 		return nil
 	}
-	program, err := w.runtime.Take(ctx, req.PID, req.StartedAt)
+	program, err := s.runtime.Take(ctx, req.PID, req.StartedAt)
 	if err != nil {
 		slog.WarnContext(ctx, "wizard: no program to stop", "ns", req.Namespace, "err", err)
 		return nil
@@ -64,7 +99,7 @@ func (w *wizard) programToStop(
 
 func settleStop(
 	ctx context.Context,
-	req RunRequest,
+	req models.RunRequest,
 	program wizrt.Program,
 	outcome domainRuntime.ExecutionOutcome,
 	exec *models.ExecutionImpl,
@@ -76,13 +111,13 @@ func settleStop(
 		return outcome
 	}
 
-	exec.Deliver(Event{Kind: EventKindStillRunning, Outcome: outcome})
+	exec.Deliver(models.Event{Kind: models.EventKindStillRunning, Outcome: outcome})
 	return program.AwaitEnd(ctx)
 }
 
 func awaitStop(
 	ctx context.Context,
-	req RunRequest,
+	req models.RunRequest,
 	program wizrt.Program,
 	exec *models.ExecutionImpl,
 ) domainRuntime.ExecutionOutcome {
@@ -96,7 +131,7 @@ func awaitStop(
 
 	slog.WarnContext(ctx, "wizard: stop failed", "ns", req.Namespace, "err", err)
 	if len(req.Steps) > 0 {
-		exec.Emit(Event{Kind: EventKindStepFailed, StepIndex: len(req.Steps) - 1, Err: err})
+		exec.Emit(models.Event{Kind: models.EventKindStepFailed, StepIndex: len(req.Steps) - 1, Err: err})
 	}
 	return domainRuntime.ExecutionOutcomeFailed
 }

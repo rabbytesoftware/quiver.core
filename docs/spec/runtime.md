@@ -8,12 +8,15 @@ Runtime is **stateless**. It does not maintain a process table, does not assign 
 
 Saving is **not** Runtime's concern. The app layer (`internal/app/repositories/runtime/`) writes `Execution.PID` and `Execution.StartedAt` into the `ArrowRuntime` asynx aggregate via the `RecordPID` event-sourced command, and on startup hands them back through `Wizard.Resume`. Whether that program is still ours and still alive is decided here. See [PID Persistence and Crash Recovery](#pid-persistence-and-crash-recovery).
 
-Two internal layers under `internal/engine/wizard/internal/runtime/`:
+The internal layers under `internal/engine/wizard/internal/runtime/`:
 
 | Layer | Path | Role |
 |-------|------|------|
 | Facade | `runtime.go` | Public `Runtime` interface — `Start`, `Take` |
-| Process | `internal/process/` | Per-process lifecycle: pipes, output capture, Stop/Kill/Interrupt, Wait; and `Program`, what is known of a program by its pid and start time |
+| Process | `internal/process/` | Per-process lifecycle: pipes, output capture, Stop/Kill/Interrupt, Wait. `process.go` is the only way in, also to `Program` |
+| Program | `internal/process/internal/program/` | A program known by its pid and start time: signal it, wait for it, follow it. Is handed the signalling by `process.go` |
+| Start | `internal/process/internal/program/internal/start/` | Reads start times and compares them |
+| Group | `internal/process/internal/program/internal/group/` | The members of a program's process group, and whether any of them runs |
 
 The `internal/models/` subpackage holds `Config`, `Status`, and process-level sentinel errors.
 
@@ -196,7 +199,7 @@ Windows has no SIGTERM equivalent. All three kinds (`Graceful`, `Kill`, `Interru
 
 ## isAlive
 
-Whether a pid is in use, without saying by whom. `Take` asks it only for a pid saved without a start time; on Windows `Program.HasEnded` uses it too.
+Whether a pid is in use, without saying by whom. `Take` asks it only for a pid saved without a start time.
 
 | Build tag | Implementation |
 |-----------|----------------|
@@ -229,9 +232,9 @@ Platform-specific code lives in pairs of files:
 |------|-------------------------------|--------------|
 | Process struct & lifecycle ops | `process/unix.go` | `process/windows.go` |
 | `isAlive` and `signalPID` | same `process/unix.go` | same `process/windows.go` |
-| The members of a program and whether any runs | `process/group_unix.go` | `process/group_windows.go` |
+| The members of a program and whether any runs | `group/group_unix.go` | `group/group_windows.go` |
 
-Start times are read in `process/start_linux.go` and, for `darwin || windows`, in `process/start_other.go`. Linux and Darwin share `unixProcess`. The shared implementation lives in `process/base_process.go` (no build tag).
+What a start time is, and when two are the same, is in `start/start_linux.go` and, for `darwin || windows`, in `start/start_other.go`. Linux and Darwin share `unixProcess`. The shared implementation lives in `process/base_process.go` (no build tag).
 
 The facade (`runtime.go`) does still carry an `os string` field and an `isSupportedOS` switch over `darwin|linux|windows`. This is **constructor-only validation**, not runtime dispatch — once `New()` returns, no code reads `r.os`. The dispatch is fully resolved at compile time by the build tags on `process/*.go`.
 
