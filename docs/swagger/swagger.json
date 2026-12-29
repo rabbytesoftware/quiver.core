@@ -1971,7 +1971,7 @@
         },
         "/runtime/{ns}/output": {
             "get": {
-                "description": "Answers what the newest run of a method printed, normal and error output together, from the offset since on, or without since the newest 256 KB. next is the offset to go on from. reset is true when what since meant is gone, because the output was cut or another run began: the oldest text that is there is answered then. running says whether that run still goes on. Values of variables the manifest declares sensitive are replaced. With a WebSocket upgrade the output is followed: `output` messages, then one `ended`.",
+                "description": "Answers what the newest run of a method printed, normal and error output together, from the offset since on, or without since the newest 256 KB. next is the offset to go on from. reset is true when what since meant is gone, because the output was cut or another run began: the oldest text that is there is answered then. running says whether that run still goes on. execution_id is the id of that run, the one last_return has when it is over; it is left out for a text from before there was this field. Values of variables the manifest declares sensitive are replaced. With a WebSocket upgrade the output is followed: `output` messages, then one `ended`.",
                 "produces": [
                     "application/json"
                 ],
@@ -4350,6 +4350,9 @@
         "output.DTO": {
             "type": "object",
             "properties": {
+                "execution_id": {
+                    "type": "string"
+                },
                 "method": {
                     "type": "string"
                 },

@@ -164,7 +164,7 @@ func (o *output) begin(
 	if err := os.WriteFile(file, nil, fileMode); err != nil {
 		return "", fmt.Errorf("new output: %w", err)
 	}
-	if err := note.Save(notePath, note.Note{File: file, Start: start, Secrets: req.Secrets}); err != nil {
+	if err := note.Save(notePath, note.Note{File: file, ExecutionID: req.ID, Start: start, Secrets: req.Secrets}); err != nil {
 		return "", errors.Join(err, os.Remove(file))
 	}
 	sweepUnnoted(folder)
@@ -250,10 +250,11 @@ func (o *output) read(
 		return domainRuntime.Output{}, err
 	}
 	return domainRuntime.Output{
-		Text:    printed.Text,
-		Next:    known.Start + printed.Next,
-		Reset:   isGone,
-		Running: isRunning,
+		ExecutionID: known.ExecutionID,
+		Text:        printed.Text,
+		Next:        known.Start + printed.Next,
+		Reset:       isGone,
+		Running:     isRunning,
 	}, nil
 }
 
