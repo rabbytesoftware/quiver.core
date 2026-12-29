@@ -5,6 +5,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parent"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -20,7 +21,8 @@ type harness struct {
 
 func newUC(a *mocks.MockArrow, rt *mocks.MockRuntime, g *mocks.MockGraph) *harness {
 	h := &harness{arrow: a}
-	h.deps = New(a, rt, g, bracket.NewTargets(), func(_ context.Context, rt domainRuntime.ArrowRuntime) {
+	targets := bracket.NewTargets()
+	h.deps = New(a, rt, g, targets, parent.New(a, g, rt.GetState, targets.Open), func(_ context.Context, rt domainRuntime.ArrowRuntime) {
 		h.updatesEnded = append(h.updatesEnded, rt)
 	}).(*deps)
 	return h

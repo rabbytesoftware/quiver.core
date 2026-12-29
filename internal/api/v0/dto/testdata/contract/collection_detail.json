@@ -12,6 +12,13 @@
   "media": {},
   "arrows": [
     {
+      "accepts": [
+        {
+          "key": "extension",
+          "label": "Extension",
+          "plural": "Extensions"
+        }
+      ],
       "namespace": "github.com/char2cs/crowbar@stable",
       "resolved": true,
       "name": "Crowbar",
@@ -23,6 +30,8 @@
       "origin": "declared"
     },
     {
+      "extends": "github.com/char2cs/crowbar",
+      "extension_type": "extension",
       "namespace": "github.com/acme/crowbar-jira@stable",
       "resolved": true,
       "name": "Jira",

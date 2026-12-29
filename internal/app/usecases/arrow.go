@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
@@ -18,6 +19,8 @@ import (
 
 // ArrowUsecase is the public contract for arrow read/write operations.
 type ArrowUsecase interface {
+	Start(ctx context.Context)
+
 	Add(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -44,6 +47,13 @@ type ArrowUsecase interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (models.UpdateResult, error)
+
+	Switch(
+		ctx context.Context,
+		ns domain.Namespace,
+		selector string,
+		userVars map[string]string,
+	) (row domain.Namespace, updating bool, err error)
 
 	List(
 		ctx context.Context,
@@ -113,6 +123,7 @@ type arrowUsecase struct {
 	graph     graph.Graph
 	runtime   runtimerepo.Runtime
 	lifecycle lifecycle.Lifecycle
+	running   context.Context
 }
 
 // NewArrowUsecase wires arrow, graph, and runtime repositories and the
@@ -128,7 +139,14 @@ func NewArrowUsecase(
 		graph:     graph,
 		runtime:   runtime,
 		lifecycle: lc,
+		running:   context.Background(),
 	}
+}
+
+func (u *arrowUsecase) Start(
+	ctx context.Context,
+) {
+	u.running = ctx
 }
 
 func (u *arrowUsecase) Add(
@@ -193,6 +211,20 @@ func (u *arrowUsecase) Update(
 	return u.lifecycle.Recheck(ctx, ns)
 }
 
+func (u *arrowUsecase) Switch(
+	ctx context.Context,
+	ns domain.Namespace,
+	selector string,
+	userVars map[string]string,
+) (row domain.Namespace, updating bool, err error) {
+	if err := rejectReservedVariables(userVars); err != nil {
+		return ns, false, fmt.Errorf("switch: %w", err)
+	}
+	ctx, end := whileRunning(u.running, ctx)
+	defer end()
+	return u.lifecycle.Switch(ctx, ns, selector, userVars)
+}
+
 func (u *arrowUsecase) List(
 	ctx context.Context,
 	userInstalled *bool,
@@ -204,7 +236,25 @@ func (u *arrowUsecase) List(
 	for _, view := range views {
 		u.fillStates(ctx, view.Versions)
 	}
-	return mappers.ArrowListDTOsFrom(views, domain.CurrentOS()), nil
+	items := mappers.ArrowListDTOsFrom(views, domain.CurrentOS())
+	for i, view := range views {
+		items[i].Parent = u.parentOf(ctx, view.Metadata)
+	}
+	return items, nil
+}
+
+func (u *arrowUsecase) parentOf(
+	ctx context.Context,
+	arrow domain.Arrow,
+) domain.Namespace {
+	if arrow.Extends == nil {
+		return ""
+	}
+	parent, _, err := u.graph.ParentOf(ctx, arrow.Namespace)
+	if err != nil {
+		slog.WarnContext(ctx, "arrow: parent of an extension not read", "ns", arrow.Namespace, "err", err)
+	}
+	return parent
 }
 
 func (u *arrowUsecase) fillStates(
@@ -242,19 +292,15 @@ func (u *arrowUsecase) GetDetail(
 	if err != nil {
 		return nil, err
 	}
-	// view.Metadata.Namespace, not the caller's own ns: a bare namespace (no
-	// @ref) is resolved to the tracked ref by u.arrow.GetDetail above, but
-	// the runtime repository's aggregates are keyed by the exact ref-
-	// qualified namespace string -- passing the caller's still-bare ns
-	// through looks up an aggregate that was never written, silently
-	// reading back Absent for an arrow that is genuinely installed.
 	rt, _ := u.runtime.GetRuntime(ctx, view.Metadata.Namespace)
 	if rt != nil {
 		view.State = rt.State
 		view.ActiveRun = rt.Execution
 		view.LastReturn = rt.LastReturn
 	}
-	return mappers.ArrowDetailDTOFrom(view), nil
+	detail := mappers.ArrowDetailDTOFrom(view)
+	detail.Parent = u.parentOf(ctx, view.Metadata)
+	return detail, nil
 }
 
 func (u *arrowUsecase) MeasureUsage(

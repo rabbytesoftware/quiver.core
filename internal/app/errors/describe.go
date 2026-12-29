@@ -28,6 +28,7 @@ func namedErrorOf(
 
 func namedErrors() []namedError {
 	return []namedError{
+		{ErrExtensionRemovalFailed, CodeExtensionRemovalFailed, nil},
 		{ErrStateUnreadable, CodeStateUnreadable, nil},
 		{ErrNotFound, CodeNotFound, nil},
 		{ErrAlreadyExists, CodeAlreadyExists, nil},
@@ -46,6 +47,9 @@ func namedErrors() []namedError {
 		{ErrInvalidPairingCode, CodeInvalidPairingCode, nil},
 		{ErrUnauthorized, CodeUnauthorized, nil},
 		{ErrNoSurface, CodeNoSurface, nil},
+		{ErrExtensionNotAccepted, CodeExtensionNotAccepted, nil},
+		{ErrExtensionParentMissing, CodeExtensionParentMissing, nil},
+		{ErrFolderInUse, CodeFolderInUse, nil},
 		{ErrExecutionSuperseded, CodeExecutionSuperseded, constantSentence("internal error")},
 	}
 }

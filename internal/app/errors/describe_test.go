@@ -61,8 +61,16 @@ func TestDescribe_NamedErrors(
 		"ErrChannelNotFound":      {apperrors.ErrChannelNotFound, "channel_not_found", "channel not found"},
 		"ErrInvalidPairingCode":   {apperrors.ErrInvalidPairingCode, "invalid_pairing_code", "invalid or expired pairing code"},
 		"ErrUnauthorized":         {apperrors.ErrUnauthorized, "unauthorized", "unauthorized"},
+		"ErrFolderInUse":          {apperrors.ErrFolderInUse, "folder_in_use", "the folder of this arrow can't be moved; close every program that uses it and try again"},
 		"ErrNoSurface":            {apperrors.ErrNoSurface, "no_surface", "arrow has no open surface"},
-		"ErrExecutionSuperseded":  {apperrors.ErrExecutionSuperseded, "execution_superseded", "internal error"},
+		"ErrExtensionNotAccepted": {
+			apperrors.ErrExtensionNotAccepted, "extension_not_accepted", "the extended arrow doesn't accept this extension",
+		},
+		"ErrExtensionRemovalFailed": {apperrors.ErrExtensionRemovalFailed, "extension_removal_failed", "an extension could not be removed"},
+		"ErrExtensionParentMissing": {
+			apperrors.ErrExtensionParentMissing, "extension_parent_missing", "the arrow this one extends isn't installed or is being changed right now",
+		},
+		"ErrExecutionSuperseded": {apperrors.ErrExecutionSuperseded, "execution_superseded", "internal error"},
 	}
 	named := map[string]string{}
 	for name, tc := range testCases {

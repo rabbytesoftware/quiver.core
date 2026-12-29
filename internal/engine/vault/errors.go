@@ -12,6 +12,7 @@ var (
 	// earlier layout. Handing it out would let one uninstall delete the
 	// other's files.
 	ErrWorkDirCollision = errors.New("vault: workdir collides with another identity")
+	ErrWorkDirHeld      = errors.New("vault: workdir can't be renamed")
 	// ErrConfirmedAbsent reports that a previous resolution attempt for this
 	// exact namespace definitively found no manifest (a real ErrNotFound,
 	// not a transient failure), and that finding is still within its TTL.

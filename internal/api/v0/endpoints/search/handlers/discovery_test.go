@@ -138,7 +138,7 @@ func TestDiscoverHandler_ValidReturns202WithJobID(t *testing.T) {
 	assert.Equal(t, "job-1", got.JobID)
 	assert.Equal(t, "chrom", got.Query)
 	assert.True(t, expires.Equal(got.ExpiresAt))
-	assert.Equal(t, "chrom", disc.StartQuery(), "the handler trims before starting")
+	assert.Equal(t, "chrom", disc.StartQuery().Text, "the handler trims before starting")
 }
 
 func TestDiscoverHandler_StartFailureIsReported(t *testing.T) {
@@ -255,4 +255,36 @@ func TestJobHandler_WithoutDiscoveryReturns503(t *testing.T) {
 	w := getJob(nil, "job-1")
 
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
+}
+
+func TestDiscover_Extensions(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name   string
+		body   string
+		err    error
+		status int
+		want   discovery.Query
+	}{
+		{
+			name: "of one arrow", body: `{"q":" dark ","extends":"github.com/char2cs/crowbar","type":"theme"}`, status: http.StatusAccepted,
+			want: discovery.Query{Text: "dark", Extends: "github.com/char2cs/crowbar", ExtensionType: "theme"},
+		},
+		{name: "a type of nothing", body: `{"q":"dark","type":"theme"}`, status: http.StatusBadRequest},
+		{
+			name: "of something else", body: `{"q":"dark","extends":"crowbar"}`, err: apperrors.ErrInvalidNamespace, status: http.StatusBadRequest,
+			want: discovery.Query{Text: "dark", Extends: "crowbar"},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			disc := &mocks.DiscoveryService{StartErr: tc.err}
+
+			w := post(disc, tc.body)
+
+			assert.Equal(t, tc.status, w.Code)
+			assert.Equal(t, tc.want, disc.StartQuery())
+		})
+	}
 }

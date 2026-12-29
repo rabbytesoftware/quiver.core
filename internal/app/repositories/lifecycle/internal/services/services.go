@@ -51,6 +51,10 @@ type Graph interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domain.Namespace, error)
+	ExtensionsOf(
+		ctx context.Context,
+		parent domain.Namespace,
+	) ([]domain.Namespace, error)
 }
 
 type Services interface {
@@ -261,7 +265,7 @@ func (s *services) isNeeded(
 ) bool {
 	needing := []domain.Namespace{service}
 	for asked := 0; asked < len(needing); asked++ {
-		dependents, err := s.graph.GetDependents(ctx, needing[asked])
+		dependents, err := s.dependentsOf(ctx, needing[asked])
 		if err != nil {
 			slog.WarnContext(ctx, "services: who needs a service can't be told", "ns", service, "err", err)
 			return true
@@ -273,6 +277,21 @@ func (s *services) isNeeded(
 		needing = append(needing, unseen...)
 	}
 	return false
+}
+
+func (s *services) dependentsOf(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domain.Namespace, error) {
+	dependents, err := s.graph.GetDependents(ctx, ns)
+	if err != nil {
+		return nil, err
+	}
+	extensions, err := s.graph.ExtensionsOf(ctx, ns)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(slices.Clone(dependents), func(dependent domain.Namespace) bool { return slices.Contains(extensions, dependent) }), nil
 }
 
 func (s *services) mayRun(

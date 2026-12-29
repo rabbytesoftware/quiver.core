@@ -102,6 +102,9 @@ manifold contexts) — in those uses the installation fields stay zero.
 | `Variables`            | `[]Variable`                        | User-configurable parameters declared by the manifest.                |
 | `Netbridge`            | `[]netbridge.PortDef`               | Required network ports.                                               |
 | `Targets`              | `map[OS]Target`                     | Per-OS execution recipes — already compiled from manifest globs.      |
+| `Extending`            | embedded                            | The next two: what the manifest says about extensions.                |
+| `Extends`              | `*Extends{Arrow, Type}`             | The arrow this one is an extension of, and as which type; `nil` for every other arrow. |
+| `Extensions`           | `[]ExtensionType`                   | The types of extension this arrow accepts, in the manifest's order. Each has `Key`, `Label`, `Plural`, `Rules` (a `StepRule{Fetch, Run}` for each method it lists, under the manifest's name of it) and `Allow`. |
 | `Readme`               | `string`                            | The prose around the manifest block of an `ARROW.md`; empty for `arrow.yaml`. It is here and not in `ArrowMeta`, because every catalog and search row embeds `ArrowMeta`. |
 | `InstalledAt`          | `time.Time`                         | When what is on disk was put there: written when an install transitions to `ready`, and by an adoption that records another commit or version than the row had, also on a new row. The same version announced again keeps it, and an update does too. Zero until then and again after an uninstall. A manifest that creates a row without a commit (a seeded one, or one of a collection) says nothing about the disk and leaves it zero. |
 | `LastUsedAt`           | `time.Time`                         | Timestamp written when an `_execute` run completes successfully; zero if the arrow has never been run. |
@@ -136,7 +139,8 @@ single Arrow that owns a list of versions. `pkg@v1.*` and `pkg@v2.*` are two
 separate aggregates with two separate event streams; deduplication, dependency
 resolution, and uninstall walk them independently. An update never creates a
 new aggregate: it advances `Resolved` on the same one (`arrow.advanced`).
-Switching what a row follows is uninstall + install.
+Following another selector is another row: `POST /v0/arrow/{ns}/switch` gives the
+arrow that name and updates it ([versioning.md §1.1](manifests/v0/versioning.md)).
 
 When a user runs `quiver remove`, only arrows with `UserInstalled = true` are
 candidates; dependency-only arrows are removed by orphan detection on uninstall.

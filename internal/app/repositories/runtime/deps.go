@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -49,3 +50,5 @@ type RefreshManifestFn func(
 	ns domain.Namespace,
 	method string,
 ) error
+
+type ParentOfFn = assembler.ParentOfFn

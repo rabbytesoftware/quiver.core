@@ -15,6 +15,12 @@
       "type": "array",
       "items": { "$ref": "#/$defs/Port" }
     },
+    "extends": { "$ref": "#/$defs/Extends" },
+    "extensions": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/$defs/ExtensionType" }
+    },
     "targets": {
       "type": "object",
       "minProperties": 1,
@@ -22,6 +28,47 @@
     }
   },
   "$defs": {
+    "Extends": {
+      "type": "object",
+      "required": ["arrow", "type"],
+      "additionalProperties": false,
+      "properties": {
+        "arrow": { "type": "string" },
+        "type":  { "type": "string" }
+      }
+    },
+    "ExtensionType": {
+      "type": "object",
+      "required": ["label", "plural", "install"],
+      "additionalProperties": false,
+      "properties": {
+        "label":     { "type": "string" },
+        "plural":    { "type": "string" },
+        "install":   { "$ref": "#/$defs/StepRule" },
+        "update":    { "$ref": "#/$defs/StepRule" },
+        "uninstall": { "$ref": "#/$defs/StepRule" },
+        "execute":   { "$ref": "#/$defs/StepRule" },
+        "stop":      { "$ref": "#/$defs/StepRule" },
+        "methods":   { "$ref": "#/$defs/StepRule" },
+        "allow": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["ports", "dependencies"] }
+        }
+      }
+    },
+    "StepRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fetch": { "$ref": "#/$defs/Texts" },
+        "run":   { "$ref": "#/$defs/Texts" }
+      }
+    },
+    "Texts": {
+      "type": ["string", "array"],
+      "items": { "type": "string" },
+      "minItems": 1
+    },
     "Metadata": {
       "type": "object",
       "required": ["name"],

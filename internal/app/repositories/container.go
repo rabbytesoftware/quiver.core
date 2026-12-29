@@ -187,6 +187,7 @@ func newRuntime(
 		os,
 		listRuntimeAggregates,
 		refresh.ManifestRefresh(cat, updateTarget),
+		g.ParentOf,
 	)
 }
 
@@ -225,6 +226,7 @@ func newDiscovery(
 			MinStars:   search.Unmarked.MinStars,
 			ProbeLimit: search.Unmarked.ProbeLimit,
 		},
+		Library: cat.ListRepository,
 	})
 }
 

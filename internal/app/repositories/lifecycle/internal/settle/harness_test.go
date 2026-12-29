@@ -7,6 +7,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/commits"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parent"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -28,7 +29,7 @@ func newHarness(a *mocks.MockArrow, rt *mocks.MockRuntime, g *mocks.MockGraph, d
 		detach:  detach,
 	}
 	h.settler = New(a, rt, h.targets, h.commits, WithDetach(func(fn func()) { h.detach(fn) })).(*settler)
-	h.deps = deps.New(a, rt, g, h.targets, h.settler.OnUpdateEnded)
+	h.deps = deps.New(a, rt, g, h.targets, parent.New(a, g, rt.GetState, h.targets.Open), h.settler.OnUpdateEnded)
 	h.updater = bracket.NewUpdater(a, rt, h.targets, h.settler, h.deps)
 	return h
 }

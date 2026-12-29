@@ -2,6 +2,7 @@ package advance
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -74,6 +75,14 @@ type Advancer interface {
 		ns domain.Namespace,
 		target domain.Available,
 	) (*domain.Arrow, error)
+	ResolveRelease(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error)
+	Save(
+		ctx context.Context,
+		row domain.Arrow,
+	) error
 	RenewDraft(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -151,6 +160,9 @@ func (a *advancer) Advance(
 	m, raw, filename, err := a.manifestAt(ctx, ns, target, true)
 	if err != nil {
 		return fmt.Errorf("advance %s: %w", ns, apperrors.FromResolve(err))
+	}
+	if err := a.requireAccepted(ctx, ns, &current, m, target.Ref); err != nil {
+		return fmt.Errorf("advance %s: %w", ns, err)
 	}
 
 	if err := a.replaceCachedManifest(ctx, ns, cacheableAt(m, raw, filename, target)); err != nil {
@@ -236,6 +248,9 @@ func (a *advancer) adoptNew(
 	arrow *domain.Arrow,
 	cache vault.ManifestFile,
 ) error {
+	if err := a.requireAccepted(ctx, ns, &domain.Arrow{}, arrow, arrow.Resolved.Ref); err != nil {
+		return fmt.Errorf("adopt %s: %w", ns, err)
+	}
 	if err := a.replaceCachedManifest(ctx, ns, cache); err != nil {
 		return fmt.Errorf("adopt %s: %w", ns, err)
 	}
@@ -260,6 +275,9 @@ func (a *advancer) adoptOnto(
 	if !advance && sameManifest(&current, m) {
 		return nil
 	}
+	if err := a.requireAccepted(ctx, ns, &current, m, resolved.Ref); err != nil {
+		return fmt.Errorf("adopt %s: %w", ns, err)
+	}
 	if err := a.replaceCachedManifest(ctx, ns, cache); err != nil {
 		return fmt.Errorf("adopt %s: %w", ns, err)
 	}
@@ -274,9 +292,34 @@ func (a *advancer) adoptOnto(
 		Variables: m.Variables,
 		Netbridge: m.Netbridge,
 		Targets:   m.Targets,
+		Extending: m.Extending,
 		Readme:    m.Readme,
 	})
 	return mapSendErr("adopt", ns, err)
+}
+
+func (a *advancer) requireAccepted(
+	ctx context.Context,
+	ns domain.Namespace,
+	current *domain.Arrow,
+	brought *domain.Arrow,
+	ref string,
+) error {
+	extends := cmp.Or(current.Extends, brought.Extends)
+	if extends == nil {
+		return nil
+	}
+	var versions []domain.Arrow
+	if !sameManifest(current, brought) {
+		rows, err := a.store.ListRepository(ctx, extends.Arrow)
+		if err != nil {
+			return fmt.Errorf("versions of %s: %w", extends.Arrow, err)
+		}
+		versions = rows
+	}
+	extension := *brought
+	extension.Namespace, extension.Resolved.Ref = ns, ref
+	return apperrors.FromExtensionFit(ns, manifold.ExtensionFit(versions, extends.Arrow, extension, domain.CurrentOS()))
 }
 
 // sameManifest compares the manifest fields a row stores through their JSON
@@ -299,6 +342,7 @@ func manifestOf(
 		Variables: a.Variables,
 		Netbridge: a.Netbridge,
 		Targets:   a.Targets,
+		Extending: a.Extending,
 		Readme:    a.Readme,
 	}
 }
@@ -343,6 +387,7 @@ func advanceTo(
 		Variables: m.Variables,
 		Netbridge: m.Netbridge,
 		Targets:   m.Targets,
+		Extending: m.Extending,
 		Readme:    m.Readme,
 		Resolved:  resolved,
 	}

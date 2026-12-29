@@ -335,6 +335,7 @@ func TestReservedVariableNames_ListsEveryBuiltIn(t *testing.T) {
 		VarRef,
 		VarArrowUIListen,
 		VarArrowApp,
+		VarParentPath,
 	}, ReservedVariableNames())
 }
 

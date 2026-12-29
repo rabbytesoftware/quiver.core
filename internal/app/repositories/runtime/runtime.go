@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"sync"
 
 	"github.com/char2cs/asynx"
@@ -16,11 +15,11 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/progress"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/readfault"
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/surface"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
@@ -166,6 +165,11 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	TakeOver(
+		ctx context.Context,
+		row *domain.Arrow,
+		lastRun *domainRuntime.Return,
+	) error
 	Forget(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -181,6 +185,7 @@ type runtimeRepository struct {
 	axRuntime             asynx.Asynx[domainRuntime.ArrowRuntime]
 	reconcileBadge        func(ctx context.Context, ns domain.Namespace) error
 	wizard                wizardPkg.Wizard
+	vault                 vault.Vault
 	hasDependents         HasDependentsFn
 	listArrows            ListArrowsFn
 	listRuntimeAggregates ListRuntimeAggregatesFn
@@ -208,9 +213,10 @@ func New(
 	os domain.OS,
 	listRuntimeAggregates ListRuntimeAggregatesFn,
 	refreshManifest RefreshManifestFn,
+	parentOf ParentOfFn,
 ) (Runtime, error) {
 	planned := assembler.NewPlanned(
-		assembler.New(assembler.GetArrowFn(getArrow), assembler.GetArrowFn(getDepArrow), readfault.Reading(axRuntime), v, nb, surfaces, os),
+		assembler.New(assembler.GetArrowFn(getArrow), assembler.GetArrowFn(getDepArrow), readfault.Reading(axRuntime), v, nb, surfaces, os, parentOf),
 		assembler.GetArrowFn(getArrow),
 		os,
 	)
@@ -219,6 +225,7 @@ func New(
 		Hooks:                 runtimeinternal.NewHooks(axRuntime),
 		axRuntime:             axRuntime,
 		wizard:                w,
+		vault:                 v,
 		netbridge:             nb,
 		hasDependents:         hasDependents,
 		listArrows:            listArrows,
@@ -385,7 +392,15 @@ func (s *runtimeRepository) ReconcileVersionBadge(
 // a Runtime built by New, so none of MarkPreinstalled's construction-order
 // constraint applies here.
 func (s *runtimeRepository) MarkReady(ctx context.Context, ns domain.Namespace) error {
-	_, err := s.axRuntime.SendWait(ctx, runtimecmds.RecordPreinstalled{Namespace: ns})
+	return s.markReady(ctx, ns, nil)
+}
+
+func (s *runtimeRepository) markReady(
+	ctx context.Context,
+	ns domain.Namespace,
+	lastRun *domainRuntime.Return,
+) error {
+	_, err := s.axRuntime.SendWait(ctx, runtimecmds.RecordPreinstalled{Namespace: ns, LastReturn: lastRun})
 	if err == nil {
 		return nil
 	}
@@ -393,6 +408,22 @@ func (s *runtimeRepository) MarkReady(ctx context.Context, ns domain.Namespace) 
 		return fmt.Errorf("mark ready %s: %w", ns, apperrors.ErrStateViolation)
 	}
 	return fmt.Errorf("mark ready %s: %w", ns, err)
+}
+
+func (s *runtimeRepository) TakeOver(
+	ctx context.Context,
+	row *domain.Arrow,
+	lastRun *domainRuntime.Return,
+) error {
+	if err := s.markReady(ctx, row.Namespace, lastRun); err != nil {
+		return err
+	}
+	folder, err := s.vault.WorkDir(ctx, row.Namespace)
+	if err != nil {
+		return fmt.Errorf("take over %s: %w", row.Namespace, err)
+	}
+	s.wizard.PlaceEntries(ctx, row, folder)
+	return nil
 }
 
 func (s *runtimeRepository) OnRuntimeProgressed(
@@ -424,41 +455,9 @@ func (s *runtimeRepository) showDownload(
 	if s.wizard == nil || rt.Execution == nil {
 		return
 	}
-	turn, isInLine := s.wizard.Downloads().TurnOf(rt.Ref.String())
-	if !isInLine {
-		return
+	if turn, isInLine := s.wizard.Downloads().TurnOf(rt.Ref.String()); isInLine {
+		rt.Execution = progress.WithDownload(rt.Execution, turn)
 	}
-	rt.Execution = withDownload(rt.Execution, &domainRuntime.Download{
-		State:    string(turn.State),
-		Place:    turn.Place,
-		Received: turn.Received,
-		Total:    turn.Total,
-	})
-}
-
-func withDownload(
-	run *domainRuntime.Execution,
-	download *domainRuntime.Download,
-) *domainRuntime.Execution {
-	if run == nil {
-		return nil
-	}
-	shown := *run
-	fetching := slices.IndexFunc(run.Steps, isFetching)
-	if fetching < 0 {
-		shown.Beside = withDownload(run.Beside, download)
-		return &shown
-	}
-	shown.Steps = slices.Clone(run.Steps)
-	shown.Steps[fetching].Download = download
-	return &shown
-}
-
-func isFetching(
-	step domainRuntime.StepProgress,
-) bool {
-	_, isFetch := step.Step.(domainStep.FetchStep)
-	return isFetch && step.Status == domainRuntime.StepStatusRunning
 }
 
 func (s *runtimeRepository) ChangeDownload(

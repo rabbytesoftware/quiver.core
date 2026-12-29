@@ -56,7 +56,7 @@ Removal is performed via `axArrow.Forget(namespace)`, not a dedicated command. T
 
 | Command | Event Name | Snapshot | Validates | Aggregate Identity |
 |---|---|---|---|---|
-| `AddArrow` | `arrow.added.<ns>` | yes | `current == nil` (aggregate must not exist) | namespace |
+| `AddArrow` | `arrow.added.<ns>` | yes | `current == nil` (aggregate must not exist), unless `Replaces` is set: a switch writes the row of the new name | namespace |
 | `SetUserInstalled` | `arrow.user_installed.<ns>` | yes | `current != nil` | namespace |
 | `MarkInstalled` | `arrow.installed.<ns>` | yes | `current != nil` | namespace |
 | `MarkUninstalled` | `arrow.uninstalled.<ns>` | yes | `current != nil` | namespace |
@@ -68,7 +68,7 @@ Removal is performed via `axArrow.Forget(namespace)`, not a dedicated command. T
 
 ### `AddArrow` (`arrow.added`)
 
-Triggered when the app layer has resolved the selector against the remote, fetched the manifest at the target commit, and parsed it into the domain model — or, for an adoption, parsed manifest bytes it already holds. The command writes a fresh `Arrow` aggregate carrying meta, variables, netbridge port definitions, the per-OS targets map, the readme, the user-install flag, the `SelectorKind`, the initial `Resolved`, and the stars already known with the time they were checked (another row of the repository has them, or a search found them). It rejects re-adding an existing aggregate; if the aggregate already exists the repository instead emits `SetUserInstalled` so a transitive dependency that the user later requests directly is promoted in place.
+Triggered when the app layer has resolved the selector against the remote, fetched the manifest at the target commit, and parsed it into the domain model — or, for an adoption, parsed manifest bytes it already holds. The command writes a fresh `Arrow` aggregate carrying meta, variables, netbridge port definitions, the per-OS targets map, what it extends, the types of extension it accepts, the readme, the user-install flag, the `SelectorKind`, the initial `Resolved`, and the stars already known with the time they were checked (another row of the repository has them, or a search found them). It rejects re-adding an existing aggregate; if the aggregate already exists the repository instead emits `SetUserInstalled` so a transitive dependency that the user later requests directly is promoted in place.
 
 ### `SetUserInstalled` (`arrow.user_installed`)
 
@@ -92,7 +92,7 @@ Records what a version check learned of the stars (`Stars`) and when (`StarsChec
 
 ### `RefreshManifest` (`arrow.manifest_refreshed`)
 
-Replaces meta, variables, netbridge port definitions, per-OS targets and readme in place, leaving `Resolved`, `Available` and every installation flag untouched. Sent by the update bracket to stage the target manifest before `BeginUpdate` (so the target's own `update:` steps run), and by an adoption whose manifest changed while its `Resolved` did not.
+Replaces meta, variables, netbridge port definitions, per-OS targets, what it extends, the types of extension it accepts and the readme in place, leaving `Resolved`, `Available` and every installation flag untouched. Sent by the update bracket to stage the target manifest before `BeginUpdate` (so the target's own `update:` steps run), and by an adoption whose manifest changed while its `Resolved` did not.
 
 ### `AdvanceArrow` (`arrow.advanced`)
 

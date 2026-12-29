@@ -811,3 +811,109 @@ func TestArrowUsecase_MeasureUsage(
 	assert.Equal(t, diskusage.Usage{Bytes: 10, Files: 1}, got)
 	assert.ErrorIs(t, refused, apperrors.ErrStateViolation)
 }
+
+func TestArrow_ExtensionsNameTheirParent(
+	t *testing.T,
+) {
+	const parent = domain.Namespace("github.com/user/app@stable")
+	extension := domain.Arrow{
+		Namespace: "github.com/user/theme@stable",
+		Extending: domain.Extending{Extends: &domain.Extends{Arrow: "github.com/user/app", Type: "theme"}},
+	}
+	testCases := []struct {
+		name  string
+		arrow domain.Arrow
+		err   error
+		want  domain.Namespace
+	}{
+		{name: "an extension", arrow: extension, want: parent},
+		{name: "an ordinary arrow", arrow: domain.Arrow{Namespace: "github.com/user/app@stable"}},
+		{name: "nobody can tell", arrow: extension, err: errors.New("disk")},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			arrows := &ucmocks.MockArrow{
+				ListFn: func(context.Context, *bool) ([]models.ArrowView, error) {
+					return []models.ArrowView{{Namespace: tc.arrow.Namespace.BareNamespace(), Metadata: tc.arrow}}, nil
+				},
+				GetDetailFn: func(context.Context, domain.Namespace) (*models.ArrowDetailView, error) {
+					return &models.ArrowDetailView{Metadata: tc.arrow}, nil
+				},
+			}
+			graph := &ucmocks.MockGraph{ParentOfFn: func(_ context.Context, ns domain.Namespace) (domain.Namespace, bool, error) {
+				assert.Equal(t, extension.Namespace, ns)
+				if tc.err != nil {
+					return "", false, tc.err
+				}
+				return parent, true, nil
+			}}
+			uc := NewArrowUsecase(arrows, graph, &ucmocks.MockRuntime{}, nil)
+
+			items, err := uc.List(context.Background(), nil)
+			require.NoError(t, err)
+			detail, err := uc.GetDetail(context.Background(), tc.arrow.Namespace)
+			require.NoError(t, err)
+
+			assert.Equal(t, tc.want, items[0].Parent)
+			assert.Equal(t, tc.want, detail.Parent)
+			assert.Equal(t, tc.arrow.Extends, items[0].Extends)
+			assert.Equal(t, tc.arrow.Extends, detail.Extends)
+		})
+	}
+}
+
+func TestArrowUsecase_Switch_GoesThroughTheLifecycle(
+	t *testing.T,
+) {
+	lc := &ucmocks.MockLifecycle{SwitchFn: func(
+		_ context.Context,
+		ns domain.Namespace,
+		selector string,
+		vars map[string]string,
+	) (domain.Namespace, bool, error) {
+		assert.Equal(t, map[string]string{"PORT": "1"}, vars)
+		return ns.WithRef(selector), true, nil
+	}}
+	uc := NewArrowUsecase(nil, nil, nil, lc)
+
+	row, installing, err := uc.Switch(t.Context(), "github.com/user/app@stable", "nightly", map[string]string{"PORT": "1"})
+
+	require.NoError(t, err)
+	assert.Equal(t, domain.Namespace("github.com/user/app@nightly"), row)
+	assert.True(t, installing)
+}
+
+func TestArrowUsecase_Switch_AReservedVariable_IsRefused(
+	t *testing.T,
+) {
+	uc := NewArrowUsecase(nil, nil, nil, &ucmocks.MockLifecycle{})
+
+	_, _, err := uc.Switch(t.Context(), "github.com/user/app@stable", "nightly", map[string]string{domain.VarRef: "v1"})
+
+	assert.ErrorIs(t, err, apperrors.ErrReservedVariable)
+}
+
+func TestArrowUsecase_Switch_OutlastsItsClientAndNotCore(
+	t *testing.T,
+) {
+	core, end := context.WithCancel(t.Context())
+	client, leave := context.WithCancel(t.Context())
+	lc := &ucmocks.MockLifecycle{SwitchFn: func(
+		ctx context.Context,
+		_ domain.Namespace,
+		_ string,
+		_ map[string]string,
+	) (domain.Namespace, bool, error) {
+		leave()
+		require.NoError(t, ctx.Err())
+		end()
+		<-ctx.Done()
+		return "", false, ctx.Err()
+	}}
+	uc := NewArrowUsecase(nil, nil, nil, lc)
+	uc.Start(core)
+
+	_, _, err := uc.Switch(client, "github.com/user/app@stable", "nightly", nil)
+
+	assert.ErrorIs(t, err, context.Canceled)
+}

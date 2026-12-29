@@ -8,9 +8,16 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-func (d *deps) OnRuntimeEnded(ctx context.Context, rt domainRuntime.ArrowRuntime) {
+func (d *deps) OnRuntimeEnded(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) {
 	if rt.LastReturn == nil {
 		return
+	}
+
+	if rt.State == domain.ArrowStateAbsent {
+		d.releaseExtension(ctx, rt.Ref)
 	}
 
 	switch rt.LastReturn.Method {
@@ -20,6 +27,15 @@ func (d *deps) OnRuntimeEnded(ctx context.Context, rt domainRuntime.ArrowRuntime
 		d.onUninstallEnded(ctx, rt)
 	case domain.MethodUpdate:
 		d.updateEnded(ctx, rt)
+	}
+}
+
+func (d *deps) releaseExtension(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	if err := d.parents.Release(ctx, ns); err != nil {
+		slog.WarnContext(ctx, "extension: release its parent", "ns", ns, "err", err)
 	}
 }
 

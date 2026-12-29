@@ -1,6 +1,7 @@
 package assembler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
@@ -22,6 +24,11 @@ type GetArrowFn = assemblerinternal.GetArrowFn
 
 // SocketProvider is re-exported for the same reason as GetArrowFn.
 type SocketProvider = assemblerinternal.SocketProvider
+
+type ParentOfFn func(
+	ctx context.Context,
+	extension domain.Namespace,
+) (parent domain.Namespace, isPlaced bool, err error)
 
 // ResolvedExecution carries everything needed to begin an execution.
 type ResolvedExecution struct {
@@ -79,6 +86,7 @@ type assemblerService struct {
 	netbridge   netbridge.Netbridge
 	surfaces    assemblerinternal.SocketProvider
 	os          domain.OS
+	parentOf    ParentOfFn
 }
 
 func New(
@@ -89,6 +97,7 @@ func New(
 	nb netbridge.Netbridge,
 	surfaces assemblerinternal.SocketProvider,
 	os domain.OS,
+	parentOf ParentOfFn,
 ) Assembler {
 	return &assemblerService{
 		getArrow:    getArrow,
@@ -98,6 +107,7 @@ func New(
 		netbridge:   nb,
 		surfaces:    surfaces,
 		os:          os,
+		parentOf:    parentOf,
 	}
 }
 
@@ -142,6 +152,14 @@ func (a *assemblerService) Assemble(
 	if refused != nil {
 		ports = nil
 	}
+	ref := cmp.Or(o.targetRef, arrow.Resolved.RefOr(ns.Ref()))
+	parentFolder := ""
+	if arrow.Extends != nil && refused == nil {
+		parentFolder, err = a.parentFolder(ctx, ns, method, ref, *arrow)
+	}
+	if err != nil {
+		return ResolvedExecution{}, fmt.Errorf("assemble %s: %w", ns, err)
+	}
 
 	vars, err := assemblerinternal.ResolveVariables(
 		ctx,
@@ -163,8 +181,9 @@ func (a *assemblerService) Assemble(
 	if refused != nil {
 		return ResolvedExecution{}, refused
 	}
-	if o.targetRef != "" {
-		vars[domain.VarRef] = o.targetRef
+	vars[domain.VarRef] = ref
+	if parentFolder != "" {
+		vars[domain.VarParentPath] = parentFolder
 	}
 
 	var workDir string
@@ -181,6 +200,58 @@ func (a *assemblerService) Assemble(
 		AvailableIn: availableIn,
 		WorkDir:     workDir,
 	}, nil
+}
+
+func (a *assemblerService) parentFolder(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	ref string,
+	extension domain.Arrow,
+) (string, error) {
+	parent, isPlaced, err := a.parentOf(ctx, ns)
+	if err != nil {
+		return "", fmt.Errorf("parent: %w", err)
+	}
+	leaves := method == domain.MethodStop || method == domain.MethodUninstall
+	if !leaves {
+		extension.Namespace, extension.Resolved.Ref = ns, ref
+		err = a.requireAccepted(ctx, extension, parent)
+	}
+	if err != nil || !isPlaced {
+		return "", err
+	}
+	folder, err := a.vault.WorkDir(ctx, parent)
+	if err != nil {
+		return "", assemblerinternal.WorkDirError(parent, err)
+	}
+	return folder, nil
+}
+
+func (a *assemblerService) requireAccepted(
+	ctx context.Context,
+	extension domain.Arrow,
+	parent domain.Namespace,
+) error {
+	missing := apperrors.NewAffectedArrows(apperrors.ErrExtensionParentMissing, []domain.Namespace{extension.Extends.Arrow})
+	if parent == "" {
+		return missing
+	}
+	runtime, err := a.axRuntime.Get(ctx, parent.String())
+	if err != nil && !errors.Is(err, asynxModels.ErrNotFound) {
+		return fmt.Errorf("state of %s: %w", parent, err)
+	}
+	if !runtime.State.TakesExtensions() {
+		return missing
+	}
+	version, err := a.getArrow(ctx, parent)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", parent, err)
+	}
+	return apperrors.FromExtensionFit(
+		extension.Namespace,
+		manifold.ExtensionFit([]domain.Arrow{*version}, extension.Extends.Arrow, extension, a.os),
+	)
 }
 
 func (a *assemblerService) refusal(

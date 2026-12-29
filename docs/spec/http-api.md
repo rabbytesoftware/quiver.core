@@ -100,7 +100,11 @@ Clients read `code`. It never changes once released. `error` is for people and m
 | `deptree.ErrCyclicDependency` | 409 | `cyclic_dependency` | `"cyclic dependency"` |
 | `ErrInvalidPairingCode` | 400 | `invalid_pairing_code` | `"invalid or expired pairing code"` |
 | `ErrUnauthorized` | 401 | `unauthorized` | `"unauthorized"` |
+| `ErrFolderInUse` | 422 | `folder_in_use` | `"the folder of this arrow can't be moved; close every program that uses it and try again"` |
 | `ErrNoSurface` | 503 | `no_surface` | `"arrow has no open surface"` |
+| `ErrExtensionNotAccepted` | 422 | `extension_not_accepted` | `"the extended arrow doesn't accept this extension"`; `detail.namespaces` names the extension and `detail.problems` has every problem as `{"field", "rule", "message"}` |
+| `ErrExtensionRemovalFailed` | 422 | `extension_removal_failed` | `"an extension could not be removed"`; `detail.namespaces` names the extension that stayed, `detail.removed` those that are gone, `detail.message` says why |
+| `ErrExtensionParentMissing` | 422 | `extension_parent_missing` | `"the arrow this one extends isn't installed or is being changed right now"`; `detail.namespaces` names that arrow |
 | `ErrExecutionSuperseded` | 500 | `execution_superseded` | `"internal error"` |
 | `ErrStateUnreadable` | 500 | `state_unreadable` | `"the state of this arrow can't be read; remove the arrow and add it again"`; `detail.namespaces` names it |
 | anything else | 500 | `internal` | `"internal error"` |
@@ -158,6 +162,7 @@ The Arrow resource manages catalog entries: registration, version checks, manife
 | GET | `/arrow/{ns}/usage` | Measure the arrow's folder now | Sync |
 | POST | `/arrow/{ns}/manifest` | Adopt a raw manifest as a pin of `{ns}`'s own ref | Sync |
 | POST | `/arrow/{ns}/adopt` | Register `{ns}` as already installed at a declared ref | Sync |
+| POST | `/arrow/{ns}/switch` | Make the arrow follow another selector, keeping its folder | **Async** |
 | POST | `/arrow/{ns}/manifest/validate` | Validate a raw YAML manifest without writing it | Sync |
 
 #### POST /arrow/{ns} — Register
@@ -253,6 +258,32 @@ Registers `{ns}` under the identity `POST /arrow/{ns}` would file it under (the 
 
 `resolved_ref` is checked against a live ref snapshot. It must be a tag or branch the repository holds (else 404) and one the selector could resolve to (else 400): a member of the channel (a pointer channel, or the default-branch fallback, admits only its own ref), a tag the constraint's glob matches, the pin's own ref, or — for a commit selector — the selector itself or a ref at a commit it prefixes. The manifest is fetched at that ref's commit and written through the same adoption `quiver.core` uses for itself ([versioning.md §10](manifests/v0/versioning.md)): a new user-installed row, an in-place advance when the row stands elsewhere (the identity never changes), or nothing when it is already there. `/adopt` declares the catalog state only and leaves the runtime untouched: a client that also needs the arrow's installed state detected (the `preinstalled:` probe) must `POST /arrow/{ns}` first and then call `/adopt` — the order the tests cover. Returns **201 Created** with the mutation envelope, including when nothing changed. Errors: 400 (invalid namespace, a body that is not JSON, a missing `resolved_ref`, or a ref the selector could never resolve to), 404 (repository or ref not found), 409 (a concurrent registration of the same identity won the race, as for `POST /arrow/{ns}`), 422 (invalid manifest at the ref), 502 (fetch failed), 500.
 
+#### POST /arrow/{ns}/switch — Switch to another version
+
+Body: `{"selector": "nightly", "variables": {"PORT": "8080"}}`. `selector` is what the arrow follows from now on: a channel, a constraint, a tag, a branch or a commit of the same repository. `variables` are values for the update to the new version, and may be left out. What happens in which order is in [versioning.md §1.1](manifests/v0/versioning.md).
+
+| The arrow is | Answer |
+|---|---|
+| Installed | **202** once its update began. The run is on `/v0/runtime` under the new name |
+| Only in the library | **200**. The row was exchanged and nothing is installed |
+
+`namespace` in the answer is the row the arrow has now, **in an error too**. The request takes as long as the install of the new dependencies, not as long as the update, and it goes on when the client leaves.
+
+When the update can't begin or fails, the arrow keeps the new name with the old version installed and working. Asking for the same selector again tries the update again.
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `invalid_namespace` | `selector` names nothing the repository has. A body that isn't JSON or has no `selector`, and a reserved variable, are 400 too |
+| 404 | `not_found` | The arrow isn't in the library, or the version can't be found |
+| 409 | `already_exists` | The new version is installed already, or both versions have a folder with files. A new name that is only in the library is no reason to refuse, and neither is the selector the arrow has, as long as another release is installed |
+| 422 | `state_violation` | The arrow isn't at rest, or an update of it settles. With `detail.namespaces`: these extensions of it aren't at rest |
+| 422 | `dependents_exist` | Another arrow depends on it. `detail.namespaces` says who. Its extensions are no reason to refuse |
+| 422 | `extension_not_accepted` | It is an extension, and no version of the arrow it extends accepts the new release |
+| 422 | `platform_not_supported` | The new version has no target for this computer |
+| 422 | `missing_variable` | The update needs a value nobody gave. The arrow has the new name already: ask again with the value |
+| 422 | `folder_in_use` | The arrow's folder can't be renamed, on Windows because a program uses it as its current directory |
+| 502 | `fetch_failed` | The repository can't be read |
+
 #### POST /arrow/{ns}/manifest/validate — Validate
 
 Parses and rule-validates a raw YAML manifest **without writing** to the registry. The body is the raw manifest (YAML or whatever the manifold parser accepts). Returns the query envelope (`success: true`/`false` matching `data.valid`) with a `ValidationResult`:
@@ -291,7 +322,7 @@ Returns the merged list of followed collections plus cached-but-unfollowed colle
 
 #### GET /collection/{ns} — Detail
 
-Returns full detail for one collection. The DTO (`CollectionDetailDTO`) includes: `namespace`, `name`, `description`, `url`, `maintainers[]`, `tags[]`, `media` (icon/banner URLs), `arrows[]` (each with its `namespace`, `resolved` flag, and on resolved entries, `name`/`description`), and `followed`. Arrows that failed to resolve during the last follow attempt have `resolved: false` and no further metadata beyond their namespace. Neither the collection nor an entry carries a `version` — the ref is the `@ref` on the `namespace` beside it. Supports WS upgrade. Errors: 404 (not found), 500.
+Returns full detail for one collection. The DTO (`CollectionDetailDTO`) includes: `namespace`, `name`, `description`, `url`, `maintainers[]`, `tags[]`, `media` (icon/banner URLs), `arrows[]` (each with its `namespace`, `resolved` flag, and on resolved entries, `name`/`description`, and `extends`/`extension_type`/`accepts` where they apply), and `followed`. Arrows that failed to resolve during the last follow attempt have `resolved: false` and no further metadata beyond their namespace. Neither the collection nor an entry carries a `version` — the ref is the `@ref` on the `namespace` beside it. Supports WS upgrade. Errors: 404 (not found), 500.
 
 #### GET /collection/{ns}/manifest — Get Manifest (raw)
 
@@ -328,7 +359,11 @@ Triggers a lifecycle method. The optional JSON body is `{"variables": {"KEY": "v
 | `update` / `_update` | `Update(ns, vars)` — the update bracket: re-resolve the selector, stop if running, stage the target manifest, sync dependency changes, run the target's `update` steps, and advance the row in place only if the target is unmoved when they succeed. A row with nothing ahead begins nothing and the response is **200** (idempotent no-op; no runtime event follows). A row whose previous update has not settled — still updating, or its steps ended and its commit has not landed (`settling: true`) — is refused with **422** (state violation) and runs nothing. The only route that runs update steps; see [manifests/v0/versioning.md §8](manifests/v0/versioning.md) |
 | anything else | `Execute(ns, method, vars)` — custom user-defined method |
 
-Returns **202 Accepted** with the mutation envelope as soon as the use case layer accepts the command. `install`, and an `update` that brings new dependencies, install the dependencies first and answer after that, which can take minutes. The work goes on when the client leaves before the answer. The exceptions are idempotent no-ops, answered **200** with the same envelope and followed by no runtime event: `install` of an arrow that is already installed, and `update` of an arrow with nothing newer. Progress is streamed exclusively via the `/runtime` WS endpoints — no polling endpoint exists. Errors: 404 (arrow not found, method not found), 422 (state violation, missing required variable, no platform target, dependents block uninstall), 409 (already running, cyclic dependency, or another identity's workdir occupies this identity's path (a directory an earlier layout created under a spelling that differs only by case): remove that identity first — no step runs, and removing the arrow still succeeds), 502 (fetch failed during install), 500.
+Returns **202 Accepted** with the mutation envelope as soon as the use case layer accepts the command. `install`, and an `update` that brings new dependencies, install the dependencies first and answer after that, which can take minutes. `uninstall` of an arrow with extensions waits for theirs the same way. The work goes on when the client leaves before the answer. The exceptions are idempotent no-ops, answered **200** with the same envelope and followed by no runtime event: `install` of an arrow that is already installed, and `update` of an arrow with nothing newer. Progress is streamed exclusively via the `/runtime` WS endpoints — no polling endpoint exists. Errors: 404 (arrow not found, method not found), 422 (state violation, missing required variable, no platform target, dependents block uninstall), 409 (already running, cyclic dependency, or another identity's workdir occupies this identity's path (a directory an earlier layout created under a spelling that differs only by case): remove that identity first — no step runs, and removing the arrow still succeeds), 502 (fetch failed during install), 500.
+
+#### PATCH and DELETE /runtime/{ns}/download — The download of a run
+
+Core downloads one file at a time, and the others wait in a line. `PATCH` takes `{"paused": bool, "place": int}`, at least one of the two: `paused` holds the download or lets it go on, `place` moves it in the line, where 0 is the front and a place behind the end is the end. The first one that isn't paused loads; who loses its turn keeps what has arrived. `DELETE` cancels it: the run ends as `cancelled` and what has arrived is thrown away. Both answer **204**, 404 when the arrow is unknown or downloads nothing, and `PATCH` 400 for a body with neither field or a place below 0. Where a download stands is on the running step of the runtime (`active_run.steps[].download`, [websocket.md](websocket.md)), which `GET /runtime` gives for every arrow.
 
 #### PATCH and DELETE /runtime/{ns}/download — The download of a run
 
@@ -363,8 +398,12 @@ Registered from `internal/api/v0/endpoints/search/routes.go`.
 | Method | Path | Summary |
 |---|---|---|
 | GET | `/search?q=&limit=&os=` | Offline search over the catalog and the vault index ("Lane A") |
-| POST | `/search/discover` | Start a network discovery pass; **202** with a job id |
+| POST | `/search/discover` | Start a network discovery pass; **202** with a job id. Body `{"q", "extends", "type"}` |
 | GET | `/search/discover/{job}` | Job summary; with `Upgrade: websocket`, the result stream ([websocket.md § 3.4](websocket.md)) |
+
+**Extensions of one arrow.** `extends` (an arrow's namespace without a version) and `type` (one of its types) are optional fields of the body of `POST /search/discover`. The pass then asks the hosts for one topic, `quiver-ext-<name>` ([manifests/v0/arrow.md §3.4](manifests/v0/arrow.md)), instead of the general ones. A candidate is streamed when its manifest extends exactly that arrow, with that type, and a version of the arrow in the library accepts it; every other one counts as skipped. Without a version in the library nothing is compared. An `extends` that isn't one namespace without a version is 400 with `invalid_namespace`, and `type` without `extends` is 400. `GET /search` doesn't know these fields.
+
+**What an arrow extends and accepts.** The arrow list, the arrow detail, search results and the members in a collection's detail carry `extends` and `extension_type` on an extension, and `accepts` on an arrow that takes extensions: `[{key, label, plural}]` in the manifest's order. The list and the detail also have `parent` on an installed extension: the row it is installed in. Each is omitted on every other arrow. Results of the offline search have them only for arrows of the library, and a member of a collection only when its manifest could be read (`resolved`).
 
 **Matching (Lane A, vault lane).** The query is split on whitespace. A vault row matches when every token appears, case-insensitively, as a substring of the arrow's namespace (so the owner and repository name count), name, description, or one of its tags. Trigram FTS only ranks the matches (name above tags above description, then stars); rows it cannot score rank after those it can. This is why a one- or two-character query, a multi-word query, or an arrow whose only match is its repository name is found, and why an arrow a discovery pass indexed is found again by the query that discovered it. The catalog lane still uses a single trigram phrase over name, description and tags.
 
@@ -488,6 +527,7 @@ Returns **200 OK** with `{"platform": "linux/amd64"}`, the operating system and 
 | `GET /v0/arrow/{ns}/usage` | Sync | 200 |
 | `POST /v0/arrow/{ns}/manifest` | Sync | 201 |
 | `POST /v0/arrow/{ns}/adopt` | Sync | 201 |
+| `POST /v0/arrow/{ns}/switch` | **Async** | **202** (200 when nothing is installed) |
 | `POST /v0/arrow/{ns}/manifest/validate` | Sync | 200 (valid) / 422 (invalid) |
 | `POST /v0/collection/{ns}/follow` | Sync | 201 |
 | `DELETE /v0/collection/{ns}/follow` | Sync | 200 |

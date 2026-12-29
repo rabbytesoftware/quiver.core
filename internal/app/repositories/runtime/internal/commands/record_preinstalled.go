@@ -17,7 +17,8 @@ import (
 // row, so a failed Add can leave a Ready runtime the next Add must converge
 // on rather than trip over.
 type RecordPreinstalled struct {
-	Namespace domain.Namespace
+	Namespace  domain.Namespace
+	LastReturn *domainRuntime.Return
 }
 
 func (c RecordPreinstalled) AggregateID() string {
@@ -48,15 +49,18 @@ func (c RecordPreinstalled) Validate(current *domainRuntime.ArrowRuntime) error 
 
 func (c RecordPreinstalled) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
 	next := domainRuntime.ArrowRuntime{
-		Ref:   c.Namespace,
-		State: domain.ArrowStateReady,
+		Ref:        c.Namespace,
+		State:      domain.ArrowStateReady,
+		LastReturn: c.LastReturn,
 	}
 	if current == nil {
 		return next
 	}
 
-	next.LastReturn = current.LastReturn
 	next.PendingDepSync = current.PendingDepSync
+	if c.LastReturn == nil {
+		next.LastReturn = current.LastReturn
+	}
 
 	return next
 }

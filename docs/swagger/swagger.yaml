@@ -247,10 +247,12 @@ definitions:
     enum:
     - tool
     - service
+    - extends
     type: string
     x-enum-varnames:
     - ToolDep
     - ServiceDep
+    - ExtendsDep
   domain.DependencyEdge:
     properties:
       constraint:
@@ -442,11 +444,19 @@ definitions:
     type: object
   dto.ArrowDetailDTO:
     properties:
+      accepts:
+        items:
+          $ref: '#/definitions/extension.TypeDTO'
+        type: array
       active_run:
         $ref: '#/definitions/dto.RunRecordDTO'
       available:
         $ref: '#/definitions/dto.AvailableDTO'
       description:
+        type: string
+      extends:
+        type: string
+      extension_type:
         type: string
       inference:
         $ref: '#/definitions/dto.InferenceDTO'
@@ -468,6 +478,8 @@ definitions:
         type: string
       outdated:
         type: boolean
+      parent:
+        type: string
       resolved_ref:
         type: string
       selector_kind:
@@ -492,6 +504,10 @@ definitions:
     type: object
   dto.ArrowListItemDTO:
     properties:
+      accepts:
+        items:
+          $ref: '#/definitions/extension.TypeDTO'
+        type: array
       compatible_os:
         items:
           type: string
@@ -499,6 +515,10 @@ definitions:
       confidence:
         type: string
       description:
+        type: string
+      extends:
+        type: string
+      extension_type:
         type: string
       host_confidence:
         type: string
@@ -509,6 +529,8 @@ definitions:
       namespace:
         type: string
       origin:
+        type: string
+      parent:
         type: string
       stars:
         type: integer
@@ -601,9 +623,17 @@ definitions:
     type: object
   dto.CollectionArrowDTO:
     properties:
+      accepts:
+        items:
+          $ref: '#/definitions/extension.TypeDTO'
+        type: array
       confidence:
         type: string
       description:
+        type: string
+      extends:
+        type: string
+      extension_type:
         type: string
       host_confidence:
         type: string
@@ -614,6 +644,8 @@ definitions:
       namespace:
         type: string
       origin:
+        type: string
+      parent:
         type: string
       resolved:
         type: boolean
@@ -751,7 +783,11 @@ definitions:
     type: object
   dto.DiscoverRequestDTO:
     properties:
+      extends:
+        type: string
       q:
+        type: string
+      type:
         type: string
     type: object
   dto.DiscoveryJobDTO:
@@ -960,6 +996,10 @@ definitions:
     type: object
   dto.SearchResultDTO:
     properties:
+      accepts:
+        items:
+          $ref: '#/definitions/extension.TypeDTO'
+        type: array
       compatible_os:
         items:
           type: string
@@ -967,6 +1007,10 @@ definitions:
       confidence:
         type: string
       description:
+        type: string
+      extends:
+        type: string
+      extension_type:
         type: string
       host_confidence:
         type: string
@@ -981,6 +1025,8 @@ definitions:
       namespace:
         type: string
       origin:
+        type: string
+      parent:
         type: string
       provenance:
         type: string
@@ -1111,6 +1157,15 @@ definitions:
       vault:
         $ref: '#/definitions/config.Vault'
     type: object
+  extension.TypeDTO:
+    properties:
+      key:
+        type: string
+      label:
+        type: string
+      plural:
+        type: string
+    type: object
   health.DTO:
     properties:
       reason:
@@ -1189,6 +1244,15 @@ definitions:
         items:
           type: string
         type: array
+    type: object
+  switching.RequestDTO:
+    properties:
+      selector:
+        type: string
+      variables:
+        additionalProperties:
+          type: string
+        type: object
     type: object
   usecases.Config:
     properties:
@@ -1752,6 +1816,72 @@ paths:
           schema:
             $ref: '#/definitions/libs.ErrResponse'
       summary: Get arrow readme
+      tags:
+      - arrows
+  /arrow/{ns}/switch:
+    post:
+      consumes:
+      - application/json
+      description: 'Makes the arrow follow another selector of its repository: a channel,
+        a constraint, a tag, a branch or a commit. The arrow gets its new name with
+        its folder and its last run, and is then updated to the release the selector
+        points at. The answer comes once that update began (202), or once the row
+        was exchanged when nothing was installed (200), and names the new row. When
+        the update cannot begin or fails, the arrow keeps the new name with the old
+        version, and asking again tries the update again; namespace in the answer
+        is always the row the arrow has now. The switch goes on when the client leaves.'
+      parameters:
+      - description: Arrow namespace (e.g. github.com/user/repo@stable)
+        in: path
+        name: ns
+        required: true
+        type: string
+      - description: The selector to follow, and values for the new version's variables
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/switching.RequestDTO'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: The row was exchanged and nothing is installed
+          schema:
+            $ref: '#/definitions/libs.MutationResponse'
+        "202":
+          description: The update to the new version began
+          schema:
+            $ref: '#/definitions/libs.MutationResponse'
+        "400":
+          description: Invalid namespace, a body that is not JSON, a missing selector,
+            one that names nothing the repository has, or a reserved variable
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "404":
+          description: The arrow is not in the library, or the version cannot be found
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "409":
+          description: The new version is installed already, or both folders have
+            files
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "422":
+          description: The arrow is not at rest, other arrows depend on it, a program
+            uses its folder, or the new version has no target for this platform or
+            misses a value
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "502":
+          description: Repository unreachable
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Switch arrow to another version
       tags:
       - arrows
   /arrow/{ns}/usage:
@@ -2589,6 +2719,8 @@ paths:
 
         Every candidate is proven before it is reported: its manifest is fetched, parsed and compiled, then written to the vault. That is what makes the results renderable without a second round trip, and what makes a later POST /v0/arrow/{ns} on a discovered namespace serve from cache.
 
+        With extends, the pass looks for extensions of that arrow by their topic and streams only those that extend exactly that arrow and that its versions in the library accept; type keeps one of its types.
+
         Verified results stream from GET /v0/search/discover/{job} with an Upgrade header; a late or reconnecting subscriber is replayed what it missed, and the socket closes with code 1000 when the pass finishes. Counts and per-provider failures never appear on that stream; read them once from the same path without the header, after the socket closes.
       parameters:
       - description: Query. Blank or whitespace-only is rejected.
@@ -2610,7 +2742,8 @@ paths:
                   $ref: '#/definitions/dto.DiscoveryJobStartedDTO'
               type: object
         "400":
-          description: Missing or blank q, or a body that is not JSON
+          description: Missing or blank q, a type without extends, an extends that
+            is not one namespace without a version, or a body that is not JSON
           schema:
             $ref: '#/definitions/libs.ErrResponse'
         "503":

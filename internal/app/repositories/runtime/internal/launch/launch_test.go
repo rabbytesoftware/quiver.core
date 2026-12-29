@@ -412,7 +412,7 @@ func TestBeginUpdate_RefVariable(
 			ns := domain.Namespace("github.com/user/crowbar@stable")
 			arrow := updatableArrow(ns, tc.available)
 			getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return arrow, nil }
-			repo := launch.New(ax, assembler.New(getArrow, getArrow, ax, nil, nil, nil, domain.OSDarwinARM64), absent)
+			repo := launch.New(ax, assembler.New(getArrow, getArrow, ax, nil, nil, nil, domain.OSDarwinARM64, nil), absent)
 			seedReadyRuntime(t, ax, ns)
 
 			require.NoError(t, repo.BeginUpdate(context.Background(), ns, nil, tc.target))
@@ -431,7 +431,7 @@ func TestBeginUpdate_CatalogReadFails_ReturnsError(
 	ax := newTestAsynxRuntime(t)
 	ns := domain.Namespace("github.com/user/crowbar@stable")
 	getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, assert.AnError }
-	repo := launch.New(ax, assembler.New(getArrow, getArrow, ax, nil, nil, nil, domain.OSDarwinARM64), absent)
+	repo := launch.New(ax, assembler.New(getArrow, getArrow, ax, nil, nil, nil, domain.OSDarwinARM64, nil), absent)
 	seedReadyRuntime(t, ax, ns)
 
 	require.ErrorIs(t, repo.BeginUpdate(context.Background(), ns, nil, "v1.3.0"), assert.AnError)

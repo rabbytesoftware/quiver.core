@@ -170,6 +170,22 @@ func (tc *TypedClient) Adopt(ns, resolvedRef string) int {
 	return resp.StatusCode
 }
 
+func (tc *TypedClient) Switch(
+	ns string,
+	selector string,
+	vars map[string]string,
+) (row string, status int) {
+	resp := tc.raw.Switch(ns, selector, vars)
+	defer resp.Body.Close()
+	var answer struct {
+		Namespace string `json:"namespace"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&answer); err != nil {
+		tc.t.Fatalf("TypedClient.Switch: decode: %v", err)
+	}
+	return answer.Namespace, resp.StatusCode
+}
+
 // Validate validates a manifest body and returns the validation result and HTTP status code.
 func (tc *TypedClient) Validate(ns string, body []byte) (dto.ValidationResultDTO, int) {
 	resp := tc.raw.Validate(ns, body)

@@ -30,7 +30,7 @@ type stubDiscovery struct {
 
 func (stubDiscovery) Discover(
 	context.Context,
-	string,
+	discovery.Query,
 	func(discovery.Result),
 ) (discovery.Outcome, error) {
 	return discovery.Outcome{}, errors.New("recommendation never runs a query")

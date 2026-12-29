@@ -820,6 +820,89 @@ const docTemplate = `{
                 }
             }
         },
+        "/arrow/{ns}/switch": {
+            "post": {
+                "description": "Makes the arrow follow another selector of its repository: a channel, a constraint, a tag, a branch or a commit. The arrow gets its new name with its folder and its last run, and is then updated to the release the selector points at. The answer comes once that update began (202), or once the row was exchanged when nothing was installed (200), and names the new row. When the update cannot begin or fails, the arrow keeps the new name with the old version, and asking again tries the update again; namespace in the answer is always the row the arrow has now. The switch goes on when the client leaves.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "arrows"
+                ],
+                "summary": "Switch arrow to another version",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Arrow namespace (e.g. github.com/user/repo@stable)",
+                        "name": "ns",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The selector to follow, and values for the new version's variables",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/switching.RequestDTO"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The row was exchanged and nothing is installed",
+                        "schema": {
+                            "$ref": "#/definitions/libs.MutationResponse"
+                        }
+                    },
+                    "202": {
+                        "description": "The update to the new version began",
+                        "schema": {
+                            "$ref": "#/definitions/libs.MutationResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid namespace, a body that is not JSON, a missing selector, one that names nothing the repository has, or a reserved variable",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "The arrow is not in the library, or the version cannot be found",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "The new version is installed already, or both folders have files",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "The arrow is not at rest, other arrows depend on it, a program uses its folder, or the new version has no target for this platform or misses a value",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Repository unreachable",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/arrow/{ns}/usage": {
             "get": {
                 "description": "Counts the bytes and files of the arrow's own folder now and answers with the result. Nothing is stored: the usage on the arrow detail changes after an install, an update or an adoption.",
@@ -2050,7 +2133,7 @@ const docTemplate = `{
         },
         "/search/discover": {
             "post": {
-                "description": "Searches the configured git hosts for arrows nobody on this machine has seen yet, and returns immediately with a job id. It does not wait for providers.\n\nEvery candidate is proven before it is reported: its manifest is fetched, parsed and compiled, then written to the vault. That is what makes the results renderable without a second round trip, and what makes a later POST /v0/arrow/{ns} on a discovered namespace serve from cache.\n\nVerified results stream from GET /v0/search/discover/{job} with an Upgrade header; a late or reconnecting subscriber is replayed what it missed, and the socket closes with code 1000 when the pass finishes. Counts and per-provider failures never appear on that stream; read them once from the same path without the header, after the socket closes.",
+                "description": "Searches the configured git hosts for arrows nobody on this machine has seen yet, and returns immediately with a job id. It does not wait for providers.\n\nEvery candidate is proven before it is reported: its manifest is fetched, parsed and compiled, then written to the vault. That is what makes the results renderable without a second round trip, and what makes a later POST /v0/arrow/{ns} on a discovered namespace serve from cache.\n\nWith extends, the pass looks for extensions of that arrow by their topic and streams only those that extend exactly that arrow and that its versions in the library accept; type keeps one of its types.\n\nVerified results stream from GET /v0/search/discover/{job} with an Upgrade header; a late or reconnecting subscriber is replayed what it missed, and the socket closes with code 1000 when the pass finishes. Counts and per-provider failures never appear on that stream; read them once from the same path without the header, after the socket closes.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2092,7 +2175,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "Missing or blank q, or a body that is not JSON",
+                        "description": "Missing or blank q, a type without extends, an extends that is not one namespace without a version, or a body that is not JSON",
                         "schema": {
                             "$ref": "#/definitions/libs.ErrResponse"
                         }
@@ -2730,11 +2813,13 @@ const docTemplate = `{
             "type": "string",
             "enum": [
                 "tool",
-                "service"
+                "service",
+                "extends"
             ],
             "x-enum-varnames": [
                 "ToolDep",
-                "ServiceDep"
+                "ServiceDep",
+                "ExtendsDep"
             ]
         },
         "domain.DependencyEdge": {
@@ -3017,6 +3102,12 @@ const docTemplate = `{
         "dto.ArrowDetailDTO": {
             "type": "object",
             "properties": {
+                "accepts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/extension.TypeDTO"
+                    }
+                },
                 "active_run": {
                     "$ref": "#/definitions/dto.RunRecordDTO"
                 },
@@ -3024,6 +3115,12 @@ const docTemplate = `{
                     "$ref": "#/definitions/dto.AvailableDTO"
                 },
                 "description": {
+                    "type": "string"
+                },
+                "extends": {
+                    "type": "string"
+                },
+                "extension_type": {
                     "type": "string"
                 },
                 "inference": {
@@ -3055,6 +3152,9 @@ const docTemplate = `{
                 },
                 "outdated": {
                     "type": "boolean"
+                },
+                "parent": {
+                    "type": "string"
                 },
                 "resolved_ref": {
                     "type": "string"
@@ -3091,6 +3191,12 @@ const docTemplate = `{
         "dto.ArrowListItemDTO": {
             "type": "object",
             "properties": {
+                "accepts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/extension.TypeDTO"
+                    }
+                },
                 "compatible_os": {
                     "type": "array",
                     "items": {
@@ -3101,6 +3207,12 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "description": {
+                    "type": "string"
+                },
+                "extends": {
+                    "type": "string"
+                },
+                "extension_type": {
                     "type": "string"
                 },
                 "host_confidence": {
@@ -3116,6 +3228,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "origin": {
+                    "type": "string"
+                },
+                "parent": {
                     "type": "string"
                 },
                 "stars": {
@@ -3253,10 +3368,22 @@ const docTemplate = `{
         "dto.CollectionArrowDTO": {
             "type": "object",
             "properties": {
+                "accepts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/extension.TypeDTO"
+                    }
+                },
                 "confidence": {
                     "type": "string"
                 },
                 "description": {
+                    "type": "string"
+                },
+                "extends": {
+                    "type": "string"
+                },
+                "extension_type": {
                     "type": "string"
                 },
                 "host_confidence": {
@@ -3272,6 +3399,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "origin": {
+                    "type": "string"
+                },
+                "parent": {
                     "type": "string"
                 },
                 "resolved": {
@@ -3484,7 +3614,13 @@ const docTemplate = `{
         "dto.DiscoverRequestDTO": {
             "type": "object",
             "properties": {
+                "extends": {
+                    "type": "string"
+                },
                 "q": {
+                    "type": "string"
+                },
+                "type": {
                     "type": "string"
                 }
             }
@@ -3788,6 +3924,12 @@ const docTemplate = `{
         "dto.SearchResultDTO": {
             "type": "object",
             "properties": {
+                "accepts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/extension.TypeDTO"
+                    }
+                },
                 "compatible_os": {
                     "type": "array",
                     "items": {
@@ -3798,6 +3940,12 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "description": {
+                    "type": "string"
+                },
+                "extends": {
+                    "type": "string"
+                },
+                "extension_type": {
                     "type": "string"
                 },
                 "host_confidence": {
@@ -3819,6 +3967,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "origin": {
+                    "type": "string"
+                },
+                "parent": {
                     "type": "string"
                 },
                 "provenance": {
@@ -4019,6 +4170,20 @@ const docTemplate = `{
                 }
             }
         },
+        "extension.TypeDTO": {
+            "type": "object",
+            "properties": {
+                "key": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "plural": {
+                    "type": "string"
+                }
+            }
+        },
         "health.DTO": {
             "type": "object",
             "properties": {
@@ -4133,6 +4298,20 @@ const docTemplate = `{
                 "warnings": {
                     "type": "array",
                     "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "switching.RequestDTO": {
+            "type": "object",
+            "properties": {
+                "selector": {
+                    "type": "string"
+                },
+                "variables": {
+                    "type": "object",
+                    "additionalProperties": {
                         "type": "string"
                     }
                 }

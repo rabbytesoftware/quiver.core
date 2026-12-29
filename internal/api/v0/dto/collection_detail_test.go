@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/extension"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/tests/contractexample"
@@ -160,10 +161,12 @@ func TestCollectionDetailDTO_Members_MatchesContract(
 		URL: "https://acme.example", Maintainers: []string{"acme"}, Tags: []string{"acme"},
 		Arrows: []dto.CollectionArrowDTO{
 			{
+				DTO:       extension.DTO{Accepts: []extension.TypeDTO{{Key: "extension", Label: "Extension", Plural: "Extensions"}}},
 				Namespace: "github.com/char2cs/crowbar@stable", Resolved: true, Name: "Crowbar", Description: "Many coding agents, one window",
 				Origin: "declared",
 			},
 			{
+				DTO:       extension.DTO{Extends: "github.com/char2cs/crowbar", ExtensionType: "extension"},
 				Namespace: "github.com/acme/crowbar-jira@stable", Resolved: true, Name: "Jira", Description: "Jira issues beside every chat",
 				Origin: "declared",
 			},
@@ -175,4 +178,18 @@ func TestCollectionDetailDTO_Members_MatchesContract(
 		},
 		Followed: true,
 	})
+}
+
+func TestCollectionDetailDTOFrom_MembersSayWhatTheyExtendAndAccept(
+	t *testing.T,
+) {
+	detail := dto.CollectionDetailDTOFrom(&models.CollectionDetailDTO{Arrows: []models.CollectionArrowDTO{
+		{Extending: domain.Extending{Extends: &domain.Extends{Arrow: "github.com/user/app", Type: "theme"}}},
+		{Extending: domain.Extending{Extensions: []domain.ExtensionType{{Key: "theme", Label: "Theme", Plural: "Themes"}}}},
+		{},
+	}})
+
+	assert.Equal(t, extension.DTO{Extends: "github.com/user/app", ExtensionType: "theme"}, detail.Arrows[0].DTO)
+	assert.Equal(t, extension.DTO{Accepts: []extension.TypeDTO{{Key: "theme", Label: "Theme", Plural: "Themes"}}}, detail.Arrows[1].DTO)
+	assert.Zero(t, detail.Arrows[2].DTO)
 }

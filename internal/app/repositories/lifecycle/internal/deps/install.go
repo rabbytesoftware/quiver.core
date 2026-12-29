@@ -73,10 +73,11 @@ func (d *deps) advanceToAvailable(
 	if err == nil {
 		return nil
 	}
-	if !errors.Is(err, apperrors.ErrNotFound) && !errors.Is(err, apperrors.ErrFetchFailed) {
+	isLeftOut := errors.Is(err, apperrors.ErrNotFound) || errors.Is(err, apperrors.ErrFetchFailed) || errors.Is(err, apperrors.ErrExtensionNotAccepted)
+	if !isLeftOut {
 		return fmt.Errorf("advance to %s: %w", target.Ref, err)
 	}
-	slog.WarnContext(ctx, "install: the release ahead cannot be read, installing the recorded one",
+	slog.WarnContext(ctx, "install: the release ahead cannot be taken, installing the recorded one",
 		"ns", ns, "ahead", target.Ref, "err", err)
 	return nil
 }

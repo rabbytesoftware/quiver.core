@@ -685,3 +685,62 @@ func TestRuntime_Download_GoesToTheCataloguedRow(
 		})
 	}
 }
+
+type heldUninstall struct {
+	lifecycle.Lifecycle
+	extensionsGone chan struct{}
+}
+
+func (h *heldUninstall) Uninstall(
+	ctx context.Context,
+	_ domain.Namespace,
+	_ map[string]string,
+) error {
+	select {
+	case <-h.extensionsGone:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestRuntime_Uninstall_WhileItsExtensionsGo_EndsOnlyWithCore(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name       string
+		coreEnds   bool
+		clientGoes bool
+		want       error
+	}{
+		{name: "the client leaves", clientGoes: true},
+		{name: "core ends", coreEnds: true, want: context.Canceled},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				held := &heldUninstall{extensionsGone: make(chan struct{})}
+				uc := NewRuntimeUsecase(&ucmocks.MockArrow{}, &ucmocks.MockRuntime{}, held)
+				running, stop := context.WithCancel(context.Background())
+				defer stop()
+				uc.Start(running)
+				client, leave := context.WithCancel(context.Background())
+				defer leave()
+				answered := make(chan error, 1)
+				go func() { answered <- uc.Uninstall(client, heldRow, nil) }()
+				synctest.Wait()
+
+				if tc.clientGoes {
+					leave()
+				}
+				if tc.coreEnds {
+					stop()
+				}
+				synctest.Wait()
+				close(held.extensionsGone)
+
+				require.ErrorIs(t, <-answered, tc.want)
+			})
+		})
+	}
+}

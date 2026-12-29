@@ -22,6 +22,7 @@ const (
 type Arrow struct {
 	Namespace Namespace `json:"namespace"`
 	ArrowMeta
+	Extending
 	Variables      []Variable          `yaml:"variables"  json:"variables"`
 	Netbridge      []netbridge.PortDef `yaml:"netbridge"  json:"netbridge"`
 	Targets        map[OS]Target       `json:"targets"`
@@ -146,4 +147,17 @@ func (s ArrowState) IsActive() bool {
 		s == ArrowStateDraining ||
 		s == ArrowStateInstalling ||
 		s == ArrowStateUpdating
+}
+
+func (s ArrowState) IsGone() bool {
+	return s == "" || s == ArrowStateAbsent || s == ArrowStateRemoved
+}
+
+func (s ArrowState) TakesExtensions() bool {
+	return s == ArrowStateReady ||
+		s == ArrowStateOutdated ||
+		s == ArrowStateRunning ||
+		s == ArrowStateStopping ||
+		s == ArrowStateDraining ||
+		s == ArrowStateDetached
 }

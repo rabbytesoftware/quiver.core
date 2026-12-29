@@ -220,3 +220,28 @@ func TestStart_RunStepNamingTheAppStartsTheExposedExecutable(t *testing.T) {
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, started.Outcome)
 	assert.FileExists(t, out)
 }
+
+func TestPlaceEntries_ARenamedFolder_HasItsLinksAgain(
+	t *testing.T,
+) {
+	s := newExposeSandbox(t)
+	before, after := domain.Namespace("github.com/acme/tool@v1"), domain.Namespace("github.com/acme/tool@v2")
+	arrow := &domain.Arrow{Namespace: before, Targets: map[domain.OS]domain.Target{domain.CurrentOS(): {
+		Expose: domain.Expose{CLI: []domain.ExposeEntry{
+			{Name: "tool", Path: "${INSTALL_PATH}/tool"},
+			{Name: "missing", Path: "${INSTALL_PATH}/missing"},
+		}},
+	}}}
+	folder := s.workdir(t, before)
+	s.w.PlaceEntries(t.Context(), arrow, folder)
+	require.Equal(t, filepath.Join(folder, "tool"), s.link(t, "tool"))
+	renamed := s.emptyWorkdir(t, after)
+	require.NoError(t, os.Remove(renamed))
+	require.NoError(t, os.Rename(folder, renamed))
+
+	arrow.Namespace = after
+	s.w.PlaceEntries(t.Context(), arrow, renamed)
+	s.w.PlaceEntries(t.Context(), &domain.Arrow{Namespace: after}, renamed)
+
+	assert.Equal(t, filepath.Join(renamed, "tool"), s.link(t, "tool"))
+}

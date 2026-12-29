@@ -41,6 +41,11 @@ func statuses() map[string]int {
 		apperrors.CodeCyclicDependency:     http.StatusConflict,
 		apperrors.CodeInvalidPairingCode:   http.StatusBadRequest,
 		apperrors.CodeUnauthorized:         http.StatusUnauthorized,
+		apperrors.CodeFolderInUse:          http.StatusUnprocessableEntity,
 		apperrors.CodeNoSurface:            http.StatusServiceUnavailable,
+
+		apperrors.CodeExtensionNotAccepted:   http.StatusUnprocessableEntity,
+		apperrors.CodeExtensionRemovalFailed: http.StatusUnprocessableEntity,
+		apperrors.CodeExtensionParentMissing: http.StatusUnprocessableEntity,
 	}
 }
