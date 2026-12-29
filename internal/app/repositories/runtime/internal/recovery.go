@@ -20,7 +20,7 @@ func RecoverTransients(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	w wizardPkg.Wizard,
 	hooks CatalogHooks,
-	tryAddDrain func(method string) (func(), bool),
+	tryAddDrain func(endsWithCore bool) (func(), bool),
 ) {
 	for _, ns := range collectRecoveryNamespaces(ctx, listArrows, listRuntimeAggregates) {
 		if preloadErr := axRuntime.Preload(ctx, ns.String()); preloadErr != nil {
@@ -38,8 +38,10 @@ func RecoverTransients(
 			recoverUnstopped(ctx, ns, hooks, w, axRuntime, tryAddDrain)
 		case domain.ArrowStateInstalling,
 			domain.ArrowStateUninstalling,
-			domain.ArrowStateUpdating,
-			domain.ArrowStateDraining:
+			domain.ArrowStateUpdating:
+			endLeftOver(ctx, w, rt)
+			sendRecoverInterrupted(ctx, ns, rt.State, axRuntime)
+		case domain.ArrowStateDraining:
 			sendRecoverInterrupted(ctx, ns, rt.State, axRuntime)
 		case domain.ArrowStateAbsent,
 			domain.ArrowStateReady,
@@ -90,18 +92,48 @@ func collectRecoveryNamespaces(
 	return out
 }
 
+func endLeftOver(
+	ctx context.Context,
+	w wizardPkg.Wizard,
+	rt domainRuntime.ArrowRuntime,
+) {
+	run := rt.Execution
+	if run == nil {
+		return
+	}
+	if err := w.EndProgram(ctx, rt.Ref, run.PID, run.StartedAt); err != nil {
+		slog.WarnContext(ctx, "crash recovery: a program was left running", "ns", rt.Ref, "from", rt.State, "err", err)
+	}
+}
+
+func endLeftBeside(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+	w wizardPkg.Wizard,
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
+) {
+	beside := rt.Execution.Beside
+	if beside == nil {
+		return
+	}
+	rt.Execution = beside
+	endLeftOver(ctx, w, rt)
+	sendEndExecution(ctx, axRuntime, rt.Ref.String(), beside.ID, domainRuntime.ExecutionOutcomeCancelled)
+}
+
 func recoverRunning(
 	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
 	hooks CatalogHooks,
 	w wizardPkg.Wizard,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	tryAddDrain func(method string) (func(), bool),
+	tryAddDrain func(endsWithCore bool) (func(), bool),
 ) {
 	if rt.Execution == nil {
 		sendRecoverInterrupted(ctx, rt.Ref, rt.State, axRuntime)
 		return
 	}
+	endLeftBeside(ctx, rt, w, axRuntime)
 	outlasting := context.WithoutCancel(ctx)
 	request := requestOf(rt)
 	exec := w.Resume(outlasting, request)
@@ -114,7 +146,7 @@ func recoverUnstopped(
 	hooks CatalogHooks,
 	w wizardPkg.Wizard,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	tryAddDrain func(method string) (func(), bool),
+	tryAddDrain func(endsWithCore bool) (func(), bool),
 ) {
 	rt, err := axRuntime.Get(ctx, ns.String())
 	if err != nil {

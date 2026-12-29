@@ -53,6 +53,7 @@ type assembleOptions struct {
 type RefuseFn func(
 	current *domainRuntime.ArrowRuntime,
 	availableIn []domain.ArrowState,
+	steps []domainStep.Step,
 ) error
 
 func WithRefusal(
@@ -136,7 +137,7 @@ func (a *assemblerService) Assemble(
 		return ResolvedExecution{}, err
 	}
 
-	refused := a.refusal(ctx, ns, o.refuse, availableIn)
+	refused := a.refusal(ctx, ns, o.refuse, availableIn, steps)
 	ports := a.netbridge
 	if refused != nil {
 		ports = nil
@@ -187,16 +188,17 @@ func (a *assemblerService) refusal(
 	ns domain.Namespace,
 	refuse RefuseFn,
 	availableIn []domain.ArrowState,
+	steps []domainStep.Step,
 ) error {
 	if refuse == nil {
 		return nil
 	}
 	row, err := a.axRuntime.Get(ctx, ns.String())
 	if errors.Is(err, asynxModels.ErrNotFound) {
-		return refuse(nil, availableIn)
+		return refuse(nil, availableIn, steps)
 	}
 	if err != nil {
 		return nil
 	}
-	return refuse(&row, availableIn)
+	return refuse(&row, availableIn, steps)
 }

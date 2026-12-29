@@ -87,11 +87,12 @@ func translateRun(
 		seen := map[int]string{}
 
 		res, err := lifecycle.Wait(ctx, events, op, previous, func(evt apidto.ArrowRuntimeDTO) {
-			if evt.ActiveRun == nil {
+			run := lifecycle.RunOf(evt, op)
+			if run == nil {
 				return
 			}
 
-			for _, s := range evt.ActiveRun.Steps {
+			for _, s := range run.Steps {
 				if seen[s.Index] == s.Status {
 					continue
 				}

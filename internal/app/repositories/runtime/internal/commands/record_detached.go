@@ -38,11 +38,24 @@ func (c RecordDetached) Validate(current *domainRuntime.ArrowRuntime) error {
 	return nil
 }
 
-func (c RecordDetached) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
+func (c RecordDetached) EmitEvent(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
 	return domainRuntime.ArrowRuntime{
 		Ref:        current.Ref,
 		State:      domain.ArrowStateDetached,
-		Execution:  nil,
+		Execution:  withoutSurface(current.Execution),
 		LastReturn: returnKeepingRun(current),
 	}
+}
+
+func withoutSurface(
+	run *domainRuntime.Execution,
+) *domainRuntime.Execution {
+	if run == nil {
+		return nil
+	}
+	left := *run
+	left.Surface = nil
+	return &left
 }

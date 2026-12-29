@@ -56,7 +56,11 @@ func startProgramCore(
 		method string,
 		_ map[string]string,
 	) (runtime.ResolvedExecution, error) {
-		return runtime.ResolvedExecution{WorkDir: home, Steps: steps[method]}, nil
+		resolved := runtime.ResolvedExecution{WorkDir: home, Steps: steps[method]}
+		if method == reload {
+			resolved.AvailableIn = []domain.ArrowState{domain.ArrowStateRunning}
+		}
+		return resolved, nil
 	}}
 	f := catToFuncs(&runtimeMocks.MockArrow{})
 	repository, err := runtime.NewTestable(

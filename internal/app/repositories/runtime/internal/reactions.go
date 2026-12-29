@@ -16,7 +16,7 @@ func RegisterReactions(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	hooks CatalogHooks,
 	w wizardPkg.Wizard,
-	tryAddDrain func(method string) (func(), bool),
+	tryAddDrain func(endsWithCore bool) (func(), bool),
 ) error {
 	if _, err := axRuntime.Subscribe(asynx.Topic("runtime.begun.*"), func(
 		ctx context.Context,
@@ -25,6 +25,14 @@ func RegisterReactions(
 		onBegun(ctx, evt, hooks, axRuntime, w, tryAddDrain)
 	}); err != nil {
 		return fmt.Errorf("runtime: runtime.begun subscription: %w", err)
+	}
+	if _, err := axRuntime.Subscribe(asynx.Topic("runtime.begun_beside.*"), func(
+		ctx context.Context,
+		evt asynxModels.Event[domainRuntime.ArrowRuntime],
+	) {
+		onBegunBeside(ctx, evt, hooks, axRuntime, w, tryAddDrain)
+	}); err != nil {
+		return fmt.Errorf("runtime: runtime.begun_beside subscription: %w", err)
 	}
 
 	return nil
@@ -36,7 +44,7 @@ func onBegun(
 	hooks CatalogHooks,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	w wizardPkg.Wizard,
-	tryAddDrain func(method string) (func(), bool),
+	tryAddDrain func(endsWithCore bool) (func(), bool),
 ) {
 	rt := evt.Aggregate
 	if rt.Execution == nil {
@@ -49,6 +57,41 @@ func onBegun(
 	request := requestOf(rt)
 	exec := w.Start(context.WithoutCancel(ctx), request)
 	superviseInBackground(context.WithoutCancel(ctx), exec, request, rt.Execution.ID, hooks, w, axRuntime, tryAddDrain)
+}
+
+func onBegunBeside(
+	ctx context.Context,
+	evt asynxModels.Event[domainRuntime.ArrowRuntime],
+	hooks CatalogHooks,
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
+	w wizardPkg.Wizard,
+	tryAddDrain func(endsWithCore bool) (func(), bool),
+) {
+	run := evt.Aggregate.Execution
+	if w == nil || run == nil || run.Beside == nil {
+		return
+	}
+	outlasting := context.WithoutCancel(ctx)
+	request := requestBeside(evt.Aggregate)
+	exec := w.Start(outlasting, request)
+	superviseInBackground(outlasting, exec, request, run.Beside.ID, hooks, w, axRuntime, tryAddDrain)
+}
+
+func requestBeside(
+	rt domainRuntime.ArrowRuntime,
+) wizardPkg.RunRequest {
+	arrow, beside := rt.Execution, rt.Execution.Beside
+	return wizardPkg.RunRequest{
+		ID:        beside.ID,
+		Beside:    arrow.ID,
+		Namespace: rt.Ref,
+		Method:    beside.Method,
+		Steps:     stepsFromProgress(beside.Steps),
+		Variables: beside.Variables,
+		WorkDir:   beside.WorkDir,
+		PID:       arrow.PID,
+		StartedAt: arrow.StartedAt,
+	}
 }
 
 func requestOf(
@@ -84,9 +127,9 @@ func superviseInBackground(
 	hooks CatalogHooks,
 	w wizardPkg.Wizard,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	tryAddDrain func(method string) (func(), bool),
+	tryAddDrain func(endsWithCore bool) (func(), bool),
 ) {
-	done, ok := tryAddDrain(request.Method)
+	done, ok := tryAddDrain(wizardPkg.IsOneShotMethod(request.Method) || request.Beside != "")
 	if !ok {
 		return
 	}
