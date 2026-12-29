@@ -168,7 +168,7 @@ func settledBySilence(
 		ctx, cancel := context.WithTimeout(t.Context(), caller)
 		defer cancel()
 		began := time.Now()
-		err = exposure.New(silent.open).Settle(ctx, game, nil)
+		err = exposure.New(silent.open).Settle(ctx, game)
 		waited = time.Since(began)
 	})
 	return waited, err
@@ -180,8 +180,8 @@ func TestSettle_AsksAgainForTheSame_AndAPortNeverFailsARun(
 	var told []opened
 	e := exposure.New(recording(&told, errors.New("disk")))
 
-	require.NoError(t, e.Settle(t.Context(), game, nil))
-	require.NoError(t, e.Settle(t.Context(), game, nil))
+	require.NoError(t, e.Settle(t.Context(), game))
+	require.NoError(t, e.Settle(t.Context(), game))
 
 	assert.Equal(t, []opened{{owner: game}, {owner: game}}, told)
 }
@@ -273,7 +273,7 @@ func TestSettle_SaysThatItsTurnDidNotCome(
 		e.Expose(t.Context(), game, nil)
 		synctest.Wait()
 
-		require.NoError(t, e.Settle(t.Context(), game, nil))
+		require.NoError(t, e.Settle(t.Context(), game))
 
 		assert.Equal(t, 1, strings.Count(logged.String(), "netbridge: ports not settled"), logged.String())
 		close(stubborn.letGo)

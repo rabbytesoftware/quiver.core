@@ -23,6 +23,12 @@ import (
 const sendAttempts = 5
 
 type Launch interface {
+	InTurn(
+		ctx context.Context,
+		ns domain.Namespace,
+		stage string,
+		do func() error,
+	) error
 	Prepare(
 		ctx context.Context,
 		order domainRuntime.RunOrder,
@@ -92,25 +98,25 @@ func New(
 	return &launch{axRuntime: axRuntime, assembler: asm, runtimeOf: runtimeOf, turns: turn.New[domain.Namespace]()}
 }
 
-func (l *launch) inTurn(
+func (l *launch) InTurn(
 	ctx context.Context,
 	ns domain.Namespace,
 	stage string,
-	begin func() error,
+	do func() error,
 ) error {
 	done, err := l.turns.Take(ctx, ns)
 	if err != nil {
 		return fmt.Errorf("%s: %w", stage, err)
 	}
 	defer done()
-	return begin()
+	return do()
 }
 
 func (l *launch) Prepare(
 	ctx context.Context,
 	order domainRuntime.RunOrder,
 ) error {
-	return l.inTurn(ctx, order.Namespace, "prepare "+methodOp(order.Method), func() error { return l.prepare(ctx, order) })
+	return l.InTurn(ctx, order.Namespace, "prepare "+methodOp(order.Method), func() error { return l.prepare(ctx, order) })
 }
 
 func (l *launch) prepare(
@@ -137,7 +143,7 @@ func (l *launch) BeginInstall(
 	ns domain.Namespace,
 	vars map[string]string,
 ) error {
-	return l.inTurn(ctx, ns, "begin install", func() error { return l.install(ctx, ns, vars) })
+	return l.InTurn(ctx, ns, "begin install", func() error { return l.install(ctx, ns, vars) })
 }
 
 func (l *launch) install(
@@ -165,7 +171,7 @@ func (l *launch) BeginExecution(
 	method string,
 	vars map[string]string,
 ) error {
-	return l.inTurn(ctx, ns, "begin execution", func() error { return l.execute(ctx, ns, method, vars) })
+	return l.InTurn(ctx, ns, "begin execution", func() error { return l.execute(ctx, ns, method, vars) })
 }
 
 func (l *launch) execute(
@@ -188,7 +194,7 @@ func (l *launch) ReserveExecution(
 	method string,
 	vars map[string]string,
 ) error {
-	return l.inTurn(ctx, ns, "reserve execution", func() error { return l.reserveExecution(ctx, ns, method, vars) })
+	return l.InTurn(ctx, ns, "reserve execution", func() error { return l.reserveExecution(ctx, ns, method, vars) })
 }
 
 func (l *launch) reserveExecution(
@@ -208,7 +214,7 @@ func (l *launch) BeginService(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	return l.inTurn(ctx, ns, "begin service", func() error { return l.serve(ctx, ns) })
+	return l.InTurn(ctx, ns, "begin service", func() error { return l.serve(ctx, ns) })
 }
 
 func (l *launch) serve(
@@ -271,7 +277,7 @@ func (l *launch) BeginUninstall(
 	ns domain.Namespace,
 	vars map[string]string,
 ) error {
-	return l.inTurn(ctx, ns, "begin uninstall", func() error { return l.uninstall(ctx, ns, vars) })
+	return l.InTurn(ctx, ns, "begin uninstall", func() error { return l.uninstall(ctx, ns, vars) })
 }
 
 func (l *launch) uninstall(
@@ -299,7 +305,7 @@ func (l *launch) BeginUpdate(
 	vars map[string]string,
 	targetRef string,
 ) error {
-	return l.inTurn(ctx, ns, "begin update", func() error { return l.update(ctx, ns, vars, targetRef) })
+	return l.InTurn(ctx, ns, "begin update", func() error { return l.update(ctx, ns, vars, targetRef) })
 }
 
 func (l *launch) update(

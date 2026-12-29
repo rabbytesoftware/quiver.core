@@ -322,7 +322,8 @@ func followsTheLastOne(
 	f.Netbridge.Expose(t.Context(), game, []string{"GAME_PORT"})
 	synctest.Wait()
 	assert.Equal(t, []string{asksOpen(free[0])}, f.router.Asked())
-	require.NoError(t, f.Settle(t.Context(), game, nil))
+	f.Netbridge.Expose(t.Context(), game, nil)
+	require.NoError(t, f.Settle(t.Context(), game))
 	assert.Equal(t, []string{asksClose(free[0])}, f.router.Asked())
 
 	require.NoError(t, f.Release(t.Context(), game))

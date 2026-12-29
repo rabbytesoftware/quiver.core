@@ -26,7 +26,6 @@ type Exposure interface {
 	Settle(
 		ctx context.Context,
 		owner string,
-		names []string,
 	) error
 	Forget(
 		owner string,
@@ -68,9 +67,7 @@ func (e *exposure) Expose(
 func (e *exposure) Settle(
 	ctx context.Context,
 	owner string,
-	names []string,
 ) error {
-	e.want(owner, names)
 	answered, cancel := context.WithTimeout(ctx, answerTimeout)
 	defer cancel()
 	e.settle(answered, owner)

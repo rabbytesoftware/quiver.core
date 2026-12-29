@@ -41,7 +41,6 @@ type Netbridge interface {
 	Settle(
 		ctx context.Context,
 		owner string,
-		names []string,
 	) error
 	Release(
 		ctx context.Context,
@@ -99,9 +98,8 @@ func (n *netbridgeService) Expose(
 func (n *netbridgeService) Settle(
 	ctx context.Context,
 	owner string,
-	names []string,
 ) error {
-	return n.exposure.Settle(ctx, owner, names)
+	return n.exposure.Settle(ctx, owner)
 }
 
 func (n *netbridgeService) Forwards() bool {

@@ -18,7 +18,7 @@ func (l *launch) BeginStop(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	return l.inTurn(ctx, ns, "begin stop", func() error { return l.stop(ctx, ns) })
+	return l.InTurn(ctx, ns, "begin stop", func() error { return l.stop(ctx, ns) })
 }
 
 func (l *launch) stop(

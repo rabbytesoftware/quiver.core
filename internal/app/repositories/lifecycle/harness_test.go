@@ -36,11 +36,10 @@ func newSlowRouter() *slowRouter {
 func (s *slowRouter) Settle(
 	ctx context.Context,
 	owner string,
-	names []string,
 ) error {
 	<-s.answers
 	s.isClosed.Store(true)
-	return s.Netbridge.Settle(ctx, owner, names)
+	return s.Netbridge.Settle(ctx, owner)
 }
 
 func (s *slowRouter) Reserve(

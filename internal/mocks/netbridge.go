@@ -108,12 +108,10 @@ func (m *Netbridge) Expose(
 }
 
 func (m *Netbridge) Settle(
-	ctx context.Context,
+	_ context.Context,
 	owner string,
-	names []string,
 ) error {
-	m.record(fmt.Sprintf("settle %s %v", owner, names))
-	m.Expose(ctx, owner, names)
+	m.record(fmt.Sprintf("settle %s %v", owner, m.wantedBy(owner)))
 	return m.SettleErr
 }
 
@@ -129,6 +127,14 @@ func (m *Netbridge) expose(
 	before, isKnown := m.exposed[owner]
 	m.exposed[owner] = slices.Clone(names)
 	return !isKnown || !slices.Equal(before, names)
+}
+
+func (m *Netbridge) wantedBy(
+	owner string,
+) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.exposed[owner]
 }
 
 func (m *Netbridge) Open(

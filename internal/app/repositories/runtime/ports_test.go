@@ -61,9 +61,18 @@ func hostServer(
 	nb *mocks.Netbridge,
 ) *serverHost {
 	t.Helper()
+	return hostServerOver(t, nb, newTestAsynxRuntime(t))
+}
+
+func hostServerOver(
+	t *testing.T,
+	nb *mocks.Netbridge,
+	runtimes asynx.Asynx[domainRuntime.ArrowRuntime],
+) *serverHost {
+	t.Helper()
 	h := &serverHost{
 		arrow:    serverArrow(),
-		runtimes: newTestAsynxRuntime(t),
+		runtimes: runtimes,
 		nb:       nb,
 		exposed:  make(chan []string, 64),
 		runs:     make(chan *mocks.LiveExecution, 64),
@@ -409,6 +418,7 @@ func TestBegin_GivesUpWithItsCallerBeforeItsTurn(
 		"reserve":   func() error { return repo.ReserveExecution(over, testNs(), domain.MethodExecute, nil) },
 		"prepare":   func() error { return repo.Prepare(over, domainRuntime.RunOrder{Namespace: testNs()}) },
 		"service":   func() error { return repo.BeginService(over, testNs()) },
+		"settle":    func() error { return repo.SettlePorts(over, testNs()) },
 		"stop":      func() error { return repo.BeginStop(over, testNs()) },
 		"uninstall": func() error { return repo.BeginUninstall(over, testNs(), nil) },
 		"update":    func() error { return repo.BeginUpdate(over, testNs(), nil, "") },

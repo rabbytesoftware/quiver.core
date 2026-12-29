@@ -385,6 +385,20 @@ func (s *runtimeRepository) SettlePorts(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
+	err := s.InTurn(ctx, ns, "settle ports", func() error {
+		s.tellPorts(ctx, ns)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return s.netbridge.Settle(ctx, ns.String())
+}
+
+func (s *runtimeRepository) tellPorts(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
 	row, err := s.GetRuntime(ctx, ns)
 	if err != nil {
 		slog.WarnContext(ctx, "runtime: the arrow's state is unreadable, so its ports are closed", "ns", ns, "err", err)
@@ -392,7 +406,7 @@ func (s *runtimeRepository) SettlePorts(
 	if row == nil {
 		row = &domainRuntime.ArrowRuntime{}
 	}
-	return s.netbridge.Settle(ctx, ns.String(), row.Ports())
+	s.rowSaved(ctx, ns, *row)
 }
 
 func (s *runtimeRepository) rowSaved(

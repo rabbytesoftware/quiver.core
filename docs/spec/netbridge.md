@@ -28,7 +28,7 @@ Defined in `netbridge.go`:
 | `Reserve(ctx, PortOrder) (numbers, error)` | Gives the ports of an order their numbers, and answers with the number of every declared port the owner holds, by name. Which ports are asked for, which keep their number and which may move is decided here (§5). When a number a person gave, or the one a name keeps, can't be had, the whole call is refused with a `PortTakenError` before anything has changed. The router isn't asked. Any other request that fails doesn't stop the rest: it ends the call only when a `required` port is left without a number, and is logged otherwise. |
 | `Preview(ctx, PortOrder) (numbers, error)` | What `Reserve` would answer. It changes no reservation. The numbers a person gave are checked, except that one the owner holds isn't tried: the program that listens on it may be the owner's own. |
 | `Expose(ctx, owner, names)` | Makes the open ports of the owner exactly the ones named: opens those, closes the rest. It replaces what was wanted for the owner before, so the last one wins. It returns at once; the work goes on in the background, for one owner one at a time, and owners don't wait for each other. Naming the same again asks nothing. An empty list closes everything. The router is asked to close all of them at once, so one that has vanished is waited for only once, and then to open one after another. |
-| `Settle(ctx, owner, names) error` | The same, but it returns when the router has answered, after 30 seconds at most, or when its context ends. Only the last is an error. |
+| `Settle(ctx, owner) error` | Waits until the router has answered for what is wanted for the owner, for 30 seconds at most, or until its context ends. Only the last is an error. |
 | `Release(ctx, owner) error` | Gives up every port of the owner. The ones that are open are closed afterwards; the caller doesn't wait for the router. |
 | `Forwards() bool` | Whether this Quiver opens ports at all (`netbridge.enabled`). |
 | `Start(ctx)` | Starts asking the router again for every open port (§7). `engine.Container.Start` calls it. Starting twice is one renewal; it goes on after `ctx` has ended, until `Shutdown`. |
@@ -241,7 +241,7 @@ The aggregate is keyed by the number. Every command snapshots. `DeallocatePort` 
 | Uninstall | Nothing: the numbers stay with the arrow, so a reinstall gets the same ones. |
 | The runtime is forgotten (Reset, or the arrow is removed) | `Release`. When it fails the runtime isn't forgotten, so it can be tried again. |
 
-A start never waits for a router. Assembling and beginning a run take one turn per arrow, so a second start can't move the reservation between the two. The router is always asked beside the run, except for the wait of an update, and a router that is slow or gone delays neither a start nor Core's own start.
+A start never waits for a router. Assembling and beginning a run take one turn per arrow, so a second start can't move the reservation between the two. An update tells the ports of the stopped arrow in that turn too, so no run begins between the look at the row and the telling; it waits for the router after its turn. The router is always asked beside the run, except for the wait of an update, and a router that is slow or gone delays neither a start nor Core's own start.
 
 ---
 
