@@ -148,14 +148,9 @@ jobs:
         version: v2.12.1
         args: ./...
     
-    - name: Install gosec
-      run: go install github.com/securego/gosec/v2/cmd/gosec@latest
-        
-    - name: Run security scan with gosec
-      run: |
-        gosec -fmt=json -out=gosec-results.json -no-fail ./...
-        gosec ./...
-    
+    - name: Run security checks
+      run: make security GOSEC_ARGS="-fmt=json -out=gosec-results.json -stdout -verbose=text"
+
     - name: Upload security scan results
       if: always()
       uses: actions/upload-artifact@v7

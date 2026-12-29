@@ -95,6 +95,11 @@ type Vault interface {
 		q IndexQuery,
 	) ([]IndexRow, error)
 
+	FindStars(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*int, error)
+
 	// ForgetArrow drops every indexed ref under a namespace. The cached
 	// manifest files are left alone.
 	ForgetArrow(

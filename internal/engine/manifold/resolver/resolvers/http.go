@@ -12,11 +12,9 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/hosts"
 )
 
-// httpFetcher reads a manifest over HTTP from wherever its host serves raw
-// files. Which URL that is, and which refs to fall back on, are the host's
-// answers: this fetcher only decides which of them to try and what a 404 means.
 type httpFetcher struct {
 	hosts hosts.Lookup
+	waits waits
 }
 
 func NewHTTP(
@@ -34,10 +32,6 @@ func (h *httpFetcher) CanResolve(
 	return ok
 }
 
-// Fetch is a mechanical wrap around fetchBranches, unchanged internally: an
-// HTTP fetch is cheap (no clone), so there is no per-clone cost to save by
-// restructuring it the way the git fetcher's Fetch is. It simply tries each
-// candidate filename in turn, returning as soon as one succeeds.
 func (h *httpFetcher) Fetch(
 	ctx context.Context,
 	namespace domain.Namespace,
@@ -49,97 +43,109 @@ func (h *httpFetcher) Fetch(
 		return nil, "", fmt.Errorf("%w: no host serves %s", ErrNotFound, namespace.Domain())
 	}
 
-	branches := host.DefaultBranches()
-	if ref := namespace.Ref(); ref != "" {
-		branches = []string{ref}
-	}
-
-	var failure error
-	lastErr := fmt.Errorf("%w: no candidate filenames given", ErrNotFound)
+	absence := fmt.Errorf("%w: no candidate filenames given", ErrNotFound)
 	for _, filePath := range filePaths {
-		data, err := h.fetchBranches(ctx, host, namespace, filePath, branches, timeout)
+		data, err := h.fetchBranches(ctx, host, namespace, filePath, timeout)
 		if err == nil {
 			return data, filePath, nil
 		}
-		if failure == nil && !errors.Is(err, ErrNotFound) {
-			failure = err
+		if !errors.Is(err, ErrNotFound) {
+			return nil, "", err
 		}
-		lastErr = err
-	}
-	if failure != nil {
-		return nil, "", failure
+		absence = err
 	}
 	if namespace.Ref() == "" || len(filePaths) == 0 {
-		return nil, "", lastErr
+		return nil, "", absence
 	}
-	return nil, "", fmt.Errorf("%w: %v", ErrAbsentAtRef, lastErr)
+	return nil, "", fmt.Errorf("%w: %w", ErrAbsentAtRef, absence)
 }
 
-// fetchBranches walks the candidate branches in order. Only a 404 is evidence
-// that a branch does not carry the file, so any other failure aborts instead of
-// masking itself as a missing branch.
 func (h *httpFetcher) fetchBranches(
 	ctx context.Context,
 	host hosts.Host,
 	namespace domain.Namespace,
 	filePath string,
-	branches []string,
 	timeout time.Duration,
 ) ([]byte, error) {
-	var lastErr error
-
-	for _, branch := range branches {
-		rawURL, err := host.RawFileURL(namespace, branch, filePath)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrFetchFailed, err)
-		}
-
-		data, err := fetchHTTP(ctx, rawURL, timeout)
-		if err == nil {
-			return data, nil
-		}
+	absence := fmt.Errorf("%w: %s has no candidate branch", ErrNotFound, namespace.Domain())
+	for _, branch := range branchesOf(host, namespace) {
+		data, err := h.fetchRawFile(ctx, host, namespace, branch, filePath, timeout)
 		if !errors.Is(err, ErrNotFound) {
-			return nil, err
+			return data, err
 		}
-		lastErr = err
+		absence = err
 	}
+	return nil, absence
+}
 
-	if lastErr != nil {
-		return nil, lastErr
+func branchesOf(
+	host hosts.Host,
+	namespace domain.Namespace,
+) []string {
+	if ref := namespace.Ref(); ref != "" {
+		return []string{ref}
 	}
-	return nil, fmt.Errorf("%w: %s has no candidate branch", ErrNotFound, namespace.Domain())
+	return host.DefaultBranches()
+}
+
+func (h *httpFetcher) fetchRawFile(
+	ctx context.Context,
+	host hosts.Host,
+	namespace domain.Namespace,
+	branch string,
+	filePath string,
+	timeout time.Duration,
+) ([]byte, error) {
+	rawURL, err := host.RawFileURL(namespace, branch, filePath)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrFetchFailed, err)
+	}
+	if err := h.waits.stillAsked(rawURL, time.Now()); err != nil {
+		return nil, err
+	}
+	data, err := fetchHTTP(ctx, rawURL, timeout)
+	h.waits.note(rawURL, err, time.Now())
+	return data, err
 }
 
 func fetchHTTP(
 	ctx context.Context,
 	rawURL string,
 	timeout time.Duration,
-) ([]byte, error) {
+) (data []byte, err error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("%w: build request: %v", ErrFetchFailed, err)
+		return nil, fmt.Errorf("%w: build request: %w", ErrFetchFailed, err)
 	}
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%w: GET %s: %v", ErrFetchFailed, rawURL, err)
+		return nil, fmt.Errorf("%w: GET %s: %w", ErrFetchFailed, rawURL, err)
 	}
-	defer resp.Body.Close() //nolint:errcheck
+	defer func() { err = errors.Join(err, resp.Body.Close()) }()
 
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, fmt.Errorf("%w: %s", ErrNotFound, rawURL)
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("%w: HTTP %d: %s", ErrFetchFailed, resp.StatusCode, rawURL)
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return nil, refusal(resp, rawURL)
 	}
+	return manifestOf(resp.Body, rawURL)
+}
 
-	data, err := io.ReadAll(resp.Body)
+func manifestOf(
+	body io.Reader,
+	rawURL string,
+) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(body, manifestLimit+1))
 	if err != nil {
-		return nil, fmt.Errorf("%w: read body: %v", ErrFetchFailed, err)
+		return nil, fmt.Errorf("%w: read body: %w", ErrFetchFailed, err)
 	}
-
+	if len(data) > manifestLimit {
+		return nil, fmt.Errorf("%w: %s: %d bytes at most", ErrManifestTooLarge, rawURL, manifestLimit)
+	}
 	return data, nil
 }

@@ -1,0 +1,59 @@
+{
+  "namespace": "github.com/acme/collection",
+  "name": "Acme",
+  "description": "Everything Acme makes",
+  "url": "https://acme.example",
+  "maintainers": [
+    "acme"
+  ],
+  "tags": [
+    "acme"
+  ],
+  "media": {},
+  "arrows": [
+    {
+      "namespace": "github.com/char2cs/crowbar@stable",
+      "resolved": true,
+      "name": "Crowbar",
+      "description": "Many coding agents, one window",
+      "media": {
+        "icon": "",
+        "banner": ""
+      },
+      "origin": "declared"
+    },
+    {
+      "namespace": "github.com/acme/crowbar-jira@stable",
+      "resolved": true,
+      "name": "Jira",
+      "description": "Jira issues beside every chat",
+      "media": {
+        "icon": "",
+        "banner": ""
+      },
+      "origin": "declared"
+    },
+    {
+      "namespace": "github.com/acme/found@stable",
+      "resolved": true,
+      "name": "Found",
+      "description": "Has no manifest of its own",
+      "media": {
+        "icon": "",
+        "banner": ""
+      },
+      "origin": "inferred",
+      "confidence": "medium",
+      "host_confidence": "high"
+    },
+    {
+      "namespace": "github.com/acme/gone@stable",
+      "resolved": false,
+      "media": {
+        "icon": "",
+        "banner": ""
+      }
+    }
+  ],
+  "followed": true
+}

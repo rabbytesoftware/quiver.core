@@ -2,7 +2,6 @@ package arrow
 
 import (
 	"context"
-	"log/slog"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
@@ -28,24 +27,5 @@ func WithVersionOutdatedSync(
 ) Option {
 	return func(o *options) {
 		o.versionOutdatedSync = fn
-	}
-}
-
-// syncVersionOutdated pushes the drift answer onto the runtime aggregate. The
-// error is logged rather than returned because runVersionCheck has no caller
-// to return it to, and because losing this write is recoverable: the sync is
-// unconditional, so the next check reconciles whatever this one could not.
-func (s *arrowService) syncVersionOutdated(
-	ctx context.Context,
-	ns domain.Namespace,
-	outdated bool,
-) {
-	if s.versionOutdatedSync == nil {
-		return
-	}
-
-	if err := s.versionOutdatedSync(ctx, ns, outdated); err != nil {
-		slog.WarnContext(ctx, "arrow version check: sync runtime state",
-			"ns", ns, "outdated", outdated, "err", err)
 	}
 }

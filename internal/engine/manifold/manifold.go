@@ -23,6 +23,8 @@ import (
 // Given a namespace it fetches the YAML manifest, validates and parses it,
 // then validates the result with business rules.
 type Manifold interface {
+	HostReader
+
 	// ResolveArrow fetches and validates an ArrowManifest for the given namespace.
 	// The returned aggregate includes compiled OS-specific targets in manifest.Targets.
 	// Also returns the raw manifest bytes and the filename it was resolved from.
@@ -94,13 +96,6 @@ type Manifold interface {
 		ns domain.Namespace,
 	) (domain.RefSnapshot, error)
 
-	// ResolveArrowAtCommit fetches ns's manifest at commit, the commit ref
-	// resolved to, and returns it stamped with ns itself. Raw-file hosts serve
-	// a commit SHA as a ref; the clone path only checks out tags and branches,
-	// so when the fetch at the commit fails it falls back to ref — never to
-	// ns's own selector, which need not name a git ref at all — and the caller
-	// verifies the commit afterwards. A manifest that fetched but is invalid
-	// never falls back.
 	ResolveArrowAtCommit(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -196,7 +191,7 @@ func newManifold(
 	}
 
 	return withOptions(&manifold{
-		rsv:       resolver.New(fetchTimeout, lookup),
+		rsv:       resolver.New(fetchTimeout, lookup, ""),
 		trs:       translator.NewTranslator(),
 		cmp:       compiler.New(),
 		rls:       ruleset.New(),
@@ -423,10 +418,23 @@ func (m *manifold) ResolveArrowAtCommit(
 	ref string,
 	commit string,
 ) (*domain.Arrow, []byte, string, error) {
-	arrow, raw, filename, err := m.ResolveArrow(ctx, ns.WithRef(commit))
-	fallBack := ref != "" && ref != commit && !errors.Is(err, ErrInvalidManifest)
+	return arrowAtCommit(ctx, ns, ref, commit, m.ResolveArrow)
+}
+
+func arrowAtCommit(
+	ctx context.Context,
+	ns domain.Namespace,
+	ref string,
+	commit string,
+	resolve func(
+		ctx context.Context,
+		namespace domain.Namespace,
+	) (*domain.Arrow, []byte, string, error),
+) (*domain.Arrow, []byte, string, error) {
+	arrow, raw, filename, err := resolve(ctx, ns.WithRef(commit))
+	fallBack := ref != "" && ref != commit && !isFinal(err)
 	if err != nil && fallBack {
-		arrow, raw, filename, err = m.ResolveArrow(ctx, ns.WithRef(ref))
+		arrow, raw, filename, err = resolve(ctx, ns.WithRef(ref))
 	}
 	if err != nil {
 		return nil, nil, "", fmt.Errorf("manifold: resolve arrow %s at %s (commit %s): %w", ns, ref, commit, err)

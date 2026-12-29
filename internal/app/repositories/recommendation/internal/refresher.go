@@ -83,7 +83,7 @@ func (r *refresher) refreshShelf(
 	ctx context.Context,
 	shelf Shelf,
 ) (bool, error) {
-	found, err := r.browse(ctx, shelf)
+	found, isBusy, err := r.browse(ctx, shelf)
 	if err != nil {
 		return false, fmt.Errorf("recommendation: refresh shelf %s: %w", shelf.ID, err)
 	}
@@ -91,6 +91,10 @@ func (r *refresher) refreshShelf(
 	previous, err := r.cfg.Store.Snapshot(ctx, shelf.ID)
 	if err != nil {
 		return false, fmt.Errorf("recommendation: refresh shelf %s: %w", shelf.ID, err)
+	}
+
+	if isBusy && len(previous.Entries) > 0 {
+		return false, nil
 	}
 
 	entries := padded(found, previous.Entries, r.cfg.MinEntries)
@@ -109,20 +113,20 @@ func (r *refresher) refreshShelf(
 func (r *refresher) browse(
 	ctx context.Context,
 	shelf Shelf,
-) ([]store.Entry, error) {
+) (entries []store.Entry, isBusy bool, err error) {
 	var collected results
 
 	outcome, err := r.cfg.Browser.Browse(ctx, request(shelf, r.cfg.Budget), collected.add)
 	if err != nil {
-		return nil, fmt.Errorf("browse: %w", err)
+		return nil, false, fmt.Errorf("browse: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("browse: %w", err)
+		return nil, false, fmt.Errorf("browse: %w", err)
 	}
 	if noneAnswered(outcome) {
-		return nil, errors.New("browse: no provider answered")
+		return nil, false, errors.New("browse: no provider answered")
 	}
-	return collected.ordered(outcome.Order, shelf.Limit), nil
+	return collected.ordered(outcome.Order, shelf.Limit), outcome.IsBusy, nil
 }
 
 func request(

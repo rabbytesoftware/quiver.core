@@ -166,3 +166,23 @@ func TestFetcher_TheFetchTimeoutGovernsThroughTheContext(t *testing.T) {
 		})
 	}
 }
+
+func TestFetcher_Document_HostThatAsksToWait(
+	t *testing.T,
+) {
+	server := httptest.NewServer(http.HandlerFunc(func(
+		w http.ResponseWriter,
+		_ *http.Request,
+	) {
+		w.Header().Set("Retry-After", "40")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(server.Close)
+
+	_, err := fetcher{timeout: time.Hour}.document(context.Background(), server.URL)
+
+	var busy *resolver.HostBusyError
+	require.ErrorAs(t, err, &busy)
+	assert.Equal(t, 40*time.Second, busy.RetryAfter)
+	assert.ErrorIs(t, err, resolver.ErrFetchFailed)
+}

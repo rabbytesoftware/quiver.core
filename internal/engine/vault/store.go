@@ -357,6 +357,17 @@ func (s *store) SearchArrows(
 	return rows, nil
 }
 
+func (s *store) FindStars(
+	_ context.Context,
+	ns domain.Namespace,
+) (stars *int, err error) {
+	err = s.withIndex(func(i *index) error {
+		stars, err = i.findStars(ns, s.clock())
+		return err
+	})
+	return stars, err
+}
+
 func (s *store) ForgetArrow(
 	_ context.Context,
 	ns domain.Namespace,
