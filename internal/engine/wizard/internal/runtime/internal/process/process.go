@@ -3,13 +3,13 @@ package process
 import (
 	"context"
 
-	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 )
 
 type Process interface {
 	ID() string
 	PID() int
+	StartedAt() string
 	Status() models.Status
 	Done() <-chan struct{}
 
@@ -32,14 +32,6 @@ func New(
 	config *models.Config,
 ) (Process, error) {
 	return newProcess(ctx, config)
-}
-
-func SignalPID(
-	ctx context.Context,
-	pid int,
-	sig domainstep.SignalKind,
-) error {
-	return signalPID(ctx, pid, sig)
 }
 
 // IsAlive reports whether a process with the given PID is currently running.

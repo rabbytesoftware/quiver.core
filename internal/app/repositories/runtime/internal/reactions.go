@@ -53,6 +53,7 @@ func onBegun(
 		Variables: rt.Execution.Variables,
 		WorkDir:   rt.Execution.WorkDir,
 		PID:       rt.Execution.PID,
+		StartedAt: rt.Execution.StartedAt,
 	}
 	exec := w.Start(context.WithoutCancel(ctx), request)
 

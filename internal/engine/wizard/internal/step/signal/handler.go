@@ -16,14 +16,10 @@ var (
 	ErrInvalidSignal = errors.New("signal: invalid signal kind")
 )
 
-type handler struct {
-	rt runtime.Runtime
-}
+type handler struct{}
 
-func NewHandler(
-	rt runtime.Runtime,
-) wizstep.Handler[domainstep.SignalStep] {
-	return &handler{rt: rt}
+func NewHandler() wizstep.Handler[domainstep.SignalStep] {
+	return &handler{}
 }
 
 func (h *handler) Execute(
@@ -44,11 +40,11 @@ func (h *handler) Execute(
 		defer cancel()
 	}
 
-	if req.PID <= 0 {
+	if req.Program == nil {
 		return ErrNoProcess
 	}
 
-	if err := h.rt.SignalPID(stepCtx, req.PID, sig); err != nil {
+	if err := req.Program.Signal(stepCtx, sig); err != nil {
 		if errors.Is(err, runtime.ErrInvalidSignal) {
 			return ErrInvalidSignal
 		}

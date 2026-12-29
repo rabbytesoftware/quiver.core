@@ -154,16 +154,17 @@ func TestRuntime_Signal_Invalid(t *testing.T) {
 	}
 }
 
-func TestRuntime_SignalPID_InvalidPID(t *testing.T) {
+func TestRuntime_Take_InvalidPID(
+	t *testing.T,
+) {
 	rt, err := New()
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
 
-	// PID -1 is always invalid; expect an error.
-	err = rt.SignalPID(context.Background(), -1, domainstep.SignalKindGraceful)
-	if err == nil {
-		t.Error("SignalPID(-1) expected error, got nil")
+	_, err = rt.Take(context.Background(), -1, "")
+	if !errors.Is(err, ErrProgramGone) {
+		t.Errorf("Take(-1) error = %v, want ErrProgramGone", err)
 	}
 }
 

@@ -58,7 +58,7 @@ func drainEvents(
 		case wizardPkg.EventKindStepFailed:
 			report.superseded = sendStep(ctx, axRuntime, ns, executionID, evt.StepIndex, domainRuntime.StepStatusFailed, evt.Err, "")
 		case wizardPkg.EventKindPID:
-			report.superseded = sendPID(ctx, axRuntime, ns, executionID, evt.PID)
+			report.superseded = sendPID(ctx, axRuntime, ns, executionID, evt.PID, evt.StartedAt)
 		case wizardPkg.EventKindSurface:
 			if evt.Surface == nil {
 				continue
@@ -174,18 +174,19 @@ func sendStep(
 	return false
 }
 
-// sendPID reports whether the aggregate has moved on to another execution.
 func sendPID(
 	ctx context.Context,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	ns string,
 	executionID string,
 	pid int,
+	startedAt string,
 ) bool {
 	err := sendRetryingConflicts(ctx, axRuntime, runtimecmds.RecordPID{
 		Namespace:   domain.Namespace(ns),
 		ExecutionID: executionID,
 		PID:         pid,
+		StartedAt:   startedAt,
 	})
 	if err == nil {
 		return false

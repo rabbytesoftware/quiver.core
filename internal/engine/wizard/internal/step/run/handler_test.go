@@ -336,12 +336,12 @@ func (r *capturingRuntime) Start(
 	return nil, errors.New("captured")
 }
 
-func (r *capturingRuntime) SignalPID(
+func (r *capturingRuntime) Take(
 	_ context.Context,
 	_ int,
-	_ domainstep.SignalKind,
-) error {
-	return nil
+	_ string,
+) (runtime.Program, error) {
+	return nil, runtime.ErrProgramGone
 }
 
 func (r *capturingRuntime) ProcessAlive(_ int) bool { return false }
@@ -396,12 +396,12 @@ func (r errRuntime) Start(
 	return nil, r.err
 }
 
-func (r errRuntime) SignalPID(
+func (r errRuntime) Take(
 	_ context.Context,
 	_ int,
-	_ domainstep.SignalKind,
-) error {
-	return nil
+	_ string,
+) (runtime.Program, error) {
+	return nil, runtime.ErrProgramGone
 }
 
 func (r errRuntime) ProcessAlive(_ int) bool { return false }

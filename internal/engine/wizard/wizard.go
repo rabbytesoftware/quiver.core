@@ -177,7 +177,7 @@ func New(
 
 	adapt(w.dispatch, domainstep.StepTypeRun, steprun.NewHandler(rt))
 	adapt(w.dispatch, domainstep.StepTypeFetch, stepdownload.NewHandler())
-	adapt(w.dispatch, domainstep.StepTypeSignal, stepsignal.NewHandler(rt))
+	adapt(w.dispatch, domainstep.StepTypeSignal, stepsignal.NewHandler())
 	adapt(w.dispatch, domainstep.StepTypeDependencies, stepdeps.NewHandler(depExec))
 	adapt(w.dispatch, domainstep.StepTypeExtract, stepextract.NewHandler(extractMaxBytes))
 	adapt(w.dispatch, domainstep.StepTypePortable, stepportable.NewHandler(extractMaxBytes))
@@ -274,7 +274,7 @@ func (w *wizard) Probe(
 		if err := runCtx.Err(); err != nil {
 			return fmt.Errorf("probe step %d: %w", i, err)
 		}
-		if err := w.executeStep(runCtx, req, s, nil); err != nil {
+		if err := w.executeStep(runCtx, stepRequest(req, nil), s); err != nil {
 			return fmt.Errorf("probe step %d: %w", i, err)
 		}
 	}
@@ -412,6 +412,9 @@ func (w *wizard) runSteps(
 	req RunRequest,
 	exec *models.ExecutionImpl,
 ) domainRuntime.ExecutionOutcome {
+	stepReq := stepRequest(req, exec.Emit)
+	stepReq.Program = w.programToStop(ctx, req)
+
 	for i := 0; i < len(req.Steps); i++ {
 		if ctx.Err() != nil {
 			return domainRuntime.ExecutionOutcomeCancelled
@@ -425,7 +428,7 @@ func (w *wizard) runSteps(
 
 		s := req.Steps[i]
 		exec.Emit(Event{Kind: EventKindStepStarted, StepIndex: i})
-		err := w.executeStep(ctx, req, s, exec.Emit)
+		err := w.executeStep(ctx, stepReq, s)
 
 		if err == nil {
 			exec.Emit(Event{Kind: EventKindStepCompleted, StepIndex: i})
@@ -450,21 +453,31 @@ func (w *wizard) runSteps(
 	return domainRuntime.ExecutionOutcomeSuccess
 }
 
-// executeStep dispatches one step. emit may be nil, which is how a probe runs:
-// there is no Execution to carry mid-step events on, and handlers already treat
-// a nil Emit as "nobody is listening".
-func (w *wizard) executeStep(
+func (w *wizard) programToStop(
 	ctx context.Context,
 	req RunRequest,
+) wizrt.Program {
+	if req.PID <= 0 {
+		return nil
+	}
+	program, err := w.runtime.Take(ctx, req.PID, req.StartedAt)
+	if err != nil {
+		slog.WarnContext(ctx, "wizard: no program to stop", "ns", req.Namespace, "err", err)
+		return nil
+	}
+	return program
+}
+
+func (w *wizard) executeStep(
+	ctx context.Context,
+	sr wizstep.Request,
 	s domainstep.Step,
-	emit func(models.Event),
 ) error {
 	fn, ok := w.dispatch[s.Type()]
 	if !ok {
 		return ErrUnknownStepType
 	}
 
-	sr := stepRequest(req, emit)
 	if err := w.provisionApp(ctx, &sr, s); err != nil {
 		return err
 	}
@@ -505,7 +518,6 @@ func stepRequest(
 		WorkDir: req.WorkDir,
 		Vars:    req.Variables,
 		OSArch:  currentOSArch(),
-		PID:     req.PID,
 		Emit:    emit,
 	}
 }

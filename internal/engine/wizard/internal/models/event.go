@@ -19,9 +19,9 @@ type Event struct {
 	Kind      EventKind
 	StepIndex int
 	PID       int
+	StartedAt string
 	Err       error
 	Note      string
 	Outcome   domainRuntime.ExecutionOutcome
-	// Surface is set on EventKindSurface: the interface the execution opened.
-	Surface *domainRuntime.Surface
+	Surface   *domainRuntime.Surface
 }

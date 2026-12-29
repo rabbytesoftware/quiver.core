@@ -36,7 +36,7 @@ func TestNew_ValidCommand(t *testing.T) {
 func TestSignalPID_InvalidPID(t *testing.T) {
 	cases := []int{0, -1, -100}
 	for _, pid := range cases {
-		err := SignalPID(context.Background(), pid, domainstep.SignalKindGraceful)
+		err := signalPID(context.Background(), pid, domainstep.SignalKindGraceful)
 		if err == nil {
 			t.Errorf("SignalPID(%d) expected error, got nil", pid)
 		}
@@ -44,7 +44,7 @@ func TestSignalPID_InvalidPID(t *testing.T) {
 }
 
 func TestSignalPID_UnsupportedSignal(t *testing.T) {
-	err := SignalPID(context.Background(), 1, domainstep.SignalKind("bogus"))
+	err := signalPID(context.Background(), 1, domainstep.SignalKind("bogus"))
 	if err == nil {
 		t.Error("SignalPID with bogus signal expected error, got nil")
 	}

@@ -9,6 +9,7 @@ type RecordPID struct {
 	Namespace   domain.Namespace
 	ExecutionID string
 	PID         int
+	StartedAt   string
 }
 
 func (c RecordPID) AggregateID() string {
@@ -36,6 +37,7 @@ func (c RecordPID) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.
 	if current.Execution != nil {
 		copy := *current.Execution
 		copy.PID = c.PID
+		copy.StartedAt = c.StartedAt
 		exec = &copy
 	}
 	return domainRuntime.ArrowRuntime{
