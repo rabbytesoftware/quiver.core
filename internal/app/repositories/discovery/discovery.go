@@ -70,7 +70,7 @@ type UnmarkedConfig struct {
 
 type discovery struct {
 	providers   []provider.Provider
-	manifold    *manifold.Patient
+	manifold    manifold.Patient
 	vault       vault.Vault
 	known       KnownFn
 	topics      []string

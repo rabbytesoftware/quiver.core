@@ -9,24 +9,32 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver/resolvers"
 )
 
-type Patient struct {
+type Patient interface {
+	Manifold
+
+	StillAsked(
+		ns domain.Namespace,
+	) error
+}
+
+type patient struct {
 	Manifold
 	waits throttle.Waits
 }
 
 func NewPatient(
 	m Manifold,
-) *Patient {
-	return &Patient{Manifold: m, waits: throttle.Waits{Shortest: time.Minute}}
+) Patient {
+	return &patient{Manifold: m, waits: throttle.Waits{Shortest: time.Minute}}
 }
 
-func (p *Patient) StillAsked(
+func (p *patient) StillAsked(
 	ns domain.Namespace,
 ) error {
 	return resolvers.StillAsked(&p.waits, ns.CloneURL(), time.Now())
 }
 
-func (p *Patient) Snapshot(
+func (p *patient) Snapshot(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (domain.RefSnapshot, error) {
@@ -38,7 +46,7 @@ func (p *Patient) Snapshot(
 	return snap, err
 }
 
-func (p *Patient) ResolveFoundArrow(
+func (p *patient) ResolveFoundArrow(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (*domain.Arrow, []byte, string, error) {
