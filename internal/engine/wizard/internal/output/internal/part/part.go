@@ -40,7 +40,7 @@ func Read(
 	}
 
 	pieces := redact.Pieces(secrets)
-	margin := marginOf(pieces)
+	margin := redact.Margin(pieces)
 	start := max(0, from-margin)
 	window, readErr := io.ReadAll(io.NewSectionReader(kept, start, from-start+size+margin))
 	if err := errors.Join(err, readErr, file.Close()); err != nil {
@@ -57,15 +57,6 @@ func Read(
 		last = first + wholeIn(window[first:last], size, margin)
 	}
 	return Part{Text: redact.Between(window, first, last, pieces), Next: start + int64(last)}, nil
-}
-
-func marginOf(
-	pieces []string,
-) int64 {
-	if len(pieces) == 0 {
-		return 0
-	}
-	return int64(len(pieces[0]))
 }
 
 func lineStartIn(

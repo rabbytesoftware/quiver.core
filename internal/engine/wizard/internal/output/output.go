@@ -196,7 +196,7 @@ func (o *output) trim(
 	if err != nil || known.File != file {
 		return err
 	}
-	removed, freed, err := trim.ToTail(file, known.Freed, limit, tail)
+	removed, freed, err := trim.ToTail(file, known.Freed, limit, tail, known.Secrets)
 	if removed == 0 {
 		return err
 	}

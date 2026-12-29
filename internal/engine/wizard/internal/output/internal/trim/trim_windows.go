@@ -11,17 +11,18 @@ const holeSize = 16
 
 func dropBefore(
 	file *os.File,
+	freed int64,
 	from int64,
 	_ []byte,
-) (freed int64, err error) {
+) (removed, nowFreed int64, err error) {
 	if err := control(file, windows.FSCTL_SET_SPARSE, nil, 0); err != nil {
-		return from, err
+		return from - freed, from, err
 	}
 	hole, err := binary.Append(nil, binary.LittleEndian, [2]int64{0, from})
 	if err != nil {
-		return from, err
+		return from - freed, from, err
 	}
-	return from, control(file, windows.FSCTL_SET_ZERO_DATA, &hole[0], holeSize)
+	return from - freed, from, control(file, windows.FSCTL_SET_ZERO_DATA, &hole[0], holeSize)
 }
 
 func control(

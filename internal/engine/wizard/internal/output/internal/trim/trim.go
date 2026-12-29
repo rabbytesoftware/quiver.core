@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/output/internal/redact"
 )
 
 func ToTail(
@@ -14,6 +16,7 @@ func ToTail(
 	freed int64,
 	limit int64,
 	tail int64,
+	secrets []string,
 ) (removed, nowFreed int64, err error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -27,24 +30,26 @@ func ToTail(
 	if err != nil {
 		return 0, freed, fmt.Errorf("trim: %w", err)
 	}
-	last, err := io.ReadAll(io.NewSectionReader(file, info.Size()-tail, tail))
+	pieces := redact.Pieces(secrets)
+	margin := min(redact.Margin(pieces), info.Size()-tail-freed)
+	last, err := io.ReadAll(io.NewSectionReader(file, info.Size()-tail-margin, tail+margin))
 	if err != nil {
 		return 0, freed, fmt.Errorf("trim: %w", errors.Join(err, file.Close()))
 	}
-	lines := fromLineStart(last)
+	lines := fromLineStart(last[redact.Past(last, int(margin), pieces):])
 	from := info.Size() - int64(len(lines))
-	nowFreed, err = dropBefore(file, from, lines)
+	removed, nowFreed, err = dropBefore(file, freed, from, lines)
 	if err := errors.Join(err, file.Close()); err != nil {
-		return from - freed, nowFreed, fmt.Errorf("trim: %w", err)
+		return removed, nowFreed, fmt.Errorf("trim: %w", err)
 	}
-	return from - freed, nowFreed, nil
+	return removed, nowFreed, nil
 }
 
 func fromLineStart(
 	last []byte,
 ) []byte {
-	_, lines, found := bytes.Cut(last, []byte("\n"))
-	if !found {
+	_, lines, _ := bytes.Cut(last, []byte("\n"))
+	if len(lines) == 0 {
 		return last
 	}
 	return lines

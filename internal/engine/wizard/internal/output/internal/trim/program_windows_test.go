@@ -34,7 +34,7 @@ func TestToTail_TheFreedPartTakesNoSpace(
 	require.NoError(t, os.WriteFile(path, make([]byte, 8<<20), 0o600))
 	program := printingInto(t, path)
 
-	_, _, err := trim.ToTail(path, 0, 2<<20, 1<<20)
+	_, _, err := trim.ToTail(path, 0, 2<<20, 1<<20, nil)
 	require.NoError(t, err)
 	_, err = program.WriteString("next\n")
 	require.NoError(t, err)

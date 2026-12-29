@@ -17,6 +17,18 @@ func TestPieces(
 	assert.Empty(t, redact.Pieces(nil))
 }
 
+func TestPast(
+	t *testing.T,
+) {
+	pieces := redact.Pieces([]string{"password", "pass"})
+
+	assert.Equal(t, int64(8), redact.Margin(pieces))
+	assert.Zero(t, redact.Margin(nil))
+	assert.Equal(t, 1, redact.Past([]byte("a password b"), 1, pieces))
+	assert.Equal(t, 10, redact.Past([]byte("a password b"), 6, pieces))
+	assert.Equal(t, 1, redact.Past([]byte("a"), 6, pieces))
+}
+
 func TestBetween(
 	t *testing.T,
 ) {

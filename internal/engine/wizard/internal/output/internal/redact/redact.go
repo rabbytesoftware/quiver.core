@@ -25,6 +25,27 @@ func Pieces(
 	return slices.Compact(pieces)
 }
 
+func Margin(
+	pieces []string,
+) int64 {
+	if len(pieces) == 0 {
+		return 0
+	}
+	return int64(len(pieces[0]))
+}
+
+func Past(
+	text []byte,
+	at int,
+	pieces []string,
+) int {
+	end := 0
+	for end < min(at, len(text)) {
+		end += max(1, lengthOfPieceAt(text[end:], pieces))
+	}
+	return end
+}
+
 func Between(
 	text []byte,
 	from int,
