@@ -74,8 +74,9 @@ can't be told apart, and the switch is refused until one of the two is removed.
 while an update of it settles. An arrow others depend on is refused as its removal is. So is a new
 version that is installed. One that is only in the library is used, unless its folder and the old
 one both have files. The new version must have a target for this computer. A folder that can't be
-renamed, on Windows because a program in it runs, is refused. The rename is the first change, so
-all of these leave everything as it was.
+renamed, on Windows because a program uses it as its current directory, is refused. A program that
+was only started from the folder doesn't stop the rename. The rename is the first change, so all of
+these leave everything as it was.
 
 **What goes along.** The folder with everything in it, when the arrow was installed and last used,
 whether the user asked for it, and its last run. So the values a person set go along by the rule of

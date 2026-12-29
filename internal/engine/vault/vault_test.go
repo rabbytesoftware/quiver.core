@@ -1041,44 +1041,75 @@ func TestMoveWorkDir_StoppedWhileLooking_MovesNothing(
 	assert.Equal(t, "mine", kept(t, v, movedFrom))
 }
 
-func TestMoveWorkDir_AProgramRunsInTheFolder(
+const testProgram = "QUIVER_TEST_PROGRAM"
+
+func TestMoveWorkDir_AProgramUsesTheFolder(
 	t *testing.T,
 ) {
-	if os.Getenv("QUIVER_TEST_PROGRAM") != "" {
+	if os.Getenv(testProgram) != "" {
 		_, _ = os.Stdout.WriteString("started\n")
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		return
 	}
-	v, _ := newMovingVault(t)
-	keep(t, v, movedFrom, "mine")
-	dir, err := v.WorkDir(t.Context(), movedFrom)
-	require.NoError(t, err)
+	testCases := []struct {
+		name          string
+		isInTheFolder bool
+	}{
+		{name: "it was only started from there"},
+		{name: "the folder is its current directory", isInTheFolder: true},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			v, _ := newMovingVault(t)
+			keep(t, v, movedFrom, "mine")
+			folder, err := v.WorkDir(t.Context(), movedFrom)
+			require.NoError(t, err)
+			workingIn := t.TempDir()
+			if tc.isInTheFolder {
+				workingIn = folder
+			}
+			end := startedFrom(t, folder, workingIn)
+
+			moved := v.MoveWorkDir(t.Context(), movedFrom, movedTo)
+
+			if tc.isInTheFolder && runtime.GOOS == "windows" {
+				require.ErrorIs(t, moved, ErrWorkDirHeld)
+				require.Equal(t, "mine", kept(t, v, movedFrom))
+				end()
+				moved = v.MoveWorkDir(t.Context(), movedFrom, movedTo)
+			}
+			require.NoError(t, moved)
+			assert.Equal(t, "mine", kept(t, v, movedTo))
+			end()
+		})
+	}
+}
+
+func startedFrom(
+	t *testing.T,
+	folder string,
+	workingIn string,
+) (end func()) {
+	t.Helper()
 	itself, err := os.ReadFile(os.Args[0])
 	require.NoError(t, err)
-	path := filepath.Join(dir, "program.exe")
+	path := filepath.Join(folder, "program.exe")
 	require.NoError(t, os.WriteFile(path, itself, 0o700))
-	program := exec.Command(path, "-test.run", "^TestMoveWorkDir_AProgramRunsInTheFolder$")
-	program.Env = append(os.Environ(), "QUIVER_TEST_PROGRAM=1")
+	program := exec.Command(path, "-test.run", "^TestMoveWorkDir_AProgramUsesTheFolder$")
+	program.Dir = workingIn
+	program.Env = append(os.Environ(), testProgram+"=1")
 	stdin, err := program.StdinPipe()
 	require.NoError(t, err)
 	stdout, err := program.StdoutPipe()
 	require.NoError(t, err)
 	require.NoError(t, program.Start())
+	end = sync.OnceFunc(func() {
+		_ = stdin.Close()
+		_, _ = io.Copy(io.Discard, stdout)
+		_ = program.Wait()
+	})
+	t.Cleanup(end)
 	_, err = io.ReadFull(stdout, make([]byte, len("started")))
 	require.NoError(t, err)
-
-	moved := v.MoveWorkDir(t.Context(), movedFrom, movedTo)
-	require.NoError(t, stdin.Close())
-	_, _ = io.Copy(io.Discard, stdout)
-	require.NoError(t, program.Wait())
-
-	if runtime.GOOS != "windows" {
-		require.NoError(t, moved)
-		assert.Equal(t, "mine", kept(t, v, movedTo))
-		return
-	}
-	require.ErrorIs(t, moved, ErrWorkDirHeld)
-	assert.Equal(t, "mine", kept(t, v, movedFrom))
-	require.NoError(t, v.MoveWorkDir(t.Context(), movedFrom, movedTo))
-	assert.Equal(t, "mine", kept(t, v, movedTo))
+	return end
 }

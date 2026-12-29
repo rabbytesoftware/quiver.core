@@ -883,7 +883,7 @@ const docTemplate = `{
                         }
                     },
                     "422": {
-                        "description": "The arrow is not at rest, other arrows depend on it, a program holds its folder, or the new version has no target for this platform or misses a value",
+                        "description": "The arrow is not at rest, other arrows depend on it, a program uses its folder, or the new version has no target for this platform or misses a value",
                         "schema": {
                             "$ref": "#/definitions/libs.ErrResponse"
                         }

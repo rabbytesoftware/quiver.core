@@ -100,7 +100,7 @@ Clients read `code`. It never changes once released. `error` is for people and m
 | `deptree.ErrCyclicDependency` | 409 | `cyclic_dependency` | `"cyclic dependency"` |
 | `ErrInvalidPairingCode` | 400 | `invalid_pairing_code` | `"invalid or expired pairing code"` |
 | `ErrUnauthorized` | 401 | `unauthorized` | `"unauthorized"` |
-| `ErrFolderInUse` | 422 | `folder_in_use` | `"the folder of this arrow can't be moved; close every program that runs in it and try again"` |
+| `ErrFolderInUse` | 422 | `folder_in_use` | `"the folder of this arrow can't be moved; close every program that uses it and try again"` |
 | `ErrNoSurface` | 503 | `no_surface` | `"arrow has no open surface"` |
 | `ErrExecutionSuperseded` | 500 | `execution_superseded` | `"internal error"` |
 | `ErrStateUnreadable` | 500 | `state_unreadable` | `"the state of this arrow can't be read; remove the arrow and add it again"`; `detail.namespaces` names it |
@@ -277,7 +277,7 @@ When the update can't begin or fails, the arrow keeps the new name with the old 
 | 422 | `dependents_exist` | Another arrow depends on it. `detail.namespaces` says who |
 | 422 | `platform_not_supported` | The new version has no target for this computer |
 | 422 | `missing_variable` | The update needs a value nobody gave. The arrow has the new name already: ask again with the value |
-| 422 | `folder_in_use` | The arrow's folder can't be renamed, on Windows because a program in it runs |
+| 422 | `folder_in_use` | The arrow's folder can't be renamed, on Windows because a program uses it as its current directory |
 | 502 | `fetch_failed` | The repository can't be read |
 
 #### POST /arrow/{ns}/manifest/validate — Validate
