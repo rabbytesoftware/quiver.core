@@ -203,7 +203,7 @@ func TestRun_TheCallerGivesUpWaiting_StartsNothing(
 	assert.Empty(t, q.begun)
 }
 
-func TestRun_SomethingCannotStart_StopsWhatItStarted(
+func TestRun_SomethingCannotStart_StopsWhatNobodyNeeds(
 	t *testing.T,
 ) {
 	testCases := []struct {
@@ -237,13 +237,14 @@ func TestRun_SomethingCannotStart_StopsWhatItStarted(
 			wantStopped: []domain.Namespace{database, cache},
 		},
 		{
-			name:      "what ran before goes on",
-			of:        states{app: ready, database: running, cache: absent},
-			want:      apperrors.ErrStateViolation,
-			wantNamed: cache,
+			name:        "what ran before and nobody needs is stopped too",
+			of:          states{app: ready, database: running, cache: absent},
+			want:        apperrors.ErrStateViolation,
+			wantNamed:   cache,
+			wantStopped: []domain.Namespace{database},
 		},
 		{
-			name:      "what another arrow needs by now goes on",
+			name:      "what another running arrow needs goes on",
 			of:        states{app: ready, database: ready, cache: absent, other: running},
 			want:      apperrors.ErrStateViolation,
 			wantNamed: cache,
@@ -269,6 +270,62 @@ func TestRun_SomethingCannotStart_StopsWhatItStarted(
 			assert.NotEmpty(t, sentence)
 		})
 	}
+}
+
+func newSharedServiceFailures() (*fakeQuiver, Services) {
+	q := newFakeQuiver(states{app: ready, other: ready, database: ready})
+	q.plan = models.Plan{{Namespace: database, Type: domain.ServiceDep}}
+	q.refusals = map[domain.Namespace]error{app: errBroken, other: errBroken}
+	return q, New(q, q, q)
+}
+
+func TestRun_TwoStartsFail_TheOneThatStartedTheServiceLast(
+	t *testing.T,
+) {
+	q, services := newSharedServiceFailures()
+	q.onBegin = func(ns domain.Namespace) {
+		if ns == app {
+			require.ErrorIs(t, services.Run(context.Background(), other, nil), errBroken)
+			assert.Empty(t, q.stopped)
+		}
+	}
+
+	require.ErrorIs(t, services.Run(context.Background(), app, nil), errBroken)
+	assert.Equal(t, []domain.Namespace{database}, q.stopped)
+}
+
+func TestRun_TwoStartsFail_TheOneThatStartedTheServiceFirst(
+	t *testing.T,
+) {
+	q, services := newSharedServiceFailures()
+	otherLooked, appEnded, otherEnded := make(chan struct{}), make(chan struct{}), make(chan error)
+	q.onBegin = func(ns domain.Namespace) {
+		switch ns {
+		case app:
+			go func() { otherEnded <- services.Run(context.Background(), other, nil) }()
+			<-otherLooked
+		case other:
+			close(otherLooked)
+			<-appEnded
+		}
+	}
+
+	require.ErrorIs(t, services.Run(context.Background(), app, nil), errBroken)
+	assert.Empty(t, q.stopped)
+	close(appEnded)
+	require.ErrorIs(t, <-otherEnded, errBroken)
+	assert.Equal(t, []domain.Namespace{database}, q.stopped)
+}
+
+func TestRun_CancelledWhileAServiceIsSaved_StopsTheService(
+	t *testing.T,
+) {
+	q := newFakeQuiver(states{app: ready, database: ready, cache: ready})
+	q.refusals = map[domain.Namespace]error{database: context.Canceled}
+	q.onBegin = func(ns domain.Namespace) { q.states[ns] = running }
+
+	require.ErrorIs(t, q.run(context.Background()), context.Canceled)
+	assert.Equal(t, []domain.Namespace{database}, q.stopped)
 }
 
 func TestRun_AnEndHandledWhileItStarts_StopsNoneOfItsServices(
@@ -374,7 +431,7 @@ func TestStopUnneeded_WhichEndsCount(
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			q := newFakeQuiver(states{app: tc.ended.State, database: running, cache: running, other: ready})
+			q := newFakeQuiver(states{app: tc.ended.State, database: running, cache: detached, other: ready})
 
 			New(q, q, q).StopUnneeded(context.Background(), tc.ended)
 
@@ -419,16 +476,6 @@ func TestStopUnneeded_WhoStillNeedsAService(
 			assert.Equal(t, tc.wantStops, len(q.stopped) == 1)
 		})
 	}
-}
-
-func TestStopUnneeded_ADetachedService_IsStoppedToo(
-	t *testing.T,
-) {
-	q := newFakeQuiver(states{database: detached, cache: ready})
-
-	New(q, q, q).StopUnneeded(context.Background(), endOf(domain.MethodStop, ready))
-
-	assert.Equal(t, []domain.Namespace{database}, q.stopped)
 }
 
 func TestStopUnneeded_OneCannotBeStopped_TheOthersAre(

@@ -99,25 +99,31 @@ func (s *services) Run(
 		return s.runtime.BeginExecution(ctx, ns, domain.MethodExecute, vars)
 	}
 
-	started, err := s.startWithServices(ctx, ns, vars)
+	services, err := s.servicesOf(ctx, ns)
 	if err != nil {
-		s.stopUnneeded(context.WithoutCancel(ctx), started)
+		return fmt.Errorf("execute: %w", err)
 	}
-	return err
+	if err := s.startWithServices(ctx, ns, services, vars); err != nil {
+		s.stopUnneeded(context.WithoutCancel(ctx), services)
+		return err
+	}
+	return nil
 }
 
 func (s *services) startWithServices(
 	ctx context.Context,
 	ns domain.Namespace,
+	services []domain.Namespace,
 	vars map[string]string,
-) (started []domain.Namespace, err error) {
+) error {
 	defer s.markStarting(ns)()
 
-	started, err = s.startAll(ctx, ns)
-	if err != nil {
-		return started, err
+	for _, service := range services {
+		if err := s.start(ctx, service); err != nil {
+			return fmt.Errorf("execute: start service: %w", apperrors.NewAffectedArrows(err, []domain.Namespace{service}))
+		}
 	}
-	return started, s.runtime.BeginExecution(ctx, ns, domain.MethodExecute, vars)
+	return s.runtime.BeginExecution(ctx, ns, domain.MethodExecute, vars)
 }
 
 func (s *services) markStarting(
@@ -181,45 +187,24 @@ func (s *services) servicesOf(
 	return services, nil
 }
 
-func (s *services) startAll(
-	ctx context.Context,
-	ns domain.Namespace,
-) (started []domain.Namespace, err error) {
-	services, err := s.servicesOf(ctx, ns)
-	if err != nil {
-		return nil, fmt.Errorf("execute: %w", err)
-	}
-
-	for _, service := range services {
-		began, err := s.start(ctx, service)
-		if err != nil {
-			return started, fmt.Errorf("execute: start service: %w", apperrors.NewAffectedArrows(err, []domain.Namespace{service}))
-		}
-		if began {
-			started = append(started, service)
-		}
-	}
-	return started, nil
-}
-
 func (s *services) start(
 	ctx context.Context,
 	service domain.Namespace,
-) (bool, error) {
+) error {
 	state, err := s.stateAfterAStop(ctx, service)
 	if err != nil || isUp(state) {
-		return false, err
+		return err
 	}
 
 	refused := s.runtime.BeginExecution(ctx, service, domain.MethodExecute, nil)
 	if !errors.Is(refused, apperrors.ErrStateViolation) {
-		return refused == nil, refused
+		return refused
 	}
 	state, err = s.runtime.GetState(ctx, service)
 	if err != nil || isUp(state) {
-		return false, err
+		return err
 	}
-	return false, apperrors.NewStateViolation("start service "+service.String(), string(state))
+	return apperrors.NewStateViolation("start service "+service.String(), string(state))
 }
 
 func (s *services) stateAfterAStop(
