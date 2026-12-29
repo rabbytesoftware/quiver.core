@@ -4,6 +4,9 @@ import (
 	"fmt"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/assessment"
 )
 
 // overrideableV0 is the v0 manifest representation of a value that can be
@@ -64,9 +67,11 @@ type metadataV0 struct {
 }
 
 type generatorV0 struct {
-	Name       string   `yaml:"name"`
-	Confidence string   `yaml:"confidence"`
-	Warnings   []string `yaml:"warnings"`
+	Name            string                              `yaml:"name"`
+	Confidence      string                              `yaml:"confidence"`
+	Warnings        []string                            `yaml:"warnings"`
+	Platforms       map[domain.OS]assessment.Assessment `yaml:"platforms"`
+	GeneralWarnings []string                            `yaml:"general_warnings"`
 }
 
 type creditV0 struct {

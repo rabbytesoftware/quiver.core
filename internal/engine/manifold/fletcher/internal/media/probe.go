@@ -13,25 +13,19 @@ import (
 
 const (
 	minRasterIconSide = 128
-	iconProbeWorkers  = 24
+	iconProbeWorkers  = 6
 	squareTolerance   = 0.02
 	noHit             = math.MaxInt64
 )
 
-// ProbeIcon looks for the repository's own icon among well-known raw-file
-// paths, pinned to ref first and to the host's default branches after it. The
-// candidates are fetched concurrently but ranked ref-major, path-minor: the
-// answer is the first candidate in that order that qualifies, and a hit stops
-// every lower-ranked candidate from being fetched. It returns "" when none
-// qualifies.
 func ProbeIcon(
 	ctx context.Context,
 	fetch Fetch,
 	host hosts.Host,
 	ns domain.Namespace,
-	ref string,
+	refs []string,
 ) string {
-	urls := candidateURLs(host, ns, ref)
+	urls := candidateURLs(host, ns, refs)
 	best := probeRanked(ctx, fetch, urls)
 	if best == noHit {
 		return ""
@@ -42,13 +36,12 @@ func ProbeIcon(
 func candidateURLs(
 	host hosts.Host,
 	ns domain.Namespace,
-	ref string,
+	refs []string,
 ) []string {
-	refs := slices.Compact(append([]string{ref}, host.DefaultBranches()...))
 	paths := iconProbePaths()
 	urls := make([]string, 0, len(refs)*len(paths))
-	for _, candidate := range refs {
-		urls = append(urls, pinnedURLs(fileURLsOf(host, ns, candidate), paths)...)
+	for _, ref := range slices.Compact(slices.Clone(refs)) {
+		urls = append(urls, pinnedURLs(fileURLsOf(host, ns, ref), paths)...)
 	}
 	return urls
 }

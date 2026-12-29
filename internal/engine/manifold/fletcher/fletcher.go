@@ -26,5 +26,5 @@ func New(
 		timeout = defaultFetchTimeout
 	}
 	lookup = hosts.Or(lookup)
-	return fallback.New(lookup, releases, gather.New(lookup, picker.New(), timeout))
+	return fallback.New(lookup, releases, gather.New(lookup, picker.New(), releases, timeout))
 }

@@ -26,6 +26,10 @@ const defaultVersionCheckTTL = time.Hour
 type ResolveFunc func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
 
 type Store interface {
+	Found
+	Rows
+	Stars
+
 	List(
 		ctx context.Context,
 		userInstalled *bool,
@@ -164,6 +168,7 @@ type storeService struct {
 	manifold        manifold.Manifold
 	clock           func() time.Time
 	versionCheckTTL time.Duration
+	found           *storeService
 }
 
 // Option configures a Store.
@@ -220,7 +225,7 @@ func newStore(
 		return nil, fmt.Errorf("store: storage: %w", err)
 	}
 	recheckStop, stopRechecks := context.WithCancel(context.Background())
-	return &storeService{
+	r := &storeService{
 		recheckStop:     recheckStop,
 		stopRechecks:    stopRechecks,
 		db:              st,
@@ -231,7 +236,9 @@ func newStore(
 		manifold:        m,
 		clock:           clock,
 		versionCheckTTL: resolveVersionCheckTTL(),
-	}, nil
+	}
+	r.found = r.unattended()
+	return r, nil
 }
 
 func resolveVersionCheckTTL() time.Duration {
@@ -244,11 +251,12 @@ func resolveVersionCheckTTL() time.Duration {
 
 func (r *storeService) Stop() {
 	r.stopRechecks()
-	r.rechecking.Wait()
+	r.Wait()
 }
 
 func (r *storeService) Wait() {
 	r.rechecking.Wait()
+	r.found.rechecking.Wait()
 }
 
 func (r *storeService) NeedsVersionCheck(
@@ -458,12 +466,6 @@ func (r *storeService) GetManifest(
 	return &vr.Metadata, nil
 }
 
-// ResolveManifest answers a catalogued identity from its row: the manifest
-// the row installed, never one fetched at wherever its selector points now.
-// A ref-less namespace answers from the row it is catalogued at. Only a
-// namespace with no row is resolved live, through the vault cache, the way
-// Add would install it. A manifest declares no version of its own, so the
-// returned arrow's Namespace is stamped with the identity it resolved.
 func (r *storeService) ResolveManifest(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -476,14 +478,15 @@ func (r *storeService) ResolveManifest(
 		return row, nil
 	}
 
-	shared, err, _ := r.flights.Do(ns.String(), func() (any, error) {
+	flight := r.flights.DoChan(ns.String(), func() (any, error) {
 		return r.resolveUncatalogued(context.WithoutCancel(ctx), ns)
 	})
-	if err != nil {
-		return nil, err
+	select {
+	case landed := <-flight:
+		return ownCopy(landed)
+	case <-ctx.Done():
+		return nil, fmt.Errorf("reader resolve manifest: %w", ctx.Err())
 	}
-	arrow := *shared.(*domain.Arrow)
-	return &arrow, nil
 }
 
 // resolveUncatalogued is what every concurrent resolution of one namespace

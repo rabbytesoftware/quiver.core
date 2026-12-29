@@ -56,6 +56,15 @@ func (c *client) requestKick() {
 	c.kickOnce.Do(func() { close(c.kick) })
 }
 
+func (c *client) isKicked() bool {
+	select {
+	case <-c.kick:
+		return true
+	default:
+		return false
+	}
+}
+
 func readPump(conn *websocket.Conn) {
 	_ = conn.SetReadDeadline(time.Now().Add(pongTimeout))
 	conn.SetPongHandler(func(string) error {
@@ -76,6 +85,10 @@ func writePump(conn *websocket.Conn, cl *client) {
 		close(cl.dead)
 	}()
 	for {
+		if cl.isKicked() {
+			writeClose(conn, websocket.CloseTryAgainLater, closeReasonSlow)
+			return
+		}
 		select {
 		case msg := <-cl.send:
 			_ = conn.SetWriteDeadline(time.Now().Add(writeTimeout))
@@ -91,8 +104,6 @@ func writePump(conn *websocket.Conn, cl *client) {
 			flushAndClose(conn, cl, websocket.CloseNormalClosure, closeReasonCompleted)
 			return
 		case <-cl.kick:
-			writeClose(conn, websocket.CloseTryAgainLater, closeReasonSlow)
-			return
 		case <-cl.done:
 			return
 		}

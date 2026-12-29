@@ -111,29 +111,38 @@ func catalogResults(
 ) []models.SearchResult {
 	results := make([]models.SearchResult, 0, len(hits))
 	for _, hit := range hits {
-		bare := hit.Namespace.BareNamespace()
-
-		provenance := hit.Provenance
-		if _, ok := followed[bare]; ok {
-			provenance = models.ProvenanceCollection
-		}
-
-		results = append(results, models.SearchResult{
-			Namespace:    bare,
-			Name:         hit.Metadata.Name,
-			Description:  hit.Metadata.Description,
-			Tags:         hit.Metadata.Tags,
-			Media:        hit.Metadata.Media,
-			Versions:     sortedRefs(hit.Refs),
-			CompatibleOS: targetOS(hit.Metadata.Targets),
-			Provenance:   provenance,
-			Installed:    true,
-			Known:        true,
-			Origin:       hit.Metadata.Origin(),
-			Confidence:   hit.Metadata.Confidence(),
-		})
+		results = append(results, catalogResult(hit, followed))
 	}
 	return results
+}
+
+func catalogResult(
+	hit models.CatalogHit,
+	followed map[domain.Namespace]struct{},
+) models.SearchResult {
+	bare := hit.Namespace.BareNamespace()
+
+	provenance := hit.Provenance
+	if _, ok := followed[bare]; ok {
+		provenance = models.ProvenanceCollection
+	}
+
+	return models.SearchResult{
+		Namespace:      bare,
+		Name:           hit.Metadata.Name,
+		Description:    hit.Metadata.Description,
+		Tags:           hit.Metadata.Tags,
+		Media:          hit.Metadata.Media,
+		Versions:       sortedRefs(hit.Refs),
+		CompatibleOS:   hit.Metadata.CompatibleOS(),
+		Provenance:     provenance,
+		Installed:      true,
+		Known:          true,
+		Stars:          hit.Metadata.Stars,
+		Origin:         hit.Metadata.Origin(),
+		Confidence:     hit.Metadata.Confidence(),
+		HostConfidence: hit.Metadata.HostConfidence(domain.CurrentOS()),
+	}
 }
 
 // seenResults collapses the per-ref vault rows onto their bare namespace,
@@ -184,21 +193,23 @@ func seenResult(
 	if _, ok := followed[bare]; ok {
 		provenance = models.ProvenanceCollection
 	}
+	arrow := domain.Arrow{ArrowMeta: row.Meta.Arrow}
 
 	return models.SearchResult{
-		Namespace:    bare,
-		Name:         row.Meta.Arrow.Name,
-		Description:  row.Meta.Arrow.Description,
-		Tags:         row.Meta.Arrow.Tags,
-		Media:        row.Meta.Arrow.Media,
-		Versions:     []string{row.Ref},
-		CompatibleOS: row.Meta.OS,
-		Provenance:   provenance,
-		Known:        true,
-		Stars:        row.Meta.Stars,
-		Source:       row.Meta.Source,
-		Origin:       domain.Arrow{ArrowMeta: row.Meta.Arrow}.Origin(),
-		Confidence:   domain.Arrow{ArrowMeta: row.Meta.Arrow}.Confidence(),
+		Namespace:      bare,
+		Name:           row.Meta.Arrow.Name,
+		Description:    row.Meta.Arrow.Description,
+		Tags:           row.Meta.Arrow.Tags,
+		Media:          row.Meta.Arrow.Media,
+		Versions:       []string{row.Ref},
+		CompatibleOS:   row.Meta.OS,
+		Provenance:     provenance,
+		Known:          true,
+		Stars:          models.FoundStars(row.Meta.Stars),
+		Source:         row.Meta.Source,
+		Origin:         arrow.Origin(),
+		Confidence:     arrow.Confidence(),
+		HostConfidence: arrow.HostConfidence(domain.CurrentOS()),
 	}
 }
 
@@ -261,15 +272,4 @@ func sortedRefs(
 	copy(out, refs)
 	slices.Sort(out)
 	return slices.Compact(out)
-}
-
-func targetOS(
-	targets map[domain.OS]domain.Target,
-) []domain.OS {
-	oses := make([]domain.OS, 0, len(targets))
-	for os := range targets {
-		oses = append(oses, os)
-	}
-	slices.Sort(oses)
-	return oses
 }
