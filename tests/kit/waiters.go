@@ -16,9 +16,14 @@
 package kit
 
 import (
+	"context"
 	"fmt"
+	"net/http"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 
 	dto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 )
@@ -123,4 +128,45 @@ func WaitForLastReturn(
 			return detail.LastReturn != nil && len(detail.LastReturn.Steps) >= minSteps
 		},
 	)
+}
+
+func WaitForRuntime(
+	t *testing.T,
+	tc *TypedClient,
+	ns string,
+	want string,
+	timeout time.Duration,
+	cond func(
+		rt dto.ArrowRuntimeDTO,
+	) bool,
+) dto.ArrowRuntimeDTO {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
+	defer cancel()
+	changed, leave := tc.states.subscribe()
+	defer leave()
+
+	rt, status := tc.Runtime(ns)
+	for status != http.StatusOK || !cond(rt) {
+		require.True(t, isTold(ctx, changed, nil),
+			"WaitForRuntime(%s): timeout after %s waiting for %s (last: status=%d %+v)", ns, timeout, want, status, rt)
+		rt, status = tc.Runtime(ns)
+	}
+	return rt
+}
+
+func (w *stateWatcher) subscribe() (<-chan struct{}, func()) {
+	changed := make(chan struct{}, 1)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.subs = append(w.subs, changed)
+	return changed, func() { w.unsubscribe(changed) }
+}
+
+func (w *stateWatcher) unsubscribe(
+	changed chan struct{},
+) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.subs = slices.DeleteFunc(w.subs, func(other chan struct{}) bool { return other == changed })
 }

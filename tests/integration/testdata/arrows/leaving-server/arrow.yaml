@@ -1,0 +1,37 @@
+schema: "arrow@v0"
+metadata:
+  name: quiver-test.leaving-server
+  description: Arrow whose program ends when it is let go
+variables:
+  - name: GATES
+    description: Folder with the pipes the program is held by
+    type: string
+    default: "."
+targets:
+  "*":
+    lifecycle:
+      install:
+        - type: run
+          command: echo installed
+          title: Install
+      uninstall:
+        - type: run
+          command: echo uninstalled
+          title: Uninstall
+      update:
+        - type: run
+          command: echo updated
+          title: Update
+      execute:
+        - type: run
+          command: |
+            trap 'echo asked > "${GATES}/asked"; cat "${GATES}/leave"; exit 0' TERM
+            echo serving > "${GATES}/said"
+            sleep 3600 &
+            wait
+          title: Serve
+      stop:
+        - type: signal
+          signal: graceful
+          timeout: 60s
+          title: Ask

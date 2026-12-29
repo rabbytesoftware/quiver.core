@@ -4,51 +4,58 @@ package kit
 
 import (
 	"context"
+	"slices"
+	"strconv"
 	"sync"
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
-// pidRegistry tracks the most recent PID recorded for each namespace, fed
-// exclusively by pidCapturingWizard, and only ever holds non-one-shot PIDs.
 type pidRegistry struct {
 	mu   sync.Mutex
-	pids map[string]int
+	pids map[string]domainRuntime.ProcessID
+	all  []domainRuntime.Process
+
+	recorded chan struct{}
 }
 
 func newPIDRegistry() *pidRegistry {
-	return &pidRegistry{pids: make(map[string]int)}
+	return &pidRegistry{pids: make(map[string]domainRuntime.ProcessID), recorded: make(chan struct{}, 1)}
 }
 
-func (r *pidRegistry) record(ns string, pid int) {
-	if pid <= 0 {
+func (r *pidRegistry) record(
+	ns string,
+	process domainRuntime.Process,
+) {
+	if !process.IsIdentified() {
 		return
 	}
 	r.mu.Lock()
-	r.pids[ns] = pid
-	r.mu.Unlock()
+	defer r.mu.Unlock()
+	r.pids[ns] = process.ProcessID
+	r.all = append(r.all, process)
+	select {
+	case r.recorded <- struct{}{}:
+	default:
+	}
 }
 
 // get returns the most recently recorded PID for ns, if any.
-func (r *pidRegistry) get(ns string) (int, bool) {
+func (r *pidRegistry) get(
+	ns string,
+) domainRuntime.ProcessID {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	pid, ok := r.pids[ns]
-	return pid, ok
+	return r.pids[ns]
 }
 
-// snapshot returns every PID this registry currently holds. A returned PID
-// may already have exited — callers must confirm liveness before acting on it.
-func (r *pidRegistry) snapshot() []int {
+func (r *pidRegistry) snapshot() []domainRuntime.Process {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := make([]int, 0, len(r.pids))
-	for _, pid := range r.pids {
-		out = append(out, pid)
-	}
-	return out
+	return slices.Clone(r.all)
 }
 
 // pidCapturingWizard wraps a real wizard.Wizard to observe every spawned
@@ -67,9 +74,12 @@ func newPIDCapturingWizard(w wizard.Wizard, pids *pidRegistry) wizard.Wizard {
 	return &pidCapturingWizard{Wizard: w, pids: pids}
 }
 
-func (w *pidCapturingWizard) Start(ctx context.Context, req wizard.RunRequest) wizard.Execution {
+func (w *pidCapturingWizard) Start(
+	ctx context.Context,
+	req wizard.RunRequest,
+) wizard.Execution {
 	exec := w.Wizard.Start(ctx, req)
-	if wizard.IsOneShotMethod(req.Method) {
+	if !isWatched(req) {
 		return exec
 	}
 	return &pidSniffingExecution{
@@ -77,6 +87,21 @@ func (w *pidCapturingWizard) Start(ctx context.Context, req wizard.RunRequest) w
 		ns:        req.Namespace.String(),
 		pids:      w.pids,
 	}
+}
+
+func isWatched(
+	req wizard.RunRequest,
+) bool {
+	req.Steps = nil
+	return !wizard.EndsWithCore(req)
+}
+
+func (w *pidCapturingWizard) Attach(
+	ctx context.Context,
+	process domainRuntime.Process,
+) wizard.Execution {
+	w.pids.record(strconv.Itoa(process.PID), process)
+	return w.Wizard.Attach(ctx, process)
 }
 
 // pidSniffingExecution proxies Execution.Events() through a forwarding
@@ -96,17 +121,25 @@ type pidSniffingExecution struct {
 func (e *pidSniffingExecution) Events() <-chan wizard.Event {
 	e.once.Do(func() {
 		e.teed = make(chan wizard.Event, 16)
-		go func() {
-			defer close(e.teed)
-			for ev := range e.Execution.Events() {
-				if ev.Kind == wizard.EventKindPID {
-					e.pids.record(e.ns, ev.Process.PID)
-				}
-				e.teed <- ev
-			}
-		}()
+		go e.forward()
 	})
 	return e.teed
+}
+
+func (e *pidSniffingExecution) forward() {
+	defer close(e.teed)
+	for ev := range e.Execution.Events() {
+		e.observe(ev)
+		e.teed <- ev
+	}
+}
+
+func (e *pidSniffingExecution) observe(
+	ev wizard.Event,
+) {
+	if ev.Kind == wizard.EventKindPID {
+		e.pids.record(e.ns, ev.Process)
+	}
 }
 
 // pidWaitTimeout bounds how long killSurvivingProcesses waits for a Running
@@ -117,34 +150,64 @@ const pidWaitTimeout = 2 * time.Second
 // about: an _execute or custom-method process is meant to outlive a
 // production shutdown, so wizard.Shutdown never asks it to exit, but a
 // finished test still needs it gone.
-func killSurvivingProcesses(states *stateWatcher, pids *pidRegistry, wiz wizard.Wizard) {
+func killSurvivingProcesses(
+	states *stateWatcher,
+	pids *pidRegistry,
+	wiz wizard.Wizard,
+) {
 	waitForPendingPIDs(states, pids, wiz, pidWaitTimeout)
+	killRecorded(pids, wiz)
+}
 
-	for _, pid := range pids.snapshot() {
-		if !wiz.IsTaken(pid) {
+func killRecorded(
+	pids *pidRegistry,
+	wiz wizard.Wizard,
+) {
+	for _, process := range pids.snapshot() {
+		if !isAlive(wiz, process.ProcessID) {
 			continue
 		}
-		killProcessGroup(pid)
+		KillGroup(process.Group)
+		KillGroup(process.PID)
 	}
 }
 
-// waitForPendingPIDs blocks, up to timeout, until every Running namespace
-// has an alive PID recorded — checking liveness, not just presence, since a
-// re-executed namespace keeps a stale PID entry until the newer one lands.
-func waitForPendingPIDs(states *stateWatcher, pids *pidRegistry, wiz wizard.Wizard, timeout time.Duration) {
-	deadline := time.Now().Add(timeout)
-	for {
-		pending := false
-		for _, ns := range states.namespacesInState(domain.ArrowStateRunning) {
-			pid, ok := pids.get(ns)
-			if !ok || !wiz.IsTaken(pid) {
-				pending = true
-				break
-			}
-		}
-		if !pending || time.Now().After(deadline) {
+func waitForPendingPIDs(
+	states *stateWatcher,
+	pids *pidRegistry,
+	wiz wizard.Wizard,
+	timeout time.Duration,
+) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	isUnknown := func(ns string) bool { return !isAlive(wiz, pids.get(ns)) }
+	changed, leave := states.subscribe()
+	defer leave()
+	for slices.ContainsFunc(states.namespacesInState(domain.ArrowStateRunning), isUnknown) {
+		if !isTold(ctx, changed, pids.recorded) {
 			return
 		}
-		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+func isTold(
+	ctx context.Context,
+	changed <-chan struct{},
+	recorded <-chan struct{},
+) bool {
+	select {
+	case <-changed:
+		return true
+	case <-recorded:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func isAlive(
+	wiz wizard.Wizard,
+	process domainRuntime.ProcessID,
+) bool {
+	return wiz.Living(domainRuntime.Process{Family: domainRuntime.Family{ProcessID: process}}) != nil
 }

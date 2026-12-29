@@ -462,3 +462,14 @@ func MustStatus(t *testing.T, resp *http.Response, want int) {
 		t.Fatalf("expected status %d, got %d\nbody: %s", want, resp.StatusCode, body)
 	}
 }
+
+func (c *Client) Get(
+	path string,
+) *http.Response {
+	c.t.Helper()
+	resp, err := c.http.Get(c.url(path))
+	if err != nil {
+		c.t.Fatalf("Client.Get %s: %v", path, err)
+	}
+	return resp
+}

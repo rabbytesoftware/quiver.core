@@ -2,6 +2,11 @@ schema: "arrow@v0"
 metadata:
   name: quiver-test.service-running
   description: Arrow with a custom long-running method for testing running state
+variables:
+  - name: GATES
+    description: Folder with the pipes this arrow says something in
+    type: string
+    default: "."
 targets:
   "*":
     lifecycle:
@@ -23,7 +28,7 @@ targets:
           - ready
         steps:
           - type: run
-            command: sleep 3600
+            command: echo started > "${GATES}/said"; sleep 3600
             title: Start
             timeout: 3700s
             exit_on_failure: false

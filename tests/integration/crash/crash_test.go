@@ -16,6 +16,23 @@ import (
 
 func TestMain(m *testing.M) { kit.Main(m) }
 
+const updatingKey = "quiver-test/tool-with-update-crash"
+
+type DaemonSuite struct{ kit.IntegrationSuite }
+
+func TestDaemon(
+	t *testing.T,
+) {
+	suite.Run(t, new(DaemonSuite))
+}
+
+func (s *DaemonSuite) TestServes() {
+	storer := kit.BuildUpgradeRepo(s.T(), kit.ReadFixture(s.T(), "tool-with-update/arrow.yaml"))
+	kit.MoveTagToNewCommit(s.T(), storer, "v1")
+	s.Repos.Set(updatingKey, storer)
+	kit.ServeKillable(&s.IntegrationSuite)
+}
+
 type CrashSuite struct{ kit.IntegrationSuite }
 
 func TestCrashIntegration(t *testing.T) {
@@ -28,13 +45,12 @@ func TestCrashIntegration(t *testing.T) {
 func (s *CrashSuite) TestCrash_MidInstall_Recovery() {
 	home := s.T().TempDir()
 
-	env1 := s.NewEnvWithHome(home)
+	env1 := kit.StartKillable(s.T(), "^TestDaemon$", home)
 	tc1 := env1.TypedClient(s.T())
 	s.Equal(http.StatusCreated, tc1.Add(kit.NSFor("quiver-test/tool-a-slow", "v1")))
-	env1.WaitForListLen(s.T(), 1, 120*time.Second)
 	s.Equal(http.StatusAccepted, tc1.Install(kit.NSFor("quiver-test/tool-a-slow", "v1"), nil))
 	env1.WaitForState(s.T(), kit.NSFor("quiver-test/tool-a-slow", "v1"), domain.ArrowStateInstalling, 120*time.Second)
-	env1.CloseCrashing()
+	env1.Kill()
 
 	env2 := s.NewEnvWithHome(home)
 	// WaitForState waits for the runtime.recovered WS event — ensuring recovery used
@@ -50,15 +66,14 @@ func (s *CrashSuite) TestCrash_MidInstall_Recovery() {
 func (s *CrashSuite) TestCrash_MidUninstall_Recovery() {
 	home := s.T().TempDir()
 
-	env1 := s.NewEnvWithHome(home)
+	env1 := kit.StartKillable(s.T(), "^TestDaemon$", home)
 	tc1 := env1.TypedClient(s.T())
 	s.Equal(http.StatusCreated, tc1.Add(kit.NSFor("quiver-test/tool-a-slow", "v1")))
-	env1.WaitForListLen(s.T(), 1, 120*time.Second)
 	s.Equal(http.StatusAccepted, tc1.Install(kit.NSFor("quiver-test/tool-a-slow", "v1"), nil))
 	env1.WaitForState(s.T(), kit.NSFor("quiver-test/tool-a-slow", "v1"), domain.ArrowStateReady, 120*time.Second)
 	s.Equal(http.StatusAccepted, tc1.Uninstall(kit.NSFor("quiver-test/tool-a-slow", "v1"), nil))
 	env1.WaitForState(s.T(), kit.NSFor("quiver-test/tool-a-slow", "v1"), domain.ArrowStateUninstalling, 120*time.Second)
-	env1.CloseCrashing()
+	env1.Kill()
 
 	env2 := s.NewEnvWithHome(home)
 	// WaitForState waits for the runtime.recovered WS event — ensuring recovery used
@@ -75,11 +90,10 @@ func (s *CrashSuite) TestCrash_MidUninstall_Recovery() {
 // update target the crashed daemon held in memory must not wedge the row: once
 // reinstalled, it installs the moved commit.
 func (s *CrashSuite) TestCrash_MidUpdate_Recovery() {
-	key := "quiver-test/tool-with-update-crash"
 	storer := kit.BuildUpgradeRepo(s.T(), kit.ReadFixture(s.T(), "tool-with-update/arrow.yaml"))
-	s.Repos.Set(key, storer)
-	s.T().Cleanup(func() { s.Repos.Delete(key) })
-	ns := kit.NSFor(key, "v1")
+	s.Repos.Set(updatingKey, storer)
+	s.T().Cleanup(func() { s.Repos.Delete(updatingKey) })
+	ns := kit.NSFor(updatingKey, "v1")
 	home := s.T().TempDir()
 
 	env1 := s.NewEnvWithHome(home)
@@ -89,12 +103,15 @@ func (s *CrashSuite) TestCrash_MidUpdate_Recovery() {
 	s.Equal(http.StatusAccepted, tc1.Install(ns, nil))
 	env1.WaitForState(s.T(), ns, domain.ArrowStateReady, 120*time.Second)
 
+	env1.Close()
+
+	daemon := kit.StartKillable(s.T(), "^TestDaemon$", home)
+	s.Equal(http.StatusAccepted, daemon.TypedClient(s.T()).Execute(ns, "_update", nil))
+	daemon.WaitForState(s.T(), ns, domain.ArrowStateUpdating, 120*time.Second)
+	daemon.Kill()
+
 	var moved string
 	s.Repos.Mutate(func() { moved = kit.MoveTagToNewCommit(s.T(), storer, "v1") })
-	s.Equal(http.StatusAccepted, tc1.Execute(ns, "_update", nil))
-	env1.WaitForState(s.T(), ns, domain.ArrowStateUpdating, 120*time.Second)
-	env1.CloseCrashing()
-
 	env2 := s.NewEnvWithHome(home)
 	tc2 := env2.TypedClient(s.T())
 	// WaitForState waits for the runtime.recovered WS event — ensuring recovery used
@@ -113,53 +130,6 @@ func (s *CrashSuite) TestCrash_MidUpdate_Recovery() {
 				d.State == string(domain.ArrowStateReady)
 		},
 	)
-	env2.Close()
-}
-
-// TestCrash_Running_AlivePID_Recovery: env closes while service-running is in running state
-// but WITHOUT killing the OS process (CloseWithoutKilling).
-// env2 opens with the same home — recoverTransients detects the PID is alive → detached.
-func (s *CrashSuite) TestCrash_Running_AlivePID_Recovery() {
-	home := s.T().TempDir()
-
-	env1 := s.NewEnvWithHome(home)
-	tc1 := env1.TypedClient(s.T())
-	s.Equal(http.StatusCreated, tc1.Add(kit.NSFor("quiver-test/service-running", "v1")))
-	env1.WaitForListLen(s.T(), 1, 120*time.Second)
-	s.Equal(http.StatusAccepted, tc1.Install(kit.NSFor("quiver-test/service-running", "v1"), nil))
-	env1.WaitForState(s.T(), kit.NSFor("quiver-test/service-running", "v1"), domain.ArrowStateReady, 120*time.Second)
-	s.Equal(http.StatusAccepted, tc1.Execute(kit.NSFor("quiver-test/service-running", "v1"), "start", nil))
-	env1.WaitForState(s.T(), kit.NSFor("quiver-test/service-running", "v1"), domain.ArrowStateRunning, 120*time.Second)
-	env1.WaitForActivePID(s.T(), kit.NSFor("quiver-test/service-running", "v1"), 120*time.Second)
-	env1.CloseWithoutKilling()
-
-	env2 := s.NewEnvWithHome(home)
-	env2.WaitForState(s.T(), kit.NSFor("quiver-test/service-running", "v1"), domain.ArrowStateDetached, 120*time.Second)
-	env2.Close()
-}
-
-// TestCrash_Detached_StopTerminatesProcess: env closes without killing a running process (detached).
-// env2 opens, finds the process detached, then calls Stop → process is killed → ready.
-func (s *CrashSuite) TestCrash_Detached_StopTerminatesProcess() {
-	home := s.T().TempDir()
-
-	env1 := s.NewEnvWithHome(home)
-	tc1 := env1.TypedClient(s.T())
-	s.Equal(http.StatusCreated, tc1.Add(kit.NSFor("quiver-test/service-running", "v1")))
-	env1.WaitForListLen(s.T(), 1, 120*time.Second)
-	s.Equal(http.StatusAccepted, tc1.Install(kit.NSFor("quiver-test/service-running", "v1"), nil))
-	env1.WaitForState(s.T(), kit.NSFor("quiver-test/service-running", "v1"), domain.ArrowStateReady, 120*time.Second)
-	s.Equal(http.StatusAccepted, tc1.Execute(kit.NSFor("quiver-test/service-running", "v1"), "start", nil))
-	env1.WaitForState(s.T(), kit.NSFor("quiver-test/service-running", "v1"), domain.ArrowStateRunning, 120*time.Second)
-	env1.WaitForActivePID(s.T(), kit.NSFor("quiver-test/service-running", "v1"), 120*time.Second)
-	env1.CloseWithoutKilling()
-
-	env2 := s.NewEnvWithHome(home)
-	tc2 := env2.TypedClient(s.T())
-	env2.WaitForState(s.T(), kit.NSFor("quiver-test/service-running", "v1"), domain.ArrowStateDetached, 120*time.Second)
-
-	s.Equal(http.StatusAccepted, tc2.Stop(kit.NSFor("quiver-test/service-running", "v1")))
-	env2.WaitForState(s.T(), kit.NSFor("quiver-test/service-running", "v1"), domain.ArrowStateReady, 120*time.Second)
 	env2.Close()
 }
 
@@ -183,30 +153,5 @@ func (s *CrashSuite) TestCrash_SIGTERMDuringInstall() {
 	s.Equal(http.StatusOK, status)
 	s.NotEqual(string(domain.ArrowStateInstalling), detail.State,
 		"arrow must not be stuck in installing after graceful shutdown, got: %s", detail.State)
-	env2.Close()
-}
-
-// TestCrash_MidStop_Recovery: crash while service-stopping-slow is stopping (1s sleep in stop step).
-// Expected recovery: ready (partial stop = binaries still intact; wizard never recorded completion).
-func (s *CrashSuite) TestCrash_MidStop_Recovery() {
-	home := s.T().TempDir()
-
-	env1 := s.NewEnvWithHome(home)
-	tc1 := env1.TypedClient(s.T())
-	s.Equal(http.StatusCreated, tc1.Add(kit.NSFor("quiver-test/service-stopping-slow", "v1")))
-	env1.WaitForListLen(s.T(), 1, 120*time.Second)
-	s.Equal(http.StatusAccepted, tc1.Install(kit.NSFor("quiver-test/service-stopping-slow", "v1"), nil))
-	env1.WaitForState(s.T(), kit.NSFor("quiver-test/service-stopping-slow", "v1"), domain.ArrowStateReady, 120*time.Second)
-	s.Equal(http.StatusAccepted, tc1.Execute(kit.NSFor("quiver-test/service-stopping-slow", "v1"), "execute", nil))
-	env1.WaitForState(s.T(), kit.NSFor("quiver-test/service-stopping-slow", "v1"), domain.ArrowStateRunning, 120*time.Second)
-	s.Equal(http.StatusAccepted, tc1.Stop(kit.NSFor("quiver-test/service-stopping-slow", "v1")))
-	env1.WaitForState(s.T(), kit.NSFor("quiver-test/service-stopping-slow", "v1"), domain.ArrowStateStopping, 120*time.Second)
-	env1.CloseCrashing()
-
-	env2 := s.NewEnvWithHome(home)
-	// WaitForState waits for the runtime.recovered WS event — ensuring recovery used
-	// RecoverInterrupted (not Forget). If Forget were called the runtime would be gone
-	// and no WS event would arrive, causing a timeout here.
-	env2.WaitForState(s.T(), kit.NSFor("quiver-test/service-stopping-slow", "v1"), domain.ArrowStateReady, 120*time.Second)
 	env2.Close()
 }
