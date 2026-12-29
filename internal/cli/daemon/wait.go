@@ -23,9 +23,7 @@ func (m *Manager) waitLive(
 		if err == nil {
 			return nil
 		}
-		if client.IsStarting(err) {
-			late = ErrStillStarting
-		}
+		late = whyLate(late, err)
 		isLate := time.Now().After(deadline)
 		if isLate && m.IsLive() {
 			return late
@@ -37,6 +35,16 @@ func (m *Manager) waitLive(
 			return fmt.Errorf("daemon: waiting for socket: %w", ctx.Err())
 		}
 	}
+}
+
+func whyLate(
+	before error,
+	err error,
+) error {
+	if client.IsStarting(err) {
+		return ErrStillStarting
+	}
+	return before
 }
 
 func (m *Manager) notReady(
