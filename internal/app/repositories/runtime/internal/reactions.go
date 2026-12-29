@@ -55,6 +55,8 @@ func requestOf(
 	rt domainRuntime.ArrowRuntime,
 ) wizardPkg.RunRequest {
 	return wizardPkg.RunRequest{
+		ID:        rt.Execution.ID,
+		Stops:     stoppedBy(rt.Execution),
 		Namespace: rt.Ref,
 		Method:    rt.Execution.Method,
 		Steps:     stepsFromProgress(rt.Execution.Steps),
@@ -63,6 +65,15 @@ func requestOf(
 		PID:       rt.Execution.PID,
 		StartedAt: rt.Execution.StartedAt,
 	}
+}
+
+func stoppedBy(
+	run *domainRuntime.Execution,
+) string {
+	if run.Stopping == nil {
+		return ""
+	}
+	return run.Stopping.ID
 }
 
 func superviseInBackground(
