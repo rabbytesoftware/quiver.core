@@ -142,6 +142,9 @@ func rememberedVariables(
 	if err != nil {
 		return stored
 	}
+	if row.State == domain.ArrowStateRunning && row.Execution != nil {
+		return carryForward(arrow, row.Execution.Variables)
+	}
 	if row.LastReturn != nil {
 		stored = carryForward(arrow, row.LastReturn.Variables)
 	}

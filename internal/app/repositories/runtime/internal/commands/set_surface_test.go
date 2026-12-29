@@ -124,14 +124,17 @@ func TestSurface_DroppedByBeginStop(t *testing.T) {
 	assert.Nil(t, got.Execution.Surface)
 }
 
-func TestSurface_DroppedByRecordDetached(t *testing.T) {
+func TestSurface_DroppedByRecordDetached(
+	t *testing.T,
+) {
 	ax, ns := runningWithSurface(t)
 	_, err := ax.Send(context.Background(), commands.RecordDetached{Namespace: ns})
 	require.NoError(t, err)
 
 	got, err := ax.Get(context.Background(), ns.String())
 	require.NoError(t, err)
-	assert.Nil(t, got.Execution)
+	require.NotNil(t, got.Execution)
+	assert.Nil(t, got.Execution.Surface)
 }
 
 func TestClearSurface_RemovesSurfaceAndKeepsRest(t *testing.T) {

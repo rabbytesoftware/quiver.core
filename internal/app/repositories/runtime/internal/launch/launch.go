@@ -79,7 +79,7 @@ func New(
 func refusedBy(
 	validate func(current *domainRuntime.ArrowRuntime) error,
 ) assembler.AssembleOption {
-	return assembler.WithRefusal(func(current *domainRuntime.ArrowRuntime, _ []domain.ArrowState) error {
+	return assembler.WithRefusal(func(current *domainRuntime.ArrowRuntime, _ []domain.ArrowState, _ []domainStep.Step) error {
 		return validate(current)
 	})
 }
@@ -87,7 +87,11 @@ func refusedBy(
 func refusesExecution(
 	current *domainRuntime.ArrowRuntime,
 	availableIn []domain.ArrowState,
+	steps []domainStep.Step,
 ) error {
+	if stateOf(current) == domain.ArrowStateRunning {
+		return runtimecmds.BeginBeside{AvailableIn: availableIn, Steps: steps}.Validate(current)
+	}
 	return runtimecmds.BeginExecution{AvailableIn: availableIn}.Validate(current)
 }
 
@@ -129,7 +133,7 @@ func (l *launch) BeginExecution(
 	if err != nil {
 		return l.answerSendError(ctx, ns, "begin execution", methodOp(method), err)
 	}
-	_, err = l.axRuntime.Send(ctx, runtimecmds.BeginExecution{
+	begin := runtimecmds.BeginExecution{
 		Namespace:   ns,
 		ExecutionID: uuid.NewString(),
 		Method:      method,
@@ -137,8 +141,22 @@ func (l *launch) BeginExecution(
 		Variables:   resolved.Variables,
 		AvailableIn: resolved.AvailableIn,
 		WorkDir:     resolved.WorkDir,
-	})
+	}
+	err = l.sendBegin(ctx, begin)
 	return l.answerSendError(ctx, ns, "begin execution", methodOp(method), err)
+}
+
+func (l *launch) sendBegin(
+	ctx context.Context,
+	begin runtimecmds.BeginExecution,
+) error {
+	rt, _ := l.runtimeOf(ctx, begin.Namespace)
+	if stateOf(rt) == domain.ArrowStateRunning {
+		_, err := l.axRuntime.Send(ctx, runtimecmds.BeginBeside(begin))
+		return err
+	}
+	_, err := l.axRuntime.Send(ctx, begin)
+	return err
 }
 
 func (l *launch) sendAgain(

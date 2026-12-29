@@ -2,6 +2,7 @@ package commands
 
 import (
 	"fmt"
+	"slices"
 
 	asynxModels "github.com/char2cs/asynx/models"
 
@@ -34,30 +35,31 @@ func (c AdvanceStep) ShouldSnapshot() bool {
 	return true
 }
 
-func (c AdvanceStep) Validate(current *domainRuntime.ArrowRuntime) error {
-	if err := requireCurrentExecution("advance step", current, c.ExecutionID); err != nil {
+func (c AdvanceStep) Validate(
+	current *domainRuntime.ArrowRuntime,
+) error {
+	if err := requireRun("advance step", current, c.ExecutionID); err != nil {
 		return err
 	}
-	if c.StepIndex < 0 || c.StepIndex >= len(current.Execution.Steps) {
+	if c.StepIndex < 0 || c.StepIndex >= len(runOf(current, c.ExecutionID).Steps) {
 		return fmt.Errorf("advance step: %w", asynxModels.ErrValidation)
 	}
 	return nil
 }
 
-func (c AdvanceStep) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	steps := make([]domainRuntime.StepProgress, len(current.Execution.Steps))
-	copy(steps, current.Execution.Steps)
-	steps[c.StepIndex].Status = c.ToStatus
-	steps[c.StepIndex].Error = c.Error
-	steps[c.StepIndex].Note = c.Note
-
-	updatedRun := *current.Execution
-	updatedRun.Steps = steps
+func (c AdvanceStep) EmitEvent(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
+	run := runOf(current, c.ExecutionID)
+	run.Steps = slices.Clone(run.Steps)
+	run.Steps[c.StepIndex].Status = c.ToStatus
+	run.Steps[c.StepIndex].Error = c.Error
+	run.Steps[c.StepIndex].Note = c.Note
 
 	return domainRuntime.ArrowRuntime{
 		Ref:            current.Ref,
 		State:          current.State,
-		Execution:      &updatedRun,
+		Execution:      withRun(current, c.ExecutionID, &run),
 		LastReturn:     current.LastReturn,
 		PendingDepSync: current.PendingDepSync,
 	}

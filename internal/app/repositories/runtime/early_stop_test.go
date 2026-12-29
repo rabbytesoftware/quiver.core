@@ -5,7 +5,6 @@ package runtime_test
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -18,6 +17,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
+	"github.com/rabbytesoftware/quiver.core/tests/liveness"
 )
 
 func sayPIDTo(
@@ -36,14 +36,6 @@ func sayPIDTo(
 		t.Cleanup(func() { _ = syscall.Kill(-pid, syscall.SIGKILL) })
 		return pid
 	}
-}
-
-func isAlive(
-	pid int,
-) bool {
-	status, _ := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
-	said := strings.TrimSpace(string(status))
-	return said != "" && !strings.HasPrefix(said, "Z")
 }
 
 func beginEarly(
@@ -77,7 +69,7 @@ func TestEarlyStop_ThePIDIsNotSavedYet_EndsTheProgram(
 	assert.Equal(t, domain.ArrowStateReady, stopped.State)
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, stopped.LastReturn.Outcome)
 	assert.Equal(t, domainRuntime.StepStatusCompleted, stopped.LastReturn.Steps[0].Status)
-	assert.False(t, isAlive(pid))
+	assert.False(t, liveness.IsAlive(t, pid))
 }
 
 func TestEarlyStop_ItFails_TheArrowKeepsItsProgram(

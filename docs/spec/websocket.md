@@ -99,7 +99,7 @@ The filter compares with `ExactMatch` against `strconv.FormatBool(a.UserInstalle
 
 Pushes an `ArrowRuntimeDTO` on every transition or progress tick of an arrow's lifecycle. This is the high-frequency channel — `runtime.step_advanced` fires as often as the wizard advances steps.
 
-**Triggers:** `runtime.begun.*`, `runtime.ended.*`, `runtime.recovered.*`, `runtime.detached.*`, `runtime.pid_recorded.*`, `runtime.outdated.*`, `runtime.outdated_cleared.*`, `runtime.step_advanced.*`; and the progress of a download, which is no event: the runtime as it is, with `download` on its running step, at most four times a second for each run (`OnRuntimeProgressed`).
+**Triggers:** `runtime.begun.*`, `runtime.ended.*`, `runtime.recovered.*`, `runtime.detached.*`, `runtime.pid_recorded.*`, `runtime.outdated.*`, `runtime.outdated_cleared.*`, `runtime.step_advanced.*`; and the progress of a download, which is no event: the runtime as it is, with `download` on the running `fetch` step of the arrow's run or of the method beside it, at most four times a second for each run (`OnRuntimeProgressed`).
 
 ```json
 { "namespace": "github.com/user/cs2", "state": "running",
@@ -182,6 +182,7 @@ Clients should branch on `event` first. For `"upserted"`, upsert the payload int
 | Namespace | `namespace` | `string` | Mapped from `ArrowRuntime.Ref` (the runtime aggregate's identity is `Ref`, which holds the same namespace string). |
 | State | `state` | `string` | One of: `absent`, `installing`, `updating`, `ready`, `running`, `stopping`, `draining`, `detached`, `uninstalling`, `removed`, `outdated` (see [domain.md § ArrowState](domain.md#3-arrowstate-and-the-runtime-state-machine)). |
 | ActiveRun | `active_run` | `RunRecordDTO \| null` | `omitempty` — `null` when no execution is in progress. |
+| BesideRun | `beside_run` | `RunRecordDTO \| null` | `omitempty` — a method that runs beside the running arrow. When it ends, `last_return` is its return and the state stays `running`. When the arrow ends first, it is cancelled with it: the field is gone, and there is no return of it. |
 | LastReturn | `last_return` | `ReturnDTO \| null` | `omitempty` — `null` when no execution has completed yet. |
 
 `settling` (an update that has not committed yet) is a REST-only field of `GET /v0/runtime[/{ns}]`: WebSocket events do not carry it, so idle decisions must use the REST runtime read ([http-api.md](http-api.md)).

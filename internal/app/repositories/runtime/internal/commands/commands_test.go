@@ -719,7 +719,9 @@ func TestAdvanceStep_WritesSnapshot(t *testing.T) {
 
 // ─── RecordDetached ──────────────────────────────────────────────────────────
 
-func TestRecordDetached_FromRunning_SetsDetached(t *testing.T) {
+func TestRecordDetached_FromRunning_SetsDetached(
+	t *testing.T,
+) {
 	ax := buildAsynx(t)
 	ns := testNs()
 	seedReadyRuntime(t, ax, ns)
@@ -731,13 +733,18 @@ func TestRecordDetached_FromRunning_SetsDetached(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	_, err = ax.Send(context.Background(), commands.RecordPID{Namespace: ns, PID: 42, StartedAt: "1/1"})
+	require.NoError(t, err)
+
 	_, err = ax.SendWait(context.Background(), commands.RecordDetached{Namespace: ns})
 	require.NoError(t, err)
 
 	got, err := ax.Get(context.Background(), ns.String())
 	require.NoError(t, err)
 	assert.Equal(t, domain.ArrowStateDetached, got.State)
-	assert.Nil(t, got.Execution)
+	require.NotNil(t, got.Execution, "a stop needs its program")
+	assert.Equal(t, 42, got.Execution.PID)
+	assert.Equal(t, "1/1", got.Execution.StartedAt)
 }
 
 func TestRecordDetached_NotFromRunning_Fails(t *testing.T) {

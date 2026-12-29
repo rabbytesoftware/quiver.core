@@ -49,6 +49,26 @@ func startGroup(
 	return leader, int32(id), reaped
 }
 
+func startGroupOfOwnChildren(
+	t *testing.T,
+) (leader int, reapAll func()) {
+	t.Helper()
+	first := exec.Command("sleep", "300")
+	first.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	require.NoError(t, first.Start())
+	leader = first.Process.Pid
+	t.Cleanup(func() { _ = syscall.Kill(-leader, syscall.SIGKILL) })
+
+	second := exec.Command("sleep", "300")
+	second.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: leader}
+	require.NoError(t, second.Start())
+
+	return leader, func() {
+		_ = first.Wait()
+		_ = second.Wait()
+	}
+}
+
 func startOf(
 	t *testing.T,
 	pid int,
@@ -72,13 +92,13 @@ func TestTake_OwnProgram_CanBeSignalled(
 	t *testing.T,
 ) {
 	ctx := context.Background()
-	leader, _, ended := startGroup(t)
+	leader, reapAll := startGroupOfOwnChildren(t)
 
 	program, err := Take(ctx, leader, startOf(t, leader), killGroup)
 	require.NoError(t, err)
 	require.NoError(t, program.Signal(ctx, domainstep.SignalKindKill))
 
-	<-ended
+	reapAll()
 	require.ErrorIs(t, program.Signal(ctx, domainstep.SignalKindKill), models.ErrProgramGone)
 }
 

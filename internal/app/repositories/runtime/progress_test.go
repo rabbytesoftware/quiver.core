@@ -61,6 +61,55 @@ func TestProgress_IsShownAndNeverStored(
 	close(held.done)
 }
 
+func runningStep(
+	step domainStep.Step,
+) []domainRuntime.StepProgress {
+	return []domainRuntime.StepProgress{{Status: domainRuntime.StepStatusRunning, Step: step}}
+}
+
+func TestProgress_OfAMethodBesideTheArrow_IsShownOnItsStep(
+	t *testing.T,
+) {
+	fetch := runningStep(domainStep.NewFetchStep("fetch", "https://x/a", "a", "", "", true))
+	program := runningStep(domainStep.NewRunStep("run", "serve", false, "", true))
+	testCases := map[string]struct {
+		own        []domainRuntime.StepProgress
+		beside     *domainRuntime.Execution
+		wantOwn    bool
+		wantBeside bool
+	}{
+		"the method downloads":    {own: program, beside: &domainRuntime.Execution{ID: "beside", Steps: fetch}, wantBeside: true},
+		"the arrow downloads":     {own: fetch, beside: &domainRuntime.Execution{ID: "beside", Steps: program}, wantOwn: true},
+		"neither is at that step": {own: program},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			rows := newTestAsynxRuntime(t)
+			run := &domainRuntime.Execution{ID: "own", Steps: tc.own, Beside: tc.beside}
+			_, err := rows.Send(context.Background(), setRuntimeStateCmd{ns: testNs(), state: domain.ArrowStateRunning, exec: run})
+			require.NoError(t, err)
+			line := fns.NewLine()
+			line.Join(testNs().String())
+			f := catToFuncs(&runtimeMocks.MockArrow{})
+			repo, err := runtime.NewTestable(rows, &mocks.Wizard{Line: line}, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, func(context.Context) ([]domain.Namespace, error) { return nil, nil })
+			require.NoError(t, err)
+
+			got, err := repo.GetRuntime(context.Background(), testNs())
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantOwn, got.Execution.Steps[0].Download != nil)
+			if tc.beside != nil {
+				assert.Equal(t, tc.wantBeside, got.Execution.Beside.Steps[0].Download != nil)
+			}
+			stored, err := rows.Get(context.Background(), testNs().String())
+			require.NoError(t, err)
+			assert.Equal(t, *run, *stored.Execution)
+		})
+	}
+}
+
 func TestProgress_StepProgress_HasNoDownloadInItsStoredForm(
 	t *testing.T,
 ) {

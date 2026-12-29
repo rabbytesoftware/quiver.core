@@ -36,3 +36,18 @@ func TestArrowRuntimeDTOFrom_WithActiveRun(t *testing.T) {
 	require.NotNil(t, d.ActiveRun)
 	assert.Equal(t, "run", d.ActiveRun.Method)
 }
+
+func TestArrowRuntimeDTOFrom_WithARunBesideIt(
+	t *testing.T,
+) {
+	d := dto.ArrowRuntimeDTOFrom(domainRuntime.ArrowRuntime{
+		State:     domain.ArrowStateRunning,
+		Execution: &domainRuntime.Execution{Method: "_execute", Beside: &domainRuntime.Execution{Method: "reload", PID: 42}},
+	})
+
+	require.NotNil(t, d.ActiveRun)
+	assert.Equal(t, "_execute", d.ActiveRun.Method)
+	require.NotNil(t, d.BesideRun)
+	assert.Equal(t, "reload", d.BesideRun.Method)
+	assert.Equal(t, 42, d.BesideRun.PID)
+}
