@@ -200,15 +200,11 @@ func (o *output) trim(
 	if err != nil || from == known.Freed {
 		return err
 	}
-	cut := known
-	cut.Start, cut.Freed = known.Start+from-known.Freed, trim.FreedBy(from)
-	if err := note.Save(notePath, cut); err != nil {
+	known.Start, known.Freed = known.Start+from-known.Freed, trim.FreedBy(from)
+	if err := note.Save(notePath, known); err != nil {
 		return err
 	}
-	if err := trim.DropBefore(file, from); err != nil {
-		return errors.Join(err, note.Save(notePath, known))
-	}
-	return nil
+	return trim.DropBefore(file, from)
 }
 
 func (o *output) read(
