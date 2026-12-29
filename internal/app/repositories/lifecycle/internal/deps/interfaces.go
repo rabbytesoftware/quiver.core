@@ -54,12 +54,6 @@ type Runtime interface {
 		ns domain.Namespace,
 		vars map[string]string,
 	) error
-	BeginExecution(
-		ctx context.Context,
-		ns domain.Namespace,
-		method string,
-		vars map[string]string,
-	) error
 	BeginStop(
 		ctx context.Context,
 		ns domain.Namespace,

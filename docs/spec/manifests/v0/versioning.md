@@ -681,10 +681,11 @@ sequenceDiagram
    row with no recorded commit, or a restore whose fetch fails, keeps the staged manifest
    until the next update restages it. The badge is then re-derived from the row, as in
    step 7. A bracket that fails after step 4 but before its update began (a dependency the
-   target gained fails to sync, `BeginUpdate` is refused, the caller gives up) restores the
+   target gained fails to sync, `BeginUpdate` is refused, Core goes) restores the
    installed manifest the same way before it answers, inside the bracket and under a
-   context of its own: no run began, so nothing would end to restore it. A caller that gives
-   up while `BeginUpdate` is being accepted is checked against the runtime first: if the run
+   context of its own: no run began, so nothing would end to restore it. A client that
+   leaves ends nothing. When Core goes while `BeginUpdate` is being accepted, the runtime is
+   asked first: if the run
    began (the runtime reads `updating`, or its end already took the target), nothing is
    restored or undone — the run owns the outcome and its end settles the row.
 

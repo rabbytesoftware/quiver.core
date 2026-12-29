@@ -70,6 +70,7 @@ type runtimeUsecase struct {
 	arrow     arrowrepo.Arrow
 	runtime   runtimerepo.Runtime
 	lifecycle lifecycle.Lifecycle
+	running   context.Context
 }
 
 func NewRuntimeUsecase(
@@ -81,6 +82,7 @@ func NewRuntimeUsecase(
 		arrow:     arrow,
 		runtime:   runtime,
 		lifecycle: lc,
+		running:   context.Background(),
 	}
 }
 
@@ -106,6 +108,8 @@ func (u *runtimeUsecase) Install(
 	if err := rejectReservedVariables(userVars); err != nil {
 		return false, fmt.Errorf("install: %w", err)
 	}
+	ctx, end := whileRunning(u.running, ctx)
+	defer end()
 	return u.lifecycle.Install(ctx, ns, userVars)
 }
 
@@ -140,6 +144,8 @@ func (u *runtimeUsecase) Update(
 	if err := rejectReservedVariables(userVars); err != nil {
 		return false, fmt.Errorf("update: %w", err)
 	}
+	ctx, end := whileRunning(u.running, ctx)
+	defer end()
 	return u.lifecycle.Update(ctx, ns, userVars)
 }
 
@@ -239,7 +245,20 @@ func (u *runtimeUsecase) runtimeOrAbsent(
 	return *rt
 }
 
+func whileRunning(
+	core context.Context,
+	request context.Context,
+) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(request))
+	stop := context.AfterFunc(core, cancel)
+	return ctx, func() {
+		stop()
+		cancel()
+	}
+}
+
 func (u *runtimeUsecase) Start(ctx context.Context) {
+	u.running = ctx
 	u.runtime.Start(ctx)
 }
 
