@@ -1658,3 +1658,58 @@ func TestUninstall_DependentsUnreadable(
 	assert.ErrorIs(t, err, broken)
 	assert.NotErrorIs(t, err, apperrors.ErrDependentsExist)
 }
+
+type forgetting struct {
+	mocks.MockRuntime
+	begun  chan struct{}
+	forget chan domainRuntime.ArrowRuntime
+}
+
+func forgettingWhile(
+	state domain.ArrowState,
+) *forgetting {
+	f := &forgetting{begun: make(chan struct{}), forget: make(chan domainRuntime.ArrowRuntime)}
+	f.GetStateFn = func(context.Context, domain.Namespace) (domain.ArrowState, error) { return state, nil }
+	f.ListenEndedFn = func(context.Context, domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+		return f.forget, func() {}, nil
+	}
+	f.BeginInstallFn = func(context.Context, domain.Namespace, map[string]string) error {
+		close(f.begun)
+		return nil
+	}
+	f.BeginStopFn = func(context.Context, domain.Namespace) error {
+		close(f.begun)
+		return nil
+	}
+	return f
+}
+
+func (f *forgetting) resetAfterBegin(
+	wait func() error,
+) error {
+	over := make(chan error, 1)
+	go func() { over <- wait() }()
+	<-f.begun
+	f.forget <- domainRuntime.ArrowRuntime{}
+	return <-over
+}
+
+func TestInstallOneDep_ADependencyThatIsResetMeanwhile_FailsAndIsNamed(
+	t *testing.T,
+) {
+	runtime := forgettingWhile(domain.ArrowStateAbsent)
+	uc := newUC(&mocks.MockArrow{}, &runtime.MockRuntime, &mocks.MockGraph{})
+
+	err := runtime.resetAfterBegin(func() error { return uc.installOneDep(t.Context(), "test/dep@v1") })
+
+	require.EqualError(t, err, "install dep test/dep@v1: it was reset before its install ended")
+}
+
+func TestStopIfRunning_AnArrowThatIsResetMeanwhile_IsStopped(
+	t *testing.T,
+) {
+	runtime := forgettingWhile(domain.ArrowStateRunning)
+	uc := newUC(&mocks.MockArrow{}, &runtime.MockRuntime, &mocks.MockGraph{})
+
+	require.NoError(t, runtime.resetAfterBegin(func() error { return uc.deps.StopIfRunning(t.Context(), "test/dep@v1") }))
+}

@@ -189,7 +189,10 @@ func (d *deps) installOneDep(ctx context.Context, depNs domain.Namespace) error 
 
 	select {
 	case rt := <-ch:
-		if rt.LastReturn != nil && rt.LastReturn.Outcome != domainRuntime.ExecutionOutcomeSuccess {
+		if rt.LastReturn == nil {
+			return fmt.Errorf("install dep %s: it was reset before its install ended", depNs)
+		}
+		if rt.LastReturn.Outcome != domainRuntime.ExecutionOutcomeSuccess {
 			return fmt.Errorf("install dep %s: install failed", depNs)
 		}
 		return nil
