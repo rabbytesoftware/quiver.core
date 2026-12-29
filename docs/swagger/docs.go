@@ -877,7 +877,7 @@ const docTemplate = `{
                         }
                     },
                     "409": {
-                        "description": "The new name is in the library already, or both folders have files",
+                        "description": "The new version is installed already, or both folders have files",
                         "schema": {
                             "$ref": "#/definitions/libs.ErrResponse"
                         }

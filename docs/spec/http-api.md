@@ -269,7 +269,7 @@ Body: `{"selector": "nightly", "variables": {"PORT": "8080"}}`. `selector` is wh
 |---|---|---|---|
 | 400 | `invalid_namespace` | `selector` names nothing the repository has. A body that isn't JSON or has no `selector`, and a reserved variable, are 400 too | Nothing changed |
 | 404 | `not_found` | The arrow isn't in the library, or the version can't be found | Nothing changed |
-| 409 | `already_exists` | The new name is in the library already. When the old one isn't installed, only a new one that is installed, or two folders that both have files, are refused | Nothing changed on disk |
+| 409 | `already_exists` | The new version is installed already or is the one it follows, or both versions have a folder with files. A new name that is only in the library is no reason to refuse | Nothing changed |
 | 422 | `state_violation` | The arrow isn't at rest, an update of it settles, or its uninstall steps didn't end well | The old version, ready |
 | 422 | `dependents_exist` | Another arrow depends on it. `detail.namespaces` says who | Nothing changed |
 | 422 | `platform_not_supported` | The new version has no target for this computer | The old version, ready |

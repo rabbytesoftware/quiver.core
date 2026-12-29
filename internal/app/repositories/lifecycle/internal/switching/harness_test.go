@@ -135,6 +135,14 @@ func (w *arrows) Remove(
 	return nil
 }
 
+func (w *arrows) AdmitWorkDirMove(
+	context.Context,
+	domain.Namespace,
+	domain.Namespace,
+) error {
+	return w.fails["folders"]
+}
+
 func (w *arrows) MoveWorkDir(
 	_ context.Context,
 	from domain.Namespace,

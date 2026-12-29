@@ -1768,7 +1768,7 @@ paths:
           schema:
             $ref: '#/definitions/libs.ErrResponse'
         "409":
-          description: The new name is in the library already, or both folders have
+          description: The new version is installed already, or both folders have
             files
           schema:
             $ref: '#/definitions/libs.ErrResponse'

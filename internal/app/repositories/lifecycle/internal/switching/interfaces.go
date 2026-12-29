@@ -10,6 +10,7 @@ import (
 
 type Arrow interface {
 	deps.Arrow
+	Folders
 	Add(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -17,6 +18,14 @@ type Arrow interface {
 	Remove(
 		ctx context.Context,
 		ns domain.Namespace,
+	) error
+}
+
+type Folders interface {
+	AdmitWorkDirMove(
+		ctx context.Context,
+		from domain.Namespace,
+		to domain.Namespace,
 	) error
 	MoveWorkDir(
 		ctx context.Context,

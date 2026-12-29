@@ -101,6 +101,7 @@ func TestSwitcher_Switch_AskedAgainAfterAnyStep_Finishes(
 		state   domain.ArrowState
 		inPlace domain.Namespace
 	}{
+		{name: "the new row was added", state: domain.ArrowStateReady, inPlace: stable},
 		{name: "the old one was uninstalled", state: domain.ArrowStateAbsent, inPlace: stable},
 		{name: "the folder was moved", state: domain.ArrowStateAbsent, inPlace: nightly},
 	}
@@ -139,7 +140,12 @@ func TestSwitcher_Switch_Refused_ChangesNothing(
 		{name: "installing", state: domain.ArrowStateInstalling, want: apperrors.ErrStateViolation},
 		{name: "others need it", arrange: func(w *world) { w.needing = []domain.Namespace{"github.com/user/other@stable"} }, want: apperrors.ErrDependentsExist},
 		{name: "follows it already", selector: "stable", want: apperrors.ErrAlreadyExists},
-		{name: "the new name is in the library", arrange: func(w *world) { w.rows[nightly] = runnable(nightly) }, want: apperrors.ErrAlreadyExists},
+		{name: "both are installed", arrange: func(w *world) {
+			w.rows[nightly], w.states[nightly] = runnable(nightly), domain.ArrowStateReady
+		}, want: apperrors.ErrAlreadyExists},
+		{name: "both folders have files", arrange: func(w *world) {
+			w.rows[nightly], w.fails["folders"] = runnable(nightly), apperrors.ErrAlreadyExists
+		}, want: apperrors.ErrAlreadyExists},
 		{name: "only the other version is installed", state: domain.ArrowStateAbsent, arrange: func(w *world) {
 			w.rows[nightly], w.states[nightly] = runnable(nightly), domain.ArrowStateReady
 		}, want: apperrors.ErrAlreadyExists},
@@ -360,4 +366,18 @@ func TestSwitcher_Switch_TheNewRowCannotBeReadBack_LeavesTheOldOne(
 			assert.True(t, w.files[stable])
 		})
 	}
+}
+
+func TestSwitcher_Switch_FailsWithARowThatWasThere_LeavesIt(
+	t *testing.T,
+) {
+	w := newWorld(domain.ArrowStateReady)
+	w.rows[nightly] = runnable(nightly)
+	w.endsUninstall(domainRuntime.ExecutionOutcomeFailed)
+
+	_, _, err := w.ask(t.Context(), "nightly", nil)
+
+	require.ErrorIs(t, err, apperrors.ErrStateViolation)
+	assert.NotNil(t, w.rows[nightly])
+	assert.NotNil(t, w.rows[stable])
 }

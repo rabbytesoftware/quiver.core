@@ -134,6 +134,11 @@ type Arrow interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (diskusage.Usage, error)
+	AdmitWorkDirMove(
+		ctx context.Context,
+		from domain.Namespace,
+		to domain.Namespace,
+	) error
 	MoveWorkDir(
 		ctx context.Context,
 		from domain.Namespace,
@@ -318,6 +323,22 @@ func (s *arrowService) MeasureUsage(
 		return diskusage.Usage{}, fmt.Errorf("measure usage %s: %w", row, err)
 	}
 	return usage, nil
+}
+
+func (s *arrowService) AdmitWorkDirMove(
+	ctx context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+) error {
+	taken, err := s.vault.Usage(ctx, to)
+	if err != nil || taken.Files == 0 {
+		return err
+	}
+	moving, err := s.vault.Usage(ctx, from)
+	if err != nil || moving.Files == 0 {
+		return err
+	}
+	return fmt.Errorf("the folders of %s and %s both have files: %w", from, to, apperrors.ErrAlreadyExists)
 }
 
 func (s *arrowService) MoveWorkDir(

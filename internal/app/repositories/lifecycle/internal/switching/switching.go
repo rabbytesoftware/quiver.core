@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"time"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
@@ -66,18 +65,19 @@ func (s *switcher) Switch(
 	if err != nil {
 		return "", false, fmt.Errorf("switch: %w", err)
 	}
-	old, next, installed, err := s.register(ctx, from, from.WithRef(selector))
+	planned, err := s.register(ctx, from, from.WithRef(selector))
 	if err != nil {
 		release()
 		return "", false, fmt.Errorf("switch %s: %w", from, err)
 	}
+	next := planned.next
 	row = next.Namespace
 	arrived := s.targets.Put(row, domain.Available{Ref: next.Resolved.Ref, Commit: next.Resolved.Commit})
 	defer arrived()
-	lastRun, err := s.leave(lasting, from, next, installed)
+	lastRun, err := s.leave(lasting, from, planned)
 	release()
-	if err == nil && installed {
-		installing, err = s.deps.Install(lasting, row, answers(old, next, lastRun, vars))
+	if err == nil && planned.installed {
+		installing, err = s.deps.Install(lasting, row, planned.answers(lastRun, vars))
 	}
 	if err != nil {
 		return "", false, fmt.Errorf("switch %s: %w", from, err)
@@ -89,24 +89,26 @@ func (s *switcher) register(
 	ctx context.Context,
 	from domain.Namespace,
 	to domain.Namespace,
-) (old, next *domain.Arrow, installed bool, err error) {
-	if old, err = s.arrow.Get(ctx, from); err != nil {
-		return nil, nil, false, err
+) (planned exchange, err error) {
+	if planned.old, err = s.arrow.Get(ctx, from); err != nil {
+		return exchange{}, err
 	}
-	if installed, err = s.admit(ctx, from, to); err != nil {
-		return nil, nil, false, err
+	if planned.installed, err = s.admit(ctx, from); err != nil {
+		return exchange{}, err
+	}
+	if planned.added, err = s.admitName(ctx, from, to); err != nil {
+		return exchange{}, err
 	}
 	if err = s.arrow.Add(ctx, to); err != nil {
-		return nil, nil, false, err
+		return exchange{}, err
 	}
-	next, err = s.arrow.Get(ctx, to)
-	return old, next, installed, err
+	planned.next, err = s.arrow.Get(ctx, to)
+	return planned, err
 }
 
 func (s *switcher) admit(
 	ctx context.Context,
 	from domain.Namespace,
-	to domain.Namespace,
 ) (installed bool, err error) {
 	state, err := s.runtime.GetState(ctx, from)
 	if err != nil {
@@ -123,18 +125,29 @@ func (s *switcher) admit(
 	if len(dependents) > 0 {
 		return false, apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, dependents)
 	}
+	return installed, nil
+}
+
+func (s *switcher) admitName(
+	ctx context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+) (isNew bool, err error) {
 	known, err := s.arrow.ResolveCatalogued(ctx, to)
 	if errors.Is(err, apperrors.ErrNotFound) {
-		return installed, nil
+		return true, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	state, err = s.runtime.GetState(ctx, known)
-	if err == nil && (installed || known == from || !isAbsent(state)) {
-		err = fmt.Errorf("%s: %w", known, apperrors.ErrAlreadyExists)
+	state, err := s.runtime.GetState(ctx, known)
+	if err != nil {
+		return false, err
 	}
-	return installed, err
+	if known == from || !isAbsent(state) {
+		return false, fmt.Errorf("%s: %w", known, apperrors.ErrAlreadyExists)
+	}
+	return false, s.arrow.AdmitWorkDirMove(ctx, from, known)
 }
 
 func isAbsent(
@@ -146,14 +159,17 @@ func isAbsent(
 func (s *switcher) leave(
 	ctx context.Context,
 	from domain.Namespace,
-	next *domain.Arrow,
-	installed bool,
+	planned exchange,
 ) (lastRun map[string]string, err error) {
-	if installed {
+	next := planned.next
+	if planned.installed {
 		lastRun, err = s.uninstall(ctx, from, next)
 	}
+	if err != nil && planned.added {
+		err = errors.Join(err, s.arrow.Remove(context.WithoutCancel(ctx), next.Namespace))
+	}
 	if err != nil {
-		return nil, errors.Join(err, s.arrow.Remove(context.WithoutCancel(ctx), next.Namespace))
+		return nil, err
 	}
 	if err := s.runtime.Forget(ctx, from); err != nil {
 		return nil, err
@@ -196,25 +212,4 @@ func (s *switcher) uninstall(
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-}
-
-func answers(
-	old *domain.Arrow,
-	next *domain.Arrow,
-	lastRun map[string]string,
-	asked map[string]string,
-) map[string]string {
-	defaults := make(map[string]string, len(old.Variables))
-	for _, variable := range old.Variables {
-		defaults[variable.Name] = variable.Default
-	}
-	kept := make(map[string]string, len(asked))
-	for _, variable := range next.Variables {
-		value, unset := lastRun[variable.Name], defaults[variable.Name]
-		if variable.Default != "" && unset != "" && value != "" && value != unset {
-			kept[variable.Name] = value
-		}
-	}
-	maps.Copy(kept, asked)
-	return kept
 }

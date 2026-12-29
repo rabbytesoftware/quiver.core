@@ -201,3 +201,41 @@ func (s *SwitchingSuite) TestSwitch_CoreEndsDuringTheUninstall_IsFinishedByAskin
 	s.Equal(http.StatusAccepted, tc.Install(beta, nil))
 	after.WaitForState(s.T(), beta, domain.ArrowStateReady, wait)
 }
+
+func (s *SwitchingSuite) TestSwitch_CoreEndsBeforeTheUninstall_IsFinishedByAskingAgain() {
+	home := s.T().TempDir()
+	stable, beta := s.released([]byte(manifest))
+	before := s.NewEnvWithHome(home)
+	tc := before.TypedClient(s.T())
+	s.install(before, tc, stable, nil)
+	s.Require().Equal(http.StatusCreated, tc.Add(beta))
+	before.CloseCrashing()
+
+	after := s.NewEnvWithHome(home)
+	tc = after.TypedClient(s.T())
+	row, status := tc.Switch(stable, "beta", nil)
+
+	s.Require().Equal(http.StatusAccepted, status)
+	s.Equal(beta, row)
+	after.WaitForState(s.T(), beta, domain.ArrowStateReady, wait)
+	s.assertGone(tc, after, stable)
+	s.assertFile(filepath.Join(s.folder(after, beta), "save"), "kept")
+}
+
+func (s *SwitchingSuite) TestSwitch_BothFoldersHaveFiles_KeepsTheOldVersionInstalled() {
+	stable, beta := s.released([]byte(manifest))
+	env := s.NewEnv()
+	tc := env.TypedClient(s.T())
+	s.install(env, tc, beta, nil)
+	s.Require().Equal(http.StatusAccepted, tc.Uninstall(beta, nil))
+	env.WaitForState(s.T(), beta, domain.ArrowStateAbsent, wait)
+	s.install(env, tc, stable, nil)
+
+	_, status := tc.Switch(stable, "beta", nil)
+
+	s.Equal(http.StatusConflict, status)
+	detail, _ := tc.GetDetail(stable)
+	s.Equal(string(domain.ArrowStateReady), detail.State)
+	s.assertFile(filepath.Join(s.folder(env, stable), "save"), "kept")
+	s.assertFile(filepath.Join(s.folder(env, beta), "save"), "kept")
+}

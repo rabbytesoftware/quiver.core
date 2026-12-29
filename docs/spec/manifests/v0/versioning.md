@@ -50,7 +50,7 @@ it in Core (`lifecycle.Switch`, `lifecycle/internal/switching`), in this order:
 
 | | Step | When Core ends after it |
 |---|---|---|
-| 1 | `Arrow.Add` registers the new row. A version that can't be resolved ends here and nothing is lost | Both rows, the old one installed. Remove the new row, then switch again |
+| 1 | `Arrow.Add` registers the new row. A version that can't be resolved ends here and nothing is lost | Both rows, the old one installed. Switch again |
 | 2 | The old version's uninstall, waited for | At the next start the old row is `absent` (`RecoverTransients`). Switch again |
 | 3 | The old runtime is forgotten, which frees its ports | Switch again |
 | 4 | `vault.MoveWorkDir` gives the folder to the new row, in one rename | Switch again |
@@ -63,9 +63,10 @@ no longer installed the answer is then 200, and the install is a request of its 
 
 **What refuses it.** Only an arrow at rest switches (`ready`, `outdated`, or not installed), and not
 while an update of it settles. An arrow others depend on is refused as its removal is. So is a
-new name that is in the library, unless neither of the two is installed. The new version must have
-a target for this computer. When the uninstall doesn't end well the new row is taken back and
-the old version stays.
+new version that is installed. One that is only in the library is used as it is, unless its folder
+and the old one both have files, as after an uninstall that left data: that is asked before anything
+changes. The new version must have a target for this computer. When the uninstall doesn't end well
+the old version stays, and the new row is taken back if this switch added it.
 
 **What goes along.**
 

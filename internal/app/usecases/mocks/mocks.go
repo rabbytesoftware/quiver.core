@@ -14,6 +14,11 @@ import (
 )
 
 type MockArrow struct {
+	AdmitWorkDirMoveFn func(
+		ctx context.Context,
+		from domain.Namespace,
+		to domain.Namespace,
+	) error
 	MoveWorkDirFn func(
 		ctx context.Context,
 		from domain.Namespace,
@@ -1430,6 +1435,17 @@ func (m *MockLifecycle) Drain(ctx context.Context) error {
 func (m *MockLifecycle) Start() error {
 	if m.StartFn != nil {
 		return m.StartFn()
+	}
+	return nil
+}
+
+func (m *MockArrow) AdmitWorkDirMove(
+	ctx context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+) error {
+	if m.AdmitWorkDirMoveFn != nil {
+		return m.AdmitWorkDirMoveFn(ctx, from, to)
 	}
 	return nil
 }

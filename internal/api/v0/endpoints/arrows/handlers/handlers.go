@@ -137,7 +137,7 @@ func (h *Handlers) Update(
 // @Success      202  {object}  libs.MutationResponse  "The install of the new version began"
 // @Failure      400  {object}  libs.ErrResponse       "Invalid namespace, a body that is not JSON, a missing selector, one that names nothing the repository has, or a reserved variable"
 // @Failure      404  {object}  libs.ErrResponse       "The arrow is not in the library, or the version cannot be found"
-// @Failure      409  {object}  libs.ErrResponse       "The new name is in the library already, or both folders have files"
+// @Failure      409  {object}  libs.ErrResponse       "The new version is installed already, or both folders have files"
 // @Failure      422  {object}  libs.ErrResponse       "The arrow is not at rest, other arrows depend on it, its uninstall did not end well, or the new version has no target for this platform or misses a value"
 // @Failure      500  {object}  libs.ErrResponse       "Internal error"
 // @Failure      502  {object}  libs.ErrResponse       "Repository unreachable"
