@@ -4,11 +4,12 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/core/turn"
-	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
 const (
@@ -17,102 +18,106 @@ const (
 )
 
 type Exposure interface {
-	Follow(
+	Expose(
 		ctx context.Context,
-		ns domain.Namespace,
+		owner string,
+		names []string,
 	)
 	Settle(
 		ctx context.Context,
-		ns domain.Namespace,
+		owner string,
+		names []string,
 	) error
-	StartRenewal(
-		ctx context.Context,
+	Forget(
+		owner string,
 	)
-	StopRenewal(
-		ctx context.Context,
-	) error
 	Stop(
 		ctx context.Context,
 	) error
 }
 
 type exposure struct {
-	nb      Ports
-	current CurrentFn
-	turns   turn.Turn[domain.Namespace]
-	work    shutdown.Group
+	open   OpenFn
+	mu     sync.Mutex
+	wanted map[string][]string
+	turns  turn.Turn[string]
+	work   shutdown.Group
 }
 
 func New(
-	nb Ports,
-	current CurrentFn,
+	open OpenFn,
 ) Exposure {
 	return &exposure{
-		nb:      nb,
-		current: current,
-		turns:   turn.New[domain.Namespace](),
-		work:    shutdown.NewGroup(),
+		open:   open,
+		wanted: make(map[string][]string),
+		turns:  turn.New[string](),
+		work:   shutdown.NewGroup(),
 	}
 }
 
-func (e *exposure) Follow(
+func (e *exposure) Expose(
 	ctx context.Context,
-	ns domain.Namespace,
+	owner string,
+	names []string,
 ) {
-	e.work.Go(context.WithoutCancel(ctx), func(ctx context.Context) { e.settle(ctx, ns) })
+	if e.want(owner, names) {
+		e.work.Go(context.WithoutCancel(ctx), func(ctx context.Context) { e.settle(ctx, owner) })
+	}
 }
 
 func (e *exposure) Settle(
 	ctx context.Context,
-	ns domain.Namespace,
+	owner string,
+	names []string,
 ) error {
+	e.want(owner, names)
 	answered, cancel := context.WithTimeout(ctx, answerTimeout)
 	defer cancel()
-	e.settle(answered, ns)
+	e.settle(answered, owner)
 	return ctx.Err()
 }
 
-func (e *exposure) StartRenewal(
-	ctx context.Context,
+func (e *exposure) Forget(
+	owner string,
 ) {
-	e.nb.StartRenewal(context.WithoutCancel(ctx))
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.wanted, owner)
 }
 
-func (e *exposure) StopRenewal(
-	ctx context.Context,
-) error {
-	return e.nb.StopRenewal(ctx)
+func (e *exposure) want(
+	owner string,
+	names []string,
+) (isNew bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	before, isKnown := e.wanted[owner]
+	e.wanted[owner] = names
+	return !isKnown || !slices.Equal(before, names)
+}
+
+func (e *exposure) wantedBy(
+	owner string,
+) []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.wanted[owner]
 }
 
 func (e *exposure) settle(
 	ctx context.Context,
-	ns domain.Namespace,
+	owner string,
 ) {
-	done, err := e.turns.Take(ctx, ns)
+	done, err := e.turns.Take(ctx, owner)
 	if err != nil {
-		slog.WarnContext(ctx, "runtime: ports not settled", "ns", ns, "err", err)
+		slog.WarnContext(ctx, "netbridge: ports not settled", "owner", owner, "err", err)
 		return
 	}
 	defer done()
-	err = e.nb.Expose(ctx, ns.String(), e.openedNow(ctx, ns))
+	err = e.open(ctx, owner, e.wantedBy(owner))
 	if err != nil {
-		slog.WarnContext(ctx, "runtime: ports not settled", "ns", ns, "err", err)
+		slog.WarnContext(ctx, "netbridge: ports not settled", "owner", owner, "err", err)
 	}
-}
-
-func (e *exposure) openedNow(
-	ctx context.Context,
-	ns domain.Namespace,
-) []string {
-	rt, err := e.current(ctx, ns)
-	if err != nil {
-		slog.WarnContext(ctx, "runtime: the arrow's state is unreadable, so its ports are closed", "ns", ns, "err", err)
-		return nil
-	}
-	if rt == nil {
-		return nil
-	}
-	return rt.Ports()
 }
 
 func (e *exposure) Stop(

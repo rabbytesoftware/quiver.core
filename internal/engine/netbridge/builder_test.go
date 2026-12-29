@@ -15,6 +15,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/mocks"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/ports"
 )
 
 func inMemory() *Builder {
@@ -83,7 +84,7 @@ func TestBuild_WithDatabasePath_IsClosedByShutdown(
 
 	require.NoError(t, nb.Shutdown(context.Background()))
 
-	_, err = nb.Ports(context.Background(), "owner")
+	_, err = PortsOf(context.Background(), nb, "owner")
 	require.Error(t, err)
 }
 
@@ -93,11 +94,11 @@ func TestBuild_WithEphemeralPortRange(
 	nb, err := inMemory().WithEphemeralPortRange(50200, 50300).Build(context.Background())
 	require.NoError(t, err)
 
-	require.NoError(t, nb.Reserve(context.Background(), "owner", []netbridge.PortRequest{
+	require.NoError(t, ReserveAll(context.Background(), nb, "owner", []ports.Request{
 		{Name: "GAME_PORT", Protocol: netbridge.ProtocolTCP},
 	}))
 
-	reserved, err := nb.Ports(context.Background(), "owner")
+	reserved, err := PortsOf(context.Background(), nb, "owner")
 	require.NoError(t, err)
 	require.Len(t, reserved, 1)
 	assert.GreaterOrEqual(t, reserved[0].Number, 50200)

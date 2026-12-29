@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 
 	"github.com/char2cs/asynx"
@@ -13,23 +14,23 @@ import (
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/exposure"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/forgotten"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/methodlist"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/openport"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/readfault"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/runlist"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/stopping"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/methodlist"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/openport"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/surface"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
 type Runtime interface {
-	runlist.RunList
-
+	ServiceRuns(
+		ctx context.Context,
+	) ([]domain.Namespace, error)
 	Prepare(
 		ctx context.Context,
 		order domainRuntime.RunOrder,
@@ -186,15 +187,11 @@ type Runtime interface {
 	Methods(
 		arrow domain.Arrow,
 	) []domain.MethodEntry
-	StopRenewal(
-		ctx context.Context,
-	) error
 }
 
 type runtimeRepository struct {
 	launch.Launch
 	runtimeinternal.Hooks
-	runlist.RunList
 
 	axRuntime             asynx.Asynx[domainRuntime.ArrowRuntime]
 	reconcileBadge        func(ctx context.Context, ns domain.Namespace) error
@@ -203,18 +200,13 @@ type runtimeRepository struct {
 	listArrows            ListArrowsFn
 	listRuntimeAggregates ListRuntimeAggregatesFn
 	closeSurface          func(ns domain.Namespace)
-	nb                    Ports
-	exposure              exposure.Exposure
-	stopping              stopping.Stopping
-	opens                 func(
-		arrow domain.Arrow,
-		target domain.Target,
-		method string,
-	) []string
-	os          domain.OS
-	drainWg     sync.WaitGroup // tracks only one-shot-method drains; see waitDrains
-	drainMu     sync.Mutex
-	drainClosed bool
+	netbridge             netbridge.Netbridge
+	forgotten             forgotten.Forgotten
+	opens                 openport.OpensFn
+	os                    domain.OS
+	drainWg               sync.WaitGroup // tracks only one-shot-method drains; see waitDrains
+	drainMu               sync.Mutex
+	drainClosed           bool
 }
 
 func New(
@@ -223,7 +215,7 @@ func New(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	w wizardPkg.Wizard,
 	surfaces surface.Surface,
-	nb Ports,
+	nb netbridge.Netbridge,
 	v vault.Vault,
 	markInstalled MarkInstalledFn,
 	markUninstalled MarkUninstalledFn,
@@ -234,7 +226,7 @@ func New(
 	listRuntimeAggregates ListRuntimeAggregatesFn,
 	refreshManifest RefreshManifestFn,
 ) (Runtime, error) {
-	opens := openport.NoPorts
+	opens := openport.OpensFn(openport.NoPorts)
 	if nb.Forwards() {
 		opens = openport.OpenPorts
 	}
@@ -249,7 +241,8 @@ func New(
 		Hooks:                 runtimeinternal.NewHooks(axRuntime),
 		axRuntime:             axRuntime,
 		wizard:                w,
-		nb:                    nb,
+		netbridge:             nb,
+		forgotten:             forgotten.New(),
 		opens:                 opens,
 		os:                    os,
 		hasDependents:         hasDependents,
@@ -258,9 +251,6 @@ func New(
 		reconcileBadge:        ReconcileVersionBadge(getArrow, axRuntime),
 		closeSurface:          closeSurface,
 	}
-	repo.exposure = exposure.New(nb, repo.GetRuntime)
-	repo.RunList = runlist.New(listRuntimeAggregates, repo.GetRuntime)
-	repo.stopping = stopping.New(repo.GetState)
 	repo.Launch = launch.New(axRuntime, planned, repo.GetRuntime)
 
 	hooks := runtimeinternal.CatalogHooks{
@@ -272,8 +262,7 @@ func New(
 		Reassemble:            repo.Reassemble,
 		SurfaceReady:          surfaceReady,
 		CloseSurface:          closeSurface,
-		FollowPorts:           repo.exposure.Follow,
-		StateChanged:          repo.stopping.Changed,
+		RowSaved:              repo.rowSaved,
 	}
 
 	if err := runtimeinternal.RegisterReactions(axRuntime, hooks, w, repo.tryAddDrain); err != nil {
@@ -303,7 +292,6 @@ func (s *runtimeRepository) Start(ctx context.Context) {
 		opts = append(opts, runtimeinternal.WithCloseSurface(s.closeSurface))
 	}
 	runtimeinternal.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, s.axRuntime, s.wizard, opts...)
-	s.exposure.StartRenewal(ctx)
 }
 
 // tryAddDrain registers one drain goroutine, if Shutdown should wait for it.
@@ -393,35 +381,26 @@ func (s *runtimeRepository) GetRuntime(
 	return &got, nil
 }
 
-func (s *runtimeRepository) ListenEnded(
-	ctx context.Context,
-	ns domain.Namespace,
-) (<-chan domainRuntime.ArrowRuntime, func(), error) {
-	ch, unsub, err := s.axRuntime.Listen("runtime.ended."+ns.String(), 1)
-	if err != nil {
-		return nil, nil, err
-	}
-	resultCh := make(chan domainRuntime.ArrowRuntime, 1)
-	go func() {
-		if evt, ok := <-ch; ok {
-			resultCh <- evt.Aggregate
-		}
-	}()
-	return resultCh, unsub, nil
-}
-
-func (s *runtimeRepository) AwaitStopped(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	return s.stopping.Await(ctx, ns)
-}
-
 func (s *runtimeRepository) SettlePorts(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	return s.exposure.Settle(ctx, ns)
+	row, err := s.GetRuntime(ctx, ns)
+	if err != nil {
+		slog.WarnContext(ctx, "runtime: the arrow's state is unreadable, so its ports are closed", "ns", ns, "err", err)
+	}
+	if row == nil {
+		row = &domainRuntime.ArrowRuntime{}
+	}
+	return s.netbridge.Settle(ctx, ns.String(), row.Ports())
+}
+
+func (s *runtimeRepository) rowSaved(
+	ctx context.Context,
+	ns domain.Namespace,
+	row domainRuntime.ArrowRuntime,
+) {
+	s.netbridge.Expose(ctx, ns.String(), row.Ports())
 }
 
 func (s *runtimeRepository) ReconcileVersionBadge(
@@ -453,10 +432,4 @@ func (s *runtimeRepository) Methods(
 	arrow domain.Arrow,
 ) []domain.MethodEntry {
 	return methodlist.MethodList(arrow, s.os, s.opens)
-}
-
-func (s *runtimeRepository) StopRenewal(
-	ctx context.Context,
-) error {
-	return s.exposure.StopRenewal(ctx)
 }

@@ -1,11 +1,9 @@
 package netbridge
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
 
 	"github.com/char2cs/asynx"
@@ -14,6 +12,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/core/turn"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/exposure"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/ports"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/renewal"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/router"
@@ -23,17 +22,23 @@ import (
 const stoppingParts = 4
 
 type Netbridge interface {
+	Start(
+		ctx context.Context,
+	)
 	Reserve(
 		ctx context.Context,
-		owner string,
-		requests []netbridge.PortRequest,
-	) error
-	CheckNumbers(
+		order netbridge.PortOrder,
+	) (map[string]string, error)
+	Preview(
+		ctx context.Context,
+		order netbridge.PortOrder,
+	) (map[string]string, error)
+	Expose(
 		ctx context.Context,
 		owner string,
-		requests []netbridge.PortRequest,
-	) error
-	Expose(
+		names []string,
+	)
+	Settle(
 		ctx context.Context,
 		owner string,
 		names []string,
@@ -42,17 +47,7 @@ type Netbridge interface {
 		ctx context.Context,
 		owner string,
 	) error
-	Ports(
-		ctx context.Context,
-		owner string,
-	) ([]netbridge.ReservedPort, error)
 	Forwards() bool
-	StartRenewal(
-		ctx context.Context,
-	)
-	StopRenewal(
-		ctx context.Context,
-	) error
 	Shutdown(
 		ctx context.Context,
 	) error
@@ -63,6 +58,7 @@ type netbridgeService struct {
 	readModel        store.PortStore
 	router           router.Router
 	renewal          renewal.Renewal
+	exposure         exposure.Exposure
 	forwards         bool
 	ownsReadModel    bool
 	portStart        int
@@ -88,51 +84,43 @@ func (n *netbridgeService) Release(
 	for _, port := range held {
 		failed = append(failed, n.giveUp(ctx, port))
 	}
+	n.exposure.Forget(owner)
 	return errors.Join(failed...)
 }
 
-func (n *netbridgeService) Ports(
+func (n *netbridgeService) Expose(
 	ctx context.Context,
 	owner string,
-) ([]netbridge.ReservedPort, error) {
-	held, err := n.readModel.FindByOwner(ctx, owner)
-	if err != nil {
-		return nil, fmt.Errorf("ports of %s: %w", owner, err)
-	}
-	held = slices.DeleteFunc(held, func(port ports.PortAllocation) bool { return port.Name == "" })
-	reserved := make([]netbridge.ReservedPort, len(held))
-	for i, port := range held {
-		reserved[i] = netbridge.ReservedPort{Name: port.Name, Number: port.Port}
-	}
-	slices.SortFunc(reserved, func(a, b netbridge.ReservedPort) int {
-		return cmp.Compare(a.Number, b.Number)
-	})
-	return reserved, nil
+	names []string,
+) {
+	n.exposure.Expose(ctx, owner, names)
+}
+
+func (n *netbridgeService) Settle(
+	ctx context.Context,
+	owner string,
+	names []string,
+) error {
+	return n.exposure.Settle(ctx, owner, names)
 }
 
 func (n *netbridgeService) Forwards() bool {
 	return n.forwards
 }
 
-func (n *netbridgeService) StartRenewal(
+func (n *netbridgeService) Start(
 	ctx context.Context,
 ) {
 	if !n.forwards {
 		return
 	}
-	n.renewal.Start(ctx)
-}
-
-func (n *netbridgeService) StopRenewal(
-	ctx context.Context,
-) error {
-	return n.renewal.Stop(ctx)
+	n.renewal.Start(context.WithoutCancel(ctx))
 }
 
 func (n *netbridgeService) Shutdown(
 	ctx context.Context,
 ) error {
-	err := errors.Join(inPart(ctx, n.renewal.Stop), inPart(ctx, n.asking.Stop), n.ax.Shutdown(ctx))
+	err := errors.Join(inPart(ctx, n.renewal.Stop), n.exposure.Stop(ctx), inPart(ctx, n.asking.Stop), n.ax.Shutdown(ctx))
 	if !n.ownsReadModel {
 		return err
 	}

@@ -30,10 +30,10 @@ func BenchmarkReserve_AThousandNumbersTaken(
 		Build(b.Context())
 	require.NoError(b, err)
 	b.Cleanup(func() { _ = nb.Shutdown(context.Background()) })
-	request := []domainNetbridge.PortRequest{{Name: "PORT", Protocol: domainNetbridge.ProtocolTCP}}
+	request := []ports.Request{{Name: "PORT", Protocol: domainNetbridge.ProtocolTCP}}
 
 	for b.Loop() {
-		require.NoError(b, nb.Reserve(b.Context(), "owner", request))
+		require.NoError(b, netbridge.ReserveAll(b.Context(), nb, "owner", request))
 		require.NoError(b, nb.Release(b.Context(), "owner"))
 	}
 }

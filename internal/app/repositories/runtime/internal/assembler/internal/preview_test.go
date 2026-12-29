@@ -1,7 +1,6 @@
 package assemblerinternal_test
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -10,43 +9,10 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	assemblerinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
-
-func TestVariables_Preview_Numbers(
-	t *testing.T,
-) {
-	unreadable := errors.New("disk gone")
-	backup := netbridge.PortRequest{Name: "BACKUP_PORT", Protocol: netbridge.ProtocolUDP, Preferred: 7000, Chosen: 7001}
-	testCases := []struct {
-		name    string
-		nb      *mocks.Netbridge
-		user    map[string]string
-		checked []netbridge.PortRequest
-		want    error
-	}{
-		{name: "no number is given", nb: &mocks.Netbridge{Taken: []int{25565}}, user: map[string]string{"GAME_PORT": "", "TOKEN": "x"}},
-		{name: "one that can be had", nb: &mocks.Netbridge{}, user: map[string]string{"BACKUP_PORT": "7001"}, checked: []netbridge.PortRequest{backup}},
-		{name: "one that can't be had", nb: &mocks.Netbridge{Taken: []int{7001}}, user: map[string]string{"BACKUP_PORT": "7001"}, checked: []netbridge.PortRequest{backup}, want: apperrors.ErrPortTaken},
-		{name: "one that is no number", nb: &mocks.Netbridge{}, user: map[string]string{"BACKUP_PORT": "minecraft"}, want: apperrors.ErrInvalidConfig},
-		{name: "reservations that can't be read", nb: &mocks.Netbridge{PortsErr: unreadable}, user: map[string]string{"BACKUP_PORT": "7001"}, checked: []netbridge.PortRequest{backup}, want: unreadable},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			arrow := serverArrow()
-			variables := assemblerinternal.NewVariables(testGetArrow(arrow), newTestAsynxRuntimeForVars(t), nil, tc.nb, nil, domain.OSDarwinARM64)
-
-			_, err := variables.Preview(t.Context(), arrow.Namespace, arrow, domain.MethodUpdate, stepsUnderTest(arrow), tc.user)
-
-			require.ErrorIs(t, err, tc.want)
-			assert.Equal(t, tc.checked, tc.nb.Checked())
-			assert.Empty(t, tc.nb.Requests())
-		})
-	}
-}
 
 func TestVariables_Preview_RefusesWhatTheRunWouldMiss(
 	t *testing.T,
@@ -93,22 +59,6 @@ func TestVariables_Preview_RefusesWhatTheRunWouldMiss(
 	}
 }
 
-func TestVariables_Preview_ANumberThatChangesWhileTheArrowRuns_IsChecked(
-	t *testing.T,
-) {
-	arrow, nb := serverArrow(), &mocks.Netbridge{}
-	require.NoError(t, nb.Reserve(t.Context(), arrow.Namespace.String(), []netbridge.PortRequest{{Name: "GAME_PORT", Preferred: 25565}}))
-	nb.Taken = []int{7001}
-	runtimes := newTestAsynxRuntimeForVars(t)
-	_, err := runtimes.Send(t.Context(), setRowCommand{ns: arrow.Namespace, row: domainRuntime.ArrowRuntime{State: domain.ArrowStateRunning}})
-	require.NoError(t, err)
-	variables := assemblerinternal.NewVariables(testGetArrow(arrow), runtimes, nil, nb, nil, domain.OSDarwinARM64)
-
-	_, err = variables.Preview(t.Context(), arrow.Namespace, arrow, domain.MethodUpdate, nil, map[string]string{"GAME_PORT": "7001"})
-
-	require.ErrorIs(t, err, apperrors.ErrPortTaken)
-}
-
 func TestVariables_Preview_NamesThePortsWithoutReservingThem(
 	t *testing.T,
 ) {
@@ -121,5 +71,6 @@ func TestVariables_Preview_NamesThePortsWithoutReservingThem(
 	require.NoError(t, err)
 	assert.Equal(t, "25565", vars["GAME_PORT"])
 	assert.Equal(t, "7001", vars["BACKUP_PORT"])
-	assert.Empty(t, nb.Requests())
+	assert.Empty(t, nb.Orders())
+	assert.Len(t, nb.Previewed(), 1)
 }

@@ -65,6 +65,7 @@ func WithHomeDir(dir string) Option {
 
 func (c *Container) Start(ctx context.Context) {
 	c.Vault.Start(ctx)
+	c.Netbridge.Start(ctx)
 }
 
 // Shutdown drains netbridge's aggregate, then releases every database handle

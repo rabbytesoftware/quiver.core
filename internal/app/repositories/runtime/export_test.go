@@ -8,11 +8,11 @@ import (
 
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/exposure"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/forgotten"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/stopping"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
@@ -39,18 +39,16 @@ func NewTestable(
 		hasDependents:         hasDependents,
 		listArrows:            listArrows,
 		listRuntimeAggregates: listRuntimeAggregates,
-		nb:                    &mocks.Netbridge{Closed: true},
+		netbridge:             &mocks.Netbridge{Closed: true},
+		forgotten:             forgotten.New(),
 	}
-	repo.exposure = exposure.New(repo.nb, repo.GetRuntime)
-	repo.stopping = stopping.New(repo.GetState)
 	repo.Launch = launch.New(axRuntime, asm, repo.GetRuntime)
 
 	hooks := runtimeinternal.CatalogHooks{
 		MarkInstalled:   markInstalled,
 		MarkUninstalled: markUninstalled,
 		MarkLastUsed:    markLastUsed,
-		FollowPorts:     repo.exposure.Follow,
-		StateChanged:    repo.stopping.Changed,
+		RowSaved:        repo.rowSaved,
 	}
 	if len(reconcileVersionBadge) > 0 {
 		hooks.ReconcileVersionBadge = reconcileVersionBadge[0]
@@ -66,10 +64,10 @@ func NewTestable(
 	return repo, nil
 }
 
-func WithPorts(
+func WithNetbridge(
 	rt Runtime,
-	nb Ports,
+	nb netbridge.Netbridge,
 ) Runtime {
-	rt.(*runtimeRepository).nb = nb
+	rt.(*runtimeRepository).netbridge = nb
 	return rt
 }

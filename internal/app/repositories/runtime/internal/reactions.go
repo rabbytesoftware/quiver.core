@@ -28,10 +28,10 @@ func RegisterReactions(
 		return fmt.Errorf("runtime: runtime.begun subscription: %w", err)
 	}
 	_, err := axRuntime.Subscribe(asynx.Topic("runtime.*"), func(
-		_ context.Context,
+		ctx context.Context,
 		evt asynxModels.Event[domainRuntime.ArrowRuntime],
 	) {
-		hooks.stateChanged(domain.Namespace(evt.AggregateID))
+		hooks.rowSaved(ctx, domain.Namespace(evt.AggregateID), evt.Aggregate)
 	})
 	if err != nil {
 		return fmt.Errorf("runtime: state subscription: %w", err)
@@ -65,7 +65,6 @@ func onBegun(
 		PID:       rt.Execution.PID,
 	}
 	exec := w.Start(ctx, request)
-	hooks.portsMayChange(ctx, rt.Ref)
 
 	done, ok := tryAddDrain(rt.Execution.Method)
 	if !ok {
@@ -73,7 +72,6 @@ func onBegun(
 	}
 	go func() {
 		defer done()
-		defer hooks.portsMayChange(ctx, rt.Ref)
 		superviseExecution(
 			ctx,
 			exec,

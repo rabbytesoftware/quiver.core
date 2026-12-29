@@ -6,18 +6,13 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/consent"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/openport"
 )
-
-type OpensFn func(
-	arrow domain.Arrow,
-	target domain.Target,
-	method string,
-) []string
 
 func MethodList(
 	arrow domain.Arrow,
 	os domain.OS,
-	opens OpensFn,
+	opens openport.OpensFn,
 ) []domain.MethodEntry {
 	target, supported := arrow.Targets[os]
 	if !supported {

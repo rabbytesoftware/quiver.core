@@ -25,41 +25,32 @@ import (
 
 type slowRouter struct {
 	*engineMocks.Netbridge
-	isOpen  atomic.Bool
-	answers chan struct{}
+	isClosed atomic.Bool
+	answers  chan struct{}
 }
 
 func newSlowRouter() *slowRouter {
 	return &slowRouter{Netbridge: &engineMocks.Netbridge{}, answers: make(chan struct{})}
 }
 
-func (s *slowRouter) Expose(
+func (s *slowRouter) Settle(
 	ctx context.Context,
 	owner string,
 	names []string,
 ) error {
-	if len(names) > 0 {
-		s.isOpen.Store(true)
-		return s.Netbridge.Expose(ctx, owner, names)
-	}
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-s.answers:
-		s.isOpen.Store(false)
-		return s.Netbridge.Expose(ctx, owner, names)
-	}
+	<-s.answers
+	s.isClosed.Store(true)
+	return s.Netbridge.Settle(ctx, owner, names)
 }
 
 func (s *slowRouter) Reserve(
 	ctx context.Context,
-	owner string,
-	requests []netbridge.PortRequest,
-) error {
-	if s.isOpen.Load() && len(requests) > 0 {
-		return &netbridge.PortTakenError{Name: requests[0].Name, Number: 25565}
+	order netbridge.PortOrder,
+) (map[string]string, error) {
+	if order.Declared[0].Protocol == netbridge.ProtocolUDP && !s.isClosed.Load() {
+		return nil, &netbridge.PortTakenError{Name: order.Declared[0].Name, Number: 25565}
 	}
-	return s.Netbridge.Reserve(ctx, owner, requests)
+	return s.Netbridge.Reserve(ctx, order)
 }
 
 func serving(
@@ -84,7 +75,7 @@ type server struct {
 
 func servingBehind(
 	t *testing.T,
-	router runtime.Ports,
+	router *slowRouter,
 ) *server {
 	t.Helper()
 	runtimes, err := asynx.New[domainRuntime.ArrowRuntime]().

@@ -12,6 +12,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/core/turn"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/exposure"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/ports"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/projections"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/renewal"
@@ -172,6 +173,7 @@ func (b *Builder) assemble(
 	nb.renewal = renewal.New(nb.renewAll, func() (<-chan time.Time, func()) {
 		return b.openTicker(lease)
 	})
+	nb.exposure = exposure.New(nb.openExactly)
 	return nb
 }
 

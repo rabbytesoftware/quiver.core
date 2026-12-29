@@ -1,8 +1,10 @@
-package netbridge
+package ports
 
-type PortRequest struct {
+import "github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
+
+type Request struct {
 	Name      string
-	Protocol  Protocol
+	Protocol  netbridge.Protocol
 	Preferred int
 	Chosen    int
 }

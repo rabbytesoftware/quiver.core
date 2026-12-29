@@ -367,11 +367,12 @@ runs: starting it starts them, and they stop when no running arrow needs them.
 
 ## 10. `netbridge` subpackage
 
-`PortDef` and `Protocol` model what a manifest declares. `PortRequest` (`Name`,
-`Protocol`, `Preferred`, `Chosen`) asks the engine for a number: `Preferred` may be
-replaced by another one, `Chosen` is the person's and is had or refused with a
-`PortTakenError` (`Name`, `Number`). And `ReservedPort` (`Name`,
-`Number`) is what an arrow holds. See [netbridge.md](netbridge.md).
+`PortDef` and `Protocol` model what a manifest declares. `PortOrder` is what an arrow
+asks the engine for a run: `methodports.PortOrder` builds it from the manifest, the
+method and the row. A number a person gave is had or refused with a `PortTakenError`
+(`Name`, `Number`), and a value that is no port number with an `InvalidNumberError`.
+Beside `methodports`, `openport` names the ports a run opens and `methodlist` lists what
+an arrow can do. See [netbridge.md](netbridge.md).
 
 `PortDef` (`internal/domain/netbridge/port_def.go`):
 

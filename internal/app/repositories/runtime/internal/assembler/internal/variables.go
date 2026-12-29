@@ -14,6 +14,8 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/methodports"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/stepreferences"
@@ -183,14 +185,40 @@ func (r *resolver) addAnswersAndPorts(
 	}
 	chosen := make(map[string]string, len(userVars))
 	applyUserVars(chosen, userVars)
-	ports, err := r.reservePorts(ctx, ns, arrow, method, runtime, stored, chosen)
+	order := methodports.PortOrder(*arrow, arrow.Targets[r.os], method, runtime)
+	order.Owner, order.Chosen, order.Stored = ns.String(), chosen, stored
+	ports, err := r.portNumbers(ctx, order)
 	if err != nil {
-		return err
+		return apperrors.FromPorts(err)
 	}
 	maps.Copy(vars, withoutPorts(arrow, stored))
 	maps.Copy(vars, withoutPorts(arrow, chosen))
 	maps.Copy(vars, ports)
 	return nil
+}
+
+func (r *resolver) portNumbers(
+	ctx context.Context,
+	order netbridge.PortOrder,
+) (map[string]string, error) {
+	if len(order.Declared) == 0 {
+		return nil, nil
+	}
+	if r.isPreview {
+		return r.nb.Preview(ctx, order)
+	}
+	return r.nb.Reserve(ctx, order)
+}
+
+func withoutPorts(
+	arrow *domain.Arrow,
+	vars map[string]string,
+) map[string]string {
+	others := maps.Clone(vars)
+	for _, port := range arrow.Netbridge {
+		delete(others, port.Name)
+	}
+	return others
 }
 
 func (r *resolver) runtimeOf(

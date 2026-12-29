@@ -68,6 +68,43 @@ func newFixture(
 	return f
 }
 
+func (f fixture) Reserve(
+	ctx context.Context,
+	owner string,
+	requests []ports.Request,
+) error {
+	return netbridge.ReserveAll(ctx, f.Netbridge, owner, requests)
+}
+
+func (f fixture) CheckNumbers(
+	ctx context.Context,
+	owner string,
+	requests []ports.Request,
+) error {
+	return netbridge.CheckNumbers(ctx, f.Netbridge, owner, requests)
+}
+
+func (f fixture) Expose(
+	ctx context.Context,
+	owner string,
+	names []string,
+) error {
+	return netbridge.OpenExactly(ctx, f.Netbridge, owner, names)
+}
+
+func (f fixture) StopRenewal(
+	ctx context.Context,
+) error {
+	return netbridge.StopRenewal(ctx, f.Netbridge)
+}
+
+func (f fixture) Ports(
+	ctx context.Context,
+	owner string,
+) ([]netbridge.ReservedPort, error) {
+	return netbridge.PortsOf(ctx, f.Netbridge, owner)
+}
+
 func over(
 	events models.Store,
 	snapshots models.SnapshotStore,
@@ -161,19 +198,19 @@ func takenIn(
 func tcp(
 	name string,
 	preferred int,
-) domainNetbridge.PortRequest {
-	return domainNetbridge.PortRequest{Name: name, Protocol: domainNetbridge.ProtocolTCP, Preferred: preferred}
+) ports.Request {
+	return ports.Request{Name: name, Protocol: domainNetbridge.ProtocolTCP, Preferred: preferred}
 }
 
 func chosen(
 	name string,
 	number int,
-) domainNetbridge.PortRequest {
-	return domainNetbridge.PortRequest{Name: name, Protocol: domainNetbridge.ProtocolTCP, Chosen: number}
+) ports.Request {
+	return ports.Request{Name: name, Protocol: domainNetbridge.ProtocolTCP, Chosen: number}
 }
 
 type heldPort struct {
-	domainNetbridge.ReservedPort
+	netbridge.ReservedPort
 	protocol domainNetbridge.Protocol
 	isOpen   bool
 }
@@ -182,7 +219,7 @@ func reserved(
 	name string,
 	number int,
 ) heldPort {
-	return heldPort{ReservedPort: domainNetbridge.ReservedPort{Name: name, Number: number}, protocol: domainNetbridge.ProtocolTCP}
+	return heldPort{ReservedPort: netbridge.ReservedPort{Name: name, Number: number}, protocol: domainNetbridge.ProtocolTCP}
 }
 
 func reservedForUDP(
@@ -206,7 +243,7 @@ func open(
 func (f fixture) reserve(
 	t *testing.T,
 	owner string,
-	requests ...domainNetbridge.PortRequest,
+	requests ...ports.Request,
 ) {
 	t.Helper()
 	require.NoError(t, f.Reserve(context.Background(), owner, requests))

@@ -148,6 +148,16 @@ func TestNew_InvalidHomeDir_ReturnsError(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func TestContainer_Start_StartsTheNetbridge(
+	t *testing.T,
+) {
+	nb := &mocks.Netbridge{}
+
+	(&Container{Vault: &mocks.Vault{}, Netbridge: nb}).Start(t.Context())
+
+	assert.Equal(t, []string{"start"}, nb.Calls())
+}
+
 func TestContainer_Start_StartsVaultWithoutBlocking(t *testing.T) {
 	c, err := New(context.Background(), WithHomeDir(t.TempDir()))
 	require.NoError(t, err)

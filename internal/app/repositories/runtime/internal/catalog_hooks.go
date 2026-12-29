@@ -23,23 +23,15 @@ type CatalogHooks struct {
 	) ([]domainStep.Step, error)
 	SurfaceReady func(ctx context.Context, ns domain.Namespace, s domainRuntime.Surface) bool
 	CloseSurface func(ns domain.Namespace)
-	FollowPorts  func(ctx context.Context, ns domain.Namespace)
-	StateChanged func(ns domain.Namespace)
+	RowSaved     func(ctx context.Context, ns domain.Namespace, row domainRuntime.ArrowRuntime)
 }
 
-func (h CatalogHooks) portsMayChange(
+func (h CatalogHooks) rowSaved(
 	ctx context.Context,
 	ns domain.Namespace,
+	row domainRuntime.ArrowRuntime,
 ) {
-	if h.FollowPorts != nil {
-		h.FollowPorts(ctx, ns)
-	}
-}
-
-func (h CatalogHooks) stateChanged(
-	ns domain.Namespace,
-) {
-	if h.StateChanged != nil {
-		h.StateChanged(ns)
+	if h.RowSaved != nil {
+		h.RowSaved(ctx, ns, row)
 	}
 }

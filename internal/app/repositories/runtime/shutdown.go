@@ -12,7 +12,6 @@ func (s *runtimeRepository) Shutdown(
 	return shutdown.Split(ctx, "runtime shutdown", []shutdown.Phase{
 		{Name: "wizard", Run: s.shutdownWizard},
 		{Name: "drain", Run: s.waitDrains},
-		{Name: "ports", Run: s.exposure.Stop},
 		{Name: "aggregate", Run: s.axRuntime.Shutdown},
 	})
 }

@@ -10,13 +10,11 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/ports"
 )
 
-func (n *netbridgeService) CheckNumbers(
+func (n *netbridgeService) checkNumbers(
 	ctx context.Context,
 	owner string,
-	requests []netbridge.PortRequest,
+	requests []ports.Request,
 ) error {
-	n.recording.Lock()
-	defer n.recording.Unlock()
 	held, err := n.readModel.FindByOwner(ctx, owner)
 	if err != nil {
 		return fmt.Errorf("check the numbers for %s: %w", owner, err)
@@ -31,7 +29,7 @@ func (n *netbridgeService) CheckNumbers(
 func (n *netbridgeService) refuse(
 	ctx context.Context,
 	owner string,
-	requests []netbridge.PortRequest,
+	requests []ports.Request,
 	held []ports.PortAllocation,
 	untried []ports.PortAllocation,
 ) error {
@@ -46,8 +44,8 @@ func (n *netbridgeService) refuse(
 func (n *netbridgeService) refuseRequest(
 	ctx context.Context,
 	owner string,
-	request netbridge.PortRequest,
-	before []netbridge.PortRequest,
+	request ports.Request,
+	before []ports.Request,
 	known numbers,
 ) error {
 	stays := slices.IndexFunc(known.held, func(port ports.PortAllocation) bool { return isStaying(port, request) })
@@ -59,30 +57,30 @@ func (n *netbridgeService) refuseRequest(
 
 func leavingOf(
 	held []ports.PortAllocation,
-	requests []netbridge.PortRequest,
+	requests []ports.Request,
 ) []ports.PortAllocation {
 	return slices.DeleteFunc(slices.Clone(held), func(port ports.PortAllocation) bool { return !isLeft(port, requests) })
 }
 
 func isLeft(
 	port ports.PortAllocation,
-	requests []netbridge.PortRequest,
+	requests []ports.Request,
 ) bool {
-	return slices.ContainsFunc(requests, func(request netbridge.PortRequest) bool {
+	return slices.ContainsFunc(requests, func(request ports.Request) bool {
 		return request.Name == port.Name && !isStaying(port, request)
 	})
 }
 
 func isStaying(
 	port ports.PortAllocation,
-	request netbridge.PortRequest,
+	request ports.Request,
 ) bool {
 	return request.Name == port.Name && (request.Chosen == 0 || request.Chosen == port.Port)
 }
 
 func (n *netbridgeService) refuseToKeep(
 	held ports.PortAllocation,
-	request netbridge.PortRequest,
+	request ports.Request,
 	untried []ports.PortAllocation,
 ) error {
 	if n.needs(held.Port) {
@@ -107,8 +105,8 @@ func (n *netbridgeService) closesFirst(
 func (n *netbridgeService) refuseToMove(
 	ctx context.Context,
 	owner string,
-	request netbridge.PortRequest,
-	before []netbridge.PortRequest,
+	request ports.Request,
+	before []ports.Request,
 	known numbers,
 ) error {
 	if request.Chosen == 0 {
@@ -118,7 +116,7 @@ func (n *netbridgeService) refuseToMove(
 	if err != nil {
 		return err
 	}
-	isTwice := slices.ContainsFunc(before, func(other netbridge.PortRequest) bool { return other.Chosen == request.Chosen })
+	isTwice := slices.ContainsFunc(before, func(other ports.Request) bool { return other.Chosen == request.Chosen })
 	if claimed == notClosedYet && !isTwice {
 		return &netbridge.PortTakenError{Name: request.Name, Number: request.Chosen, NotClosedYet: true}
 	}

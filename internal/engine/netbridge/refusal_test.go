@@ -8,6 +8,7 @@ import (
 
 	domainNetbridge "github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/ports"
 )
 
 func serving(
@@ -30,12 +31,12 @@ func TestCheckNumbers_ThatCanBeHad(
 	own, admin, wanted := free[0], free[1], free[2]
 	testCases := []struct {
 		name     string
-		requests []domainNetbridge.PortRequest
+		requests []ports.Request
 	}{
-		{"a free one", []domainNetbridge.PortRequest{chosen("GAME_PORT", wanted)}},
-		{"for a port that has none yet", []domainNetbridge.PortRequest{chosen("BACKUP_PORT", wanted)}},
-		{"the one it has, on which its own program listens", []domainNetbridge.PortRequest{chosen("GAME_PORT", own)}},
-		{"two that change places while its own program listens", []domainNetbridge.PortRequest{chosen("GAME_PORT", admin), chosen("ADMIN_PORT", own)}},
+		{"a free one", []ports.Request{chosen("GAME_PORT", wanted)}},
+		{"for a port that has none yet", []ports.Request{chosen("BACKUP_PORT", wanted)}},
+		{"the one it has, on which its own program listens", []ports.Request{chosen("GAME_PORT", own)}},
+		{"two that change places while its own program listens", []ports.Request{chosen("GAME_PORT", admin), chosen("ADMIN_PORT", own)}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -60,7 +61,7 @@ func TestCheckNumbers_ThatCannotBeHad(
 			f := serving(t, own, admin)
 			f.reserve(t, database, tcp("DATABASE_PORT", others))
 
-			err := f.CheckNumbers(t.Context(), game, []domainNetbridge.PortRequest{chosen("GAME_PORT", number)})
+			err := f.CheckNumbers(t.Context(), game, []ports.Request{chosen("GAME_PORT", number)})
 
 			assert.Equal(t, &domainNetbridge.PortTakenError{Name: "GAME_PORT", Number: number}, takenIn(t, err))
 			assert.ElementsMatch(t, []heldPort{reserved("GAME_PORT", own), reserved("ADMIN_PORT", admin)}, f.ports(t, game))
@@ -71,7 +72,7 @@ func TestCheckNumbers_ThatCannotBeHad(
 func TestCheckNumbers_OutOfRange(
 	t *testing.T,
 ) {
-	err := newFixture(t).CheckNumbers(t.Context(), game, []domainNetbridge.PortRequest{chosen("GAME_PORT", 70000)})
+	err := newFixture(t).CheckNumbers(t.Context(), game, []ports.Request{chosen("GAME_PORT", 70000)})
 
 	require.ErrorIs(t, err, netbridge.ErrPortOutOfRange)
 }

@@ -3,133 +3,132 @@ package mocks
 import (
 	"cmp"
 	"context"
+	"fmt"
+	"maps"
 	"slices"
+	"strconv"
 	"sync"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 )
 
 type Netbridge struct {
-	ReserveErr     error
-	ExposeErr      error
-	ReleaseErr     error
-	PortsErr       error
-	StopRenewalErr error
-	ShutdownErr    error
-	Closed         bool
-	HandOut        map[string]int
-	Taken          []int
-	OnExpose       func(owner string, names []string)
-	OnStartRenewal func()
+	ReserveErr  error
+	SettleErr   error
+	ReleaseErr  error
+	ShutdownErr error
+	Closed      bool
+	HandOut     map[string]string
+	Taken       []string
+	OnExpose    func(owner string, names []string)
 
-	mu       sync.Mutex
-	requests []netbridge.PortRequest
-	checked  []netbridge.PortRequest
-	reserved map[string][]netbridge.ReservedPort
-	exposed  map[string][]string
-	released []string
-	calls    []string
+	mu        sync.Mutex
+	orders    []netbridge.PortOrder
+	previewed []netbridge.PortOrder
+	reserved  map[string]map[string]string
+	exposed   map[string][]string
+	released  []string
+	calls     []string
+}
+
+func (m *Netbridge) Start(
+	_ context.Context,
+) {
+	m.record("start")
 }
 
 func (m *Netbridge) Reserve(
 	_ context.Context,
-	owner string,
-	requests []netbridge.PortRequest,
-) error {
+	order netbridge.PortOrder,
+) (map[string]string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.requests = append(m.requests, requests...)
-	if m.ReserveErr != nil {
-		return m.ReserveErr
+	m.orders = append(m.orders, order)
+	numbers, err := m.answer(order)
+	if err != nil {
+		return nil, err
 	}
-	err := m.refuse(owner, requests)
+	if m.reserved == nil {
+		m.reserved = make(map[string]map[string]string)
+	}
+	m.reserved[order.Owner] = numbers
+	return maps.Clone(numbers), nil
+}
+
+func (m *Netbridge) Preview(
+	_ context.Context,
+	order netbridge.PortOrder,
+) (map[string]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.previewed = append(m.previewed, order)
+	return m.answer(order)
+}
+
+func (m *Netbridge) answer(
+	order netbridge.PortOrder,
+) (map[string]string, error) {
+	if m.ReserveErr != nil {
+		return nil, m.ReserveErr
+	}
+	numbers := make(map[string]string)
+	maps.Copy(numbers, m.reserved[order.Owner])
+	for _, port := range order.Declared {
+		if order.Chosen[port.Name] == "" && !slices.Contains(order.Needed, port.Name) {
+			continue
+		}
+		number := cmp.Or(order.Chosen[port.Name], numbers[port.Name], m.HandOut[port.Name], order.Stored[port.Name], strconv.Itoa(port.Default))
+		if slices.Contains(m.Taken, number) {
+			return nil, takenPort(port.Name, number)
+		}
+		numbers[port.Name] = number
+	}
+	return numbers, nil
+}
+
+func takenPort(
+	name string,
+	value string,
+) error {
+	number, err := strconv.Atoi(value)
 	if err != nil {
 		return err
 	}
-	for _, request := range requests {
-		m.reserve(owner, request)
-	}
-	return nil
-}
-
-func (m *Netbridge) CheckNumbers(
-	_ context.Context,
-	owner string,
-	requests []netbridge.PortRequest,
-) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.checked = append(m.checked, requests...)
-	if m.PortsErr != nil {
-		return m.PortsErr
-	}
-	return m.refuse(owner, requests)
-}
-
-func (m *Netbridge) refuse(
-	owner string,
-	requests []netbridge.PortRequest,
-) error {
-	for _, request := range requests {
-		number := cmp.Or(request.Chosen, m.numberOf(owner, request.Name))
-		if number != 0 && slices.Contains(m.Taken, number) {
-			return &netbridge.PortTakenError{Name: request.Name, Number: number}
-		}
-	}
-	return nil
-}
-
-func (m *Netbridge) numberOf(
-	owner string,
-	name string,
-) int {
-	held := slices.IndexFunc(m.reserved[owner], func(port netbridge.ReservedPort) bool { return port.Name == name })
-	if held < 0 {
-		return 0
-	}
-	return m.reserved[owner][held].Number
-}
-
-func (m *Netbridge) reserve(
-	owner string,
-	request netbridge.PortRequest,
-) {
-	held := slices.IndexFunc(m.reserved[owner], func(port netbridge.ReservedPort) bool { return port.Name == request.Name })
-	if held >= 0 {
-		m.reserved[owner][held].Number = cmp.Or(request.Chosen, m.reserved[owner][held].Number)
-		return
-	}
-	if m.reserved == nil {
-		m.reserved = make(map[string][]netbridge.ReservedPort)
-	}
-	m.reserved[owner] = append(m.reserved[owner], netbridge.ReservedPort{
-		Name:   request.Name,
-		Number: cmp.Or(request.Chosen, m.HandOut[request.Name], request.Preferred),
-	})
+	return &netbridge.PortTakenError{Name: name, Number: number}
 }
 
 func (m *Netbridge) Expose(
 	_ context.Context,
 	owner string,
 	names []string,
-) error {
-	m.expose(owner, names)
-	if m.OnExpose != nil {
+) {
+	if m.expose(owner, names) && m.OnExpose != nil {
 		m.OnExpose(owner, names)
 	}
-	return m.ExposeErr
+}
+
+func (m *Netbridge) Settle(
+	ctx context.Context,
+	owner string,
+	names []string,
+) error {
+	m.record(fmt.Sprintf("settle %s %v", owner, names))
+	m.Expose(ctx, owner, names)
+	return m.SettleErr
 }
 
 func (m *Netbridge) expose(
 	owner string,
 	names []string,
-) {
+) (isNew bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.exposed == nil {
 		m.exposed = make(map[string][]string)
 	}
+	before, isKnown := m.exposed[owner]
 	m.exposed[owner] = slices.Clone(names)
+	return !isKnown || !slices.Equal(before, names)
 }
 
 func (m *Netbridge) Open(
@@ -137,9 +136,9 @@ func (m *Netbridge) Open(
 ) (names []string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, port := range m.reserved[owner] {
-		if slices.Contains(m.exposed[owner], port.Name) {
-			names = append(names, port.Name)
+	for _, name := range m.exposed[owner] {
+		if m.reserved[owner][name] != "" {
+			names = append(names, name)
 		}
 	}
 	return names
@@ -156,33 +155,8 @@ func (m *Netbridge) Release(
 	return m.ReleaseErr
 }
 
-func (m *Netbridge) Ports(
-	_ context.Context,
-	owner string,
-) ([]netbridge.ReservedPort, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return slices.Clone(m.reserved[owner]), m.PortsErr
-}
-
 func (m *Netbridge) Forwards() bool {
 	return !m.Closed
-}
-
-func (m *Netbridge) StartRenewal(
-	_ context.Context,
-) {
-	m.record("start renewal")
-	if m.OnStartRenewal != nil {
-		m.OnStartRenewal()
-	}
-}
-
-func (m *Netbridge) StopRenewal(
-	_ context.Context,
-) error {
-	m.record("stop renewal")
-	return m.StopRenewalErr
 }
 
 func (m *Netbridge) Shutdown(
@@ -206,16 +180,16 @@ func (m *Netbridge) Calls() []string {
 	return slices.Clone(m.calls)
 }
 
-func (m *Netbridge) Requests() []netbridge.PortRequest {
+func (m *Netbridge) Orders() []netbridge.PortOrder {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return slices.Clone(m.requests)
+	return slices.Clone(m.orders)
 }
 
-func (m *Netbridge) Checked() []netbridge.PortRequest {
+func (m *Netbridge) Previewed() []netbridge.PortOrder {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return slices.Clone(m.checked)
+	return slices.Clone(m.previewed)
 }
 
 func (m *Netbridge) Released() []string {

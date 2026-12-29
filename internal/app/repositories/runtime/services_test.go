@@ -2,12 +2,15 @@ package runtime_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
+	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	appMocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
 	runtimeMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -60,7 +63,6 @@ func TestAwaitStopped_EndsWithTheStopHoweverItEnds(
 	}{
 		{name: "by itself", end: func(t *testing.T, h *serverHost) { (<-h.runs).End(domainRuntime.ExecutionOutcomeSuccess) }},
 		{name: "by a reset", end: func(t *testing.T, h *serverHost) { require.NoError(t, h.repo.Forget(t.Context(), gameServer)) }},
-		{name: "by recovery", end: func(t *testing.T, h *serverHost) { h.repo.Start(t.Context()) }},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -122,17 +124,6 @@ func TestPrepare_AsksWhetherItCouldRunAndBeginsNothing(
 	assert.Equal(t, domain.ArrowStateReady, state)
 }
 
-func TestSettlePorts_ClosesWhatNoRunNeeds(
-	t *testing.T,
-) {
-	h := hostServer(t, &mocks.Netbridge{})
-	h.be(t, domain.ArrowStateReady, nil)
-
-	require.NoError(t, h.repo.SettlePorts(t.Context(), gameServer))
-
-	assert.Empty(t, <-h.exposed)
-}
-
 func errorAssembler(
 	err error,
 ) *runtimeMocks.MockAssembler {
@@ -141,4 +132,79 @@ func errorAssembler(
 			return runtime.ResolvedExecution{}, err
 		},
 	}
+}
+
+func TestSettlePorts_NamesThePortsOfTheRow(
+	t *testing.T,
+) {
+	h := hostServer(t, &mocks.Netbridge{SettleErr: assert.AnError})
+	h.be(t, domain.ArrowStateRunning, &domainRuntime.Execution{Method: domain.MethodExecute, Ports: []string{"GAME_PORT"}})
+	require.ErrorIs(t, h.repo.SettlePorts(t.Context(), gameServer), assert.AnError)
+	require.ErrorIs(t, h.repo.SettlePorts(t.Context(), "github.com/acme/gone@stable"), assert.AnError)
+
+	assert.Equal(t, []string{"settle github.com/acme/game@stable [GAME_PORT]", "settle github.com/acme/gone@stable []"}, h.nb.Calls())
+}
+
+func TestSettlePorts_ARowThatCannotBeRead_HasNone(
+	t *testing.T,
+) {
+	unreadable := &appMocks.AsynxRuntime{GetFn: func(context.Context, string) (domainRuntime.ArrowRuntime, error) {
+		return domainRuntime.ArrowRuntime{}, assert.AnError
+	}}
+	nb := &mocks.Netbridge{}
+	repo := runtime.WithNetbridge(newRepoWithAssembler(t, unreadable, successAssembler()), nb)
+
+	require.NoError(t, repo.SettlePorts(t.Context(), testNs()))
+
+	assert.Equal(t, []string{"settle " + testNs().String() + " []"}, nb.Calls())
+}
+
+func TestAwaitStopped_GivesUp(
+	t *testing.T,
+) {
+	listenErr := errors.New("listen")
+	stopping := domainRuntime.ArrowRuntime{State: domain.ArrowStateStopping}
+	over, cancel := context.WithCancel(t.Context())
+	cancel()
+	testCases := []struct {
+		name string
+		rows *appMocks.AsynxRuntime
+		want error
+	}{
+		{name: "with its caller", want: context.Canceled, rows: &appMocks.AsynxRuntime{
+			GetFn: func(context.Context, string) (domainRuntime.ArrowRuntime, error) { return stopping, nil },
+		}},
+		{name: "when the row can't be read", want: assert.AnError, rows: &appMocks.AsynxRuntime{
+			GetFn: func(context.Context, string) (domainRuntime.ArrowRuntime, error) { return stopping, assert.AnError },
+		}},
+		{name: "when it can't listen", want: listenErr, rows: &appMocks.AsynxRuntime{
+			ListenFn: func(string, int) (<-chan asynxModels.Event[domainRuntime.ArrowRuntime], func(), error) {
+				return nil, nil, listenErr
+			},
+		}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := newRepoWithAssembler(t, tc.rows, successAssembler()).AwaitStopped(over, testNs())
+
+			require.ErrorIs(t, err, tc.want)
+		})
+	}
+}
+
+func TestListenEnded_ARowThatIsForgotten_IsTheEmptyRow(
+	t *testing.T,
+) {
+	h := hostServer(t, &mocks.Netbridge{})
+	h.be(t, domain.ArrowStateStopping, nil)
+	ended, unsub, err := h.repo.ListenEnded(t.Context(), gameServer)
+	require.NoError(t, err)
+	defer unsub()
+
+	require.NoError(t, h.repo.Forget(t.Context(), gameServer))
+
+	assert.Equal(t, domainRuntime.ArrowRuntime{}, <-ended)
+	state, err := h.repo.GetState(t.Context(), gameServer)
+	require.NoError(t, err)
+	assert.Equal(t, domain.ArrowStateAbsent, state, "the row is gone when it is told")
 }

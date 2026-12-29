@@ -5,9 +5,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/methodlist"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/consent"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/methodlist"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 

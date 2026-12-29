@@ -14,13 +14,11 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/ports"
 )
 
-func (n *netbridgeService) Reserve(
+func (n *netbridgeService) reserveAll(
 	ctx context.Context,
 	owner string,
-	requests []netbridge.PortRequest,
+	requests []ports.Request,
 ) error {
-	n.recording.Lock()
-	defer n.recording.Unlock()
 	held, err := n.readModel.FindByOwner(ctx, owner)
 	if err != nil {
 		return fmt.Errorf("reserve for %s: %w", owner, err)
@@ -40,11 +38,11 @@ func (n *netbridgeService) Reserve(
 }
 
 func chosenFirst(
-	requests []netbridge.PortRequest,
-) []netbridge.PortRequest {
-	isChosen := func(request netbridge.PortRequest) bool { return request.Chosen != 0 }
+	requests []ports.Request,
+) []ports.Request {
+	isChosen := func(request ports.Request) bool { return request.Chosen != 0 }
 	others := slices.DeleteFunc(slices.Clone(requests), isChosen)
-	chosen := slices.DeleteFunc(slices.Clone(requests), func(request netbridge.PortRequest) bool { return !isChosen(request) })
+	chosen := slices.DeleteFunc(slices.Clone(requests), func(request ports.Request) bool { return !isChosen(request) })
 	return append(chosen, others...)
 }
 
@@ -71,7 +69,7 @@ func (n *netbridgeService) giveUp(
 func (n *netbridgeService) reserve(
 	ctx context.Context,
 	owner string,
-	request netbridge.PortRequest,
+	request ports.Request,
 ) error {
 	held, err := n.readModel.FindByName(ctx, owner, request.Name)
 	if err != nil {
@@ -93,7 +91,7 @@ func (n *netbridgeService) reserve(
 func (n *netbridgeService) allocate(
 	ctx context.Context,
 	owner string,
-	request netbridge.PortRequest,
+	request ports.Request,
 ) error {
 	number, err := n.pick(ctx, owner, request)
 	if err != nil {
@@ -109,7 +107,7 @@ func (n *netbridgeService) allocate(
 func (n *netbridgeService) pick(
 	ctx context.Context,
 	owner string,
-	request netbridge.PortRequest,
+	request ports.Request,
 ) (int, error) {
 	if request.Chosen != 0 {
 		return request.Chosen, nil
@@ -132,7 +130,7 @@ func (n *netbridgeService) pick(
 func (n *netbridgeService) claim(
 	ctx context.Context,
 	owner string,
-	request netbridge.PortRequest,
+	request ports.Request,
 	number int,
 ) error {
 	own, err := n.readModel.FindByPort(ctx, number)
@@ -159,7 +157,7 @@ func (n *netbridgeService) claim(
 func (n *netbridgeService) isFree(
 	ctx context.Context,
 	owner string,
-	request netbridge.PortRequest,
+	request ports.Request,
 	number int,
 ) (bool, error) {
 	claimed, err := n.claimOn(ctx, owner, request, number, nil)
@@ -172,7 +170,7 @@ func (n *netbridgeService) isFree(
 func (n *netbridgeService) claimOn(
 	ctx context.Context,
 	owner string,
-	request netbridge.PortRequest,
+	request ports.Request,
 	number int,
 	leaving []ports.PortAllocation,
 ) (claim, error) {
@@ -196,7 +194,7 @@ func (n *netbridgeService) claimOn(
 func (n *netbridgeService) claimOf(
 	known ports.PortAllocation,
 	owner string,
-	request netbridge.PortRequest,
+	request ports.Request,
 	leaving []ports.PortAllocation,
 ) claim {
 	hasNoOtherUse := known.Name == "" || known.Name == request.Name || slices.Contains(leaving, known)

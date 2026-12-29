@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/openport"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/surface"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
@@ -13,7 +14,7 @@ import (
 func NewPlanned(
 	inner Assembler,
 	getArrow GetArrowFn,
-	opens OpensFn,
+	opens openport.OpensFn,
 	os domain.OS,
 ) Assembler {
 	return plannedAssembler{Assembler: inner, getArrow: getArrow, opens: opens, os: os}
@@ -37,7 +38,7 @@ func SurfaceHooks(
 type plannedAssembler struct {
 	Assembler
 	getArrow GetArrowFn
-	opens    OpensFn
+	opens    openport.OpensFn
 	os       domain.OS
 }
 

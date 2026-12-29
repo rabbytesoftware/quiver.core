@@ -14,79 +14,99 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/exposure"
-	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	"github.com/rabbytesoftware/quiver.core/internal/mocks"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/exposure"
 )
 
 const (
-	game  = domain.Namespace("github.com/acme/game@stable")
-	other = domain.Namespace("github.com/acme/other@stable")
+	game  = "github.com/acme/game@stable"
+	other = "github.com/acme/other@stable"
 )
 
-func noRun(
-	context.Context,
-	domain.Namespace,
-) (*domainRuntime.ArrowRuntime, error) {
-	return &domainRuntime.ArrowRuntime{}, nil
-}
-
-type exposed struct {
+type opened struct {
 	owner string
 	names []string
 }
 
-func settled(
-	t *testing.T,
-	nb *mocks.Netbridge,
-	rt *domainRuntime.ArrowRuntime,
-	readErr error,
-) (told []exposed) {
-	t.Helper()
-	nb.OnExpose = func(owner string, names []string) { told = append(told, exposed{owner: owner, names: names}) }
-	e := exposure.New(nb, func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) { return rt, readErr })
-	e.Follow(t.Context(), game)
-	require.NoError(t, e.Stop(t.Context()))
-	return told
+func recording(
+	told *[]opened,
+	err error,
+) exposure.OpenFn {
+	return func(
+		_ context.Context,
+		owner string,
+		names []string,
+	) error {
+		*told = append(*told, opened{owner: owner, names: names})
+		return err
+	}
 }
 
-func TestFollow(
+func TestExpose_OpensInTheBackgroundWhatIsNamed(
 	t *testing.T,
 ) {
-	running := &domainRuntime.ArrowRuntime{
-		State:     domain.ArrowStateRunning,
-		Execution: &domainRuntime.Execution{Ports: []string{"GAME_PORT"}},
-	}
-	testCases := []struct {
-		name    string
-		nb      *mocks.Netbridge
-		runtime *domainRuntime.ArrowRuntime
-		readErr error
-		want    []exposed
-	}{
-		{name: "a run that goes on", nb: &mocks.Netbridge{}, runtime: running, want: []exposed{{owner: game.String(), names: []string{"GAME_PORT"}}}},
-		{name: "no run", nb: &mocks.Netbridge{}, runtime: &domainRuntime.ArrowRuntime{State: domain.ArrowStateReady}, want: []exposed{{owner: game.String()}}},
-		{name: "a program that survived Core", nb: &mocks.Netbridge{}, runtime: &domainRuntime.ArrowRuntime{State: domain.ArrowStateDetached}, want: []exposed{{owner: game.String()}}},
-		{name: "an arrow that was reset", nb: &mocks.Netbridge{}, want: []exposed{{owner: game.String()}}},
-		{name: "a state that can't be read", nb: &mocks.Netbridge{}, readErr: errors.New("disk"), want: []exposed{{owner: game.String()}}},
-		{name: "ports that can't be told", nb: &mocks.Netbridge{ExposeErr: errors.New("disk")}, runtime: running, want: []exposed{{owner: game.String(), names: []string{"GAME_PORT"}}}},
-	}
+	for name, failed := range map[string]error{"it can": nil, "it can't, which fails nobody": errors.New("disk")} {
+		t.Run(name, func(t *testing.T) {
+			var told []opened
+			e := exposure.New(recording(&told, failed))
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, settled(t, tc.nb, tc.runtime, tc.readErr))
+			e.Expose(t.Context(), game, []string{"GAME_PORT"})
+
+			require.NoError(t, e.Stop(t.Context()))
+			assert.Equal(t, []opened{{owner: game, names: []string{"GAME_PORT"}}}, told)
 		})
 	}
 }
 
+func TestExpose_TheSameAgain_AsksNothing(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		var told []opened
+		e := exposure.New(recording(&told, nil))
+		for _, names := range [][]string{nil, nil, {"GAME_PORT"}, {"GAME_PORT"}} {
+			e.Expose(t.Context(), game, names)
+			synctest.Wait()
+		}
+		e.Forget(game)
+		e.Expose(t.Context(), game, []string{"GAME_PORT"})
+
+		require.NoError(t, e.Stop(t.Context()))
+		assert.Equal(t, []opened{{owner: game}, {owner: game, names: []string{"GAME_PORT"}}, {owner: game, names: []string{"GAME_PORT"}}}, told)
+	})
+}
+
+func TestExpose_TheLastOneWins(
+	t *testing.T,
+) {
+	synctest.Test(t, func(t *testing.T) {
+		var told []opened
+		letGo := make(chan struct{})
+		e := exposure.New(func(
+			ctx context.Context,
+			owner string,
+			names []string,
+		) error {
+			<-letGo
+			return recording(&told, nil)(ctx, owner, names)
+		})
+		e.Expose(t.Context(), game, []string{"GAME_PORT"})
+		synctest.Wait()
+		e.Expose(t.Context(), game, []string{"ADMIN_PORT"})
+		e.Expose(t.Context(), game, nil)
+
+		close(letGo)
+
+		require.NoError(t, e.Stop(t.Context()))
+		assert.Equal(t, []opened{{owner: game, names: []string{"GAME_PORT"}}, {owner: game}, {owner: game}}, told)
+	})
+}
+
 type silentRouter struct {
-	mocks.Netbridge
 	asked chan struct{}
 	ended error
 }
 
-func (s *silentRouter) Expose(
+func (s *silentRouter) open(
 	ctx context.Context,
 	_ string,
 	_ []string,
@@ -102,8 +122,8 @@ func TestStop_EndsWhatARouterKeepsWaiting(
 ) {
 	synctest.Test(t, func(t *testing.T) {
 		silent := &silentRouter{asked: make(chan struct{}, 2)}
-		e := exposure.New(silent, noRun)
-		e.Follow(t.Context(), game)
+		e := exposure.New(silent.open)
+		e.Expose(t.Context(), game, nil)
 		<-silent.asked
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
@@ -113,7 +133,6 @@ func TestStop_EndsWhatARouterKeepsWaiting(
 
 		assert.Equal(t, 30*time.Second, time.Since(began), "half of the time is left")
 		assert.Equal(t, context.Canceled, silent.ended, "nothing goes on after Stop")
-		assert.Empty(t, silent.Calls())
 	})
 }
 
@@ -149,53 +168,56 @@ func settledBySilence(
 		ctx, cancel := context.WithTimeout(t.Context(), caller)
 		defer cancel()
 		began := time.Now()
-		err = exposure.New(silent, noRun).Settle(ctx, game)
+		err = exposure.New(silent.open).Settle(ctx, game, nil)
 		waited = time.Since(began)
 	})
 	return waited, err
 }
 
-func TestSettle_ClosesWhatNoRunNeeds(
+func TestSettle_AsksAgainForTheSame_AndAPortNeverFailsARun(
 	t *testing.T,
 ) {
-	var told []exposed
-	nb := &mocks.Netbridge{ExposeErr: errors.New("disk")}
-	nb.OnExpose = func(owner string, names []string) { told = append(told, exposed{owner: owner, names: names}) }
+	var told []opened
+	e := exposure.New(recording(&told, errors.New("disk")))
 
-	require.NoError(t, exposure.New(nb, noRun).Settle(t.Context(), game), "a port never fails a run")
+	require.NoError(t, e.Settle(t.Context(), game, nil))
+	require.NoError(t, e.Settle(t.Context(), game, nil))
 
-	assert.Equal(t, []exposed{{owner: game.String()}}, told)
+	assert.Equal(t, []opened{{owner: game}, {owner: game}}, told)
 }
 
-func TestFollow_OneArrowDoesNotWaitForAnother(
+func TestExpose_OneOwnerDoesNotWaitForAnother(
 	t *testing.T,
 ) {
 	answered := make(chan struct{})
 	told := make(chan string, 1)
-	nb := &mocks.Netbridge{OnExpose: func(owner string, _ []string) {
-		if owner == game.String() {
+	e := exposure.New(func(
+		_ context.Context,
+		owner string,
+		_ []string,
+	) error {
+		if owner == game {
 			<-answered
-			return
+			return nil
 		}
 		told <- owner
-	}}
-	e := exposure.New(nb, noRun)
+		return nil
+	})
 
-	e.Follow(t.Context(), game)
-	e.Follow(t.Context(), other)
+	e.Expose(t.Context(), game, nil)
+	e.Expose(t.Context(), other, nil)
 
-	assert.Equal(t, other.String(), <-told)
+	assert.Equal(t, other, <-told)
 	close(answered)
 	require.NoError(t, e.Stop(t.Context()))
 }
 
 type stubbornRouter struct {
-	mocks.Netbridge
 	asked int
 	letGo chan struct{}
 }
 
-func (s *stubbornRouter) Expose(
+func (s *stubbornRouter) open(
 	context.Context,
 	string,
 	[]string,
@@ -210,10 +232,10 @@ func TestStop_EndsWhatStillWaitedForItsTurn(
 ) {
 	synctest.Test(t, func(t *testing.T) {
 		stubborn := &stubbornRouter{letGo: make(chan struct{})}
-		e := exposure.New(stubborn, noRun)
-		e.Follow(t.Context(), game)
+		e := exposure.New(stubborn.open)
+		e.Expose(t.Context(), game, nil)
 		synctest.Wait()
-		e.Follow(t.Context(), game)
+		e.Expose(t.Context(), game, []string{"GAME_PORT"})
 		synctest.Wait()
 		over, cancel := context.WithCancel(t.Context())
 		cancel()
@@ -247,67 +269,27 @@ func TestSettle_SaysThatItsTurnDidNotCome(
 	logged := captureLog(t)
 	synctest.Test(t, func(t *testing.T) {
 		stubborn := &stubbornRouter{letGo: make(chan struct{})}
-		e := exposure.New(stubborn, noRun)
-		e.Follow(t.Context(), game)
+		e := exposure.New(stubborn.open)
+		e.Expose(t.Context(), game, nil)
 		synctest.Wait()
 
-		require.NoError(t, e.Settle(t.Context(), game))
+		require.NoError(t, e.Settle(t.Context(), game, nil))
 
-		assert.Equal(t, 1, strings.Count(logged.String(), "runtime: ports not settled"), logged.String())
+		assert.Equal(t, 1, strings.Count(logged.String(), "netbridge: ports not settled"), logged.String())
 		close(stubborn.letGo)
 		require.NoError(t, e.Stop(t.Context()))
 	})
 }
 
-type renewingPorts struct {
-	mocks.Netbridge
-	renewing context.Context
-}
-
-func (r *renewingPorts) StartRenewal(
-	ctx context.Context,
-) {
-	r.renewing = ctx
-}
-
-func TestStartRenewal_OutlivesWhoeverAskedForIt(
+func TestExpose_AfterStop_AsksNothing(
 	t *testing.T,
 ) {
-	synctest.Test(t, func(
-		t *testing.T,
-	) {
-		nb := &renewingPorts{}
-		over, cancel := context.WithCancel(t.Context())
-		e := exposure.New(nb, noRun)
-
-		e.StartRenewal(over)
-		cancel()
-		synctest.Wait()
-		require.NoError(t, e.Stop(t.Context()))
-
-		require.NotNil(t, nb.renewing)
-		assert.NoError(t, nb.renewing.Err(), "the renewal ends with StopRenewal")
-	})
-}
-
-func TestStopRenewal_SaysWhenItHasNotEnded(
-	t *testing.T,
-) {
-	nb := &mocks.Netbridge{StopRenewalErr: context.DeadlineExceeded}
-
-	require.ErrorIs(t, exposure.New(nb, noRun).StopRenewal(t.Context()), context.DeadlineExceeded)
-
-	assert.Equal(t, []string{"stop renewal"}, nb.Calls())
-}
-
-func TestFollow_AfterStopTellsNothing(
-	t *testing.T,
-) {
-	nb := &mocks.Netbridge{OnExpose: func(string, []string) { t.Error("told after Stop") }}
-	e := exposure.New(nb, noRun)
+	var told []opened
+	e := exposure.New(recording(&told, nil))
 	require.NoError(t, e.Stop(t.Context()))
 
-	e.Follow(t.Context(), game)
+	e.Expose(t.Context(), game, nil)
 
 	require.NoError(t, e.Stop(t.Context()))
+	assert.Empty(t, told)
 }

@@ -198,15 +198,15 @@ func TestOnBegun_DrainGateClosed_DoesNotDrain(t *testing.T) {
 	assert.False(t, markInstalledCalled.Load(), "a closed drain gate must not start a drain")
 }
 
-func TestOnBegun_ThePortsAreFollowedAtTheStartAndAtTheEnd(
+func TestRegisterReactions_TellsEachRowThatIsSaved(
 	t *testing.T,
 ) {
-	ax, run, states := newTestAsynxRuntimeForReactions(t), mocks.NewLiveExecution(), make(chan domain.ArrowState, 2)
-	hooks := runtimeinternal.CatalogHooks{MarkLastUsed: noopMarkLastUsed, FollowPorts: func(
-		ctx context.Context,
-		ns domain.Namespace,
+	ax, run, states := newTestAsynxRuntimeForReactions(t), mocks.NewLiveExecution(), make(chan domain.ArrowState, 3)
+	hooks := runtimeinternal.CatalogHooks{MarkLastUsed: noopMarkLastUsed, RowSaved: func(
+		_ context.Context,
+		_ domain.Namespace,
+		row domainRuntime.ArrowRuntime,
 	) {
-		row, _ := ax.Get(ctx, ns.String())
 		states <- row.State
 	}}
 	w := &mocks.Wizard{StartFn: func(context.Context, wizard.RunRequest) wizard.Execution { return run }}
@@ -217,6 +217,7 @@ func TestOnBegun_ThePortsAreFollowedAtTheStartAndAtTheEnd(
 	_, err = ax.Send(t.Context(), commands.BeginExecution{Namespace: ns, ExecutionID: "run", Method: domain.MethodExecute})
 	require.NoError(t, err)
 
+	assert.Equal(t, domain.ArrowStateReady, <-states)
 	assert.Equal(t, domain.ArrowStateRunning, <-states)
 	run.End(domainRuntime.ExecutionOutcomeSuccess)
 

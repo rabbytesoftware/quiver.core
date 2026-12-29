@@ -142,7 +142,7 @@ func TestExpose_ForwardingOff_AsksNoRouter(
 	before.expose(t, game, "GAME_PORT")
 
 	off := newFixture(t, stores, func(b *netbridge.Builder) { b.WithForwarding(false) })
-	off.StartRenewal(context.Background())
+	off.Start(context.Background())
 	off.expose(t, game, "GAME_PORT")
 
 	assert.True(t, before.Forwards())
@@ -185,7 +185,7 @@ func renewsAtHalfOfWhatWasGranted(
 	f.router.Grant(20 * time.Minute)
 	f.reserve(t, game, tcp("GAME_PORT", free[0]), tcp("ADMIN_PORT", free[1]))
 	f.expose(t, game, "GAME_PORT")
-	f.StartRenewal(context.Background())
+	f.Start(context.Background())
 	synctest.Wait()
 	f.router.Asked()
 
@@ -205,7 +205,7 @@ func refusedUntilTheLeaseIsOver(
 	f, free := newFixture(t), freePorts(t, 1)
 	f.reserve(t, game, tcp("GAME_PORT", free[0]))
 	f.expose(t, game, "GAME_PORT")
-	f.StartRenewal(context.Background())
+	f.Start(context.Background())
 	f.router.Refuse(errRouter)
 
 	f.tickAfter(30 * time.Minute)
@@ -225,7 +225,7 @@ func leavesClosedPortsClosed(
 	f, free := newFixture(t), freePorts(t, 1)
 	f.reserve(t, game, tcp("GAME_PORT", free[0]))
 	f.expose(t, game, "GAME_PORT")
-	f.StartRenewal(context.Background())
+	f.Start(context.Background())
 	f.expose(t, game)
 	f.router.Asked()
 
@@ -240,7 +240,7 @@ func closesWhatTheRouterRefusedToClose(
 	f, free := newFixture(t), freePorts(t, 1)
 	f.reserve(t, game, tcp("GAME_PORT", free[0]))
 	f.expose(t, game, "GAME_PORT")
-	f.StartRenewal(context.Background())
+	f.Start(context.Background())
 	synctest.Wait()
 	f.router.Refuse(errRouter)
 	f.expose(t, game)
@@ -262,7 +262,7 @@ func warnsOnceThatAPortIsNotClosed(
 	f, free := newFixture(t), freePorts(t, 1)
 	f.reserve(t, game, tcp("GAME_PORT", free[0]))
 	f.expose(t, game, "GAME_PORT")
-	f.StartRenewal(context.Background())
+	f.Start(context.Background())
 	synctest.Wait()
 	f.router.Refuse(errRouter)
 	f.expose(t, game)
@@ -283,7 +283,7 @@ func endsWithItsLease(
 	f, free := newFixture(t), freePorts(t, 1)
 	f.reserve(t, game, tcp("GAME_PORT", free[0]))
 	f.expose(t, game, "GAME_PORT")
-	f.StartRenewal(context.Background())
+	f.Start(context.Background())
 	synctest.Wait()
 	f.router.Refuse(errRouter)
 	f.expose(t, game)
@@ -312,7 +312,7 @@ func TestStart_ClosesWhatTheCoreBeforeLeftOpen(
 	after := newFixture(t, onDisk(t, dir))
 	assert.Equal(t, []heldPort{reserved("GAME_PORT", free[0])}, after.ports(t, game))
 	after.expose(t, game, "GAME_PORT")
-	after.StartRenewal(context.Background())
+	after.Start(context.Background())
 	after.ticks <- *after.now
 	require.NoError(t, after.StopRenewal(context.Background()))
 
@@ -542,21 +542,40 @@ func TestExpose_InterruptedWhileClosing_StaysRecordedAsOpen(
 	assert.Equal(t, []string{asksClose(free[0])}, after.router.Asked(), "it is closed again at the next start")
 }
 
+type interruptedRouter struct {
+	mocks.Router
+	onForward func()
+	isWaiting bool
+}
+
+func (r *interruptedRouter) Forward(
+	ctx context.Context,
+	port int,
+	protocol domainNetbridge.Protocol,
+	lease time.Duration,
+) (time.Duration, error) {
+	r.onForward()
+	if r.isWaiting {
+		<-ctx.Done()
+	}
+	return r.Router.Forward(ctx, port, protocol, lease)
+}
+
 func TestRenewal_InterruptedInARound_AsksNothingMore(
 	t *testing.T,
 ) {
 	free := freePorts(t, 2)
-	renewing, interrupt := context.WithCancel(context.Background())
-	router := &hookedRouter{onAsk: func(int) {}}
+	router := &interruptedRouter{onForward: func() {}}
 	f := newFixture(t, through(router))
 	f.reserve(t, game, tcp("GAME_PORT", free[0]), tcp("ADMIN_PORT", free[1]))
 	f.expose(t, game, "GAME_PORT", "ADMIN_PORT")
 	router.Asked()
-	router.onAsk = func(int) { interrupt() }
+	stopping := make(chan struct{})
+	router.onForward, router.isWaiting = func() { close(stopping) }, true
 	*f.now = f.now.Add(30 * time.Minute)
 
-	f.StartRenewal(renewing)
-	<-renewing.Done()
+	f.Start(context.Background())
+	<-stopping
 	require.NoError(t, f.StopRenewal(context.Background()))
 	require.NoError(t, f.Shutdown(context.Background()))
 

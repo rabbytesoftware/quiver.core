@@ -12,6 +12,7 @@ import (
 	domainNetbridge "github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/mocks"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/ports"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/store"
 )
 
@@ -64,11 +65,11 @@ func TestStoresThatFail(
 
 	_, err := f.Ports(ctx, game)
 	require.ErrorIs(t, err, broken)
-	require.ErrorIs(t, f.Reserve(ctx, game, []domainNetbridge.PortRequest{tcp("GAME_PORT", 0)}), broken)
-	require.ErrorIs(t, f.CheckNumbers(ctx, game, []domainNetbridge.PortRequest{chosen("GAME_PORT", 9000)}), broken)
+	require.ErrorIs(t, f.Reserve(ctx, game, []ports.Request{tcp("GAME_PORT", 0)}), broken)
+	require.ErrorIs(t, f.CheckNumbers(ctx, game, []ports.Request{chosen("GAME_PORT", 9000)}), broken)
 	require.ErrorIs(t, f.Expose(ctx, game, nil), broken)
 	require.ErrorIs(t, f.Release(ctx, game), broken)
-	f.StartRenewal(ctx)
+	f.Start(ctx)
 	f.ticks <- *f.now
 	require.NoError(t, f.StopRenewal(ctx))
 	assert.Empty(t, f.router.Asked())
@@ -81,12 +82,12 @@ func TestStoreThatFailsOnce_IsReportedAndTheNextTryWorks(
 	exposing := func(names ...string) func(f fixture) error {
 		return func(f fixture) error { return f.Expose(context.Background(), game, names) }
 	}
-	reserving := func(request domainNetbridge.PortRequest) func(f fixture) error {
+	reserving := func(request ports.Request) func(f fixture) error {
 		return func(f fixture) error {
-			return f.Reserve(context.Background(), game, []domainNetbridge.PortRequest{request})
+			return f.Reserve(context.Background(), game, []ports.Request{request})
 		}
 	}
-	udp := domainNetbridge.PortRequest{Name: "GAME_PORT", Protocol: domainNetbridge.ProtocolUDP}
+	udp := ports.Request{Name: "GAME_PORT", Protocol: domainNetbridge.ProtocolUDP}
 	testCases := []struct {
 		name string
 		try  func(f fixture) error
@@ -140,7 +141,7 @@ func TestShutdown_TakesNothingMore(
 	require.NoError(t, f.Shutdown(context.Background()))
 
 	ctx := context.Background()
-	require.Error(t, f.Reserve(ctx, database, []domainNetbridge.PortRequest{tcp("DATABASE_PORT", 0)}))
+	require.Error(t, f.Reserve(ctx, database, []ports.Request{tcp("DATABASE_PORT", 0)}))
 	require.Error(t, f.Expose(ctx, game, []string{"GAME_PORT"}))
 	require.ErrorIs(t, f.Expose(ctx, game, nil), netbridge.ErrStopped)
 	require.Error(t, f.Release(ctx, game))

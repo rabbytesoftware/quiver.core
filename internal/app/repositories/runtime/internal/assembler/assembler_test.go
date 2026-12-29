@@ -317,13 +317,13 @@ func TestPreview_OfTheManifestOfTheOrder(
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			nb := &mocks.Netbridge{Taken: []int{25565}}
+			nb := &mocks.Netbridge{Taken: []string{"25565"}}
 			asm := assembler.New(unread, unread, newTestAsynxRuntime(t), nil, nb, nil, testOs())
 
 			err := asm.Preview(t.Context(), domainRuntime.RunOrder{Namespace: testNs(), Method: domain.MethodUpdate, Variables: tc.user, Manifest: tc.next})
 
 			require.ErrorIs(t, err, tc.want)
-			assert.Empty(t, nb.Requests(), "nothing is reserved")
+			assert.Empty(t, nb.Orders(), "nothing is reserved")
 		})
 	}
 }

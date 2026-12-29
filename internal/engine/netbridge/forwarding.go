@@ -15,7 +15,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/strategies"
 )
 
-func (n *netbridgeService) Expose(
+func (n *netbridgeService) openExactly(
 	ctx context.Context,
 	owner string,
 	names []string,

@@ -66,14 +66,14 @@ func TestReserve_ANumberThatCannotBeHad_IsRefusedAndChangesNothing(
 	listenOn(t, listened)
 	testCases := []struct {
 		name     string
-		requests []domainNetbridge.PortRequest
+		requests []ports.Request
 		taken    domainNetbridge.PortTakenError
 	}{
-		{"another arrow has it", []domainNetbridge.PortRequest{chosen("GAME_PORT", others)}, domainNetbridge.PortTakenError{Name: "GAME_PORT", Number: others}},
-		{"a program listens on it", []domainNetbridge.PortRequest{chosen("GAME_PORT", listened)}, domainNetbridge.PortTakenError{Name: "GAME_PORT", Number: listened}},
-		{"another name of the arrow keeps it", []domainNetbridge.PortRequest{chosen("GAME_PORT", admin)}, domainNetbridge.PortTakenError{Name: "GAME_PORT", Number: admin}},
-		{"two names are given it", []domainNetbridge.PortRequest{chosen("GAME_PORT", wanted), chosen("ADMIN_PORT", wanted)}, domainNetbridge.PortTakenError{Name: "ADMIN_PORT", Number: wanted}},
-		{"one of two", []domainNetbridge.PortRequest{chosen("GAME_PORT", wanted), chosen("ADMIN_PORT", others), tcp("BACKUP_PORT", 0)}, domainNetbridge.PortTakenError{Name: "ADMIN_PORT", Number: others}},
+		{"another arrow has it", []ports.Request{chosen("GAME_PORT", others)}, domainNetbridge.PortTakenError{Name: "GAME_PORT", Number: others}},
+		{"a program listens on it", []ports.Request{chosen("GAME_PORT", listened)}, domainNetbridge.PortTakenError{Name: "GAME_PORT", Number: listened}},
+		{"another name of the arrow keeps it", []ports.Request{chosen("GAME_PORT", admin)}, domainNetbridge.PortTakenError{Name: "GAME_PORT", Number: admin}},
+		{"two names are given it", []ports.Request{chosen("GAME_PORT", wanted), chosen("ADMIN_PORT", wanted)}, domainNetbridge.PortTakenError{Name: "ADMIN_PORT", Number: wanted}},
+		{"one of two", []ports.Request{chosen("GAME_PORT", wanted), chosen("ADMIN_PORT", others), tcp("BACKUP_PORT", 0)}, domainNetbridge.PortTakenError{Name: "ADMIN_PORT", Number: others}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -97,11 +97,11 @@ func TestReserve_ANumberOutOfRange(
 ) {
 	f, free := newFixture(t), freePorts(t, 1)
 
-	err := f.Reserve(context.Background(), game, []domainNetbridge.PortRequest{chosen("ADMIN_PORT", 70000), tcp("GAME_PORT", free[0])})
+	err := f.Reserve(context.Background(), game, []ports.Request{chosen("ADMIN_PORT", 70000), tcp("GAME_PORT", free[0])})
 	require.ErrorIs(t, err, netbridge.ErrPortOutOfRange)
 	assert.Empty(t, f.ports(t, game))
 
-	err = f.Reserve(context.Background(), game, []domainNetbridge.PortRequest{tcp("ADMIN_PORT", 99999), tcp("GAME_PORT", free[0])})
+	err = f.Reserve(context.Background(), game, []ports.Request{tcp("ADMIN_PORT", 99999), tcp("GAME_PORT", free[0])})
 	require.ErrorIs(t, err, netbridge.ErrPortOutOfRange)
 	assert.Equal(t, []heldPort{reserved("GAME_PORT", free[0])}, f.ports(t, game), "a wrong default keeps no other port away")
 }
@@ -135,15 +135,15 @@ func TestReserve_AProgramListensOnTheHeldNumberNow(
 ) {
 	free := freePorts(t, 3)
 	held, admin, other := free[0], free[1], free[2]
-	both := domainNetbridge.PortRequest{Name: "GAME_PORT", Protocol: domainNetbridge.ProtocolTCPUDP}
+	both := ports.Request{Name: "GAME_PORT", Protocol: domainNetbridge.ProtocolTCPUDP}
 	testCases := []struct {
 		name     string
-		requests []domainNetbridge.PortRequest
+		requests []ports.Request
 	}{
-		{"without a number from the person", []domainNetbridge.PortRequest{tcp("GAME_PORT", other)}},
-		{"beside a number for another name", []domainNetbridge.PortRequest{tcp("GAME_PORT", other), chosen("ADMIN_PORT", other)}},
-		{"with the same number from the person", []domainNetbridge.PortRequest{chosen("GAME_PORT", held)}},
-		{"for another protocol", []domainNetbridge.PortRequest{both}},
+		{"without a number from the person", []ports.Request{tcp("GAME_PORT", other)}},
+		{"beside a number for another name", []ports.Request{tcp("GAME_PORT", other), chosen("ADMIN_PORT", other)}},
+		{"with the same number from the person", []ports.Request{chosen("GAME_PORT", held)}},
+		{"for another protocol", []ports.Request{both}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -201,7 +201,7 @@ func TestReserve_NumberOfAnotherOwner_GetsAnotherOne(
 func TestReserve_AnotherProtocol_ReservesItAgain(
 	t *testing.T,
 ) {
-	udp := domainNetbridge.PortRequest{Name: "GAME_PORT", Protocol: domainNetbridge.ProtocolUDP}
+	udp := ports.Request{Name: "GAME_PORT", Protocol: domainNetbridge.ProtocolUDP}
 	f, free := newFixture(t), freePorts(t, 1)
 	f.reserve(t, game, tcp("GAME_PORT", free[0]))
 
@@ -220,16 +220,16 @@ func TestReserve_ForwardingOff_AnOpenNumberIsHadForAnotherProtocol(
 	t *testing.T,
 ) {
 	free := freePorts(t, 2)
-	udp := func(name string, given int) domainNetbridge.PortRequest {
-		return domainNetbridge.PortRequest{Name: name, Protocol: domainNetbridge.ProtocolUDP, Chosen: given}
+	udp := func(name string, given int) ports.Request {
+		return ports.Request{Name: name, Protocol: domainNetbridge.ProtocolUDP, Chosen: given}
 	}
 	testCases := []struct {
 		name     string
-		requests []domainNetbridge.PortRequest
+		requests []ports.Request
 		want     string
 	}{
-		{"by the name that holds it", []domainNetbridge.PortRequest{udp("GAME_PORT", 0)}, "GAME_PORT"},
-		{"by a name that gets it", []domainNetbridge.PortRequest{chosen("GAME_PORT", free[1]), udp("QUERY_PORT", free[0])}, "QUERY_PORT"},
+		{"by the name that holds it", []ports.Request{udp("GAME_PORT", 0)}, "GAME_PORT"},
+		{"by a name that gets it", []ports.Request{chosen("GAME_PORT", free[1]), udp("QUERY_PORT", free[0])}, "QUERY_PORT"},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -308,7 +308,7 @@ func keepsWhatIsNotClosedFromOthers(
 	free := freePorts(t, 2)
 	f := movedAwayUnclosed(t, free)
 
-	err := f.Reserve(context.Background(), database, []domainNetbridge.PortRequest{chosen("DATABASE_PORT", free[0])})
+	err := f.Reserve(context.Background(), database, []ports.Request{chosen("DATABASE_PORT", free[0])})
 
 	assert.Equal(t, &domainNetbridge.PortTakenError{Name: "DATABASE_PORT", Number: free[0]}, takenIn(t, err))
 }
@@ -318,9 +318,9 @@ func keepsWhatIsNotClosedFromAnotherProtocol(
 ) {
 	free := freePorts(t, 2)
 	f := movedAwayUnclosed(t, free)
-	udp := domainNetbridge.PortRequest{Name: "GAME_PORT", Protocol: domainNetbridge.ProtocolUDP, Chosen: free[0]}
+	udp := ports.Request{Name: "GAME_PORT", Protocol: domainNetbridge.ProtocolUDP, Chosen: free[0]}
 
-	err := f.Reserve(context.Background(), game, []domainNetbridge.PortRequest{udp})
+	err := f.Reserve(context.Background(), game, []ports.Request{udp})
 
 	assert.Equal(t, &domainNetbridge.PortTakenError{Name: "GAME_PORT", Number: free[0], NotClosedYet: true}, takenIn(t, err))
 	assert.Equal(t, []heldPort{reserved("GAME_PORT", free[1])}, f.ports(t, game))
@@ -334,9 +334,9 @@ func keepsItsNumberForAnotherProtocol(
 	f.expose(t, game, "GAME_PORT")
 	f.router.Refuse(errRouter)
 	f.expose(t, game)
-	udp := domainNetbridge.PortRequest{Name: "GAME_PORT", Protocol: domainNetbridge.ProtocolUDP}
+	udp := ports.Request{Name: "GAME_PORT", Protocol: domainNetbridge.ProtocolUDP}
 
-	err := f.Reserve(t.Context(), game, []domainNetbridge.PortRequest{udp})
+	err := f.Reserve(t.Context(), game, []ports.Request{udp})
 
 	assert.Equal(t, &domainNetbridge.PortTakenError{Name: "GAME_PORT", Number: free[0], NotClosedYet: true}, takenIn(t, err))
 	assert.Equal(t, []heldPort{reserved("GAME_PORT", free[0])}, f.ports(t, game))
@@ -351,7 +351,7 @@ func TestReserve_Concurrent_NeverHandsOutAPortTwice(
 	var wg sync.WaitGroup
 	for i := range owners {
 		wg.Go(func() {
-			failed[i] = f.Reserve(context.Background(), strconv.Itoa(i), []domainNetbridge.PortRequest{tcp("GAME_PORT", 0)})
+			failed[i] = f.Reserve(context.Background(), strconv.Itoa(i), []ports.Request{tcp("GAME_PORT", 0)})
 		})
 	}
 	wg.Wait()
@@ -392,7 +392,7 @@ func TestReserve_NoNumberIsLeft(
 	require.NoError(t, failed)
 	f := newFixture(t, over(events, snapshots), func(b *netbridge.Builder) { b.WithEphemeralPortRange(first, last) })
 
-	err = f.Reserve(context.Background(), game, []domainNetbridge.PortRequest{tcp("GAME_PORT", 0)})
+	err = f.Reserve(context.Background(), game, []ports.Request{tcp("GAME_PORT", 0)})
 
 	require.ErrorIs(t, err, netbridge.ErrNoPortAvailable)
 }
@@ -419,7 +419,7 @@ func TestReserve_PortOfAnEarlierVersion_WithAnotherProtocol(
 	allocateAsEarlier(t, dir, free[0], game)
 	f := newFixture(t, onDisk(t, dir))
 
-	f.reserve(t, game, domainNetbridge.PortRequest{Name: "GAME_PORT", Protocol: domainNetbridge.ProtocolUDP, Preferred: free[0]})
+	f.reserve(t, game, ports.Request{Name: "GAME_PORT", Protocol: domainNetbridge.ProtocolUDP, Preferred: free[0]})
 
 	assert.Equal(t, []heldPort{reservedForUDP("GAME_PORT", free[0])}, f.ports(t, game))
 }

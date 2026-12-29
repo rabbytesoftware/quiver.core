@@ -25,16 +25,16 @@ Defined in `netbridge.go`:
 
 | Method | What it does |
 |---|---|
-| `Reserve(ctx, owner, []PortRequest) error` | Gives each named port a number. Without a number from the person a name keeps the one it has. With one the reservation moves to it. When a number a person gave, or the one a name keeps, can't be had, the whole call is refused with a `PortTakenError` before anything has changed. The router isn't asked. Any other request that fails doesn't stop the rest; the errors are joined. |
-| `CheckNumbers(ctx, owner, []PortRequest) error` | Whether `Reserve` could give the numbers these requests choose. It changes no reservation, and it doesn't try a number the owner holds: the program that listens on it may be the owner's own. |
-| `Expose(ctx, owner, names) error` | Makes the open ports of the owner exactly the ones named: opens those, closes the rest. Calling it again with the same names changes nothing. An empty list closes everything. The router is asked to close all of them at once, so one that has vanished is waited for only once, and then to open one after another. It returns when the router has answered, or when its context ends. |
+| `Reserve(ctx, PortOrder) (numbers, error)` | Gives the ports of an order their numbers, and answers with the number of every declared port the owner holds, by name. Which ports are asked for, which keep their number and which may move is decided here (§5). When a number a person gave, or the one a name keeps, can't be had, the whole call is refused with a `PortTakenError` before anything has changed. The router isn't asked. Any other request that fails doesn't stop the rest: it ends the call only when a `required` port is left without a number, and is logged otherwise. |
+| `Preview(ctx, PortOrder) (numbers, error)` | What `Reserve` would answer. It changes no reservation. The numbers a person gave are checked, except that one the owner holds isn't tried: the program that listens on it may be the owner's own. |
+| `Expose(ctx, owner, names)` | Makes the open ports of the owner exactly the ones named: opens those, closes the rest. It replaces what was wanted for the owner before, so the last one wins. It returns at once; the work goes on in the background, for one owner one at a time, and owners don't wait for each other. Naming the same again asks nothing. An empty list closes everything. The router is asked to close all of them at once, so one that has vanished is waited for only once, and then to open one after another. |
+| `Settle(ctx, owner, names) error` | The same, but it returns when the router has answered, after 30 seconds at most, or when its context ends. Only the last is an error. |
 | `Release(ctx, owner) error` | Gives up every port of the owner. The ones that are open are closed afterwards; the caller doesn't wait for the router. |
-| `Ports(ctx, owner) ([]ReservedPort, error)` | What the owner holds, by number. |
 | `Forwards() bool` | Whether this Quiver opens ports at all (`netbridge.enabled`). |
-| `StartRenewal(ctx)` / `StopRenewal(ctx) error` | Start and stop asking the router again for every open port. Starting twice is one renewal, and one that was stopped doesn't start again; stopping interrupts the round in progress and waits until it has ended, for as long as its context lasts. |
-| `Shutdown(ctx) error` | Stops the renewal and every question to a router, drains the aggregates and closes the read model it opened. Ports stay open on the router: an arrow outlives Core. |
+| `Start(ctx)` | Starts asking the router again for every open port (§7). `engine.Container.Start` calls it. Starting twice is one renewal; it goes on after `ctx` has ended, until `Shutdown`. |
+| `Shutdown(ctx) error` | Stops the renewal, waits for the ports that are being closed, ends every question to a router, drains the aggregates and closes the read model it opened. What a run still needs stays open on the router: an arrow outlives Core. |
 
-A router that refuses is never an error of `Expose` or `Release`: it is logged, and shows as `Open: false` in `Ports`. What they return is a failure to read or record, or `ErrStopped` after `Shutdown`.
+A router that refuses is never an error of `Settle` or `Release`: it is logged. So is a failure to read or record while ports are opened or closed, because a port never fails a run. `Release` returns such a failure.
 
 ---
 
@@ -46,9 +46,9 @@ From `internal/domain/netbridge`:
 |---|---|---|
 | `Protocol` | `tcp`, `udp`, `tcp/udp` | `tcp/udp` is two mappings and two binds. |
 | `PortDef` | `Name`, `Protocol`, `Default`, `Required` | What the manifest declares. `Default` 0 means no preference. `Validate()` checks name, range and protocol; unique names are checked by the manifold ruleset (`ruleset/arrow/netbridge.go`). |
-| `PortRequest` | `Name`, `Protocol`, `Preferred`, `Chosen` | One port to reserve. `Preferred` is tried first and may be replaced by another number. `Chosen` is the number a person gave: it is this one or none. 0 means not given, for both. |
+| `PortOrder` | `Owner`, `Declared`, `Needed`, `InUse`, `IsRunning`, `Chosen`, `Stored` | What an owner asks for a run. `Declared` are the manifest's ports, `Needed` the names the method uses, `InUse` those that must keep their number, `Chosen` the values a person gave and `Stored` the ones of the last run. `methodports.PortOrder` fills in what follows from the manifest and the row. |
+| `InvalidNumberError` | `Name`, `Value` | A value a person gave for a port that is no port number. |
 | `PortTakenError` | `Name`, `Number`, `NotClosedYet` | A number that can't be had: a person gave it, or the name holds it and another program listens on it. `NotClosedYet` says that nobody else has it: the owner opened it for another protocol, and the router hasn't closed that yet. |
-| `ReservedPort` | `Name`, `Number` | One port that is held. |
 
 `PortAllocation` (`internal/ports/port_allocation.go`) is the aggregate, private to the engine:
 
@@ -57,7 +57,7 @@ From `internal/domain/netbridge`:
 | `Port` | The number, and the aggregate's ID. |
 | `Protocol` | |
 | `OwnerKey` | |
-| `Name` | The name in the manifest. Empty on a number its owner gave up while the router still had it open, and on a port an earlier Quiver allocated, until its owner reserves that number under a name. `Ports` leaves nameless ones out. |
+| `Name` | The name in the manifest. Empty on a number its owner gave up while the router still had it open, and on a port an earlier Quiver allocated, until its owner reserves that number under a name. A nameless one is never told. |
 | `Open` | Whether the router may have the port open. It is recorded **before** the router is asked, so a Core that dies in between finds the port at the next start and closes it. |
 
 Which numbers a run **needs** is a third fact, and it is only in memory: `Expose` sets it. A port that is recorded as open and that no run of this process needs is closed. So a Core that starts closes what the last one left open, without a list of who left it.
@@ -188,17 +188,17 @@ NAT-PMP exchanges have 3 seconds each: the library's own retries take about two 
 
 That keeps a lease from running out, gives a port back to a router that restarted and forgot it, opens the ones a router refused before, and closes the ones it refused to close. A port that no run needs is closed in the same round and never renewed. The first round of a start therefore closes everything the last Core left open.
 
-The app layer starts it once the rows are recovered. It is stopped first thing at shutdown.
+It starts with the engines, before the app layer recovers its rows: no run of this Core needs a port yet. It ends when the engines shut down.
 
 ### Shutdown
 
-A phase of the shutdown gets a share of the time. No wait here takes all of what its phase has left (`shutdown.Share`), so the event stores after it can still drain:
+The engines shut down after the app layer, so every row that ended has told its ports by then. No wait here takes all of what the engines have (`shutdown.Share`), so the aggregate after it can still drain:
 
 | Wait | Has | If the router doesn't answer |
 |---|---|---|
-| `app.Container` for the renewal | A quarter | The round is interrupted, and `Shutdown` waits for it again |
-| `exposure.Stop` for the ports of the runs that just ended | Half | They are interrupted, and it waits until they have ended |
-| `Shutdown`, for the renewal, then for the questions still open, then its own aggregate | A quarter for each of the first two waits | They are interrupted, and the aggregate drains |
+| The renewal | A quarter | The round is interrupted |
+| The ports of the runs that just ended | Half of what is left | They are interrupted, and it waits until they have ended |
+| The questions still open | A quarter of what is left | They are interrupted |
 
 What wasn't closed is still recorded as open, and is closed at the next start.
 
@@ -229,19 +229,19 @@ The aggregate is keyed by the number. Every command snapshots. `DeallocatePort` 
 | Moment | What happens |
 |---|---|
 | A manifest is read | The ruleset checks each `PortDef` and that names are unique. |
-| A method is assembled | `Reserve` for the ports this method uses. The number a person gave for that name is `Chosen`; the one of the last run, or else the manifest's `default`, is `Preferred`. Then every reserved port of the arrow is a variable of the steps, with its number, whatever the caller or an earlier run said. A number that can't be had, given or held, refuses the run with `port_taken`, before anything of it starts, its services included. A port that is `required` and has no number stops the start; others are skipped and logged. |
+| A method is assembled | `Reserve` for the ports this method uses, with one call. The number a person gave for that name is `Chosen`; the one of the last run, or else the manifest's `default`, is `Preferred`. Then every reserved port of the arrow is a variable of the steps, with its number, whatever the caller or an earlier run said. A number that can't be had, given or held, refuses the run with `port_taken`, before anything of it starts, its services included. A port that is `required` and has no number stops the start; others are skipped and logged. |
 | `_stop` or `_uninstall` is assembled | The ports the arrow holds keep their number and aren't looked at, whatever the person gives: these methods open nothing, and a program that took a number must not keep an arrow from being removed. |
-| An update is asked for | `CheckNumbers` with the numbers the person gave for the ports of the target's manifest, before the running arrow is stopped (`runtime.Prepare`). A number that can't be had refuses the update; nothing is reserved, and the arrow runs on. |
-| An update has stopped the arrow | The ports are settled once more and the router's answer is awaited (`exposure.Settle`), for 30 seconds at most, before the target is staged. Without that the update would nearly always reserve before the router has closed a port whose protocol changes, and be refused with the arrow down. A router that doesn't answer in that time doesn't stop the update: only a changed protocol is refused then. |
+| An update is asked for | `Preview` with the target's manifest and the numbers the person gave, before the running arrow is stopped (`runtime.Prepare`). A number that can't be had refuses the update; nothing is reserved, and the arrow runs on. |
+| An update has stopped the arrow | The ports are settled once more and the router's answer is awaited (`Settle`), for 30 seconds at most, before the target is staged. Without that the update would nearly always reserve before the router has closed a port whose protocol changes, and be refused with the arrow down. A router that doesn't answer in that time doesn't stop the update: only a changed protocol is refused then. |
 | A method is assembled while the arrow runs | The ports of the run keep their number, whatever the person gives. Any other number the arrow holds isn't looked at either, unless the person gives another one: whoever listens on it, the running arrow is the likely one. |
-| A run has begun, or ended | `Expose` with the ports that the runtime row says are open, by `runtime/internal/exposure`. It reads the row at that moment instead of trusting the event, so events that arrive late or twice can't leave a port open. One arrow is settled one at a time; two arrows don't wait for each other. A row that can't be read has no open ports. |
+| A row is saved | `Expose` with the ports that the row says are open. Asynx hands over the events of one row one after another, also while it shuts down, so the last one is the newest. |
 | A run ends, fails, is stopped or killed | The same: its end closes what it opened. |
-| Core starts | After the rows are recovered renewal starts, and its first round closes every port that no run of this process needs. That includes the ports of an arrow that still runs (`detached`): Core can't tell when it ends, so its ports would stay open for good. |
-| Core shuts down | Renewal stops, and the runs that end with Core close their ports. Those of an `execute` that outlives Core stay open until the next start, or for one lease. |
+| Core starts | The renewal starts with the engines, and its first round closes every port that no run of this process needs. That includes the ports of an arrow that still runs (`detached`): Core can't tell when it ends, so its ports would stay open for good. |
+| Core shuts down | The runs that end with Core close their ports, and the engine waits for that before it ends. Those of an `execute` that outlives Core stay open until the next start, or for one lease. |
 | Uninstall | Nothing: the numbers stay with the arrow, so a reinstall gets the same ones. |
 | The runtime is forgotten (Reset, or the arrow is removed) | `Release`. When it fails the runtime isn't forgotten, so it can be tried again. |
 
-A start never waits for a router. Assembling and beginning a run take one turn per arrow, so a second start can't move the reservation between the two. Everything in `exposure` happens beside the run, except the wait of an update, and a router that is slow or gone delays neither a start nor Core's own start.
+A start never waits for a router. Assembling and beginning a run take one turn per arrow, so a second start can't move the reservation between the two. The router is always asked beside the run, except for the wait of an update, and a router that is slow or gone delays neither a start nor Core's own start.
 
 ---
 
@@ -279,11 +279,12 @@ The builder (`builder.go`) needs an event store and a snapshot store. The rest i
 ```
 internal/engine/netbridge/
 ├── netbridge.go          # The interface, what an owner holds, and recording
-├── allocation.go         # Reserve: which name gets which number
-├── refusal.go            # Which numbers can't be had, for Reserve and CheckNumbers
+├── allocation.go         # Which name gets which number
+├── order.go              # Reserve and Preview: which ports are asked for, and which may move
+├── refusal.go            # Which numbers can't be had, for both
 ├── claim.go              # Whether a number is free, someone else's, or the owner's and not closed yet
 ├── numbers.go            # What an owner holds, leaves and may have in use while its numbers are judged
-├── forwarding.go         # Expose: opens, closes and renews
+├── forwarding.go         # Opens exactly what is wanted, closes and renews
 ├── listening.go          # Whether a program listens on a number
 ├── listening_address.go
 ├── listen_fn.go
@@ -296,6 +297,7 @@ internal/engine/netbridge/
     ├── projections/   # port.* → the read model
     ├── store/         # PortStore: hosted, SQLite, memory
     ├── router/        # Finds a router, opens and closes, remembers until when
+    ├── exposure/      # What each owner wants open: the last one wins, one at a time
     ├── renewal/       # The rounds that look at every open port
     ├── strategies/    # UPnP and NAT-PMP
     └── mocks/

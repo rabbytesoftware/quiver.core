@@ -105,6 +105,10 @@ func (h *serverHost) be(
 	t.Helper()
 	_, err := h.runtimes.Send(t.Context(), setRuntimeStateCmd{ns: gameServer, state: state, exec: run})
 	require.NoError(t, err)
+	h.runtimes.WaitPublish()
+	for len(h.exposed) > 0 {
+		<-h.exposed
+	}
 }
 
 func (h *serverHost) begin(
@@ -190,7 +194,7 @@ func openedByRunning(
 	h := hostServer(t, &mocks.Netbridge{Closed: closed})
 	h.be(t, stateBefore(method), nil)
 	require.NoError(t, h.begin(t, method))
-	<-h.exposed
+	h.runtimes.WaitPublish()
 	return h.nb.Open(gameServer.String())
 }
 
@@ -239,10 +243,11 @@ func TestPorts_StayOpenWhileTheArrowStops(
 	program := <-h.runs
 
 	require.NoError(t, h.begin(t, domain.MethodStop))
-	assert.Equal(t, []string{"GAME_PORT"}, <-h.exposed)
+	stop := <-h.runs
 	program.End(domainRuntime.ExecutionOutcomeCancelled)
-	assert.Equal(t, []string{"GAME_PORT"}, <-h.exposed)
-	(<-h.runs).End(domainRuntime.ExecutionOutcomeSuccess)
+	h.runtimes.WaitPublish()
+	assert.Equal(t, []string{"GAME_PORT"}, h.nb.Open(gameServer.String()))
+	stop.End(domainRuntime.ExecutionOutcomeSuccess)
 
 	assert.Empty(t, <-h.exposed)
 }
@@ -250,7 +255,7 @@ func TestPorts_StayOpenWhileTheArrowStops(
 func TestPorts_OpenAgainAtTheNextStartWithTheSameNumber(
 	t *testing.T,
 ) {
-	h := hostServer(t, &mocks.Netbridge{HandOut: map[string]int{"GAME_PORT": 40000}})
+	h := hostServer(t, &mocks.Netbridge{HandOut: map[string]string{"GAME_PORT": "40000"}})
 	h.be(t, domain.ArrowStateReady, nil)
 	require.NoError(t, h.begin(t, domain.MethodExecute))
 	require.Equal(t, []string{"GAME_PORT"}, <-h.exposed)
@@ -260,52 +265,34 @@ func TestPorts_OpenAgainAtTheNextStartWithTheSameNumber(
 	require.NoError(t, h.begin(t, domain.MethodExecute))
 
 	assert.Equal(t, []string{"GAME_PORT"}, <-h.exposed)
-	assert.Equal(t, []netbridge.PortRequest{
-		{Name: "GAME_PORT", Protocol: netbridge.ProtocolTCP, Preferred: 25565},
-		{Name: "GAME_PORT", Protocol: netbridge.ProtocolTCP, Preferred: 40000},
-	}, h.nb.Requests())
+	orders := h.nb.Orders()
+	require.Len(t, orders, 2)
+	assert.Empty(t, orders[0].Stored["GAME_PORT"])
+	assert.Equal(t, "40000", orders[1].Stored["GAME_PORT"])
 }
 
-func TestPorts_ARunThatEndsAtOnceLeavesNoneOpen(
+func TestStart_ARowOfTheCoreBeforeOpensNothing(
 	t *testing.T,
 ) {
 	h := hostServer(t, &mocks.Netbridge{})
-	h.be(t, domain.ArrowStateReady, nil)
-	held := make(chan struct{})
-	h.nb.OnExpose = func(_ string, names []string) {
-		<-held
-		h.exposed <- names
-	}
-
-	require.NoError(t, h.begin(t, domain.MethodExecute))
-	(<-h.runs).End(domainRuntime.ExecutionOutcomeFailed)
-	close(held)
-	<-h.exposed
-	<-h.exposed
-
-	assert.Empty(t, h.nb.Open(gameServer.String()))
-}
-
-func TestStart_LeavesClosingWhatNoRunNeedsToTheRenewal(
-	t *testing.T,
-) {
-	begun := make(chan struct{})
-	h := hostServer(t, &mocks.Netbridge{
-		OnExpose: func(
-			string,
-			[]string,
-		) {
-			t.Error("a port was asked for")
-		},
-		OnStartRenewal: func() { close(begun) },
-	})
 	h.be(t, domain.ArrowStateRunning, &domainRuntime.Execution{Method: domain.MethodExecute, Ports: []string{"GAME_PORT"}})
 
 	h.repo.Start(t.Context())
-	<-begun
+
+	assert.Empty(t, <-h.exposed)
+}
+
+func TestShutdown_TellsThePortsOfTheRunsThatEndedWithIt(
+	t *testing.T,
+) {
+	h := hostServer(t, &mocks.Netbridge{})
+	h.be(t, domain.ArrowStateRunning, &domainRuntime.Execution{ID: "run", Method: domain.MethodExecute, Ports: []string{"GAME_PORT"}})
+	_, err := h.runtimes.Send(t.Context(), setRuntimeStateCmd{ns: gameServer, state: domain.ArrowStateReady})
+	require.NoError(t, err)
+
 	require.NoError(t, h.repo.Shutdown(t.Context()))
 
-	assert.Equal(t, []string{"start renewal"}, h.nb.Calls())
+	assert.Empty(t, <-h.exposed)
 }
 
 func TestPorts_AProgramThatSurvivedCoreAndIsStoppedHasNoneOpen(
@@ -316,17 +303,8 @@ func TestPorts_AProgramThatSurvivedCoreAndIsStoppedHasNoneOpen(
 
 	require.NoError(t, h.begin(t, domain.MethodStop))
 
-	assert.Empty(t, <-h.exposed)
-}
-
-func TestStopRenewal_IsToldToThePorts(
-	t *testing.T,
-) {
-	h := hostServer(t, &mocks.Netbridge{StopRenewalErr: assert.AnError})
-
-	require.ErrorIs(t, h.repo.StopRenewal(t.Context()), assert.AnError)
-
-	assert.Equal(t, []string{"stop renewal"}, h.nb.Calls())
+	h.runtimes.WaitPublish()
+	assert.Empty(t, h.nb.Open(gameServer.String()))
 }
 
 func opensGamePort() *runtimeMocks.MockAssembler {

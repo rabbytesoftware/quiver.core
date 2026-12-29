@@ -49,15 +49,6 @@ func (m *MockRuntime) ServiceRuns(
 	return nil, nil
 }
 
-func (m *MockRuntime) StopRenewal(
-	ctx context.Context,
-) error {
-	if m.StopRenewalFn != nil {
-		return m.StopRenewalFn(ctx)
-	}
-	return nil
-}
-
 func (m *MockRuntime) Prepare(
 	_ context.Context,
 	_ domainRuntime.RunOrder,
