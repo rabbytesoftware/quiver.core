@@ -382,7 +382,7 @@ components:
             - uninstalling
             - removed
             - outdated
-        execution:
+        active_run:
           anyOf:
             - type: "null"
             - $ref: '#/components/schemas/Execution'
