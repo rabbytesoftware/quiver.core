@@ -233,7 +233,7 @@ func newService(
 	}
 	s.Badge = versioncheck.NewBadge(axArrow, o.versionOutdatedSync)
 	s.Advancer = advance.New(r, axArrow, v, m, s.markIfPreinstalled, s.Sync)
-	s.VersionCheck = versioncheck.New(r, axArrow, s.Advancer, s.Badge, m, time.Now)
+	s.VersionCheck = versioncheck.New(r, axArrow, s.Advancer, s.Badge, m)
 	s.watch = watch.New(watch.Interval(o.versionCheckInterval), s.CheckInstalledVersions)
 	return s
 }

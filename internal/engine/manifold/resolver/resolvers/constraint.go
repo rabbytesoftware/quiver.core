@@ -16,6 +16,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	"github.com/go-git/go-git/v5/storage/memory"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/throttle"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -30,11 +31,11 @@ const peeledSuffix = "^{}"
 
 type constraintResolver struct {
 	timeout time.Duration
-	waits   waits
+	waits   throttle.Waits
 }
 
 func NewConstraintResolver(timeout time.Duration) ConstraintResolver {
-	return &constraintResolver{timeout: timeout}
+	return &constraintResolver{timeout: timeout, waits: throttle.NewWaits(0)}
 }
 
 func (c *constraintResolver) Refs(
@@ -48,7 +49,7 @@ func (c *constraintResolver) refsWithCloneURL(
 	ctx context.Context,
 	cloneURL string,
 ) (domain.RefSnapshot, error) {
-	if err := c.waits.stillAsked(cloneURL, time.Now()); err != nil {
+	if err := StillAsked(c.waits, cloneURL, time.Now()); err != nil {
 		return domain.RefSnapshot{}, fmt.Errorf("refs: list refs: %w", err)
 	}
 	refs, err := c.listRefsPeeling(ctx, cloneURL, gogit.AppendPeeled)
@@ -60,7 +61,7 @@ func (c *constraintResolver) refsWithCloneURL(
 	}
 	if err != nil {
 		refusal := gitRefusal(err)
-		c.waits.note(cloneURL, refusal, time.Now())
+		c.waits.Note(hostOf(cloneURL), refusal, time.Now())
 		return domain.RefSnapshot{}, fmt.Errorf("refs: list refs for %s: %w", cloneURL, refusal)
 	}
 	return snapshotOf(refs), nil

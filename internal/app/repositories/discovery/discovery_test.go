@@ -16,6 +16,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/patience"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/provider"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
@@ -121,6 +122,14 @@ func (s *stubManifold) ResolveFoundArrow(
 	return s.resolve(ctx, ns)
 }
 
+func (s *stubManifold) Found() manifold.ArrowReader {
+	return s
+}
+
+func (s *stubManifold) Patient() manifold.Patient {
+	return patience.New(s)
+}
+
 func (s *stubManifold) ResolveArrow(
 	_ context.Context,
 	_ domain.Namespace,
@@ -192,11 +201,13 @@ func (s *stubManifold) FreshSnapshot(
 	return s.Snapshot(ctx, ns)
 }
 
-func (s *stubManifold) RepoMetadata(
+func (s *stubManifold) Stars(
 	_ context.Context,
 	_ domain.Namespace,
-) (domain.RepoMetadata, error) {
-	return domain.RepoMetadata{}, errors.New("not used")
+	known *int,
+	checkedAt time.Time,
+) (stars *int, askedAt time.Time, err error) {
+	return known, checkedAt, errors.New("not used")
 }
 
 func (s *stubManifold) ResolveArrowAtCommit(

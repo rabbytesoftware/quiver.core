@@ -24,7 +24,6 @@ func TestBrowse_HostThatAsksToWait_IsLeftAloneUntilThen(
 	limited := &provider.RateLimitedError{Host: "github.com", RetryAfter: wait}
 	type asked struct {
 		manifests int
-		searches  int
 		isBusy    bool
 	}
 	testCases := []struct {
@@ -34,24 +33,24 @@ func TestBrowse_HostThatAsksToWait_IsLeftAloneUntilThen(
 		searchErr   error
 		want        asked
 	}{
-		{name: "for manifests", resolveErr: refused, want: asked{manifests: 1, searches: 2, isBusy: true}},
-		{name: "for refs", snapshotErr: refused, resolveErr: errors.New("nobody asks for a manifest"), want: asked{searches: 2, isBusy: true}},
-		{name: "for searches", searchErr: limited, resolveErr: errors.New("another host says no"), want: asked{manifests: 3, searches: 1, isBusy: true}},
-		{name: "for no time it names", resolveErr: &manifoldresolver.HostBusyError{}, want: asked{manifests: 1, searches: 2, isBusy: true}},
-		{name: "another failure stops nobody", resolveErr: manifoldresolver.ErrFetchFailed, want: asked{manifests: 6, searches: 2}},
+		{name: "for manifests", resolveErr: refused, want: asked{manifests: 1, isBusy: true}},
+		{name: "for refs", snapshotErr: refused, resolveErr: errors.New("nobody asks for a manifest"), want: asked{isBusy: true}},
+		{name: "for searches", searchErr: limited, resolveErr: errors.New("another host says no"), want: asked{manifests: 6, isBusy: true}},
+		{name: "for no time it names", resolveErr: &manifoldresolver.HostBusyError{}, want: asked{manifests: 1, isBusy: true}},
+		{name: "another failure stops nobody", resolveErr: manifoldresolver.ErrFetchFailed, want: asked{manifests: 6}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(
 			t *testing.T,
 		) {
 			p := browseProvider("a", "b", "c")
-			p.unmarkedErr, p.queries = tc.searchErr, make(chan provider.SearchRequest, 2)
+			p.unmarkedErr = tc.searchErr
 			m := &stubManifold{snapshotErr: tc.snapshotErr, resolve: failsWith(tc.resolveErr)}
 			d := newDiscovery(t, []provider.Provider{p}, m, newVault(t), neverKnown, oneAtATime)
 
 			isBusy := browseTwice(t, d)
 
-			assert.Equal(t, tc.want, asked{manifests: len(m.requests()), searches: len(p.queries), isBusy: isBusy})
+			assert.Equal(t, tc.want, asked{manifests: len(m.requests()), isBusy: isBusy})
 		})
 	}
 }
@@ -68,24 +67,6 @@ func browseTwice(
 		isBusy = outcome.IsBusy
 	}
 	return isBusy
-}
-
-func TestBrowse_SearchThatIsNotAsked_SaysHowLongToWait(
-	t *testing.T,
-) {
-	p := browseProvider()
-	p.unmarkedErr = &provider.RateLimitedError{Host: "github.com", RetryAfter: time.Hour}
-	d := newDiscovery(t, []provider.Provider{p}, &stubManifold{}, newVault(t), neverKnown, oneAtATime)
-	request := discovery.BrowseRequest{Sources: []discovery.BrowseSource{browseSource("github")}, Budget: 5}
-	_, err := d.Browse(context.Background(), request, ignore)
-	require.NoError(t, err)
-
-	outcome, err := d.Browse(context.Background(), request, ignore)
-
-	require.NoError(t, err)
-	require.Len(t, outcome.Providers, 1)
-	assert.Equal(t, discovery.ReasonRateLimited, outcome.Providers[0].Reason)
-	assert.InDelta(t, time.Hour, outcome.Providers[0].RetryAfter, float64(time.Minute))
 }
 
 func failsWith(

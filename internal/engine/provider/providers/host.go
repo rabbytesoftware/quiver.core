@@ -53,6 +53,9 @@ func (h host) Search(
 	_ context.Context,
 	_ SearchRequest,
 ) ([]Candidate, error) {
+	if err := stillLimited(h.transport.waits, h.name, h.transport.now()); err != nil {
+		return nil, err
+	}
 	return nil, fmt.Errorf("provider %s: %w", h.name, ErrSearchUnsupported)
 }
 

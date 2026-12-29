@@ -28,7 +28,7 @@ func NewGitHub(
 		searchURL:         cfg.SearchURL,
 		expandedAssetsURL: cfg.ExpandedAssetsURL,
 		repoAPIURL:        cfg.RepoAPIURL,
-		metadata:          newRepoMetadataCache(newTransport(cfg).now),
+		metadata:          newRepoMetadataCache(cfg.Host, newTransport(cfg).now),
 	}
 }
 

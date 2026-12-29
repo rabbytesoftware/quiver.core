@@ -166,6 +166,7 @@ type storeService struct {
 	flights         singleflight.Group
 	vault           vault.Vault
 	manifold        manifold.Manifold
+	arrows          manifold.ArrowReader
 	clock           func() time.Time
 	versionCheckTTL time.Duration
 	found           *storeService
@@ -234,6 +235,7 @@ func newStore(
 		onRefreshed:     o.onRefreshed,
 		vault:           v,
 		manifold:        m,
+		arrows:          m,
 		clock:           clock,
 		versionCheckTTL: resolveVersionCheckTTL(),
 	}

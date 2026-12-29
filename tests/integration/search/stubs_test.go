@@ -20,6 +20,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/metadata"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/patience"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/provider"
 )
 
@@ -283,6 +284,10 @@ func (m *countingManifold) ResolveFoundArrow(
 ) (*domain.Arrow, []byte, string, error) {
 	m.count()
 	return m.Manifold.ResolveFoundArrow(ctx, ns)
+}
+
+func (m *countingManifold) Patient() manifold.Patient {
+	return patience.New(m)
 }
 
 func (m *countingManifold) ResolveArrowAtCommit(

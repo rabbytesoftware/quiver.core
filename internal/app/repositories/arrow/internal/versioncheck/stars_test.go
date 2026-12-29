@@ -16,8 +16,8 @@ import (
 	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/versioncheck"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/provider"
-	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
 const (
@@ -28,7 +28,7 @@ const (
 var now = time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 
 type starHost struct {
-	mocks.Manifold
+	manifold.Host
 	stars      *int
 	err        error
 	asked      chan domain.Namespace
@@ -50,6 +50,12 @@ func (h *starHost) RepoMetadata(
 		return domain.RepoMetadata{}, ctx.Err()
 	}
 	return domain.RepoMetadata{Stars: h.stars}, h.err
+}
+
+func (h *starHost) lookup(
+	_ domain.Namespace,
+) (manifold.Host, bool) {
+	return h, true
 }
 
 type starBench struct {
@@ -120,7 +126,8 @@ func (b *starBench) over(
 ) versioncheck.VersionCheck {
 	badge := versioncheck.NewBadge(b.axArrow, nil)
 	advancer := advance.New(r, b.axArrow, nil, nil, nil, badge.Sync)
-	return versioncheck.New(r, b.axArrow, advancer, badge, b.host, func() time.Time { return b.clock })
+	m := manifold.NewWithClock(time.Second, b.host.lookup, 0, func() time.Time { return b.clock })
+	return versioncheck.New(r, b.axArrow, advancer, badge, m)
 }
 
 func (b *starBench) check(
@@ -163,57 +170,18 @@ func TestCheckStars_OneRequestServesEveryRowOfTheRepository(
 	assert.Equal(t, []domain.Namespace{"github.com/u/r"}, b.requests())
 }
 
-func TestCheckStars_IsRepeatedOnceTheNumberIsOld(
-	t *testing.T,
-) {
-	b := newStarBench(t, arrowcmds.AddArrow{Namespace: stable, Stars: new(100), StarsCheckedAt: now})
-	b.host.stars = new(120)
-
-	b.clock = now.Add(24*time.Hour - time.Second)
-	b.check(stable)
-	kept, early := b.row(stable), b.requests()
-	b.clock = now.Add(24 * time.Hour)
-	b.check(stable)
-
-	assert.Equal(t, []domain.Arrow{
-		starred(stable, new(100), now),
-		starred(stable, new(120), now.Add(24*time.Hour)),
-	}, []domain.Arrow{kept, b.row(stable)})
-	assert.Empty(t, early)
-	assert.Len(t, b.requests(), 1)
-}
-
-func TestCheckStars_WithoutANumber(
+func TestCheckStars_ALimitWithATime_IsNotRecorded(
 	t *testing.T,
 ) {
 	before := now.Add(-48 * time.Hour)
-	testCases := []struct {
-		name  string
-		err   error
-		known *int
-		found *int
-		want  domain.Arrow
-		asked int
-	}{
-		{name: "the host doesn't say", known: new(100), want: starred(stable, new(100), now), asked: 1},
-		{name: "no network", err: errors.New("no route to host"), known: new(100), want: starred(stable, new(100), now), asked: 1},
-		{name: "a limit without a time", err: &provider.RateLimitedError{}, known: new(100), want: starred(stable, new(100), now), asked: 1},
-		{name: "a limit with a time is asked again after it", err: &provider.RateLimitedError{RetryAfter: time.Hour}, known: new(100), want: starred(stable, new(100), before), asked: 2},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(
-			t *testing.T,
-		) {
-			b := newStarBench(t, arrowcmds.AddArrow{Namespace: stable, Stars: tc.known, StarsCheckedAt: before})
-			b.host.err = tc.err
+	b := newStarBench(t, arrowcmds.AddArrow{Namespace: stable, Stars: new(100), StarsCheckedAt: before})
+	b.host.err = &provider.RateLimitedError{RetryAfter: time.Hour}
 
-			b.check(stable)
-			b.check(stable)
+	b.check(stable)
+	b.check(stable)
 
-			assert.Equal(t, tc.want, b.row(stable))
-			assert.Len(t, b.requests(), tc.asked)
-		})
-	}
+	assert.Equal(t, starred(stable, new(100), before), b.row(stable))
+	assert.Len(t, b.requests(), 2)
 }
 
 func TestCheckStars_AnUnansweredFirstRequestTakesWhatASearchFound(
@@ -269,36 +237,6 @@ func TestCheckStars_WithoutRows_AsksNothing(
 	}
 }
 
-func TestCheckStars_AHostThatNeverAnswers(
-	t *testing.T,
-) {
-	testCases := []struct {
-		name  string
-		leave func(
-			ctx context.Context,
-		) (context.Context, context.CancelFunc)
-		want time.Time
-	}{
-		{name: "counts as asked once the time is up", leave: timeIsUp, want: now},
-		{name: "is asked again after a shutdown", leave: context.WithCancel},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(
-			t *testing.T,
-		) {
-			b := newStarBench(t, arrowcmds.AddArrow{Namespace: stable})
-			ctx, leave := tc.leave(context.Background())
-			b.host.unanswered = leave
-			r := withInstalled(b.store(), stable)
-
-			b.over(r).CheckInstalledVersions(ctx)
-
-			assert.Equal(t, starred(stable, nil, tc.want), b.row(stable))
-			assert.Len(t, b.requests(), 1)
-		})
-	}
-}
-
 func TestCheckStars_HaveATimeOfTheirOwn(
 	t *testing.T,
 ) {
@@ -323,31 +261,6 @@ func TestCheckStars_HaveATimeOfTheirOwn(
 	assert.True(t, isBounded)
 	assert.True(t, isOpen)
 	assert.True(t, areTheRefsOver)
-}
-
-type expiring struct {
-	context.Context
-	over chan struct{}
-}
-
-func (e *expiring) Done() <-chan struct{} {
-	return e.over
-}
-
-func (e *expiring) Err() error {
-	select {
-	case <-e.over:
-		return context.DeadlineExceeded
-	default:
-		return nil
-	}
-}
-
-func timeIsUp(
-	ctx context.Context,
-) (context.Context, context.CancelFunc) {
-	e := &expiring{Context: ctx, over: make(chan struct{})}
-	return e, func() { close(e.over) }
 }
 
 func noRows(

@@ -20,6 +20,10 @@ func (e *HostBusyError) Error() string {
 	return fmt.Sprintf("the host asks to wait %s", e.RetryAfter)
 }
 
+func (e *HostBusyError) AskedWait() time.Duration {
+	return e.RetryAfter
+}
+
 func (e *HostBusyError) Unwrap() error {
 	return ErrFetchFailed
 }
