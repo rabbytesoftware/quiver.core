@@ -86,7 +86,6 @@ type Wizard interface {
 	EndProgram(
 		ctx context.Context,
 		ns domain.Namespace,
-		runID string,
 		pid int,
 		startedAt string,
 	) error
@@ -409,11 +408,10 @@ func (w *wizard) Resume(
 func (w *wizard) EndProgram(
 	ctx context.Context,
 	ns domain.Namespace,
-	runID string,
 	pid int,
 	startedAt string,
 ) error {
-	return w.supervision.EndProgram(ctx, RunRequest{ID: runID, Namespace: ns, PID: pid, StartedAt: startedAt})
+	return w.supervision.EndProgram(ctx, RunRequest{Namespace: ns, PID: pid, StartedAt: startedAt})
 }
 
 func (w *wizard) runSteps(

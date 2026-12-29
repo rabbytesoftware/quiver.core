@@ -158,12 +158,7 @@ func (s *supervision) EndProgram(
 ) error {
 	limited, cancel := context.WithTimeout(ctx, endLimit)
 	defer cancel()
-	run.Stops = run.ID
-	current, err := s.halt(limited, run)
-	if err != nil {
-		return fmt.Errorf("end program: %w", err)
-	}
-	program, err := s.programToStop(limited, current)
+	program, err := s.programToStop(limited, run)
 	if err != nil || program == nil {
 		return err
 	}

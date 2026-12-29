@@ -14,7 +14,6 @@ type Wizard struct {
 	EndProgramFn func(
 		ctx context.Context,
 		ns domain.Namespace,
-		runID string,
 		pid int,
 		startedAt string,
 	) error
@@ -51,12 +50,11 @@ func (m *Wizard) Resume(
 func (m *Wizard) EndProgram(
 	ctx context.Context,
 	ns domain.Namespace,
-	runID string,
 	pid int,
 	startedAt string,
 ) error {
 	if m.EndProgramFn != nil {
-		return m.EndProgramFn(ctx, ns, runID, pid, startedAt)
+		return m.EndProgramFn(ctx, ns, pid, startedAt)
 	}
 	return nil
 }

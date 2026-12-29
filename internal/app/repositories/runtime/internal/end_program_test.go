@@ -29,12 +29,12 @@ func TestRecoverTransients_AnInstallWithAProgram_EndsItBeforeTheRowIsRecovered(
 			_, err = rows.Send(ctx, runtimecmds.RecordPID{Namespace: ns, ExecutionID: "install", PID: 42, StartedAt: "1/1"})
 			require.NoError(t, err)
 			calls := 0
-			w := &mocks.Wizard{EndProgramFn: func(_ context.Context, ended domain.Namespace, runID string, pid int, startedAt string) error {
+			w := &mocks.Wizard{EndProgramFn: func(_ context.Context, ended domain.Namespace, pid int, startedAt string) error {
 				calls++
 				row, err := rows.Get(ctx, ns.String())
 				assert.NoError(t, err)
 				assert.Equal(t, domain.ArrowStateInstalling, row.State)
-				assert.Equal(t, []any{ns, "install", 42, "1/1"}, []any{ended, runID, pid, startedAt})
+				assert.Equal(t, []any{ns, 42, "1/1"}, []any{ended, pid, startedAt})
 				return endErr
 			}}
 			catalog := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}

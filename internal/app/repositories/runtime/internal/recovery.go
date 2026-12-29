@@ -101,7 +101,7 @@ func endLeftOver(
 	if run == nil {
 		return
 	}
-	if err := w.EndProgram(ctx, rt.Ref, run.ID, run.PID, run.StartedAt); err != nil {
+	if err := w.EndProgram(ctx, rt.Ref, run.PID, run.StartedAt); err != nil {
 		slog.WarnContext(ctx, "crash recovery: a program was left running", "ns", rt.Ref, "from", rt.State, "err", err)
 	}
 }

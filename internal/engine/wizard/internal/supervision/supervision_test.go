@@ -359,38 +359,10 @@ func TestEndProgram(
 		) {
 			s := New(fakeRuntime{program: tc.program, err: tc.takeErr})
 
-			err := s.EndProgram(context.Background(), models.RunRequest{ID: "killed", PID: tc.pid})
+			err := s.EndProgram(context.Background(), models.RunRequest{PID: tc.pid})
 
 			assert.ErrorIs(t, err, tc.want)
 			assert.Equal(t, tc.wantSignals, tc.program.signals)
 		})
 	}
-}
-
-func TestEndProgram_OfARunThatGoesOn_HaltsItAndTakesItsProgramOfTheMoment(
-	t *testing.T,
-) {
-	var taken []int
-	s := New(fakeRuntime{program: &fakeProgram{}, taken: &taken})
-	run := s.Begin(models.RunRequest{ID: "install"})
-	run.Emit(models.Event{Kind: models.EventKindPID, PID: 42})
-
-	assert.NoError(t, s.EndProgram(context.Background(), models.RunRequest{ID: "install", PID: 7}))
-
-	assert.True(t, run.IsHalted())
-	assert.Equal(t, []int{42}, taken)
-}
-
-func TestEndProgram_DuringAStepWithoutAProgram_HaltsTheRunInAnyCase(
-	t *testing.T,
-) {
-	s := New(fakeRuntime{})
-	run := s.Begin(models.RunRequest{ID: "install"})
-	over, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	err := s.EndProgram(over, models.RunRequest{ID: "install"})
-
-	assert.ErrorIs(t, err, context.Canceled)
-	assert.True(t, run.IsHalted())
 }
