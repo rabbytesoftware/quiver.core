@@ -56,6 +56,23 @@ func TestAdvanceStep_AStepOfTheStopEnds_KeepsTheProgramToStop(
 	assert.Equal(t, row.Execution, got.Execution.Stops)
 }
 
+func TestAdvanceStep_AStepOfTheStopEndsWithoutAProgram_KeepsTheProgramToStop(
+	t *testing.T,
+) {
+	row := busyRow(domain.ArrowStateRunning, domain.MethodExecute)
+	saves := domainStep.NewRunStep("Save", "save.sh", false, "", false)
+	stopping := commands.BeginStop{ExecutionID: "stop", Steps: []domainStep.Step{saves, saves}}.EmitEvent(&row)
+
+	got := commands.AdvanceStep{ExecutionID: "stop", ToStatus: domainRuntime.StepStatusFailed}.EmitEvent(&stopping)
+
+	assert.Equal(t, row.Process, got.Process)
+	assert.Equal(t, domainRuntime.StepStatusFailed, got.Execution.Steps[0].Status)
+	saving := commands.RecordPID{ExecutionID: "stop", Process: started(9)}.EmitEvent(&got)
+	saved := commands.AdvanceStep{ExecutionID: "stop", StepIndex: 1, ToStatus: domainRuntime.StepStatusCompleted}.EmitEvent(&saving)
+	assert.Equal(t, row.Process, saved.Process)
+	assert.Empty(t, saved.Execution.Family)
+}
+
 func TestAdvanceStep_WithARunBeside_CarriesItAndTheProcess(
 	t *testing.T,
 ) {

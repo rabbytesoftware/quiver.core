@@ -53,15 +53,16 @@ type scene struct {
 	ns     string
 	daemon *kit.Killable
 	client *kit.TypedClient
+	gates  string
 	said   *kit.Voice
 }
 
 func (s *KilledSuite) scene(
 	fixture string,
 ) *scene {
-	home, gates := kit.ShortTempDir(s.T()), kit.Pipes(s.T(), "said")
+	home, gates := kit.ShortTempDir(s.T()), kit.Pipes(s.T(), "said", "leave")
 	daemon := kit.StartKillable(s.T(), "^TestDaemon$", home)
-	sc := &scene{s: s, home: home, ns: kit.NSFor("quiver-test/"+fixture, "v1"), daemon: daemon, client: daemon.TypedClient(s.T()), said: kit.Listen(s.T(), gates, "said")}
+	sc := &scene{s: s, home: home, ns: kit.NSFor("quiver-test/"+fixture, "v1"), daemon: daemon, client: daemon.TypedClient(s.T()), gates: gates, said: kit.Listen(s.T(), gates, "said")}
 	s.Require().Equal(http.StatusCreated, sc.client.Add(sc.ns))
 	s.Require().Equal(http.StatusAccepted, sc.client.Install(sc.ns, map[string]string{"GATES": gates}))
 	return sc
@@ -261,6 +262,22 @@ func (s *KilledSuite) TestStopping_ProcessIsGone_IsReady() {
 
 	env.WaitForState(s.T(), sc.ns, domain.ArrowStateReady, patience)
 	s.True(env.ProcessAlive(stop))
+}
+
+func (s *KilledSuite) TestStopping_ItsFirstStepCouldNotStart_IsTakenBackAndStopped() {
+	sc := s.scene("unstartable-stop").installed()
+	pid := sc.starts("execute")
+	step := sc.stopStepAfter(pid)
+
+	env, client := sc.killed()
+
+	s.Equal(pid, sc.processOf(client, "execute"))
+	s.True(env.ProcessAlive(pid))
+	kit.KillGroup(step)
+	s.Equal(http.StatusAccepted, client.Stop(sc.ns))
+	s.Require().NoError(os.WriteFile(filepath.Join(sc.gates, "leave"), nil, 0o600))
+	env.WaitForState(s.T(), sc.ns, domain.ArrowStateReady, patience)
+	s.False(env.ProcessAlive(pid))
 }
 
 func (s *KilledSuite) TestStoppingWithAWindow_IsEnded() {

@@ -1,6 +1,9 @@
 package commands
 
-import domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+import (
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+)
 
 func withRun(
 	current *domainRuntime.ArrowRuntime,
@@ -21,6 +24,9 @@ func withoutProgram(
 	current *domainRuntime.ArrowRuntime,
 	run domainRuntime.Execution,
 ) domainRuntime.ArrowRuntime {
+	if hasNoneOfItsOwn(current, run) {
+		return withRun(current, run)
+	}
 	ended := run.ProcessID
 	run.Family = domainRuntime.Family{}
 
@@ -29,6 +35,14 @@ func withoutProgram(
 		next.Process = nil
 	}
 	return next
+}
+
+func hasNoneOfItsOwn(
+	current *domainRuntime.ArrowRuntime,
+	run domainRuntime.Execution,
+) bool {
+	isTheStop := run.Method == domain.MethodStop
+	return isTheStop && current.Process != nil && current.Process.ProcessID == run.ProcessID
 }
 
 func returnOf(

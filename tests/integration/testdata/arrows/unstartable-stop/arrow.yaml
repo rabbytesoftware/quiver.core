@@ -1,0 +1,36 @@
+schema: "arrow@v0"
+metadata:
+  name: quiver-test.unstartable-stop
+  description: Arrow whose stop has a first step that can't start
+variables:
+  - name: GATES
+    description: Folder with the pipes this arrow says something in
+    type: string
+    default: "."
+targets:
+  "*":
+    lifecycle:
+      install:
+        - type: run
+          command: echo installed
+          title: Install
+      uninstall:
+        - type: run
+          command: echo uninstalled
+          title: Uninstall
+      execute:
+        - type: run
+          command: echo serving > "${GATES}/said"; exec sleep 3600
+          title: Serve
+      stop:
+        - type: run
+          command: "echo \0"
+          title: Warn
+          exit_on_failure: false
+        - type: run
+          command: echo saving > "${GATES}/said"; cat "${GATES}/leave"
+          title: Save
+        - type: signal
+          signal: graceful
+          timeout: 60s
+          title: Ask

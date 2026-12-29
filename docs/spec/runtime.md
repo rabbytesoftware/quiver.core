@@ -239,7 +239,7 @@ sequenceDiagram
     Runtime-->>RunHandler: Process (running)
 ```
 
-`runtime.Start` calls `Config.Record` with the identity as soon as the process runs. The run handler emits it as `EventKindPID` and waits for the answer of the drain in the runtime repository, which sends a `RecordPID` command to the aggregate. `Start` returns once it is durable, and an error ends the process. When the step is over, `AdvanceStep` takes the process away again, so a row never names a process that has ended while its run goes on.
+`runtime.Start` calls `Config.Record` with the identity as soon as the process runs. The run handler emits it as `EventKindPID` and waits for the answer of the drain in the runtime repository, which sends a `RecordPID` command to the aggregate. `Start` returns once it is durable, and an error ends the process. When the step is over, `AdvanceStep` takes the process away again, so a row never names a process that has ended while its run goes on. A step that ends before it has a process takes nothing away: the arrow's program stays on the row when the step of a stop could not start.
 
 ### After a restart
 
