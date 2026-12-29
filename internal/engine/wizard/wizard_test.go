@@ -416,7 +416,12 @@ func TestWizard_Shutdown_DoesNotWaitForSurvivingExecution(t *testing.T) {
 		Steps:     []domainstep.Step{long},
 		WorkDir:   os.TempDir(),
 	}
-	exec := w.Start(context.Background(), req)
+	ctx, end := context.WithCancel(context.Background())
+	exec := w.Start(ctx, req)
+	t.Cleanup(func() {
+		end()
+		<-exec.Done()
+	})
 
 	for ev := range exec.Events() {
 		if ev.Kind == EventKindPID {
@@ -429,9 +434,9 @@ func TestWizard_Shutdown_DoesNotWaitForSurvivingExecution(t *testing.T) {
 	// DeadlineExceeded. Before splitting w.wg to exclude survivors, Shutdown
 	// blocked on every active execution regardless of method, so this would
 	// have timed out here.
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	soon, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	require.NoError(t, w.Shutdown(ctx))
+	require.NoError(t, w.Shutdown(soon))
 }
 
 func TestStart_CtxCancelledDuringLastStep_ReturnsCancelled(t *testing.T) {

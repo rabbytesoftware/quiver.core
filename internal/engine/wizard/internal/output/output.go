@@ -141,14 +141,15 @@ func (o *output) begin(
 		start = before.Start + sizeOf(before.File) + 1
 	}
 	base := strings.TrimSuffix(notePath, noteSuffix)
-	leftOver := sweep(folder, filepath.Base(base)+".")
+	_ = os.Remove(notePath)
 	file := base + "." + strconv.FormatInt(start, 10) + ".log"
 	if err := os.WriteFile(file, nil, fileMode); err != nil {
-		return "", fmt.Errorf("new output: %w", errors.Join(err, leftOver))
+		return "", fmt.Errorf("new output: %w", err)
 	}
 	if err := note.Save(notePath, note.Note{File: file, Start: start, Secrets: req.Secrets}); err != nil {
 		return "", errors.Join(err, os.Remove(file))
 	}
+	sweepUnnoted(folder)
 	return file, nil
 }
 
@@ -286,6 +287,22 @@ func sweep(
 		}
 	}
 	return refused
+}
+
+func sweepUnnoted(
+	folder string,
+) {
+	files, _ := os.ReadDir(folder)
+	for _, file := range files {
+		numbered, isOutput := strings.CutSuffix(filepath.Join(folder, file.Name()), ".log")
+		if !isOutput {
+			continue
+		}
+		known, err := note.Load(strings.TrimSuffix(numbered, filepath.Ext(numbered)) + noteSuffix)
+		if err != nil || known.File != numbered+".log" {
+			_ = os.Remove(numbered + ".log")
+		}
+	}
 }
 
 func sizeOf(

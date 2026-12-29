@@ -165,6 +165,20 @@ func TestBegin_WhatStandsInTheWay(
 	}
 }
 
+func TestBegin_WhatCouldNotBeRemovedBeforeGoesLater(
+	t *testing.T,
+) {
+	logs := t.TempDir()
+	o := output.New(inFolder(logs))
+	left := o.Begin(t.Context(), execute(), over())
+	o.Drop(t.Context(), game)
+	require.NoError(t, os.WriteFile(left, []byte("still held then"), 0o600))
+
+	kept := o.Begin(t.Context(), runOf(other, domain.MethodExecute), over())
+
+	assert.Equal(t, []string{kept}, filesIn(t, logs, ".log"))
+}
+
 func TestDrop_RemovesWhatOneArrowPrinted(
 	t *testing.T,
 ) {

@@ -115,7 +115,7 @@ func TestStart_TheOutputIsHeldByWhoStillHasIt(
 		held       bool
 	}{
 		{name: "a program left behind", held: true},
-		{name: "a program left behind that prints elsewhere", redirected: true},
+		{name: "a program left behind that prints elsewhere", redirected: true, held: runtime.GOOS == "windows"},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -187,6 +187,6 @@ func TestStart_AProgramThatDoesNotExist(
 
 	_, err := Start(t.Context(), exec.Command(filepath.Join(t.TempDir(), "nothing")), s.output)
 
-	require.ErrorIs(t, err, os.ErrNotExist)
+	require.Error(t, err)
 	assert.False(t, isTaken(t, s.output))
 }

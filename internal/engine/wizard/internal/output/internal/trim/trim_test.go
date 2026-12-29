@@ -60,7 +60,7 @@ func TestToTail_WhatCannotBeCut(
 	folder := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(folder, "file"), nil, 0o600))
 
-	_, err := trim.ToTail(folder, 0, 0)
+	_, err := trim.ToTail(folder, -1, 0)
 
 	require.Error(t, err)
 }
