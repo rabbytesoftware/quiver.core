@@ -37,6 +37,9 @@ func (e *ExecutionImpl) Outcome() domainRuntime.ExecutionOutcome {
 func (e *ExecutionImpl) Emit(
 	ev Event,
 ) {
+	if ev.Kind == EventKindStepProgress && len(e.events) >= cap(e.events)/2 {
+		return
+	}
 	select {
 	case e.events <- ev:
 	default:

@@ -99,7 +99,7 @@ The filter compares with `ExactMatch` against `strconv.FormatBool(a.UserInstalle
 
 Pushes an `ArrowRuntimeDTO` on every transition or progress tick of an arrow's lifecycle. This is the high-frequency channel — `runtime.step_advanced` fires as often as the wizard advances steps.
 
-**Triggers:** `runtime.begun.*`, `runtime.ended.*`, `runtime.recovered.*`, `runtime.detached.*`, `runtime.pid_recorded.*`, `runtime.outdated.*`, `runtime.outdated_cleared.*`, `runtime.step_advanced.*`.
+**Triggers:** `runtime.begun.*`, `runtime.ended.*`, `runtime.recovered.*`, `runtime.detached.*`, `runtime.pid_recorded.*`, `runtime.outdated.*`, `runtime.outdated_cleared.*`, `runtime.step_advanced.*`; and the progress of a download, which is no event: the runtime as it is, with `download` on its running step, at most four times a second for each run (`OnRuntimeProgressed`).
 
 ```json
 { "namespace": "github.com/user/cs2", "state": "running",
@@ -215,6 +215,7 @@ Clients should branch on `event` first. For `"upserted"`, upsert the payload int
 | Title | `title` | `string` | Extracted by re-marshalling the underlying `Step` and reading its `title` JSON field. |
 | Type | `type` | `string` | `run`, `fetch`, `signal`, `dependencies`, etc. — from `Step.Type()`. |
 | Error | `error` | `string \| null` | `omitempty`. |
+| Download | `download` | `object` | `omitempty` — on a running `fetch` step: `{state, place, received, total}`. `state` is `waiting` or `loading`, `place` counts from 0, the one that loads, and `total` is left out while the server hasn't said it. Live only: a pushed frame of another event may lack it, and the next one has it again. |
 
 ### 4.3 `collectionEventDTO`
 

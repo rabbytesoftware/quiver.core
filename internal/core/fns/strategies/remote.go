@@ -16,6 +16,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns/config"
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/core/fns/internal/line"
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns/strategies/internal/partial"
 )
 
@@ -23,6 +24,9 @@ type Remote struct {
 	client        *http.Client
 	bufferSize    int
 	maxMemorySize int64
+	line          line.Line
+	owner         string
+	turnTimeout   time.Duration
 }
 
 func NewRemote(cfg config.Config) *Remote {
@@ -30,10 +34,17 @@ func NewRemote(cfg config.Config) *Remote {
 	if maxMemorySize <= 0 {
 		maxMemorySize = config.DefaultMaxMemorySize
 	}
+	waiting := cfg.Line
+	if waiting == nil {
+		waiting = line.New()
+	}
 	return &Remote{
 		client:        cfg.HTTPClient,
 		bufferSize:    cfg.BufferSize,
 		maxMemorySize: maxMemorySize,
+		line:          waiting,
+		owner:         cfg.Owner,
+		turnTimeout:   cfg.TurnTimeout,
 	}
 }
 
@@ -229,13 +240,27 @@ func (r *Remote) Download(
 	if strings.TrimSpace(dst) == "" || strings.ContainsRune(dst, 0) {
 		return errors.Op("Download", dst, fmt.Errorf("invalid destination"))
 	}
+	if progress == nil {
+		progress = func(int) {}
+	}
+	seat, err := r.line.Take(ctx, r.owner, func() { progress(0) })
+	if err != nil {
+		return errors.Op("Download", url, err)
+	}
+	defer seat.Leave()
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(r.turnTimeout, time.Duration(math.MaxInt64)))
+	defer cancel()
+
 	limit := cmp.Or(r.client.Timeout, time.Duration(math.MaxInt64))
 	watched, end := context.WithCancelCause(ctx)
 	defer end(nil)
 	silence := time.AfterFunc(limit, func() { end(fmt.Errorf("the server was silent for %s", limit)) })
 	defer silence.Stop()
 
-	err := r.receive(watched, url, filepath.Clean(dst), progress, silence, limit)
+	err = r.receive(watched, url, filepath.Clean(dst), silence, limit, func(received int64, total *int64) {
+		seat.Report(received, total)
+		progress(int(received))
+	})
 	if err != nil && watched.Err() != nil {
 		err = context.Cause(watched)
 	}
@@ -246,32 +271,37 @@ func (r *Remote) receive(
 	ctx context.Context,
 	url string,
 	dst string,
-	progress func(int),
 	silence *time.Timer,
 	limit time.Duration,
+	report func(received int64, total *int64),
 ) error {
 	client := *r.client
 	client.Timeout = 0
-	file, body, held, err := partial.Open(ctx, &client, url, dst)
+	file, resp, held, err := partial.Open(ctx, &client, url, dst)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = body.Close() }()
+	defer func() { _ = resp.Body.Close() }()
 
-	written := int(held)
+	var total *int64
+	if resp.ContentLength >= 0 {
+		whole := held + resp.ContentLength
+		total = &whole
+	}
+	written := held
 	buf := make([]byte, r.bufferSize)
 	for err == nil {
 		var n int
 		silence.Reset(limit)
-		n, err = body.Read(buf)
+		n, err = resp.Body.Read(buf)
 		silence.Stop()
 		if _, wErr := file.Write(buf[:n]); wErr != nil {
 			err = wErr
 			break
 		}
-		written += n
-		if n > 0 && progress != nil {
-			progress(written)
+		written += int64(n)
+		if n > 0 {
+			report(written, total)
 		}
 		if ctx.Err() != nil {
 			err = ctx.Err()

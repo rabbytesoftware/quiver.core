@@ -990,8 +990,10 @@ other scheme or a path is refused instead of being copied from the local machine
 The handler computes the downloaded file's own SHA-256 and compares it against the digest, and
 removes the downloaded file when the two differ. Any other algorithm prefix (`sha512:`, `md5:`,
 ...) is rejected with an "unsupported checksum algorithm" error rather than reported as a
-mismatch. A `timeout` bounds the whole step, the download and the check. Without one a download
-may take as long as it needs, and ends only when the server sends nothing for 30 seconds.
+mismatch. Core downloads one file at a time, and the `fetch` steps of other runs wait their turn.
+A `timeout` bounds the download from the moment it has its turn, and then the check; the waiting
+doesn't count. Without one a download may take as long as it needs, and ends only when the server
+sends nothing for 30 seconds.
 
 The download is written to a file beside `to` (`.<name>.fetch-half`), verified there, and only then
 renamed over `to` in one step, taking the mode of the file it replaces (an executable

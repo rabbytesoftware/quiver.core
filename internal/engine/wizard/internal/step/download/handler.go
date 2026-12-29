@@ -1,12 +1,14 @@
 package download
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/url"
 	"os"
 	"path"
@@ -17,6 +19,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns/config"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
 	wizstep "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/download/internal/halves"
 )
@@ -52,6 +55,7 @@ var ErrUnsupportedURL = errors.New("download: only http and https urls can be fe
 const (
 	checksumAlgorithmSHA256 = "sha256"
 	sha256SumsPrefix        = "sha256sums:"
+	progressInterval        = 250 * time.Millisecond
 )
 
 type Handler interface {
@@ -61,14 +65,19 @@ type Handler interface {
 		req wizstep.Request,
 		steps []domainstep.Step,
 	)
+
+	Turn(
+		owner string,
+	) (turn fns.Turn, isInLine bool)
 }
 
 type handler struct {
 	halves halves.Halves
+	line   fns.Line
 }
 
 func NewHandler() Handler {
-	return &handler{halves: halves.New()}
+	return &handler{halves: halves.New(), line: fns.NewLine()}
 }
 
 func (h *handler) Execute(
@@ -76,23 +85,10 @@ func (h *handler) Execute(
 	req wizstep.Request,
 	s domainstep.FetchStep,
 ) error {
-	stepCtx := ctx
-	var cancel context.CancelFunc
-
-	var downloadOpts []config.Option
-
-	if ts := s.Timeout.Resolve(req.OSArch.String()); ts != "" {
-		d, err := time.ParseDuration(ts)
-		if err != nil {
-			return fmt.Errorf("invalid timeout %q: %w", ts, err)
-		}
-
-		stepCtx, cancel = context.WithTimeout(ctx, d)
-		defer cancel()
-
-		downloadOpts = append(downloadOpts, config.WithTimeout(0))
+	limit, err := timeoutOf(req, s)
+	if err != nil {
+		return err
 	}
-
 	dst := destination(req, s)
 	src := req.Expand(s.URL.Resolve(req.OSArch.String()))
 	if err := requireHTTP(src); err != nil {
@@ -106,11 +102,13 @@ func (h *handler) Execute(
 	staged, release := h.halves.Claim(dst, spare)
 	defer release()
 
-	if err := fns.Download(stepCtx, src, staged, nil, downloadOpts...); err != nil {
+	if err := h.download(ctx, req, src, staged, limit); err != nil {
 		return err
 	}
 	defer func() { _ = os.Remove(staged) }()
-	if err := h.verify(stepCtx, req, s, src, staged); err != nil {
+	checkCtx, cancel := context.WithTimeout(ctx, cmp.Or(limit, time.Duration(math.MaxInt64)))
+	defer cancel()
+	if err := h.verify(checkCtx, req, s, src, staged); err != nil {
 		return err
 	}
 	keepMode(staged, dst)
@@ -119,6 +117,60 @@ func (h *handler) Execute(
 	}
 	sweepStale(dst)
 	return nil
+}
+
+func (h *handler) download(
+	ctx context.Context,
+	req wizstep.Request,
+	src string,
+	staged string,
+	limit time.Duration,
+) error {
+	opts := []config.Option{fns.InLine(h.line, req.NSKey)}
+	if limit > 0 {
+		opts = append(opts, config.WithTurnTimeout(limit))
+	}
+	return fns.Download(ctx, src, staged, reporting(req), opts...)
+}
+
+func reporting(
+	req wizstep.Request,
+) func(received int) {
+	last, lastAt := 0, time.Time{}
+	return func(received int) {
+		isSoon := received != last && time.Since(lastAt) < progressInterval
+		if isSoon || req.Emit == nil {
+			return
+		}
+		last, lastAt = received, time.Now()
+		req.Emit(models.Event{Kind: models.EventKindStepProgress})
+	}
+}
+
+func timeoutOf(
+	req wizstep.Request,
+	s domainstep.FetchStep,
+) (time.Duration, error) {
+	stated := s.Timeout.Resolve(req.OSArch.String())
+	if stated == "" {
+		return 0, nil
+	}
+	limit, err := time.ParseDuration(stated)
+	if err != nil {
+		return 0, fmt.Errorf("invalid timeout %q: %w", stated, err)
+	}
+	return limit, nil
+}
+
+func (h *handler) Turn(
+	owner string,
+) (turn fns.Turn, isInLine bool) {
+	for _, turn := range h.line.Turns() {
+		if turn.Owner == owner {
+			return turn, true
+		}
+	}
+	return fns.Turn{}, false
 }
 
 func (h *handler) Sweep(

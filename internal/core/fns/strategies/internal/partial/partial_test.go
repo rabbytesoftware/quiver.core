@@ -104,12 +104,12 @@ func fetch(
 	url string,
 	path string,
 ) error {
-	file, body, _, err := partial.Open(context.Background(), http.DefaultClient, url, path)
+	file, resp, _, err := partial.Open(context.Background(), http.DefaultClient, url, path)
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(file, body)
-	return partial.Settle(path, errors.Join(err, body.Close(), file.Close()))
+	_, err = io.Copy(file, resp.Body)
+	return partial.Settle(path, errors.Join(err, resp.Body.Close(), file.Close()))
 }
 
 func TestOpen_CutOff_GoesOn(
@@ -254,7 +254,7 @@ func TestOpen_WhatCannotBeWritten(
 			path := filepath.Join(t.TempDir(), "file")
 			occupied(t, path+tc.suffix)
 
-			_, _, _, err := partial.Open(context.Background(), http.DefaultClient, tagged(t), path)
+			err := fetch(tagged(t), path)
 
 			assert.Error(t, err)
 		})
@@ -264,7 +264,7 @@ func TestOpen_WhatCannotBeWritten(
 func TestOpen_AnAddressThatIsNone(
 	t *testing.T,
 ) {
-	_, _, _, err := partial.Open(context.Background(), http.DefaultClient, "http://\x00", filepath.Join(t.TempDir(), "file"))
+	err := fetch("http://\x00", filepath.Join(t.TempDir(), "file"))
 
 	assert.Error(t, err)
 }

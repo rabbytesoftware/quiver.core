@@ -319,6 +319,28 @@ components:
         note:
           type: string
           description: Present on a completed step that did nothing worth failing over, such as an auto expose entry that found nothing to expose.
+        download:
+          type: object
+          description: What a running fetch step loads. Live only, never stored, and absent on every other step.
+          required:
+            - state
+            - place
+            - received
+          properties:
+            state:
+              type: string
+              enum:
+                - waiting
+                - loading
+            place:
+              type: integer
+              description: Place in the line of downloads. 0 is the one that loads.
+            received:
+              type: integer
+              description: Bytes of the file that are here, with those an earlier try left.
+            total:
+              type: integer
+              description: Bytes of the whole file. Absent while the server hasn't said it.
 
     Execution:
       type: object

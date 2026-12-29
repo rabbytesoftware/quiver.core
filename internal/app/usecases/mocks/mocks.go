@@ -561,6 +561,10 @@ type MockRuntime struct {
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
 	)) error
+	OnRuntimeProgressedFn func(fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	))
 	OnRuntimePreinstalledFn func(fn func(
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
@@ -754,6 +758,17 @@ func (m *MockRuntime) OnRuntimeStepAdvanced(
 		return m.OnRuntimeStepAdvancedFn(fn)
 	}
 	return nil
+}
+
+func (m *MockRuntime) OnRuntimeProgressed(
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
+) {
+	if m.OnRuntimeProgressedFn != nil {
+		m.OnRuntimeProgressedFn(fn)
+	}
 }
 
 func (m *MockRuntime) OnRuntimePreinstalled(

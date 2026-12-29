@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"slices"
 	"sync"
 
 	"github.com/char2cs/asynx"
@@ -112,6 +114,10 @@ type Runtime interface {
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
 	)) error
+	OnRuntimeProgressed(fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	))
 	GetState(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -172,6 +178,7 @@ type runtimeRepository struct {
 	drainWg               sync.WaitGroup // tracks only one-shot-method drains; see waitDrains
 	drainMu               sync.Mutex
 	drainClosed           bool
+	onProgressed          []func(ctx context.Context, rt domainRuntime.ArrowRuntime)
 }
 
 func New(
@@ -218,6 +225,7 @@ func New(
 		Reassemble:            repo.Reassemble,
 		SurfaceReady:          surfaceReady,
 		CloseSurface:          closeSurface,
+		Progressed:            repo.progressed,
 	}
 
 	if err := runtimeinternal.RegisterReactions(axRuntime, repo.hooks, w, repo.tryAddDrain); err != nil {
@@ -329,6 +337,7 @@ func (s *runtimeRepository) GetRuntime(
 		}
 		return nil, readfault.Of(ns, err)
 	}
+	s.showDownload(&got)
 	return &got, nil
 }
 
@@ -372,4 +381,47 @@ func (s *runtimeRepository) MarkReady(ctx context.Context, ns domain.Namespace) 
 		return fmt.Errorf("mark ready %s: %w", ns, apperrors.ErrStateViolation)
 	}
 	return fmt.Errorf("mark ready %s: %w", ns, err)
+}
+
+func (s *runtimeRepository) OnRuntimeProgressed(
+	fn func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+	),
+) {
+	s.onProgressed = append(s.onProgressed, fn)
+}
+
+func (s *runtimeRepository) progressed(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	rt, err := s.GetRuntime(ctx, ns)
+	if err != nil || rt == nil {
+		slog.DebugContext(ctx, "runtime: progress of a run that can't be read", "ns", ns, "err", err)
+		return
+	}
+	for _, fn := range s.onProgressed {
+		fn(ctx, *rt)
+	}
+}
+
+func (s *runtimeRepository) showDownload(
+	rt *domainRuntime.ArrowRuntime,
+) {
+	if s.wizard == nil || rt.Execution == nil {
+		return
+	}
+	running := slices.IndexFunc(rt.Execution.Steps, func(
+		step domainRuntime.StepProgress,
+	) bool {
+		return step.Status == domainRuntime.StepStatusRunning
+	})
+	if running < 0 {
+		return
+	}
+	execution := *rt.Execution
+	execution.Steps = slices.Clone(execution.Steps)
+	execution.Steps[running].Download = s.wizard.Download(rt.Ref)
+	rt.Execution = &execution
 }

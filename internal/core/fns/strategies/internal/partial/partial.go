@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -23,9 +22,9 @@ func Open(
 	client *http.Client,
 	url string,
 	path string,
-) (file *os.File, body io.ReadCloser, held int64, err error) {
+) (file *os.File, resp *http.Response, held int64, err error) {
 	held, version := heldAt(url, path)
-	resp, err := ask(ctx, client, url, held, version)
+	resp, err = ask(ctx, client, url, held, version)
 	if err == nil && isUnusable(resp, held, version) {
 		_ = resp.Body.Close()
 		held = 0
@@ -46,7 +45,7 @@ func Open(
 	if err != nil {
 		return nil, nil, 0, errors.Join(err, resp.Body.Close())
 	}
-	return file, resp.Body, held, nil
+	return file, resp, held, nil
 }
 
 func Settle(

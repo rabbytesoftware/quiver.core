@@ -373,6 +373,20 @@ definitions:
     - VariableTypeNumber
     - VariableTypeBoolean
     - VariableTypeSelect
+  download.DTO:
+    properties:
+      place:
+        type: integer
+      received:
+        type: integer
+      state:
+        enum:
+        - waiting
+        - loading
+        type: string
+      total:
+        type: integer
+    type: object
   dto.AdoptRequestDTO:
     properties:
       resolved_ref:
@@ -979,6 +993,8 @@ definitions:
     type: object
   dto.StepProgressDTO:
     properties:
+      download:
+        $ref: '#/definitions/download.DTO'
       error:
         type: string
       index:

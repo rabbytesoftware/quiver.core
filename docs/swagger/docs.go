@@ -2777,6 +2777,27 @@ const docTemplate = `{
                 "VariableTypeSelect"
             ]
         },
+        "download.DTO": {
+            "type": "object",
+            "properties": {
+                "place": {
+                    "type": "integer"
+                },
+                "received": {
+                    "type": "integer"
+                },
+                "state": {
+                    "type": "string",
+                    "enum": [
+                        "waiting",
+                        "loading"
+                    ]
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
         "dto.AdoptRequestDTO": {
             "type": "object",
             "properties": {
@@ -3678,6 +3699,9 @@ const docTemplate = `{
         "dto.StepProgressDTO": {
             "type": "object",
             "properties": {
+                "download": {
+                    "$ref": "#/definitions/download.DTO"
+                },
                 "error": {
                     "type": "string"
                 },

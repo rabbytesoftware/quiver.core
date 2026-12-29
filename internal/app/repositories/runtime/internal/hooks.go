@@ -57,6 +57,8 @@ func drainEvents(
 			report.superseded = sendStep(ctx, axRuntime, ns, executionID, evt.StepIndex, domainRuntime.StepStatusCompleted, nil, evt.Note)
 		case wizardPkg.EventKindStepFailed:
 			report.superseded = sendStep(ctx, axRuntime, ns, executionID, evt.StepIndex, domainRuntime.StepStatusFailed, evt.Err, "")
+		case wizardPkg.EventKindStepProgress:
+			hooks.Progressed(ctx, domain.Namespace(ns))
 		case wizardPkg.EventKindPID:
 			report.superseded = sendPID(ctx, axRuntime, ns, executionID, evt.PID, evt.StartedAt)
 		case wizardPkg.EventKindSurface:

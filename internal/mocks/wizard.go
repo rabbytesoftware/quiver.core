@@ -3,11 +3,14 @@ package mocks
 import (
 	"context"
 
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
 type Wizard struct {
+	DownloadResult *domainRuntime.Download
+
 	StartFn      func(ctx context.Context, req wizard.RunRequest) wizard.Execution
 	ResumeFn     func(ctx context.Context, req wizard.RunRequest) wizard.Execution
 	ProbeFn      func(ctx context.Context, req wizard.RunRequest) error
@@ -15,6 +18,12 @@ type Wizard struct {
 	PathStatusFn func(ctx context.Context) (wizard.PathStatus, error)
 	SetupPathFn  func(ctx context.Context) (wizard.PathStatus, error)
 	BlockStart   chan struct{}
+}
+
+func (m *Wizard) Download(
+	_ domain.Namespace,
+) *domainRuntime.Download {
+	return m.DownloadResult
 }
 
 func (m *Wizard) Start(

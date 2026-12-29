@@ -51,6 +51,7 @@ const (
 	EventKindStepStarted   = models.EventKindStepStarted
 	EventKindStepCompleted = models.EventKindStepCompleted
 	EventKindStepFailed    = models.EventKindStepFailed
+	EventKindStepProgress  = models.EventKindStepProgress
 	EventKindPID           = models.EventKindPID
 	EventKindEnded         = models.EventKindEnded
 	EventKindStillRunning  = models.EventKindStillRunning
@@ -70,6 +71,10 @@ var (
 )
 
 type Wizard interface {
+	Download(
+		ns domain.Namespace,
+	) *domainRuntime.Download
+
 	// Start executes req.Steps in a background goroutine and returns immediately.
 	// Events are delivered on the returned Execution; the goroutine exits when all
 	// steps finish or ctx is cancelled.
@@ -357,6 +362,21 @@ func Plan(
 	steps []domainstep.Step,
 ) []domainstep.Step {
 	return stepexpose.Plan(method, arrow.Targets[os].Expose, arrow.Media.Icon, steps)
+}
+
+func (w *wizard) Download(
+	ns domain.Namespace,
+) *domainRuntime.Download {
+	turn, isInLine := w.fetcher.Turn(ns.String())
+	if !isInLine {
+		return nil
+	}
+	return &domainRuntime.Download{
+		State:    string(turn.State),
+		Place:    turn.Place,
+		Received: turn.Received,
+		Total:    turn.Total,
+	}
 }
 
 func (w *wizard) PathStatus(
