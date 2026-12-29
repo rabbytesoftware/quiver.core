@@ -22,6 +22,8 @@ func StatusAndMessage(err error) (int, string) {
 			return http.StatusUnprocessableEntity, sv.Error()
 		}
 		return http.StatusUnprocessableEntity, "state violation"
+	case errors.Is(err, apperrors.ErrMethodRunning), errors.Is(err, apperrors.ErrProgramLeft):
+		return http.StatusUnprocessableEntity, runningMessage(err)
 	case errors.Is(err, apperrors.ErrMethodNotFound):
 		return http.StatusNotFound, "method not found"
 	case errors.Is(err, apperrors.ErrFetchFailed):
@@ -44,6 +46,15 @@ func StatusAndMessage(err error) (int, string) {
 	default:
 		return manifestStatusAndMessage(err)
 	}
+}
+
+func runningMessage(
+	err error,
+) string {
+	if left, ok := errors.AsType[*apperrors.ProgramLeftError](err); ok {
+		return left.Error()
+	}
+	return apperrors.ErrMethodRunning.Error()
 }
 
 // manifestStatusAndMessage covers manifest, channel, and dependency-graph

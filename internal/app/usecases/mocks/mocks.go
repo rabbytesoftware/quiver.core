@@ -475,6 +475,7 @@ func (m *MockArrow) OnArrowRemoved(
 }
 
 type MockRuntime struct {
+	MockRemnant
 	MockRunning
 
 	BeginInstallFn func(

@@ -13,6 +13,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/remnant"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/siderun"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -24,6 +25,10 @@ import (
 )
 
 type Runtime interface {
+	RequireFree(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	BeginInstall(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -176,6 +181,7 @@ type Runtime interface {
 type runtimeRepository struct {
 	launch.Launch
 	runtimeinternal.Hooks
+	remnant.Remnant
 
 	axRuntime             asynx.Asynx[domainRuntime.ArrowRuntime]
 	reconcileBadge        func(ctx context.Context, ns domain.Namespace) error
@@ -218,7 +224,8 @@ func New(
 		reconcileBadge:        ReconcileVersionBadge(getArrow, axRuntime),
 		drains:                shutdown.NewGroup(),
 	}
-	repo.Launch = launch.New(axRuntime, planned, repo.GetRuntime)
+	repo.Remnant = remnant.New(repo.GetRuntime, w)
+	repo.Launch = launch.Guarded(launch.New(axRuntime, planned, repo.GetRuntime), repo.RequireEnded)
 	repo.reactions = withSurface(runtimeinternal.CatalogHooks{
 		MarkInstalled:         markInstalled,
 		MarkUninstalled:       markUninstalled,

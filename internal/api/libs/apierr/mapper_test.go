@@ -23,6 +23,8 @@ func TestStatusAndMessage(t *testing.T) {
 		{apperrors.ErrAlreadyExists, http.StatusConflict, "already exists"},
 		{apperrors.ErrStateViolation, http.StatusUnprocessableEntity, "state violation"},
 		{apperrors.ErrMethodNotFound, http.StatusNotFound, "method not found"},
+		{apperrors.ErrMethodRunning, http.StatusUnprocessableEntity, "another method is already running beside the arrow"},
+		{apperrors.NewProgramLeft("a/app@v1", 5000), http.StatusUnprocessableEntity, "a program that the last run of a/app@v1 left still runs and can't be ended: process 5000"},
 		{apperrors.ErrFetchFailed, http.StatusBadGateway, "fetch failed"},
 		{apperrors.ErrInvalidNamespace, http.StatusBadRequest, "invalid namespace"},
 		{apperrors.ErrDependentsExist, http.StatusUnprocessableEntity, "other arrows depend on this arrow"},

@@ -37,6 +37,10 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (domain.ArrowState, error)
+	RequireFree(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	BeginExecution(
 		ctx context.Context,
 		ns domain.Namespace,

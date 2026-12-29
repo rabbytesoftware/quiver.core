@@ -146,6 +146,8 @@ func (m *MockArrow) Advance(
 }
 
 type MockRuntime struct {
+	MockRemnant
+
 	BeginInstallFn func(
 		ctx context.Context,
 		ns domain.Namespace,

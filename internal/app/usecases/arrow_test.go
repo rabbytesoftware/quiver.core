@@ -724,3 +724,18 @@ func TestArrowUsecase_Update_RechecksThroughTheLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
 }
+
+func TestArrowRemove_SomethingOfItStillRuns_IsRefused(
+	t *testing.T,
+) {
+	rt := &ucmocks.MockRuntime{MockRemnant: ucmocks.MockRemnant{RequireFreeFn: func(
+		_ context.Context,
+		ns domain.Namespace,
+	) error {
+		return apperrors.NewProgramLeft(ns, 5000)
+	}}}
+
+	err := newArrowUC(&ucmocks.MockArrow{}, &ucmocks.MockGraph{}, rt).Remove(t.Context(), "test/arrow@v1")
+
+	require.ErrorIs(t, err, apperrors.ErrProgramLeft)
+}

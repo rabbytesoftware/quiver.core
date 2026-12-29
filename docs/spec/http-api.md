@@ -83,6 +83,8 @@ The HTTP layer maps app-layer sentinel errors to status codes via `apierr.Status
 | `ErrNotFound` | 404 | `"not found"` |
 | `ErrAlreadyExists` | 409 | `"already exists"` |
 | `ErrStateViolation` | 422 | `"state violation"` |
+| `ErrMethodRunning` | 422 | `"another method is already running beside the arrow"` |
+| `ErrProgramLeft` | 422 | names the arrow and the process, as `"a program that the last run of github.com/acme/site@stable left still runs and can't be ended: process 5000"` |
 | `ErrMethodNotFound` | 404 | `"method not found"` |
 | `ErrFetchFailed` | 502 | `"fetch failed"` |
 | `ErrInvalidNamespace` | 400 | `"invalid namespace"` |
@@ -295,15 +297,15 @@ Triggers a lifecycle method. The optional JSON body is `{"variables": {"KEY": "v
 | `install` | `Install(ns, vars)` — full dependency-resolved install |
 | `uninstall` | `Uninstall(ns, vars)` — reverse-deps check + cascade cleanup |
 | `execute` | `Execute(ns, MethodExecute, vars)` — run the manifest's `_execute` |
-| `stop` | `Stop(ns)` — stop a running execution; ignores body variables |
+| `stop` | `Stop(ns)` — ask the arrow's program to quit; ignores body variables. If the program goes on, the arrow is `running` again and `last_return` is a failed `_stop` with the reason on its last step |
 | `update` / `_update` | `Update(ns, vars)` — the update bracket: re-resolve the selector, stop if running, stage the target manifest, sync dependency changes, run the target's `update` steps, and advance the row in place only if the target is unmoved when they succeed. A row with nothing ahead begins nothing and the response is **200** (idempotent no-op; no runtime event follows). A row whose previous update has not settled — still updating, or its steps ended and its commit has not landed (`settling: true`) — is refused with **422** (state violation) and runs nothing. The only route that runs update steps; see [manifests/v0/versioning.md §8](manifests/v0/versioning.md) |
-| anything else | `Execute(ns, method, vars)` — custom user-defined method |
+| anything else | `Execute(ns, method, vars)` — custom user-defined method. On a running arrow it runs beside it, one at a time; a second one is refused with **422** (`another method is already running beside the arrow`) |
 
 Returns **202 Accepted** with the mutation envelope as soon as the use case layer accepts the command. The exceptions are idempotent no-ops, answered **200** with the same envelope and followed by no runtime event: `install` of an arrow that is already installed, and `update` of an arrow with nothing newer. Progress is streamed exclusively via the `/runtime` WS endpoints — no polling endpoint exists. Errors: 404 (arrow not found, method not found), 422 (state violation, missing required variable, no platform target, dependents block uninstall), 409 (already running, cyclic dependency, or another identity's workdir occupies this identity's path (a directory an earlier layout created under a spelling that differs only by case): remove that identity first — no step runs, and removing the arrow still succeeds), 502 (fetch failed during install), 500.
 
 #### GET /runtime, GET /runtime/{ns} — WebSocket subscriptions
 
-Pure WebSocket endpoints — `dispatch` is not used because there is no REST equivalent. The handler upgrades unconditionally and pushes `ArrowRuntimeDTO` for matching events. The namespace path acts as a **glob filter** — `*` and `?` patterns are honoured by the broadcaster's filter system (see `internal/api/ws/filter.go`). The DTO carries `namespace`, `state`, `active_run`, and `last_return`. A plain (non-upgraded) `GET` answers the same DTO as a snapshot, and adds `settling: true` for a row whose update has not committed yet ([manifests/v0/versioning.md §8](manifests/v0/versioning.md)). `settling` is a REST-only field: WebSocket events never carry it, so an idle decision (such as the CLI stopping a daemon it booted) must use the REST runtime read. See [websocket.md](websocket.md) for connection semantics, ping/pong, and DTO field details.
+Pure WebSocket endpoints — `dispatch` is not used because there is no REST equivalent. The handler upgrades unconditionally and pushes `ArrowRuntimeDTO` for matching events. The namespace path acts as a **glob filter** — `*` and `?` patterns are honoured by the broadcaster's filter system (see `internal/api/ws/filter.go`). The DTO carries `namespace`, `state`, `active_run` and `last_return`, and for a method beside the arrow `side_run` and `last_side_return`. A plain (non-upgraded) `GET` answers the same DTO as a snapshot, and adds `settling: true` for a row whose update has not committed yet ([manifests/v0/versioning.md §8](manifests/v0/versioning.md)). `settling` is a REST-only field: WebSocket events never carry it, so an idle decision (such as the CLI stopping a daemon it booted) must use the REST runtime read. See [websocket.md](websocket.md) for connection semantics, ping/pong, and DTO field details.
 
 ### 6.3.1 UI
 

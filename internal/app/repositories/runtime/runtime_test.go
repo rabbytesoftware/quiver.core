@@ -1239,3 +1239,155 @@ func TestSurfaceHooks_NoEngineLeavesThemUnset(t *testing.T) {
 	assert.Nil(t, ready)
 	assert.Nil(t, closeSurface)
 }
+
+type leavingHost struct {
+	repo     runtime.Runtime
+	runtimes asynx.Asynx[domainRuntime.ArrowRuntime]
+	wizard   *mocks.Wizard
+	runs     chan *mocks.LiveExecution
+	isGone   atomic.Bool
+}
+
+func hostOfALeavingArrow(
+	t *testing.T,
+) *leavingHost {
+	t.Helper()
+	h := &leavingHost{runtimes: newTestAsynxRuntime(t), runs: make(chan *mocks.LiveExecution, 1)}
+	h.wizard = &mocks.Wizard{
+		StartFn: func(
+			context.Context,
+			wizardPkg.RunRequest,
+		) wizardPkg.Execution {
+			run := mocks.NewLiveExecution()
+			h.runs <- run
+			return run
+		},
+		LivingFn: func(
+			process domainRuntime.Process,
+		) *domainRuntime.Process {
+			if h.isGone.Load() {
+				return nil
+			}
+			return &process
+		},
+		EndProcessFn: func(
+			context.Context,
+			domainRuntime.Process,
+		) error {
+			return assert.AnError
+		},
+	}
+	h.repo = newRuntimeOver(t, h.runtimes, arrowWithEveryMethod, h.wizard)
+	return h
+}
+
+func arrowWithEveryMethod(
+	_ context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	steps := domainStep.StepList{domainStep.NewRunStep("s", "echo hi", false, "", true)}
+	return &domain.Arrow{
+		Namespace: ns,
+		Targets: map[domain.OS]domain.Target{
+			domain.OSDarwinARM64: {
+				Lifecycle: domain.TargetLifecycle{Install: steps, Update: steps, Execute: steps, Stop: steps, Uninstall: steps},
+			},
+		},
+	}, nil
+}
+
+func (h *leavingHost) be(
+	t *testing.T,
+	state domain.ArrowState,
+	run *domainRuntime.Execution,
+) {
+	t.Helper()
+	_, err := h.runtimes.Send(t.Context(), setRuntimeStateCmd{ns: testNs(), state: state, exec: run})
+	require.NoError(t, err)
+}
+
+func (h *leavingHost) awaiting(
+	t *testing.T,
+	event string,
+	happens func(),
+) {
+	t.Helper()
+	told, stop, err := h.runtimes.Listen(event+testNs().String(), 1)
+	require.NoError(t, err)
+	defer stop()
+	happens()
+	<-told
+}
+
+func TestInstall_TheInstallerOfTheLastCoreCannotBeEnded_NothingBeginsUntilItIsGone(
+	t *testing.T,
+) {
+	h := hostOfALeavingArrow(t)
+	h.be(t, domain.ArrowStateInstalling, &domainRuntime.Execution{
+		ID: "run-1", Method: domain.MethodInstall, Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 5000, Birth: "1"}},
+	})
+	h.awaiting(t, "runtime.ended.", func() { h.repo.Start(t.Context()) })
+
+	require.ErrorIs(t, h.repo.BeginInstall(t.Context(), testNs(), nil), apperrors.ErrProgramLeft)
+	require.ErrorIs(t, h.repo.RequireFree(t.Context(), testNs()), apperrors.ErrProgramLeft)
+	h.isGone.Store(true)
+	require.NoError(t, h.repo.BeginInstall(t.Context(), testNs(), nil))
+
+	(<-h.runs).End(domainRuntime.ExecutionOutcomeSuccess)
+}
+
+func TestStop_TheProgramOfTheRunCannotBeEnded_NothingBeginsUntilItIsGone(
+	t *testing.T,
+) {
+	tests := map[string][]string{
+		"the run is over before its stop": {"runtime.stopped.", "runtime.ended."},
+		"the run is over after its stop":  {"runtime.ended.", "runtime.unended_recorded."},
+	}
+	for name, events := range tests {
+		t.Run(name, func(t *testing.T) { checkNothingBegins(t, events) })
+	}
+}
+
+func checkNothingBegins(
+	t *testing.T,
+	events []string,
+) {
+	t.Helper()
+	h := hostOfALeavingArrow(t)
+	h.be(t, domain.ArrowStateReady, nil)
+	require.NoError(t, h.repo.BeginExecution(t.Context(), testNs(), domain.MethodExecute, nil))
+	run := <-h.runs
+	require.NoError(t, h.repo.BeginStop(t.Context(), testNs()))
+	ends := endsOf(run, <-h.runs)
+
+	for _, event := range events {
+		h.awaiting(t, event, ends[event])
+	}
+
+	require.ErrorIs(t, h.repo.BeginUpdate(t.Context(), testNs(), nil, "v2"), apperrors.ErrProgramLeft)
+	require.ErrorIs(t, h.repo.BeginUninstall(t.Context(), testNs(), nil), apperrors.ErrProgramLeft)
+	h.isGone.Store(true)
+	require.NoError(t, h.repo.BeginUninstall(t.Context(), testNs(), nil))
+	(<-h.runs).End(domainRuntime.ExecutionOutcomeSuccess)
+}
+
+func endWithoutItsProgram(
+	run *mocks.LiveExecution,
+) {
+	run.Emit(wizardPkg.Event{
+		Kind:    wizardPkg.EventKindUnended,
+		Process: domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 43, Birth: "1"}}},
+	})
+	run.End(domainRuntime.ExecutionOutcomeFailed)
+}
+
+func endsOf(
+	run *mocks.LiveExecution,
+	stop *mocks.LiveExecution,
+) map[string]func() {
+	return map[string]func(){
+		"runtime.stopped.":          func() { endWithoutItsProgram(run) },
+		"runtime.unended_recorded.": func() { endWithoutItsProgram(run) },
+		"runtime.ended.":            func() { stop.End(domainRuntime.ExecutionOutcomeSuccess) },
+	}
+}

@@ -157,6 +157,10 @@ func (u *arrowUsecase) Remove(
 		return fmt.Errorf("remove: %w", apperrors.ErrStateViolation)
 	}
 
+	if err := u.runtime.RequireFree(ctx, ns); err != nil {
+		return fmt.Errorf("remove: %w", err)
+	}
+
 	hasDeps, err := u.graph.HasDependents(ctx, ns, "")
 	if err != nil {
 		return fmt.Errorf("remove: check dependents: %w", err)
