@@ -325,7 +325,7 @@ func (r *storeService) CachedAtCommit(
 			continue
 		}
 		arrow, err := r.manifold.ParseArrow(file.Content)
-		if err != nil {
+		if err != nil || manifold.IsEarlierDraft(*arrow) {
 			continue
 		}
 		arrow.Namespace = identity
