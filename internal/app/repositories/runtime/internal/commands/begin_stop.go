@@ -50,7 +50,7 @@ func (c BeginStop) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.
 			Method:    domain.MethodStop,
 			Steps:     initialSteps(c.Steps),
 			Variables: c.Variables,
-			PID:       pid,
+			Family:    domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: pid}},
 			WorkDir:   c.WorkDir,
 		},
 		LastReturn: preserveLastReturn(current),

@@ -187,6 +187,7 @@ stateDiagram-v2
     running --> detached
     stopping --> ready
     stopping --> draining
+    stopping --> detached
     draining --> ready
     detached --> ready
     detached --> stopping
@@ -383,19 +384,44 @@ recovered on process restart.
 | `State`          | `ArrowState`    | Current state from §3.                                          |
 | `Execution`      | `*Execution`    | Non-nil only while a method is in flight.                       |
 | `LastReturn`     | `*Return`       | The most recent finished execution's outcome.                   |
+| `SideRun`        | `*Execution`    | The method that runs beside the running arrow, one at a time.   |
+| `Unended`        | `Processes`     | The programs of earlier runs that could not be ended, one entry each: the arrow's own run and a method beside it can leave one each. Nothing begins while any of them lives, and the start of a run takes none off, because one can be noted between the check and the start. |
+| `LastSideReturn` | `*Return`       | How the last run beside the arrow ended.                        |
+| `Process`        | `*Process`      | The arrow's own process, kept until it has ended.               |
 | `PendingDepSync` | `*DepSyncInfo`  | Signals a post-update reconciliation owed by the runtime.       |
 
 `DepSyncInfo` carries `AddedDeps []Namespace` and `RemovedDeps []Namespace` so
 the dep-sync reaction knows what changed.
 
+`Process` is a `Family` and `HasInterface`, and a `Family` is a `ProcessID` with the program it belongs to. A number alone
+doesn't name a process, because the system uses numbers again, so a `ProcessID`
+is a number and a birth, a text only the process list can make and that is only
+ever compared ([runtime.md](runtime.md#who-a-process-is)). `HasInterface` says whether the
+process serves an interface through Core, which is what a restart has to know.
+
+`Family` says who belongs to the program, so that a stop and a restarted Core
+find all of it from the row:
+
+| Field       | Type        | Notes                                                              |
+|-------------|-------------|--------------------------------------------------------------------|
+| `ProcessID` | `ProcessID` | The process that stands for the program now.                       |
+| `Group`     | `int`       | The process group it runs in, 0 when that isn't known.             |
+| `First`     | `ProcessID` | The first process, set as soon as another one carries the program on. Windows names the job after it. |
+
+`Execution` embeds the same `Family`, so a process moves between the two with one
+assignment, and the saved shape is the one older versions wrote.
+
 ### `Execution`
 
 | Field       | Type                 | Notes                                                           |
 |-------------|----------------------|-----------------------------------------------------------------|
+| `ID`        | `string`             | Names this run. Its return carries the same one.                |
 | `Method`    | `string`             | Method name (`_install`, `_execute`, `backup`, …).              |
 | `Steps`     | `[]StepProgress`     | One entry per step in the resolved list.                        |
 | `Variables` | `map[string]string`  | Values resolved at execution start.                             |
-| `PID`       | `int`                | Process id of the spawned child (for `_execute`).               |
+| `Family` | as in `Process` | The process of the step that runs now, and nothing between two steps. Without a birth in rows saved before it was recorded. |
+| `Stops`     | `*Execution`         | On a `_stop`: the run it ends. It comes back when the stop fails. |
+| `IsOver`    | `bool`               | The run has ended while a stop held the row.                    |
 | `WorkDir`   | `string`             | Working directory of the child.                                 |
 | `Surface`   | `*Surface`           | The interface opened by the `ui` node of the `run` step currently running; nil until that run opens it, cleared when the run exits, dropped with the execution. |
 
@@ -406,7 +432,8 @@ the dep-sync reaction knows what changed.
 | Field       | Type                | Notes                                                  |
 |-------------|---------------------|--------------------------------------------------------|
 | `Method`    | `string`            | Same as `Execution.Method` of the finished run.        |
-| `Outcome`   | `ExecutionOutcome`  | `success` / `failed` / `cancelled`.                    |
+| `ExecutionID` | `string`          | The run this return ended.                             |
+| `Outcome`   | `ExecutionOutcome`  | `success` / `failed` / `cancelled` / `unknown`.        |
 | `Steps`     | `[]StepProgress`    | Final per-step status.                                 |
 | `Variables` | `map[string]string` | Snapshot of resolved variables.                        |
 
@@ -431,6 +458,10 @@ through `step.StepList`.
 | `ExecutionOutcomeSuccess`     | `success`     |
 | `ExecutionOutcomeFailed`      | `failed`      |
 | `ExecutionOutcomeCancelled`   | `cancelled`   |
+| `ExecutionOutcomeUnknown`     | `unknown`     |
+
+`unknown` is the end of a process Core didn't start itself: only the program that
+started it can read how it ended.
 
 ---
 
@@ -505,9 +536,9 @@ All concrete steps embed `BasicStep` (private fields written by
 | `Signal`  | `Overrideable[SignalKind]`    | One of `graceful`, `kill`, `interrupt`.                |
 | `Timeout` | `Overrideable[string]`        | Duration string.                                       |
 
-`SignalKind` constants: `SignalKindGraceful` (SIGTERM / Stop-Process),
-`SignalKindKill` (SIGKILL / `taskkill /F`), `SignalKindInterrupt` (SIGINT /
-`GenerateConsoleCtrlEvent`). Cross-platform by design — never raw POSIX names.
+`SignalKind` constants: `SignalKindGraceful` (SIGTERM), `SignalKindKill`
+(SIGKILL) and `SignalKindInterrupt` (SIGINT). On Windows all three end the
+program ([runtime.md](runtime.md#signals)). Never raw POSIX names.
 
 ### `DependenciesStep`
 
