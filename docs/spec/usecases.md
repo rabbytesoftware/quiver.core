@@ -106,8 +106,8 @@ Commands (one file each in `internal/commands/`):
 | `AdvanceStep` | `runtime.step_advanced.<ns>` | unchanged | Sent by the drain goroutine for each wizard step event. |
 | `RecordPID` | `runtime.pid_recorded.<ns>` | unchanged | Sent on `EventKindPID` from the wizard. |
 | `EndExecution` | `runtime.ended.<ns>` | per-method state machine (`stateAfterEnd`) | Sent after the wizard execution finishes. |
-| `RecordDetached` | `runtime.detached.<ns>` | `detached` | Sent during recovery when the running PID is still alive. |
-| `RecoverInterrupted` | `runtime.recovered.<ns>` | `absent` or `ready` (per `stableStateFor`) | Resets transient states after a crash. |
+| `RecordDetached` | `runtime.detached.<ns>` | `detached` | Sent during recovery when the program lives but can\'t be followed: no saved start time, or an interface. |
+| `RecoverInterrupted` | `runtime.recovered.<ns>` | `absent` or `ready` (per `stableStateFor`), `running` for a stop whose program was saved | Resets transient states after a crash. |
 
 Every Begin* method follows the same pattern: call `assembler.Assemble(ctx, ns, method, vars)` to produce `ResolvedExecution` (steps, vars, AvailableIn, work dir), then `axRuntime.Send` the corresponding command. They live in `internal/launch`. The assembler they use is wrapped by `internal/assembler/planned.go`, which adds the steps the wizard plans. Validation errors are mapped to `apperrors.ErrStateViolation`, naming the operation and the state the arrow is in.
 
@@ -141,12 +141,14 @@ This decouples Wizard from event sourcing: the wizard only emits events; the run
 
 Invoked from `Start(ctx)` (called by the container's `Start` hook). Walks every arrow version produced by the injected `listArrows` callback, preloads each runtime aggregate, and dispatches based on state:
 
-| State on disk | PID alive? | Action |
+| State on disk | Program | Action |
 |---------------|------------|--------|
-| `running` | yes | `RecordDetached{ns}` — preserves the live process; the user must stop and restart through Quiver to restore monitoring. |
-| `running` | no | `RecoverInterrupted{ns}` (reset to `ready`). |
+| `running` | lives | `Wizard.Resume` follows it; the arrow stays `running`. |
+| `running` | lives, no start time or an interface | `RecordDetached{ns}`. |
+| `running` | gone | `EndExecution` with `unknown` (→ `ready`). |
 | `installing`, `uninstalling`, `updating` | n/a | `RecoverInterrupted{ns}` (reset to `absent` — partial work is unsafe). |
-| `stopping`, `draining` | n/a | `RecoverInterrupted{ns}` (reset to `ready`). |
+| `stopping` | saved | `RecoverInterrupted{ns}` (back to `running`), then as `running`. |
+| `stopping` without a program, `draining` | n/a | `RecoverInterrupted{ns}` (reset to `ready`). |
 | `absent`, `ready`, `detached`, `removed`, `outdated` | n/a | No-op (already stable). |
 
 #### Shutdown
@@ -195,7 +197,7 @@ The result is a `Plan = []PlanEntry{Namespace, Type}` in topological order with 
 
 **Refresh, per shelf.** One `discovery.Browse` call carries the shelf's sources (each asking its host for a full page of 100 candidates, whatever the shelf limit), `candidate_budget` and a `Want` equal to the shelf `limit`. Browse searches every source in parallel, merges and dedupes by bare namespace, drops candidates the vault records as confirmed-absent, answers vault-fresh candidates from the cached manifest without a host request, resolves the rest in search order, at most `candidate_budget` of them (default 30, a hard cap) and none once vault-fresh hits plus newly verified arrows reach `Want` (resolves already in flight finish, so the count can overshoot slightly; a `Want` of 0 resolves up to the budget), and reports the surviving candidates in search order in `Outcome.Order`. The refresher keeps those that verified or were vault-fresh, truncates to the shelf `limit`, pads from the shelf's previous snapshot up to `min_entries`, and replaces the shelf in one transaction. A pass that fails, is cancelled, or in which no provider answered leaves the previous snapshot in place; a pass that finds nothing for a shelf that already has a snapshot leaves it untouched.
 
-**A host that asks to wait.** A 429, or a 403 with a time or a used-up budget (`core/throttle` reads both), from the search, the refs or the raw files means that nobody asks that host again before its time is over, or for a minute when it names none or a shorter one (`discovery/host_waits.go`). Searches and repositories are counted apart, because a host limits them apart. Until then a search answers `rate_limited` with the time that is left, and the candidates of that host are skipped. The home page has no timing of its own for it: a shelf that has something stays as it is, an empty one shows what was found, and either is asked for again at the next interval, by a person, or at the next start when it is empty. A 403 to git carries no time here, because go-git drops the answer's headers.
+**A host that asks to wait.** A 429, or a 403 with a time or a used-up budget (`core/throttle` reads both), from the search, the refs or the raw files means that nobody asks that host again before its time is over, or for a minute when it names none or a shorter one (`core/throttle.Waits`, held by the provider for its searches and by the view `manifold.Patient` hands out for the repositories). Searches and repositories are counted apart, because a host limits them apart. Until then a search answers `rate_limited` with the time that is left, and the candidates of that host are skipped. The home page has no timing of its own for it: a shelf that has something stays as it is, an empty one shows what was found, and either is asked for again at the next interval, by a person, or at the next start when it is empty. A 403 to git carries no time here, because go-git drops the answer's headers.
 
 **Verifying one candidate.** `verifyOne` reads the ref snapshot before the manifest, so the commit it files is never newer than what was built; a tag's commit is what lets an add reuse the build. The manifest is read from the branch the search named, through `ResolveFoundArrow`, which never clones ([manifold.md §4](manifold.md#4-resolver)). A draft made from a release tag names that tag, and is filed there. The catalog and the vault are asked before the arrow is indexed, since indexing writes it to the vault.
 
@@ -310,7 +312,7 @@ The resolved map is attached to the `Begin*` command and flows through to the wi
 
 `RuntimeUsecase.Start(ctx)` — invoked by `app.Container.Start` from the host process — delegates to `runtime.Start(ctx)`, which calls `RecoverTransients` (see §2.2). Recovery is best-effort: per-arrow failures log a warning and continue.
 
-Recovery emits regular events on `Asynx[ArrowRuntime]` (`runtime.recovered.*` or `runtime.detached.*`), so any subscriber — including the WebSocket hub — sees the post-recovery state.
+Recovery emits regular events on `Asynx[ArrowRuntime]` (`runtime.recovered.*`, `runtime.detached.*` or `runtime.ended.*`), so any subscriber — including the WebSocket hub — sees the post-recovery state.
 
 ---
 

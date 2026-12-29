@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/shirou/gopsutil/v3/process"
+
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
@@ -79,6 +81,14 @@ func (w *pidCapturingWizard) Start(ctx context.Context, req wizard.RunRequest) w
 	}
 }
 
+func (w *pidCapturingWizard) Resume(
+	ctx context.Context,
+	req wizard.RunRequest,
+) wizard.Execution {
+	w.pids.record(req.Namespace.String(), req.PID)
+	return w.Wizard.Resume(ctx, req)
+}
+
 // pidSniffingExecution proxies Execution.Events() through a forwarding
 // goroutine that records EventKindPID synchronously before passing every
 // event on untouched, so the real consumer (the runtime repository's
@@ -116,34 +126,33 @@ const pidWaitTimeout = 2 * time.Second
 func killSurvivingProcesses(
 	states *stateWatcher,
 	pids *pidRegistry,
-	wiz wizard.Wizard,
 ) {
-	waitForPendingPIDs(states, pids, wiz, pidWaitTimeout)
-	killRecorded(pids, wiz)
+	waitForPendingPIDs(states, pids, pidWaitTimeout)
+	killRecorded(pids)
 }
 
 func killRecorded(
 	pids *pidRegistry,
-	wiz wizard.Wizard,
 ) {
 	for _, pid := range pids.snapshot() {
-		if !wiz.ProcessAlive(pid) {
+		if !processAlive(pid) {
 			continue
 		}
 		killProcessGroup(pid)
 	}
 }
 
-// waitForPendingPIDs blocks, up to timeout, until every Running namespace
-// has an alive PID recorded — checking liveness, not just presence, since a
-// re-executed namespace keeps a stale PID entry until the newer one lands.
-func waitForPendingPIDs(states *stateWatcher, pids *pidRegistry, wiz wizard.Wizard, timeout time.Duration) {
+func waitForPendingPIDs(
+	states *stateWatcher,
+	pids *pidRegistry,
+	timeout time.Duration,
+) {
 	deadline := time.Now().Add(timeout)
 	for {
 		pending := false
 		for _, ns := range states.namespacesInState(domain.ArrowStateRunning) {
 			pid, ok := pids.get(ns)
-			if !ok || !wiz.ProcessAlive(pid) {
+			if !ok || !processAlive(pid) {
 				pending = true
 				break
 			}
@@ -153,4 +162,11 @@ func waitForPendingPIDs(states *stateWatcher, pids *pidRegistry, wiz wizard.Wiza
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+func processAlive(
+	pid int,
+) bool {
+	alive, err := process.PidExists(int32(pid))
+	return err == nil && alive
 }

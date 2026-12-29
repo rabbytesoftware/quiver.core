@@ -41,7 +41,6 @@ type versionCheck struct {
 	advance  advance.Advancer
 	badge    Badge
 	manifold manifold.Manifold
-	clock    func() time.Time
 	running  shutdown.Group
 }
 
@@ -51,7 +50,6 @@ func New(
 	advancer advance.Advancer,
 	badge Badge,
 	m manifold.Manifold,
-	clock func() time.Time,
 ) VersionCheck {
 	return &versionCheck{
 		store:    store,
@@ -59,7 +57,6 @@ func New(
 		advance:  advancer,
 		badge:    badge,
 		manifold: m,
-		clock:    clock,
 		running:  shutdown.NewGroup(),
 	}
 }

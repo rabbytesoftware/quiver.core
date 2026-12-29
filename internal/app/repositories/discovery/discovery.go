@@ -71,14 +71,13 @@ type UnmarkedConfig struct {
 type discovery struct {
 	providers   []provider.Provider
 	manifold    manifold.Manifold
+	patient     manifold.Patient
 	vault       vault.Vault
 	known       KnownFn
 	topics      []string
 	limit       int
 	concurrency int
 	unmarked    UnmarkedConfig
-	searches    hostWaits
-	repos       hostWaits
 }
 
 // New builds the pipeline. known may be nil, in which case nothing is ever
@@ -105,6 +104,7 @@ func New(
 	return &discovery{
 		providers:   searchable(providers),
 		manifold:    m,
+		patient:     m.Patient(),
 		vault:       v,
 		known:       known,
 		topics:      cfg.Topics,
@@ -245,7 +245,7 @@ func (d *discovery) searchOn(
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			candidates, err := d.searchUnlessBusy(ctx, p, req)
+			candidates, err := p.Search(ctx, req)
 			found[i] = candidates
 			outcome := outcomeOf(p.Host(), candidates, err)
 			outcome.Pass = pass
@@ -391,20 +391,12 @@ func (d *discovery) verifyOne(
 ) bool {
 	bare := candidate.Namespace.BareNamespace()
 	resolvedNs := bare.WithRef(candidate.DefaultBranch)
-	if d.repos.left(bare.Domain()) > 0 {
-		return false
-	}
 
 	// Read before the manifest, so the commit it names is never newer than
 	// what was built: a tag's commit is what lets an add reuse this build.
-	snap, snapErr := d.manifold.Snapshot(ctx, bare)
-	d.repos.note(bare.Domain(), snapErr)
-	if d.repos.left(bare.Domain()) > 0 {
-		return false
-	}
-	arrow, raw, filename, err := d.manifold.ResolveFoundArrow(ctx, resolvedNs)
+	snap, snapErr := d.patient.Snapshot(ctx, bare)
+	arrow, raw, filename, err := d.patient.ResolveFoundArrow(ctx, resolvedNs)
 	if err != nil {
-		d.repos.note(bare.Domain(), err)
 		d.recordAbsent(ctx, resolvedNs, err)
 		return false
 	}

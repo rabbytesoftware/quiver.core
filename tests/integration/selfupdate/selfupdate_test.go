@@ -154,33 +154,16 @@ func (s *SelfUpdateSuite) TestSelfUpdate_SupervisedProcessSurvives_AcrossRestart
 	tc2 := env2.TypedClient(s.T())
 
 	finalFixture := s.getDetail(tc2, fixtureNS)
-	require.Equal(s.T(), string(domain.ArrowStateDetached), finalFixture.State,
-		"per the accepted design: other arrows land Detached (one-click reattach), not killed and not silently Running")
-	// RecordDetached deliberately clears Execution (see
-	// internal/app/repositories/runtime/internal/commands/record_detached.go),
-	// so ActiveRun is nil once detached — there is no read-model field left to
-	// compare the PID against. The OS process itself is the only thing left
-	// to check, which is also the only thing this test actually claims to
-	// prove: the PID captured before the restart is still alive after it.
-	require.True(s.T(), env2.ProcessAlive(originalPID), "unchanged PID — the process was never killed")
+	require.Equal(s.T(), string(domain.ArrowStateRunning), finalFixture.State)
+	require.NotNil(s.T(), finalFixture.ActiveRun)
+	require.Equal(s.T(), originalPID, finalFixture.ActiveRun.PID)
 
 	finalSelf := s.getDetail(tc2, selfNS)
 	require.Equal(s.T(), string(domain.ArrowStateReady), finalSelf.State,
 		"the self-arrow's own record settles back to Ready — it never reaches Running, see this task's header note")
 
-	// Cleanup: the fixture is Detached, not tracked by either env's own
-	// Close() (env1's Close was bypassed via CloseWithoutKilling, and env2
-	// never spawned the process itself). Going through the API's Stop here
-	// would not help: BeginStop reads its target PID from
-	// current.Execution.PID, and RecordDetached already cleared Execution to
-	// nil (see KillDetachedProcess's own doc comment) — this was confirmed
-	// empirically while writing this test: tc2.Stop reports 202 and the arrow
-	// reaches Ready, but the sleep 300 process is left running because
-	// nothing ever signals it. Kill it directly by the PID captured before
-	// the restart, so the test doesn't leak a sleep 300 past completion.
-	env2.KillDetachedProcess(s.T(), originalPID)
-	require.Eventually(s.T(), func() bool { return !env2.ProcessAlive(originalPID) }, 5*time.Second, 50*time.Millisecond,
-		"the fixture process must be gone after cleanup")
+	require.Equal(s.T(), http.StatusAccepted, tc2.Stop(fixtureNS))
+	env2.WaitForState(s.T(), fixtureNS, domain.ArrowStateReady, 60*time.Second)
 }
 
 // libraryRefs returns the refs GET /v0/arrow?user_installed=true lists for

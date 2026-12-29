@@ -357,7 +357,7 @@ func TestStopWithTimeout_DeadlineExceeded(t *testing.T) {
 
 func TestSignalPID_NonExistentPID(t *testing.T) {
 	// PID 999999 almost certainly doesn't exist; expect ESRCH error.
-	err := SignalPID(context.Background(), 999999, "graceful")
+	err := signalPID(context.Background(), 999999, "graceful")
 	if err == nil {
 		t.Error("SignalPID(999999) expected error for nonexistent process, got nil")
 	}
@@ -475,7 +475,7 @@ func TestSignalPID_Kill(t *testing.T) {
 		t.Fatalf("PID() = %d, want positive", pid)
 	}
 
-	err := SignalPID(context.Background(), pid, "kill")
+	err := signalPID(context.Background(), pid, "kill")
 	if err != nil {
 		t.Errorf("SignalPID(kill) = %v, want nil", err)
 	}
@@ -491,7 +491,7 @@ func TestSignalPID_Graceful(t *testing.T) {
 		t.Fatalf("PID() = %d, want positive", pid)
 	}
 
-	err := SignalPID(context.Background(), pid, "graceful")
+	err := signalPID(context.Background(), pid, "graceful")
 	if err != nil {
 		t.Errorf("SignalPID(graceful) = %v, want nil", err)
 	}
@@ -507,7 +507,7 @@ func TestSignalPID_Interrupt(t *testing.T) {
 		t.Fatalf("PID() = %d, want positive", pid)
 	}
 
-	err := SignalPID(context.Background(), pid, "interrupt")
+	err := signalPID(context.Background(), pid, "interrupt")
 	if err != nil {
 		t.Errorf("SignalPID(interrupt) = %v, want nil", err)
 	}
@@ -602,7 +602,7 @@ func TestUnixProcess_Kill_ForkingShell_ReapsWrapperAndChild(t *testing.T) {
 func TestSignalPID_ForkingShell_ReachesTheWholeGroup(t *testing.T) {
 	proc, pid, childPID := startForkingShellProcess(t, context.Background(), 5*time.Second)
 
-	if err := SignalPID(context.Background(), pid, "graceful"); err != nil {
+	if err := signalPID(context.Background(), pid, "graceful"); err != nil {
 		t.Fatalf("SignalPID(graceful) = %v, want nil", err)
 	}
 

@@ -202,7 +202,7 @@ Clients should branch on `event` first. For `"upserted"`, upsert the payload int
 |---|---|---|---|
 | ExecutionID | `execution_id` | `string` | `omitempty` — the run this return ended. Two returns of one method are the same run exactly when their IDs match; empty for a return recorded before returns carried one. A client waiting for the run it just started compares against the return it read before starting it. |
 | Method | `method` | `string` | Method that completed. |
-| Outcome | `outcome` | `string` | `success`, `failed`, `cancelled`. |
+| Outcome | `outcome` | `string` | `success`, `failed`, `cancelled`, `unknown` (the end of a program that Quiver took back was seen, its result can't be known). |
 | Variables | `variables` | `map[string]string` | `omitempty`. |
 | Steps | `steps` | `StepProgressDTO[]` | `omitempty` — final step states. |
 

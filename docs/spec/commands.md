@@ -135,7 +135,7 @@ Starts a custom or built-in `_execute`-style method from `ready` (or another whi
 
 ### `BeginStop` (`runtime.begun`)
 
-Signals intent to halt a running or detached arrow. Validation requires `State == running` or `State == detached` and forbids re-entry while a stop is already in progress. The emitted aggregate sets `State = stopping`, replaces `Execution` with the `_stop` method block, and preserves the prior PID so the reaction can locate the process. If concurrent `AdvanceStep`/`RecordPID` writes from the running execution cause an OCC conflict, the repository retries the send up to five times before surfacing `ErrStateViolation`.
+Signals intent to halt a running or detached arrow. Validation requires `State == running` or `State == detached` and forbids re-entry while a stop is already in progress. The emitted aggregate sets `State = stopping`, replaces `Execution` with the `_stop` method block, preserves the prior PID and its start time so the reaction can locate the process, and keeps the run being stopped in `Execution.Stopping`. If concurrent `AdvanceStep`/`RecordPID` writes from the running execution cause an OCC conflict, the repository retries the send up to five times before surfacing `ErrStateViolation`.
 
 ### `BeginUpdate` (`runtime.begun`)
 
@@ -143,7 +143,7 @@ Starts the update lifecycle. Validation requires `State == outdated` or `State =
 
 ### `EndExecution` (`runtime.ended`)
 
-Terminates whatever execution is in progress and records its outcome (`success`, `failed`, `cancelled`). Validation requires `Execution != nil`. The emitted aggregate clears `Execution`, packs the just-finished method, outcome, steps, and variable snapshot into `LastReturn`, and chooses the next state via a method-and-outcome lookup: install success → `ready`, install non-success → `absent`, uninstall success → `absent`, uninstall non-success → `ready`, all other methods → `ready`.
+Terminates whatever execution is in progress and records its outcome (`success`, `failed`, `cancelled`, `unknown`). Validation requires `Execution != nil`. The emitted aggregate clears `Execution`, packs the just-finished method, outcome, steps, and variable snapshot into `LastReturn`, and chooses the next state via a method-and-outcome lookup: install success → `ready`, install non-success → `absent`, uninstall success → `absent`, uninstall non-success → `ready`, all other methods → `ready`. With `StillRuns`, which the drain sets for a stop whose program goes on, the state is `running` and `Execution` is the run from `Execution.Stopping`, under the id of the stop, whose execution reports its end.
 
 ### `AdvanceStep` (`runtime.step_advanced`)
 
@@ -155,15 +155,15 @@ Replaces the active execution's steps with fresh ones, all `pending`, and clears
 
 ### `RecordPID` (`runtime.pid_recorded`)
 
-Captures the OS process ID that the wizard launched. Stored on the active `Execution` so a later `BeginStop` can recover it.
+Captures the OS process ID that the wizard launched and the start time it reported with it. Stored on the active `Execution` so a later `BeginStop` can recover it.
 
 ### `RecordDetached` (`runtime.detached`)
 
-Transitions an arrow whose process survived a Quiver restart into the `detached` state. Validation defers to the domain state machine's `CanTransitionTo(detached)`; the emitted aggregate clears `Execution` (Quiver no longer monitors the process) but keeps `LastReturn` for diagnostics. The user must explicitly stop and restart the arrow to bring it back under Quiver's supervision.
+Transitions an arrow whose process survived a Quiver restart but can't be followed (no saved start time, or an interface) into the `detached` state. Validation defers to the domain state machine's `CanTransitionTo(detached)`; the emitted aggregate clears `Execution` (Quiver no longer monitors the process) but keeps `LastReturn` for diagnostics. The user must explicitly stop and restart the arrow to bring it back under Quiver's supervision.
 
 ### `RecoverInterrupted` (`runtime.recovered`)
 
-Resets an arrow caught in a transient state at startup back to a stable state. Mapping: `installing`/`uninstalling`/`updating` → `absent` (partial work cannot be trusted); `running`/`stopping`/`draining` → `ready` (the process is gone — the alive-PID branch uses `RecordDetached` instead). Validation rejects stable states (`absent`, `ready`, `detached`, `removed`, `outdated`) so recovery is idempotent.
+Resets an arrow caught in a transient state at startup back to a stable state. Mapping: `installing`/`uninstalling`/`updating` → `absent` (partial work cannot be trusted); `stopping` with a saved program → `running`, with the run that was being stopped; `stopping` without one, `running` without an execution and `draining` → `ready`. Validation rejects stable states (`absent`, `ready`, `detached`, `removed`, `outdated`) so recovery is idempotent.
 
 ### `MarkOutdated` (`runtime.outdated`)
 

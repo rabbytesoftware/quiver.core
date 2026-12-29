@@ -33,7 +33,7 @@ func newCheck(
 ) versioncheck.VersionCheck {
 	badge := versioncheck.NewBadge(axArrow, setOutdated)
 	advancer := advance.New(r, axArrow, nil, nil, nil, badge.Sync)
-	return versioncheck.New(r, axArrow, advancer, badge, nil, time.Now)
+	return versioncheck.New(r, axArrow, advancer, badge, nil)
 }
 
 func withInstalled(

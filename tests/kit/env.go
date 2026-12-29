@@ -28,7 +28,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/hosts"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/provider"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
 // Env is a fully wired test server.
@@ -38,7 +37,6 @@ type Env struct {
 	Vault                 vault.Vault
 	socketPath            string
 	ws                    *wshandler.Handler
-	wizard                wizard.Wizard
 	closeOnce             sync.Once
 	closeFn               func()
 	closeWithoutKillingFn func()
@@ -186,7 +184,7 @@ func (e *Env) TypedClient(t *testing.T) *TypedClient {
 // needed because RecordDetached clears Execution the moment an arrow lands
 // Detached, leaving no read-model field left to compare a captured PID against.
 func (e *Env) ProcessAlive(pid int) bool {
-	return e.wizard.ProcessAlive(pid)
+	return processAlive(pid)
 }
 
 // KillDetachedProcess force-kills pid directly at the OS level: a Detached
@@ -194,7 +192,7 @@ func (e *Env) ProcessAlive(pid int) bool {
 // a test that captured the PID before detaching must clean it up this way.
 func (e *Env) KillDetachedProcess(t *testing.T, pid int) {
 	t.Helper()
-	if !e.wizard.ProcessAlive(pid) {
+	if !processAlive(pid) {
 		return
 	}
 	killProcessGroup(pid)
@@ -375,7 +373,6 @@ func BuildEnv(
 		Vault:       engines.Vault,
 		socketPath:  socketPath,
 		ws:          wsHandler,
-		wizard:      engines.Wizard,
 		states:      states,
 		arrows:      arrows,
 		catalog:     catalog,
@@ -386,7 +383,7 @@ func BuildEnv(
 			// Runs before appContainer.Shutdown: wizard.Shutdown doesn't cancel
 			// a surviving _execute/custom-method process, and killing it here,
 			// while drainExecution is still reading, avoids racing shutdown.
-			killSurvivingProcesses(states, pids, engines.Wizard)
+			killSurvivingProcesses(states, pids)
 			closeHTTP()
 			cancel()
 			shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -406,7 +403,7 @@ func BuildEnv(
 			cancel()
 		},
 	}
-	t.Cleanup(func() { killRecorded(pids, engines.Wizard) })
+	t.Cleanup(func() { killRecorded(pids) })
 	t.Cleanup(e.Close)
 	return e
 }

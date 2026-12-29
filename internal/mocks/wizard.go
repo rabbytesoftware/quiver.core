@@ -7,16 +7,14 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
-// Wizard is a test double for wizard.Wizard.
 type Wizard struct {
-	StartFn        func(ctx context.Context, req wizard.RunRequest) wizard.Execution
-	ProbeFn        func(ctx context.Context, req wizard.RunRequest) error
-	ShutdownFn     func(ctx context.Context) error
-	ProcessAliveFn func(pid int) bool
-	PathStatusFn   func(ctx context.Context) (wizard.PathStatus, error)
-	SetupPathFn    func(ctx context.Context) (wizard.PathStatus, error)
-	// BlockStart, when non-nil, blocks Start until the channel is closed.
-	BlockStart chan struct{}
+	StartFn      func(ctx context.Context, req wizard.RunRequest) wizard.Execution
+	ResumeFn     func(ctx context.Context, req wizard.RunRequest) wizard.Execution
+	ProbeFn      func(ctx context.Context, req wizard.RunRequest) error
+	ShutdownFn   func(ctx context.Context) error
+	PathStatusFn func(ctx context.Context) (wizard.PathStatus, error)
+	SetupPathFn  func(ctx context.Context) (wizard.PathStatus, error)
+	BlockStart   chan struct{}
 }
 
 func (m *Wizard) Start(
@@ -30,6 +28,16 @@ func (m *Wizard) Start(
 		return m.StartFn(ctx, req)
 	}
 	return NewDoneExecution(domainRuntime.ExecutionOutcomeSuccess)
+}
+
+func (m *Wizard) Resume(
+	ctx context.Context,
+	req wizard.RunRequest,
+) wizard.Execution {
+	if m.ResumeFn != nil {
+		return m.ResumeFn(ctx, req)
+	}
+	return NewDoneExecution(domainRuntime.ExecutionOutcomeUnknown)
 }
 
 // Probe reports a successful detection unless ProbeFn says otherwise, matching
@@ -49,13 +57,6 @@ func (m *Wizard) Shutdown(ctx context.Context) error {
 		return m.ShutdownFn(ctx)
 	}
 	return nil
-}
-
-func (m *Wizard) ProcessAlive(pid int) bool {
-	if m.ProcessAliveFn != nil {
-		return m.ProcessAliveFn(pid)
-	}
-	return false
 }
 
 func (m *Wizard) PathStatus(

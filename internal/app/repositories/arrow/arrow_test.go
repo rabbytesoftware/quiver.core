@@ -1704,7 +1704,7 @@ func TestGetDetail_ChecksTheStarsOfACataloguedArrow(
 		return []domain.Arrow{{Namespace: ns}}, nil
 	}
 	hub := make(announcements, 1)
-	m := &mocks.Manifold{RepoMetadataResult: domain.RepoMetadata{Stars: new(120)}}
+	m := &mocks.Manifold{StarsResult: new(120)}
 	cat, err := arrowRepo.NewTestableProjecting(r, axArrow, &mocks.Vault{}, m, hub)
 	require.NoError(t, err)
 	before := time.Now()

@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/throttle"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
@@ -161,7 +162,7 @@ func TestIsStableSemver_Invalid(t *testing.T) {
 // ─── constraintResolver internals ─────────────────────────────────────────────
 
 func newCR(t time.Duration) *constraintResolver {
-	return &constraintResolver{timeout: t}
+	return &constraintResolver{timeout: t, waits: throttle.NewWaits(0)}
 }
 
 // ─── Resolve (public) ─────────────────────────────────────────────────────────

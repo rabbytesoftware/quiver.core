@@ -1,4 +1,4 @@
-package manifold
+package models
 
 import (
 	"context"
@@ -6,13 +6,20 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-type HostReader interface {
-	ResolveFoundArrow(
+type ArrowReader interface {
+	ResolveArrow(
 		ctx context.Context,
 		namespace domain.Namespace,
 	) (*domain.Arrow, []byte, string, error)
-	RepoMetadata(
+
+	ResolveArrowAtCommit(
 		ctx context.Context,
 		ns domain.Namespace,
-	) (domain.RepoMetadata, error)
+		ref string,
+		commit string,
+	) (*domain.Arrow, []byte, string, error)
+
+	ParseArrow(
+		data []byte,
+	) (*domain.Arrow, error)
 }

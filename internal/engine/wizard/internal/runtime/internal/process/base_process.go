@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/process/internal/program"
 )
 
 // outputHandler buffers process stdout/stderr and exposes streaming channels.
@@ -106,14 +107,15 @@ func (h *outputHandler) close() {
 const cancelGrace = 5 * time.Second
 
 type baseProcess struct {
-	id       string
-	cmd      *exec.Cmd
-	config   *models.Config
-	status   models.Status
-	exitCode int
-	output   *outputHandler
-	done     chan struct{}
-	mu       sync.RWMutex
+	id        string
+	cmd       *exec.Cmd
+	startedAt string
+	config    *models.Config
+	status    models.Status
+	exitCode  int
+	output    *outputHandler
+	done      chan struct{}
+	mu        sync.RWMutex
 }
 
 func newBaseProcess(
@@ -157,6 +159,18 @@ func (p *baseProcess) PID() int {
 		return 0
 	}
 	return p.cmd.Process.Pid
+}
+
+func (p *baseProcess) StartedAt() string { return p.startedAt }
+
+func (p *baseProcess) recordStart(
+	ctx context.Context,
+) {
+	startedAt, err := program.StartedAt(ctx, p.PID())
+	if err != nil {
+		slog.WarnContext(ctx, "runtime: cannot tell when a program was started", "err", err)
+	}
+	p.startedAt = startedAt
 }
 
 func (p *baseProcess) Status() models.Status {
@@ -246,6 +260,7 @@ func (p *baseProcess) startCommon() error {
 		return fmt.Errorf("failed to start: %w", err)
 	}
 
+	p.recordStart(context.Background())
 	p.setStatus(models.StatusRunning)
 
 	var wg sync.WaitGroup

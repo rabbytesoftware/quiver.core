@@ -894,6 +894,7 @@ definitions:
         - success
         - failed
         - cancelled
+        - unknown
         type: string
       steps:
         items:

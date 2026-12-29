@@ -154,16 +154,17 @@ func TestRuntime_Signal_Invalid(t *testing.T) {
 	}
 }
 
-func TestRuntime_SignalPID_InvalidPID(t *testing.T) {
+func TestRuntime_Take_InvalidPID(
+	t *testing.T,
+) {
 	rt, err := New()
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
 
-	// PID -1 is always invalid; expect an error.
-	err = rt.SignalPID(context.Background(), -1, domainstep.SignalKindGraceful)
-	if err == nil {
-		t.Error("SignalPID(-1) expected error, got nil")
+	_, err = rt.Take(context.Background(), -1, "")
+	if !errors.Is(err, ErrProgramGone) {
+		t.Errorf("Take(-1) error = %v, want ErrProgramGone", err)
 	}
 }
 
@@ -224,29 +225,5 @@ func TestNewConfig_Defaults(t *testing.T) {
 	}
 	if config.StopTimeout == 0 {
 		t.Error("StopTimeout should have a default value")
-	}
-}
-
-func TestProcessAlive_CurrentProcess(t *testing.T) {
-	rt, err := New()
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
-
-	pid := 1 // PID 1 (init) is always alive on Unix
-	if !rt.ProcessAlive(pid) {
-		t.Logf("PID 1 reported not alive — may be in a container without init")
-	}
-}
-
-func TestProcessAlive_DeadPID(t *testing.T) {
-	rt, err := New()
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
-
-	// PID 0 is never a valid process PID.
-	if rt.ProcessAlive(0) {
-		t.Error("ProcessAlive(0) should return false")
 	}
 }

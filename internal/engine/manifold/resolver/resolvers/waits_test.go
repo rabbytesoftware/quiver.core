@@ -7,9 +7,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/rabbytesoftware/quiver.core/internal/core/throttle"
 )
 
-func TestWaits_StillAsked(
+func TestStillAsked(
 	t *testing.T,
 ) {
 	const wait = 40 * time.Second
@@ -34,25 +36,25 @@ func TestWaits_StillAsked(
 			t *testing.T,
 		) {
 			start := time.Unix(1_000_000, 0)
-			w := &waits{}
-			w.note("https://raw.example.org/a", tc.answer, start)
+			w := throttle.NewWaits(0)
+			w.Note(hostOf("https://raw.example.org/a"), tc.answer, start)
 
-			assert.Equal(t, tc.left, leftOf(w.stillAsked(tc.asked, start.Add(tc.after))))
+			assert.Equal(t, tc.left, leftOf(StillAsked(w, tc.asked, start.Add(tc.after))))
 		})
 	}
 }
 
-func TestWaits_Note_TheLongestWaitCounts(
+func TestStillAsked_TheLongestWaitCounts(
 	t *testing.T,
 ) {
 	const address = "https://raw.example.org/a"
 	start := time.Unix(1_000_000, 0)
-	w := &waits{}
+	w := throttle.NewWaits(0)
 	for _, wait := range []time.Duration{time.Second, time.Minute, 0} {
-		w.note(address, &HostBusyError{RetryAfter: wait}, start)
+		w.Note(hostOf(address), &HostBusyError{RetryAfter: wait}, start)
 	}
 
-	assert.Equal(t, time.Minute, leftOf(w.stillAsked(address, start)))
+	assert.Equal(t, time.Minute, leftOf(StillAsked(w, address, start)))
 }
 
 func leftOf(

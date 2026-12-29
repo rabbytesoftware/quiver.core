@@ -22,11 +22,8 @@ type rawFilesOf struct {
 	manifold.Manifold
 }
 
-func (r rawFilesOf) ResolveFoundArrow(
-	ctx context.Context,
-	ns domain.Namespace,
-) (*domain.Arrow, []byte, string, error) {
-	return r.ResolveArrow(ctx, ns)
+func (r rawFilesOf) Found() manifold.ArrowReader {
+	return r.Manifold
 }
 
 func storeOver(
