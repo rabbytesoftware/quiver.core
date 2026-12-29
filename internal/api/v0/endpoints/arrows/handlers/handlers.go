@@ -150,13 +150,10 @@ func (h *Handlers) Switch(
 		return
 	}
 	var req switching.RequestDTO
-	if err := c.ShouldBindJSON(&req); err != nil {
-		libs.WriteErr(c, http.StatusBadRequest, "body must be a json object with a selector field", string(ns))
-		return
-	}
+	err := c.ShouldBindJSON(&req)
 	selector := strings.TrimSpace(req.Selector)
-	if selector == "" {
-		libs.WriteErr(c, http.StatusBadRequest, "field selector is required", string(ns))
+	if err != nil || selector == "" {
+		libs.WriteErr(c, http.StatusBadRequest, "body must be a json object with a selector field", string(ns))
 		return
 	}
 	row, installing, err := h.svc.Switch(c.Request.Context(), ns, selector, req.Variables)
