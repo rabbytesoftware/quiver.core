@@ -51,13 +51,17 @@ type fakeRuntime struct {
 	wizrt.Runtime
 	program *fakeProgram
 	err     error
+	taken   *[]int
 }
 
 func (r fakeRuntime) Take(
 	_ context.Context,
-	_ int,
+	pid int,
 	_ string,
 ) (wizrt.Program, error) {
+	if r.taken != nil {
+		*r.taken = append(*r.taken, pid)
+	}
 	return r.program, r.err
 }
 
@@ -111,7 +115,7 @@ func TestRun_SettlesAStopByWhatBecameOfItsProgram(
 			exec := models.NewExecution()
 			req := models.RunRequest{PID: tc.pid, Steps: []domainstep.Step{domainstep.SignalStep{}}}
 
-			got := Run(context.Background(), tc.runtime, req, exec, func(
+			got := New(tc.runtime).Run(context.Background(), req, exec, func(
 				_ context.Context,
 				_ models.RunRequest,
 				_ wizrt.Program,
@@ -150,10 +154,111 @@ func TestResume_ReportsWhatBecameOfTheProgram(
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			exec := Resume(context.Background(), tc.runtime, models.RunRequest{Steps: tc.steps}, hasSteps)
+			exec := New(tc.runtime).Resume(context.Background(), models.RunRequest{Steps: tc.steps}, hasSteps)
 
 			assert.Equal(t, tc.wantKinds, kindsOf(exec))
 			assert.Equal(t, domainRuntime.ExecutionOutcomeUnknown, exec.Outcome())
 		})
 	}
+}
+
+func succeed(
+	_ context.Context,
+	_ models.RunRequest,
+	_ wizrt.Program,
+	_ *models.ExecutionImpl,
+) domainRuntime.ExecutionOutcome {
+	return domainRuntime.ExecutionOutcomeSuccess
+}
+
+func TestRun_AStopTakesTheProgramOfTheRunItStops(
+	t *testing.T,
+) {
+	started := models.Event{Kind: models.EventKindPID, PID: 42, StartedAt: "1/1"}
+	testCases := []struct {
+		name      string
+		stop      models.RunRequest
+		become    func(run *models.ExecutionImpl)
+		wantTaken []int
+		wantKinds []models.EventKind
+	}{
+		{
+			name: "it was not saved yet", stop: models.RunRequest{Stops: "run"},
+			become:    func(run *models.ExecutionImpl) { run.Emit(started) },
+			wantTaken: []int{42}, wantKinds: []models.EventKind{models.EventKindPID, models.EventKindEnded},
+		},
+		{
+			name: "it was saved", stop: models.RunRequest{Stops: "run", PID: 42, StartedAt: "1/1"},
+			become:    func(run *models.ExecutionImpl) { run.Emit(started) },
+			wantTaken: []int{42}, wantKinds: []models.EventKind{models.EventKindEnded},
+		},
+		{
+			name: "an earlier program of the run was saved", stop: models.RunRequest{Stops: "run", PID: 7, StartedAt: "1/0"},
+			become:    func(run *models.ExecutionImpl) { run.Emit(started) },
+			wantTaken: []int{42}, wantKinds: []models.EventKind{models.EventKindPID, models.EventKindEnded},
+		},
+		{
+			name: "the run ends without another one", stop: models.RunRequest{Stops: "run", PID: 7, StartedAt: "1/0"},
+			become:    func(run *models.ExecutionImpl) { run.Finish(domainRuntime.ExecutionOutcomeCancelled) },
+			wantKinds: []models.EventKind{models.EventKindEnded},
+		},
+		{
+			name: "the run is of an earlier Core", stop: models.RunRequest{Stops: "another", PID: 7, StartedAt: "1/0"},
+			become:    func(*models.ExecutionImpl) {},
+			wantTaken: []int{7}, wantKinds: []models.EventKind{models.EventKindEnded},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			var taken []int
+			s := New(fakeRuntime{program: &fakeProgram{}, taken: &taken})
+			run := s.Begin(models.RunRequest{ID: "run"})
+			exec := s.Begin(tc.stop)
+			ended := make(chan domainRuntime.ExecutionOutcome, 1)
+			go func() { ended <- s.Run(context.Background(), tc.stop, exec, succeed) }()
+
+			tc.become(run)
+
+			assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, <-ended)
+			exec.Finish(domainRuntime.ExecutionOutcomeSuccess)
+			assert.Equal(t, tc.wantTaken, taken)
+			assert.Equal(t, tc.wantKinds, kindsOf(exec))
+			assert.Equal(t, tc.stop.Stops == "run", run.IsHalted())
+		})
+	}
+}
+
+func TestRun_AStopCancelledWhileItWaits_SaysThatTheRunGoesOn(
+	t *testing.T,
+) {
+	s := New(fakeRuntime{})
+	s.Begin(models.RunRequest{ID: "run"})
+	stop := models.RunRequest{Stops: "run"}
+	exec := s.Begin(stop)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	got := s.Run(ctx, stop, exec, succeed)
+	exec.Finish(got)
+
+	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, got)
+	assert.Equal(t, []models.EventKind{models.EventKindStillRunning, models.EventKindEnded}, kindsOf(exec))
+}
+
+func TestRun_ARunThatIsOver_IsNotWaitedFor(
+	t *testing.T,
+) {
+	s := New(fakeRuntime{})
+	req := models.RunRequest{ID: "run"}
+	run := s.Begin(req)
+	s.Run(context.Background(), req, run, succeed)
+	stop := models.RunRequest{Stops: "run"}
+
+	got := s.Run(context.Background(), stop, s.Begin(stop), succeed)
+
+	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, got)
+	assert.False(t, run.IsHalted())
 }

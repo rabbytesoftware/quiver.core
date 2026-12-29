@@ -58,7 +58,7 @@ func drainEvents(
 		case wizardPkg.EventKindStepFailed:
 			report.superseded = sendStep(ctx, axRuntime, ns, executionID, evt.StepIndex, domainRuntime.StepStatusFailed, evt.Err, "")
 		case wizardPkg.EventKindPID:
-			report.superseded = sendPID(ctx, axRuntime, ns, executionID, evt.PID, evt.StartedAt)
+			report.superseded = sendPID(ctx, axRuntime, ns, executionID, evt)
 		case wizardPkg.EventKindSurface:
 			if evt.Surface == nil {
 				continue
@@ -185,23 +185,23 @@ func sendPID(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	ns string,
 	executionID string,
-	pid int,
-	startedAt string,
+	evt wizardPkg.Event,
 ) bool {
 	err := sendRetryingConflicts(ctx, axRuntime, runtimecmds.RecordPID{
 		Namespace:   domain.Namespace(ns),
 		ExecutionID: executionID,
-		PID:         pid,
-		StartedAt:   startedAt,
+		PID:         evt.PID,
+		StartedAt:   evt.StartedAt,
+		OfStopped:   evt.OfStopped,
 	})
 	if err == nil {
 		return false
 	}
 	if errors.Is(err, apperrors.ErrExecutionSuperseded) {
-		slog.DebugContext(ctx, "runtime: pid dropped, execution superseded", "ns", ns, "pid", pid)
+		slog.DebugContext(ctx, "runtime: pid dropped, execution superseded", "ns", ns, "pid", evt.PID)
 		return true
 	}
-	slog.ErrorContext(ctx, "runtime: sendPID failed", "ns", ns, "pid", pid, "err", err)
+	slog.ErrorContext(ctx, "runtime: sendPID failed", "ns", ns, "pid", evt.PID, "err", err)
 	return false
 }
 
