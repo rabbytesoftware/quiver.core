@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 
@@ -270,11 +271,14 @@ func TestWindowsShellCommandLine_GoEscapingWouldMangleTheProbe(t *testing.T) {
 	}
 }
 
-// childOf returns the PID of a direct child of parent, or 0 when it has none.
-func childOf(t *testing.T, parent int) int {
+func childOf(
+	t *testing.T,
+	parent int,
+	name string,
+) int {
 	t.Helper()
 
-	script := "(Get-CimInstance Win32_Process -Filter 'ParentProcessId=" + strconv.Itoa(parent) + "' | Select-Object -First 1).ProcessId"
+	script := "(Get-CimInstance Win32_Process -Filter \"ParentProcessId=" + strconv.Itoa(parent) + " AND Name='" + name + "'\").ProcessId"
 	out, err := exec.Command("powershell", "-NoProfile", "-Command", script).Output()
 	if err != nil {
 		t.Fatalf("listing children of %d: %v", parent, err)
@@ -283,20 +287,24 @@ func childOf(t *testing.T, parent int) int {
 	return pid
 }
 
-func pidRunning(t *testing.T, pid int) bool {
+func isRunningAs(
+	t *testing.T,
+	pid int,
+	name string,
+) bool {
 	t.Helper()
 
-	out, err := exec.Command("tasklist", "/FI", "PID eq "+strconv.Itoa(pid), "/NH").Output()
+	out, err := exec.Command("tasklist", "/FI", "PID eq "+strconv.Itoa(pid), "/FI", "IMAGENAME eq "+name, "/NH").Output()
 	if err != nil {
 		t.Fatalf("tasklist: %v", err)
 	}
 	return strings.Contains(string(out), " "+strconv.Itoa(pid)+" ")
 }
 
-// A shell-wrapped step is cmd.exe /C <command>, so the program the step runs
-// is a child of cmd. Stopping the step has to take that child with it, or it
-// outlives its run: an arrow's ui server would keep running, unreachable.
-func TestWindowsProcess_Stop_KillsTheWholeTree(t *testing.T) {
+func TestWindowsProcess_Stop_KillsTheWholeTree(
+	t *testing.T,
+) {
+	const program = "PING.EXE"
 	config := models.NewConfig([]string{"ping -n 120 127.0.0.1 >nul"})
 	config.ShellWrap = true
 
@@ -309,7 +317,7 @@ func TestWindowsProcess_Stop_KillsTheWholeTree(t *testing.T) {
 	var child int
 	deadline := time.Now().Add(15 * time.Second)
 	for child == 0 && time.Now().Before(deadline) {
-		child = childOf(t, proc.PID())
+		child = childOf(t, proc.PID(), program)
 		time.Sleep(200 * time.Millisecond)
 	}
 	if child == 0 {
@@ -324,11 +332,55 @@ func TestWindowsProcess_Stop_KillsTheWholeTree(t *testing.T) {
 	}
 
 	deadline = time.Now().Add(10 * time.Second)
-	for pidRunning(t, child) && time.Now().Before(deadline) {
+	for isRunningAs(t, child, program) && time.Now().Before(deadline) {
 		time.Sleep(200 * time.Millisecond)
 	}
-	if pidRunning(t, child) {
-		t.Errorf("child %d outlived Stop: only the shell was killed", child)
+	if isRunningAs(t, child, program) {
+		t.Errorf("%s %d outlived Stop: only the shell was killed", program, child)
+	}
+}
+
+func runningChildrenOf(
+	t *testing.T,
+	parent int,
+) []string {
+	t.Helper()
+	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		t.Fatalf("CreateToolhelp32Snapshot() error = %v", err)
+	}
+	defer func() { _ = windows.CloseHandle(snapshot) }()
+
+	entry := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
+	var children []string
+	for err = windows.Process32First(snapshot, &entry); err == nil; err = windows.Process32Next(snapshot, &entry) {
+		if int(entry.ParentProcessID) == parent {
+			children = append(children, windows.UTF16ToString(entry.ExeFile[:]))
+		}
+	}
+	return children
+}
+
+func TestWindowsProcess_Stop_WhileTheShellStartsItsProgram_LeavesNothing(
+	t *testing.T,
+) {
+	const stops, step = 75, 2 * time.Millisecond
+	for i := range stops {
+		delay := time.Duration(i) * step
+		config := models.NewConfig([]string{"ping -n 60 127.0.0.1 >nul"})
+		config.ShellWrap = true
+		proc, err := newProcess(context.Background(), config)
+		if err != nil {
+			t.Fatalf("newProcess() error = %v", err)
+		}
+		time.Sleep(delay)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err = proc.Stop(ctx)
+		cancel()
+		if left := runningChildrenOf(t, proc.PID()); err != nil || len(left) > 0 {
+			t.Fatalf("Stop() %v after the start error = %v, it left %v running", delay, err, left)
+		}
 	}
 }
 
