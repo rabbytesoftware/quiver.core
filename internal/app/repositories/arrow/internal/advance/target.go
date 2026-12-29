@@ -83,6 +83,32 @@ func (a *advancer) RefreshToTarget(
 		return nil, fmt.Errorf("refresh to target %s: %w", ns, apperrors.FromRead(err))
 	}
 
+	return a.stage(ctx, current, target, arrowcmds.RefreshManifest{Namespace: ns})
+}
+
+func (a *advancer) RenewDraft(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	row, err := a.axArrow.Get(ctx, ns.String())
+	if err != nil {
+		return fmt.Errorf("renew draft %s: %w", ns, apperrors.FromRead(err))
+	}
+	if !manifold.IsEarlierDraft(row) || row.Available != nil || row.Resolved.Commit == "" {
+		return nil
+	}
+	installed := domain.Available{Ref: row.Resolved.Ref, Commit: row.Resolved.Commit}
+	_, err = a.stage(ctx, row, installed, arrowcmds.RefreshManifest{Namespace: ns, Installed: &row.Resolved})
+	return err
+}
+
+func (a *advancer) stage(
+	ctx context.Context,
+	current domain.Arrow,
+	target domain.Available,
+	command arrowcmds.RefreshManifest,
+) (*domain.Arrow, error) {
+	ns := command.Namespace
 	m, raw, filename, err := a.manifestAt(ctx, ns, target, false)
 	if err != nil {
 		return nil, fmt.Errorf("refresh to target %s: %w", ns, apperrors.FromResolve(err))
@@ -98,16 +124,13 @@ func (a *advancer) RefreshToTarget(
 		return nil, fmt.Errorf("refresh to target %s: %w", ns, err)
 	}
 
-	err = a.sendRetryingConflicts(ctx, arrowcmds.RefreshManifest{
-		Namespace: ns,
-		ArrowMeta: m.ArrowMeta,
-		Variables: m.Variables,
-		Netbridge: m.Netbridge,
-		Targets:   m.Targets,
-		Extending: m.Extending,
-		Readme:    m.Readme,
-	})
-	if err != nil {
+	command.ArrowMeta = m.ArrowMeta
+	command.Variables = m.Variables
+	command.Netbridge = m.Netbridge
+	command.Targets = m.Targets
+	command.Extending = m.Extending
+	command.Readme = m.Readme
+	if err := a.sendRetryingConflicts(ctx, command); err != nil {
 		return nil, mapSendErr("refresh to target", ns, err)
 	}
 

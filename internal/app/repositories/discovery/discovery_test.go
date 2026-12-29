@@ -1269,3 +1269,77 @@ func TestDiscover_Extensions_LibraryCannotBeRead(
 
 	assert.ErrorIs(t, err, boom)
 }
+
+func TestDiscover_ANameFoundNow_IsWhatStoredResultsOfTheRepositoryShow(
+	t *testing.T,
+) {
+	const repo = domain.Namespace("github.com/zen-browser/desktop")
+	v := newVault(t)
+	require.NoError(t, v.PutArrow(context.Background(), repo.WithRef("v1.0.0"), vault.ManifestFile{
+		Content:  []byte("stored"),
+		Filename: "ARROW.md",
+		Meta: &vault.IndexMeta{Arrow: domain.ArrowMeta{
+			Name: "desktop", Generator: &domain.ArrowGenerator{Name: "fletcher/1", Confidence: "high"},
+		}},
+	}))
+	asked := 0
+	drafts := &stubManifold{resolve: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, []byte, string, error) {
+		asked++
+		return &domain.Arrow{
+			Namespace: ns.BareNamespace().WithRef("v1.2.0"),
+			ArrowMeta: domain.ArrowMeta{Name: "Zen Browser", Generator: &domain.ArrowGenerator{Name: "fletcher/2", Confidence: "high"}},
+		}, []byte("drafted"), "ARROW.md", nil
+	}}
+	host := &stubProvider{host: "github.com", candidates: []provider.Candidate{candidate(repo.String(), "dev")}}
+
+	_, err := newDiscovery(t, []provider.Provider{host}, drafts, v, neverKnown, nil).
+		Discover(context.Background(), discovery.Query{Text: "desktop"}, func(discovery.Result) {})
+	require.NoError(t, err)
+
+	rows, err := v.SearchArrows(context.Background(), vault.IndexQuery{Text: "desktop", Limit: 10})
+	require.NoError(t, err)
+	names := make(map[string]string, len(rows))
+	for _, row := range rows {
+		names[row.Ref] = row.Meta.Arrow.Name
+	}
+	assert.Equal(t, map[string]string{"v1.0.0": "Zen Browser", "v1.2.0": "Zen Browser"}, names)
+	assert.Equal(t, 1, asked, "a stored result asks no host")
+}
+
+func TestDiscover_AnAutoMadeArrow_HasItsOwnNameAndIsNoExtension(
+	t *testing.T,
+) {
+	const repo = domain.Namespace("github.com/zen-browser/desktop")
+	drafts := &stubManifold{resolve: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, []byte, string, error) {
+		return &domain.Arrow{
+			Namespace: ns.BareNamespace().WithRef("v1.2.0"),
+			ArrowMeta: domain.ArrowMeta{Name: "Zen Browser", Generator: &domain.ArrowGenerator{Name: "fletcher/2", Confidence: "high"}},
+		}, []byte("drafted"), "ARROW.md", nil
+	}}
+	testCases := []struct {
+		name  string
+		query discovery.Query
+		want  []string
+	}{
+		{name: "search", query: discovery.Query{Text: "desktop"}, want: []string{"Zen Browser"}},
+		{name: "search for extensions", query: discovery.Query{Text: "desktop", Extends: crowbar}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			host := &stubProvider{host: "github.com", candidates: []provider.Candidate{candidate(repo.String(), "dev")}}
+			d := newDiscovery(t, []provider.Provider{host}, drafts, newVault(t), neverKnown, func(cfg *discovery.Config) {
+				cfg.Library = func(context.Context, domain.Namespace) ([]domain.Arrow, error) { return nil, nil }
+			})
+			var got collector
+
+			_, err := d.Discover(context.Background(), tc.query, got.emit)
+
+			require.NoError(t, err)
+			var names []string
+			for _, result := range got.all() {
+				names = append(names, result.Arrow.Name)
+			}
+			assert.Equal(t, tc.want, names)
+		})
+	}
+}

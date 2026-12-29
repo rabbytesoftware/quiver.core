@@ -111,6 +111,12 @@ func Admit(
 	return versioning.Admit(kind, selector, ref, snap)
 }
 
+func IsEarlierDraft(
+	arrow domain.Arrow,
+) bool {
+	return fletcher.IsEarlierDraft(arrow)
+}
+
 func DraftedElsewhere(
 	arrow *domain.Arrow,
 	ref string,

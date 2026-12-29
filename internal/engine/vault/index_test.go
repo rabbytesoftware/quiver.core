@@ -776,3 +776,48 @@ func TestIndex_Upsert_DuplicateTagInManifest(t *testing.T) {
 	require.Equal(t, []string{"browser", "web"}, rows[0].Meta.Arrow.Tags,
 		"a repeated tag must be stored once, not fail the write")
 }
+
+func TestIndex_ANewDraft_NamesTheEarlierDraftsOfItsRepository(
+	t *testing.T,
+) {
+	idx := newTestIndex(t)
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	put := func(ns domain.Namespace, name, generator string) {
+		meta := IndexMeta{Arrow: domain.ArrowMeta{Name: name}}
+		if generator != "" {
+			meta.Arrow.Generator = &domain.ArrowGenerator{Name: generator, Confidence: "high"}
+		}
+		require.NoError(t, idx.upsert(ns, ManifestFile{Filename: "ARROW.md"}, meta, now, testIndexTTL))
+	}
+	named := func(text string) map[string]string {
+		rows, err := idx.search(IndexQuery{Text: text, Limit: 10}, now)
+		require.NoError(t, err)
+		names := make(map[string]string, len(rows))
+		for _, row := range rows {
+			names[row.Namespace.WithRef(row.Ref).String()] = row.Meta.Arrow.Name
+		}
+		return names
+	}
+	put("github.com/zen/desktop@v1", "desktop", "fletcher/1")
+	put("github.com/zen/desktop@main", "declared", "")
+	put("github.com/zen/desktop@v9", "later rules", "fletcher/10")
+	put("github.com/acme/desktop@v1", "desktop", "fletcher/1")
+	require.Empty(t, named("browser"))
+
+	put("github.com/zen/desktop@v2", "Zen Browser", "fletcher/2")
+
+	assert.Equal(t, map[string]string{
+		"github.com/zen/desktop@v1": "Zen Browser",
+		"github.com/zen/desktop@v2": "Zen Browser",
+	}, named("browser"))
+	assert.Equal(t, map[string]string{
+		"github.com/zen/desktop@v1":   "Zen Browser",
+		"github.com/zen/desktop@v2":   "Zen Browser",
+		"github.com/zen/desktop@main": "declared",
+		"github.com/zen/desktop@v9":   "later rules",
+		"github.com/acme/desktop@v1":  "desktop",
+	}, named("desktop"))
+
+	put("github.com/zen/desktop@v0", "desktop", "fletcher/1")
+	assert.Equal(t, "Zen Browser", named("desktop")["github.com/zen/desktop@v2"], "an earlier draft names nothing")
+}
