@@ -51,13 +51,13 @@ func TestSignalPID_UnsupportedSignal(t *testing.T) {
 }
 
 func TestIsAlive_ZeroPID_ReturnsFalse(t *testing.T) {
-	if IsAlive(0) {
+	if isAlive(0) {
 		t.Error("IsAlive(0) should return false")
 	}
 }
 
 func TestIsAlive_NegativePID_ReturnsFalse(t *testing.T) {
-	if IsAlive(-1) {
+	if isAlive(-1) {
 		t.Error("IsAlive(-1) should return false")
 	}
 }
@@ -76,7 +76,7 @@ func TestIsAlive_RunningProcess_ReturnsTrue(t *testing.T) {
 		t.Fatalf("PID() = %d, want positive", pid)
 	}
 
-	if !IsAlive(pid) {
+	if !isAlive(pid) {
 		t.Errorf("IsAlive(%d) should return true for running process", pid)
 	}
 }
@@ -96,7 +96,7 @@ func TestIsAlive_DeadProcess_ReturnsFalse(t *testing.T) {
 	}
 
 	// After process completes, it should not be alive.
-	if IsAlive(pid) {
+	if isAlive(pid) {
 		t.Logf("IsAlive(%d) still true after exit — may be a zombie, which is acceptable", pid)
 	}
 }

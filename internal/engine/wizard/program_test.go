@@ -149,3 +149,85 @@ func TestWizard_Shutdown_DuringAStop_LeavesTheProgramRunning(
 	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, stop.Outcome())
 	assert.NoError(t, syscall.Kill(-program.PID, 0))
 }
+
+func resumeRequest(
+	program Event,
+	step domainstep.RunStep,
+) RunRequest {
+	return RunRequest{
+		Method:    domain.MethodExecute,
+		Steps:     []domainstep.Step{step},
+		PID:       program.PID,
+		StartedAt: program.StartedAt,
+	}
+}
+
+func TestWizard_Resume_ALivingProgram_ReportsItsEnd(
+	t *testing.T,
+) {
+	_, program := startProgram(t, newWizard(t), "sleep 300")
+	next := newWizard(t)
+	resumed := next.Resume(context.Background(), resumeRequest(program, domainstep.RunStep{}))
+	require.Empty(t, resumed.Events())
+
+	stopped := collectEvents(next.Start(context.Background(), stopRequest(program, domainstep.SignalKindKill, "")))
+
+	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, stopped.Outcome)
+	assert.Equal(t, domainRuntime.ExecutionOutcomeUnknown, collectEvents(resumed).Outcome)
+}
+
+func TestWizard_Resume_EndsAtOnceUnlessTheProgramCanBeFollowed(
+	t *testing.T,
+) {
+	w := newWizard(t)
+	_, living := startProgram(t, w, "sleep 300")
+	stranger, fromOlderCore := living, living
+	stranger.StartedAt = "1/1"
+	fromOlderCore.StartedAt = ""
+	plain := domainstep.RunStep{}
+	testCases := []struct {
+		name string
+		req  RunRequest
+		want []EventKind
+	}{
+		{name: "nothing was saved", req: resumeRequest(Event{}, plain), want: []EventKind{EventKindEnded}},
+		{name: "the pid is a stranger's", req: resumeRequest(stranger, plain), want: []EventKind{EventKindEnded}},
+		{
+			name: "it has no start time",
+			req:  resumeRequest(fromOlderCore, plain),
+			want: []EventKind{EventKindDetached, EventKindEnded},
+		},
+		{
+			name: "it has an interface",
+			req:  resumeRequest(living, plain.WithUI(domainstep.UIOptions{Static: "."})),
+			want: []EventKind{EventKindDetached, EventKindEnded},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			exec := w.Resume(context.Background(), tc.req)
+			<-exec.Done()
+			var got []EventKind
+			for ev := range exec.Events() {
+				got = append(got, ev.Kind)
+			}
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, domainRuntime.ExecutionOutcomeUnknown, exec.Outcome())
+		})
+	}
+}
+
+func TestWizard_Resume_Cancelled_LeavesTheProgramAlone(
+	t *testing.T,
+) {
+	w := newWizard(t)
+	_, program := startProgram(t, w, "sleep 300")
+	ctx, cancel := context.WithCancel(context.Background())
+	resumed := w.Resume(ctx, resumeRequest(program, domainstep.RunStep{}))
+
+	cancel()
+
+	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, collectEvents(resumed).Outcome)
+	assert.NoError(t, syscall.Kill(-program.PID, 0))
+}

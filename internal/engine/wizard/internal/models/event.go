@@ -11,6 +11,7 @@ const (
 	EventKindPID           EventKind = "pid"
 	EventKindEnded         EventKind = "ended"
 	EventKindStillRunning  EventKind = "still_running"
+	EventKindDetached      EventKind = "detached"
 	EventKindSurface       EventKind = "surface"
 	// EventKindSurfaceClosed says the run that opened the surface has ended.
 	EventKindSurfaceClosed EventKind = "surface.closed"

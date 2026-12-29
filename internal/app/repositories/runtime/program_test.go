@@ -174,6 +174,75 @@ func TestProgram_AfterAFailedStop_ItsEndIsStillReported(
 	assert.Equal(t, domainRuntime.ExecutionOutcomeUnknown, ended.LastReturn.Outcome)
 }
 
+func TestProgram_ItsCoreWasStartedAgain_IsRunningAndStoppable(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name      string
+		savedAsOf func(run domainRuntime.Execution) setRuntimeStateCmd
+	}{
+		{
+			name: "while it ran",
+			savedAsOf: func(run domainRuntime.Execution) setRuntimeStateCmd {
+				return setRuntimeStateCmd{ns: testNs(), state: domain.ArrowStateRunning, exec: &run}
+			},
+		},
+		{
+			name: "while it was being stopped",
+			savedAsOf: func(run domainRuntime.Execution) setRuntimeStateCmd {
+				stop := &domainRuntime.Execution{ID: "stop", Method: domain.MethodStop, Stopping: &run}
+				return setRuntimeStateCmd{ns: testNs(), state: domain.ArrowStateStopping, exec: stop}
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, home := context.Background(), t.TempDir()
+			steps := map[string]domainStep.Step{
+				domain.MethodExecute: runStep("sleep 300"),
+				domain.MethodStop:    signalStep(domainStep.SignalKindKill),
+			}
+			former := startProgramCore(t, home, steps)
+			run := former.run(t)
+			require.NoError(t, former.Shutdown(ctx))
+
+			core := startProgramCore(t, home, steps)
+			_, err := core.runtimes.Send(ctx, tc.savedAsOf(run))
+			require.NoError(t, err)
+			core.Start(ctx)
+			resumed, err := core.GetRuntime(ctx, testNs())
+			require.NoError(t, err)
+			assert.Equal(t, domain.ArrowStateRunning, resumed.State)
+			assert.Equal(t, run.PID, resumed.Execution.PID)
+
+			require.NoError(t, core.BeginStop(ctx, testNs()))
+			stopped := <-core.ended
+			assert.Equal(t, domain.ArrowStateReady, stopped.State)
+			assert.Equal(t, domain.MethodStop, stopped.LastReturn.Method)
+			assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, stopped.LastReturn.Outcome)
+		})
+	}
+}
+
+func TestProgram_EndedWhileNoCoreRan_LeavesTheArrowReady(
+	t *testing.T,
+) {
+	ctx, home := context.Background(), t.TempDir()
+	steps := map[string]domainStep.Step{domain.MethodExecute: runStep("sleep 300")}
+	former := startProgramCore(t, home, steps)
+	run := former.run(t)
+	require.NoError(t, former.Shutdown(ctx))
+	require.NoError(t, syscall.Kill(-run.PID, syscall.SIGKILL))
+
+	core := startProgramCore(t, home, steps)
+	core.Start(ctx)
+
+	ended := <-core.ended
+	assert.Equal(t, domain.ArrowStateReady, ended.State)
+	assert.Equal(t, domainRuntime.ExecutionOutcomeUnknown, ended.LastReturn.Outcome)
+}
+
 func TestProgram_ItsCoreShutsDownDuringAStop_StaysTheArrowsProgram(
 	t *testing.T,
 ) {

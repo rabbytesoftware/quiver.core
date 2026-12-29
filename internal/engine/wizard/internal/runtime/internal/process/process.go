@@ -33,9 +33,3 @@ func New(
 ) (Process, error) {
 	return newProcess(ctx, config)
 }
-
-// IsAlive reports whether a process with the given PID is currently running.
-// Returns false on Windows (safe default: treat as dead, trigger recovery).
-func IsAlive(pid int) bool {
-	return isAlive(pid)
-}

@@ -227,27 +227,3 @@ func TestNewConfig_Defaults(t *testing.T) {
 		t.Error("StopTimeout should have a default value")
 	}
 }
-
-func TestProcessAlive_CurrentProcess(t *testing.T) {
-	rt, err := New()
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
-
-	pid := 1 // PID 1 (init) is always alive on Unix
-	if !rt.ProcessAlive(pid) {
-		t.Logf("PID 1 reported not alive — may be in a container without init")
-	}
-}
-
-func TestProcessAlive_DeadPID(t *testing.T) {
-	rt, err := New()
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
-
-	// PID 0 is never a valid process PID.
-	if rt.ProcessAlive(0) {
-		t.Error("ProcessAlive(0) should return false")
-	}
-}

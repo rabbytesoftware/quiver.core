@@ -117,6 +117,13 @@ func installedAt(
 	}
 }
 
+func hasItsProgram(
+	d dto.ArrowDetailDTO,
+	status int,
+) bool {
+	return status == http.StatusOK && d.ActiveRun != nil && d.State == string(domain.ArrowStateRunning) && d.ActiveRun.PID > 0
+}
+
 func (s *CrashSuite) TestCrash_Running_AlivePID_Recovery() {
 	home := s.T().TempDir()
 
@@ -132,31 +139,27 @@ func (s *CrashSuite) TestCrash_Running_AlivePID_Recovery() {
 	env1.CloseWithoutKilling()
 
 	env2 := s.NewEnvWithHome(home)
-	env2.WaitForState(s.T(), kit.NSFor("quiver-test/service-running", "v1"), domain.ArrowStateDetached, wait)
+	kit.WaitForDetail(s.T(), env2.TypedClient(s.T()), kit.NSFor("quiver-test/service-running", "v1"), "it has its program again", wait, hasItsProgram)
 	env2.Close()
 }
 
-func (s *CrashSuite) TestCrash_Detached_StopTerminatesProcess() {
+func (s *CrashSuite) TestCrash_Resumed_StopTerminatesProcess() {
 	home := s.T().TempDir()
+	ns := kit.NSFor("quiver-test/self-update-fixture", "v1")
+	before := s.NewEnvWithHome(home)
+	tc := before.TypedClient(s.T())
+	s.Equal(http.StatusCreated, tc.Add(ns))
+	before.WaitForState(s.T(), ns, domain.ArrowStateReady, wait)
+	s.Equal(http.StatusAccepted, tc.Execute(ns, "execute", nil))
+	kit.WaitForDetail(s.T(), tc, ns, "the service has its program", wait, hasItsProgram)
+	before.CloseWithoutKilling()
 
-	env1 := s.NewEnvWithHome(home)
-	tc1 := env1.TypedClient(s.T())
-	s.Equal(http.StatusCreated, tc1.Add(kit.NSFor("quiver-test/service-running", "v1")))
-	env1.WaitForListLen(s.T(), 1, wait)
-	s.Equal(http.StatusAccepted, tc1.Install(kit.NSFor("quiver-test/service-running", "v1"), nil))
-	env1.WaitForState(s.T(), kit.NSFor("quiver-test/service-running", "v1"), domain.ArrowStateReady, wait)
-	s.Equal(http.StatusAccepted, tc1.Execute(kit.NSFor("quiver-test/service-running", "v1"), "start", nil))
-	env1.WaitForState(s.T(), kit.NSFor("quiver-test/service-running", "v1"), domain.ArrowStateRunning, wait)
-	env1.WaitForActivePID(s.T(), kit.NSFor("quiver-test/service-running", "v1"), wait)
-	env1.CloseWithoutKilling()
-
-	env2 := s.NewEnvWithHome(home)
-	tc2 := env2.TypedClient(s.T())
-	env2.WaitForState(s.T(), kit.NSFor("quiver-test/service-running", "v1"), domain.ArrowStateDetached, wait)
-
-	s.Equal(http.StatusAccepted, tc2.Stop(kit.NSFor("quiver-test/service-running", "v1")))
-	env2.WaitForState(s.T(), kit.NSFor("quiver-test/service-running", "v1"), domain.ArrowStateReady, wait)
-	env2.Close()
+	after := s.NewEnvWithHome(home)
+	again := after.TypedClient(s.T())
+	kit.WaitForDetail(s.T(), again, ns, "it has its program again", wait, hasItsProgram)
+	s.Equal(http.StatusAccepted, again.Stop(ns))
+	after.WaitForState(s.T(), ns, domain.ArrowStateReady, wait)
+	after.Close()
 }
 
 func (s *CrashSuite) TestCrash_SIGTERMDuringInstall() {
@@ -185,13 +188,13 @@ func (s *CrashSuite) TestCrash_MidStop_Recovery() {
 	ns := kit.NSFor(key, "v1")
 	before, tc := s.ready(home, ns)
 	s.Equal(http.StatusAccepted, tc.Execute(ns, "execute", nil))
-	before.WaitForState(s.T(), ns, domain.ArrowStateRunning, wait)
+	kit.WaitForDetail(s.T(), tc, ns, "the service has its program", wait, hasItsProgram)
 
 	s.Equal(http.StatusAccepted, tc.Stop(ns))
 	held.WaitBegun(s.T())
 	before.CloseCrashing()
 
 	after := s.NewEnvWithHome(home)
-	after.WaitForState(s.T(), ns, domain.ArrowStateReady, wait)
+	after.WaitForState(s.T(), ns, domain.ArrowStateRunning, wait)
 	after.Close()
 }

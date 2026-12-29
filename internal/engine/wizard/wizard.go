@@ -2,6 +2,7 @@ package wizard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -53,6 +54,7 @@ const (
 	EventKindPID           = models.EventKindPID
 	EventKindEnded         = models.EventKindEnded
 	EventKindStillRunning  = models.EventKindStillRunning
+	EventKindDetached      = models.EventKindDetached
 	EventKindSurface       = models.EventKindSurface
 	EventKindSurfaceClosed = models.EventKindSurfaceClosed
 )
@@ -72,6 +74,11 @@ type Wizard interface {
 	// Events are delivered on the returned Execution; the goroutine exits when all
 	// steps finish or ctx is cancelled.
 	Start(
+		ctx context.Context,
+		req RunRequest,
+	) Execution
+
+	Resume(
 		ctx context.Context,
 		req RunRequest,
 	) Execution
@@ -103,9 +110,6 @@ type Wizard interface {
 	Shutdown(
 		ctx context.Context,
 	) error
-
-	// ProcessAlive reports whether the process with the given PID is still running.
-	ProcessAlive(pid int) bool
 
 	PathStatus(
 		ctx context.Context,
@@ -238,6 +242,28 @@ func (w *wizard) Start(
 	}()
 	w.mu.Unlock()
 
+	return exec
+}
+
+func (w *wizard) Resume(
+	ctx context.Context,
+	req RunRequest,
+) Execution {
+	exec := models.NewExecution()
+	program, err := w.runtime.Take(ctx, req.PID, req.StartedAt)
+	livesOnDetached := errors.Is(err, wizrt.ErrStartUnknown) || err == nil && opensSurface(req.Steps)
+	if livesOnDetached {
+		exec.Emit(Event{Kind: EventKindDetached})
+	}
+	if err != nil || livesOnDetached {
+		slog.InfoContext(ctx, "wizard: program not taken back", "ns", req.Namespace, "pid", req.PID, "err", err)
+		exec.Finish(domainRuntime.ExecutionOutcomeUnknown)
+		return exec
+	}
+
+	go func() {
+		exec.Finish(followToEnd(ctx, req.Namespace, program))
+	}()
 	return exec
 }
 
@@ -380,10 +406,6 @@ func Plan(
 	steps []domainstep.Step,
 ) []domainstep.Step {
 	return stepexpose.Plan(method, arrow.Targets[os].Expose, arrow.Media.Icon, steps)
-}
-
-func (w *wizard) ProcessAlive(pid int) bool {
-	return w.runtime.ProcessAlive(pid)
 }
 
 func (w *wizard) PathStatus(

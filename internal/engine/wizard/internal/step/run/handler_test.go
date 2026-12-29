@@ -344,8 +344,6 @@ func (r *capturingRuntime) Take(
 	return nil, runtime.ErrProgramGone
 }
 
-func (r *capturingRuntime) ProcessAlive(_ int) bool { return false }
-
 func capturedConfig(
 	t *testing.T,
 	vars map[string]string,
@@ -403,8 +401,6 @@ func (r errRuntime) Take(
 ) (runtime.Program, error) {
 	return nil, runtime.ErrProgramGone
 }
-
-func (r errRuntime) ProcessAlive(_ int) bool { return false }
 
 func TestHandler_Execute_StartError(t *testing.T) {
 	wantErr := errors.New("start failed")

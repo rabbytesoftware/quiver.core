@@ -75,6 +75,9 @@ func drainEvents(
 		case wizardPkg.EventKindStillRunning:
 			report.superseded = sendStillRunning(ctx, axRuntime, ns, executionID, evt.Outcome)
 			report.stillRuns = true
+		case wizardPkg.EventKindDetached:
+			sendDetached(ctx, axRuntime, ns)
+			report.superseded = true
 		case wizardPkg.EventKindEnded:
 		}
 	}

@@ -35,8 +35,6 @@ type Runtime interface {
 		pid int,
 		startedAt string,
 	) (Program, error)
-
-	ProcessAlive(pid int) bool
 }
 
 func NewConfig(
@@ -92,10 +90,6 @@ func (r *runtime) Take(
 	startedAt string,
 ) (Program, error) {
 	return process.Take(ctx, pid, startedAt)
-}
-
-func (r *runtime) ProcessAlive(pid int) bool {
-	return process.IsAlive(pid)
 }
 
 func isSupportedOS(os string) bool {
