@@ -10,10 +10,38 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/commits"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/switching/internal/exchange"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
 const switchTimeout = time.Hour
+
+type Arrow interface {
+	deps.Arrow
+	Add(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
+	Remove(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
+	AdmitWorkDirMove(
+		ctx context.Context,
+		from domain.Namespace,
+		to domain.Namespace,
+	) error
+	MoveWorkDir(
+		ctx context.Context,
+		from domain.Namespace,
+		to domain.Namespace,
+	) error
+}
+
+type Runtime interface {
+	bracket.Runtime
+	deps.Runtime
+}
 
 type Switcher interface {
 	Switch(
@@ -65,19 +93,18 @@ func (s *switcher) Switch(
 	if err != nil {
 		return "", false, fmt.Errorf("switch: %w", err)
 	}
-	planned, err := s.register(ctx, from, from.WithRef(selector))
+	old, next, installed, added, err := s.register(ctx, from, from.WithRef(selector))
 	if err != nil {
 		release()
 		return "", false, fmt.Errorf("switch %s: %w", from, err)
 	}
-	next := planned.next
 	row = next.Namespace
 	arrived := s.targets.Put(row, domain.Available{Ref: next.Resolved.Ref, Commit: next.Resolved.Commit})
 	defer arrived()
-	lastRun, err := s.leave(lasting, from, planned)
+	lastRun, err := s.leave(lasting, from, next, installed, added)
 	release()
-	if err == nil && planned.installed {
-		installing, err = s.deps.Install(lasting, row, planned.answers(lastRun, vars))
+	if err == nil && installed {
+		installing, err = s.deps.Install(lasting, row, exchange.Answers(old, next, lastRun, vars))
 	}
 	if err != nil {
 		return "", false, fmt.Errorf("switch %s: %w", from, err)
@@ -89,21 +116,21 @@ func (s *switcher) register(
 	ctx context.Context,
 	from domain.Namespace,
 	to domain.Namespace,
-) (planned exchange, err error) {
-	if planned.old, err = s.arrow.Get(ctx, from); err != nil {
-		return exchange{}, err
+) (old, next *domain.Arrow, installed, added bool, err error) {
+	if old, err = s.arrow.Get(ctx, from); err != nil {
+		return nil, nil, false, false, err
 	}
-	if planned.installed, err = s.admit(ctx, from); err != nil {
-		return exchange{}, err
+	if installed, err = s.admit(ctx, from); err != nil {
+		return nil, nil, false, false, err
 	}
-	if planned.added, err = s.admitName(ctx, from, to); err != nil {
-		return exchange{}, err
+	if added, err = s.admitName(ctx, from, to); err != nil {
+		return nil, nil, false, false, err
 	}
 	if err = s.arrow.Add(ctx, to); err != nil {
-		return exchange{}, err
+		return nil, nil, false, false, err
 	}
-	planned.next, err = s.arrow.Get(ctx, to)
-	return planned, err
+	next, err = s.arrow.Get(ctx, to)
+	return old, next, installed, added, err
 }
 
 func (s *switcher) admit(
@@ -159,13 +186,14 @@ func isAbsent(
 func (s *switcher) leave(
 	ctx context.Context,
 	from domain.Namespace,
-	planned exchange,
+	next *domain.Arrow,
+	installed bool,
+	added bool,
 ) (lastRun map[string]string, err error) {
-	next := planned.next
-	if planned.installed {
+	if installed {
 		lastRun, err = s.uninstall(ctx, from, next)
 	}
-	if err != nil && planned.added {
+	if err != nil && added {
 		err = errors.Join(err, s.arrow.Remove(context.WithoutCancel(ctx), next.Namespace))
 	}
 	if err != nil {

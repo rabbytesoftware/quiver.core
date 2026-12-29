@@ -36,32 +36,6 @@ func TestSwitcher_Switch_Installed_DoesTheStepsInOrder(
 	}
 }
 
-func TestSwitcher_Switch_WhatIsAskedWinsOverWhatWasSet(
-	t *testing.T,
-) {
-	w := newWorld(domain.ArrowStateReady)
-	w.endsUninstall(domainRuntime.ExecutionOutcomeSuccess)
-
-	_, _, err := w.ask(t.Context(), "nightly", map[string]string{"GREETING": "hi"})
-
-	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"GREETING": "hi"}, w.answers)
-}
-
-func TestSwitcher_Switch_AVariableTheNewVersionDoesNotOffer_IsLeft(
-	t *testing.T,
-) {
-	w := newWorld(domain.ArrowStateReady)
-	w.offered = runnable(nightly)
-	w.offered.Variables = []domain.Variable{{Name: "GREETING"}}
-	w.endsUninstall(domainRuntime.ExecutionOutcomeSuccess)
-
-	_, _, err := w.ask(t.Context(), "nightly", nil)
-
-	require.NoError(t, err)
-	assert.Empty(t, w.answers)
-}
-
 func TestSwitcher_Switch_NothingInstalled_OnlyExchangesTheRows(
 	t *testing.T,
 ) {
