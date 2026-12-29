@@ -113,13 +113,19 @@ func (e *pidSniffingExecution) Events() <-chan wizard.Event {
 // namespace's PID to land in pids before giving up on it.
 const pidWaitTimeout = 2 * time.Second
 
-// killSurvivingProcesses force-kills any still-alive OS process pids knows
-// about: an _execute or custom-method process is meant to outlive a
-// production shutdown, so wizard.Shutdown never asks it to exit, but a
-// finished test still needs it gone.
-func killSurvivingProcesses(states *stateWatcher, pids *pidRegistry, wiz wizard.Wizard) {
+func killSurvivingProcesses(
+	states *stateWatcher,
+	pids *pidRegistry,
+	wiz wizard.Wizard,
+) {
 	waitForPendingPIDs(states, pids, wiz, pidWaitTimeout)
+	killRecorded(pids, wiz)
+}
 
+func killRecorded(
+	pids *pidRegistry,
+	wiz wizard.Wizard,
+) {
 	for _, pid := range pids.snapshot() {
 		if !wiz.ProcessAlive(pid) {
 			continue

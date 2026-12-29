@@ -2,14 +2,10 @@ package advance
 
 import (
 	"context"
-	"errors"
 	"fmt"
-
-	asynxModels "github.com/char2cs/asynx/models"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
-	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 )
@@ -31,7 +27,7 @@ func (a *advancer) CheckAvailable(
 
 	snap, err := a.manifold.FreshSnapshot(ctx, ns)
 	if err != nil {
-		return nil, fmt.Errorf("check available %s: %w", ns, MapResolveErr(err))
+		return nil, fmt.Errorf("check available %s: %w", ns, apperrors.FromResolve(err))
 	}
 
 	available, _, err := a.RecordAvailable(ctx, ns, func(current domain.Arrow) (*domain.Available, bool, error) {
@@ -63,11 +59,11 @@ func (a *advancer) TargetUnmoved(
 ) (bool, error) {
 	current, err := a.axArrow.Get(ctx, ns.String())
 	if err != nil {
-		return false, fmt.Errorf("target unmoved %s: %w", ns, MapGetErr(err))
+		return false, fmt.Errorf("target unmoved %s: %w", ns, apperrors.FromRead(err))
 	}
 	snap, err := a.manifold.FreshSnapshot(ctx, ns)
 	if err != nil {
-		return false, fmt.Errorf("target unmoved %s: %w", ns, MapResolveErr(err))
+		return false, fmt.Errorf("target unmoved %s: %w", ns, apperrors.FromResolve(err))
 	}
 	commit, ok := manifold.RefCommit(current.SelectorKind, ns.Ref(), target.Ref, snap)
 	return ok && commit == target.Commit, nil
@@ -95,7 +91,7 @@ func (a *advancer) RefreshToTarget(
 
 	m, raw, filename, err := a.manifestAt(ctx, ns, target, false)
 	if err != nil {
-		return nil, fmt.Errorf("refresh to target %s: %w", ns, MapResolveErr(err))
+		return nil, fmt.Errorf("refresh to target %s: %w", ns, apperrors.FromResolve(err))
 	}
 	if err := a.replaceCachedManifest(ctx, ns, cacheableAt(m, raw, filename, target)); err != nil {
 		return nil, fmt.Errorf("refresh to target %s: %w", ns, err)
@@ -115,41 +111,4 @@ func (a *advancer) RefreshToTarget(
 
 	m.Namespace = ns
 	return m, nil
-}
-
-// AddDependency catalogues the row a dependency declaration installs and
-// returns its identity. A declaration resolves the same way an install does,
-// so a bare one lands on its repository's default channel. A row that
-// already exists is left exactly as it is.
-func (a *advancer) AddDependency(
-	ctx context.Context,
-	ns domain.Namespace,
-) (domain.Namespace, error) {
-	identity, arrow, err := a.store.ResolveInstall(ctx, ns, arrowstore.CacheWhenAbsent(a.identityExists))
-	if err != nil {
-		return "", fmt.Errorf("add dependency %s: %w", ns, MapResolveErr(err))
-	}
-
-	exists, err := a.axArrow.Exists(ctx, identity.String())
-	if err != nil {
-		return "", fmt.Errorf("add dependency %s: %w", identity, err)
-	}
-	if exists {
-		return identity, nil
-	}
-
-	_, err = a.axArrow.SendWait(ctx, arrowcmds.AddArrow{
-		Namespace:    identity,
-		ArrowMeta:    arrow.ArrowMeta,
-		Variables:    arrow.Variables,
-		Netbridge:    arrow.Netbridge,
-		Targets:      arrow.Targets,
-		Readme:       arrow.Readme,
-		SelectorKind: arrow.SelectorKind,
-		Resolved:     arrow.Resolved,
-	})
-	if err != nil && !errors.Is(err, asynxModels.ErrValidation) {
-		return "", mapSendErr("add dependency", identity, err)
-	}
-	return identity, nil
 }

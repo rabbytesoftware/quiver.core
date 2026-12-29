@@ -60,7 +60,9 @@ func TestAuthGate_RequireBearer_Required_NoHeader_Returns401(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }
 
-func TestAuthGate_RequireBearer_Required_MalformedHeader_Returns401(t *testing.T) {
+func TestAuthGate_RequireBearer_Required_MalformedHeader_Returns401(
+	t *testing.T,
+) {
 	gate := NewAuthGate(stubAuthenticator{fn: func(context.Context, string) (auth.Device, error) {
 		return auth.Device{}, nil
 	}})
@@ -68,7 +70,7 @@ func TestAuthGate_RequireBearer_Required_MalformedHeader_Returns401(t *testing.T
 
 	r := newAuthTestRouter(gate, gate.RequireBearer())
 
-	testCases := []string{"Bearer", "Basic abc123", "Bearer "}
+	testCases := []string{"", "Bearer", "Basic abc123", "Bearer "}
 	for _, header := range testCases {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/protected", nil)
@@ -76,6 +78,10 @@ func TestAuthGate_RequireBearer_Required_MalformedHeader_Returns401(t *testing.T
 		r.ServeHTTP(w, req)
 
 		assert.Equal(t, http.StatusUnauthorized, w.Code, "header %q", header)
+		assert.JSONEq(
+			t, `{"success":false,"error":"missing or malformed bearer token","code":"unauthorized"}`, w.Body.String(),
+			"header %q", header,
+		)
 	}
 }
 

@@ -11,16 +11,18 @@ import (
 )
 
 type AddArrow struct {
-	Namespace     domain.Namespace
-	ArrowMeta     domain.ArrowMeta
-	Variables     []domain.Variable
-	Netbridge     []netbridge.PortDef
-	Targets       map[domain.OS]domain.Target
-	Readme        string
-	DirectInstall bool
-	SelectorKind  domain.SelectorKind
-	Resolved      domain.Resolved
-	InstalledAt   time.Time
+	Namespace      domain.Namespace
+	ArrowMeta      domain.ArrowMeta
+	Variables      []domain.Variable
+	Netbridge      []netbridge.PortDef
+	Targets        map[domain.OS]domain.Target
+	Readme         string
+	DirectInstall  bool
+	SelectorKind   domain.SelectorKind
+	Resolved       domain.Resolved
+	Stars          *int
+	StarsCheckedAt time.Time
+	InstalledAt    time.Time
 }
 
 func (c AddArrow) AggregateID() string {
@@ -48,15 +50,17 @@ func (c AddArrow) EmitEvent(
 	_ *domain.Arrow,
 ) domain.Arrow {
 	return domain.Arrow{
-		Namespace:     c.Namespace,
-		ArrowMeta:     c.ArrowMeta,
-		Variables:     c.Variables,
-		Netbridge:     c.Netbridge,
-		Targets:       c.Targets,
-		Readme:        c.Readme,
-		UserInstalled: c.DirectInstall,
-		SelectorKind:  c.SelectorKind,
-		Resolved:      c.Resolved,
-		InstalledAt:   c.InstalledAt,
+		Namespace:      c.Namespace,
+		ArrowMeta:      c.ArrowMeta,
+		Variables:      c.Variables,
+		Netbridge:      c.Netbridge,
+		Targets:        c.Targets,
+		Readme:         c.Readme,
+		UserInstalled:  c.DirectInstall,
+		SelectorKind:   c.SelectorKind,
+		Resolved:       c.Resolved,
+		Stars:          c.Stars,
+		StarsCheckedAt: c.StarsCheckedAt,
+		InstalledAt:    c.InstalledAt,
 	}
 }

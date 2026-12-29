@@ -11,9 +11,12 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/tests/contractexample"
 )
 
-func TestHomeDTOFrom_MapsShelvesArrowsAndTheFlag(t *testing.T) {
+func TestHomeDTOFrom_MapsShelvesArrowsAndTheFlag(
+	t *testing.T,
+) {
 	at := time.Date(2026, 9, 30, 12, 0, 0, 0, time.FixedZone("ART", -3*3600))
 
 	d := dto.HomeDTOFrom(models.Home{
@@ -22,7 +25,7 @@ func TestHomeDTOFrom_MapsShelvesArrowsAndTheFlag(t *testing.T) {
 			ID:          "popular",
 			Title:       "Popular",
 			RefreshedAt: at,
-			Arrows:      []models.SearchResult{{Namespace: domain.Namespace("github.com/a/one"), Name: "One", Stars: 7}},
+			Arrows:      []models.SearchResult{{Namespace: domain.Namespace("github.com/a/one"), Name: "One", Stars: new(7)}},
 		}},
 	})
 
@@ -35,7 +38,7 @@ func TestHomeDTOFrom_MapsShelvesArrowsAndTheFlag(t *testing.T) {
 	assert.Equal(t, time.UTC, d.Shelves[0].RefreshedAt.Location())
 	require.Len(t, d.Shelves[0].Arrows, 1)
 	assert.Equal(t, "github.com/a/one", d.Shelves[0].Arrows[0].Namespace)
-	assert.Equal(t, 7, d.Shelves[0].Arrows[0].Stars)
+	assert.Equal(t, new(7), d.Shelves[0].Arrows[0].Stars)
 }
 
 func TestHomeDTOFrom_PinnedWireShape(t *testing.T) {
@@ -63,4 +66,15 @@ func TestHomeDTOFrom_NoShelves_RendersAnEmptyListNotNull(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.JSONEq(t, `{"shelves": [], "refreshing": false}`, string(raw))
+}
+
+func TestHomeDTO_Shelves_MatchesContract(
+	t *testing.T,
+) {
+	contractexample.ContractExample(t, "testdata/contract/home.json", dto.HomeDTO{
+		Shelves: []dto.HomeShelfDTO{{
+			ID: "popular", Title: "Popular", RefreshedAt: new(time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)), Arrows: searchResults(),
+		}},
+		Refreshing: false,
+	})
 }

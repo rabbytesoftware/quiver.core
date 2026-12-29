@@ -1,0 +1,6 @@
+{
+  "success": false,
+  "error": "not found",
+  "code": "not_found",
+  "namespace": "github.com/acme/site@stable"
+}

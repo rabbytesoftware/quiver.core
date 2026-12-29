@@ -134,6 +134,20 @@ func TestArrowDetailDTOFrom_LegacyZeroRow_HasNoVersioning(t *testing.T) {
 	assert.Nil(t, result.Available)
 }
 
+func TestArrowDetailDTOFrom_Stars(
+	t *testing.T,
+) {
+	result := mappers.ArrowDetailDTOFrom(&models.ArrowDetailView{
+		Metadata: domain.Arrow{Namespace: "github.com/org/repo@stable", Stars: new(1240)},
+	})
+
+	assert.Equal(t, &models.ArrowDetailDTO{
+		Namespace: "github.com/org/repo@stable",
+		Origin:    domain.ArrowOriginDeclared,
+		Stars:     new(1240),
+	}, result)
+}
+
 func TestArrowDetailDTOFrom_Usage(
 	t *testing.T,
 ) {

@@ -14,10 +14,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 )
 
-var (
-	checkedAt = time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
-	measured  = diskusage.Usage{Bytes: 412345678, Files: 1204, MeasuredAt: checkedAt}
-)
+var measured = diskusage.Usage{Bytes: 412345678, Files: 1204, MeasuredAt: checkedAt}
 
 func TestRecordUsage_ReplacesTheUsage(
 	t *testing.T,

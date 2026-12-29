@@ -9,10 +9,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/platform"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	"github.com/rabbytesoftware/quiver.core/tests/contractexample"
 )
 
 func TestArrowDetailDTOFrom(t *testing.T) {
@@ -250,6 +252,36 @@ func TestArrowDetailDTO_WireShape_License(t *testing.T) {
 	})
 
 	assert.Equal(t, "MIT", got["license"])
+}
+
+func TestArrowDetailDTO_InstalledArrow_MatchesContract(
+	t *testing.T,
+) {
+	contractexample.ContractExample(t, "testdata/contract/arrow_detail.json", dto.ArrowDetailDTO{
+		Namespace: "github.com/acme/game@stable", Name: "Game", Description: "A small multiplayer game", License: "MIT",
+		State: "ready", Tags: []string{"game"}, InstalledAt: "2026-12-20T10:00:00Z", LastUsedAt: "2026-12-22T21:15:00Z",
+		UserInstalled: true, SelectorKind: "channel", ResolvedRef: "v1.4.0", InstalledCommit: "4f0c2a9",
+		Available: &dto.AvailableDTO{Ref: "v1.5.0", Commit: "b81d37e"}, Outdated: true,
+		Origin: "inferred",
+		Inference: &dto.InferenceDTO{
+			Generator: "fletcher/1", Confidence: "medium", Warnings: []string{"emulated"},
+			Platforms: map[string]platform.InferenceDTO{
+				"darwin/arm64":  {Confidence: "high", Warnings: []string{}},
+				"windows/arm64": {Confidence: "medium", Warnings: []string{"emulated"}},
+			},
+		},
+		Stars: new(1240),
+	})
+}
+
+func TestArrowDetailDTOFrom_Stars(
+	t *testing.T,
+) {
+	known := detailWire(t, &models.ArrowDetailDTO{Stars: new(1240)})
+	unknown := detailWire(t, &models.ArrowDetailDTO{})
+
+	assert.InDelta(t, 1240, known["stars"], 0)
+	assert.NotContains(t, unknown, "stars")
 }
 
 func TestArrowDetailDTOFrom_Usage(

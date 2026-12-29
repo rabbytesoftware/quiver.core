@@ -25,6 +25,7 @@ type fakeBound struct {
 	asynx.Asynx[agg]
 	durable []string
 	sync    []string
+	erased  []string
 	ready   bool
 	err     error
 }
@@ -42,6 +43,14 @@ func (f *fakeBound) Sync(pattern string, _ SyncFn[agg]) error {
 func (f *fakeBound) Ready() { f.ready = true }
 
 func (f *fakeBound) Host() *gorm.DB { return nil }
+
+func (f *fakeBound) Erase(
+	_ context.Context,
+	aggregateID string,
+) error {
+	f.erased = append(f.erased, aggregateID)
+	return f.err
+}
 
 type plainAsynx struct {
 	asynx.Asynx[agg]
@@ -109,7 +118,9 @@ func TestProjection_PlainAsynx_ReportsFalse(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestBuild_RegistersAfterwardsAndReleasesOnReady(t *testing.T) {
+func TestBuild_RegistersAfterwardsAndReleasesOnReady(
+	t *testing.T,
+) {
 	dir := t.TempDir()
 	es, err := eventstore.NewEventStore(filepath.Join(dir, "events.db"))
 	require.NoError(t, err)
@@ -117,7 +128,7 @@ func TestBuild_RegistersAfterwardsAndReleasesOnReady(t *testing.T) {
 	ss, err := eventstore.NewSnapshotStore(filepath.Join(dir, "snapshots.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ss.Close() })
-	built, err := Build(asynx.New[agg]().WithEventStore(es).WithSnapshotStore(ss), es)
+	built, err := Build(asynx.New[agg]().WithEventStore(es).WithSnapshotStore(ss), es, ss)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = built.Shutdown(context.Background()) })
 
@@ -128,41 +139,59 @@ func TestBuild_RegistersAfterwardsAndReleasesOnReady(t *testing.T) {
 	built.Ready()
 }
 
-func TestBuild_HostsTheEventsDatabaseOnlyWhenTheStoreCanHostIt(t *testing.T) {
+func openStores(
+	t *testing.T,
+) (eventstore.Store, eventstore.SnapshotStore) {
+	t.Helper()
+	dir := t.TempDir()
+	es, err := eventstore.NewEventStore(filepath.Join(dir, "events.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = es.Close() })
+	ss, err := eventstore.NewSnapshotStore(filepath.Join(dir, "snapshots.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ss.Close() })
+	return es, ss
+}
+
+func TestBuild_HostsTheEventsDatabaseOnlyWhenTheStoreCanHostIt(
+	t *testing.T,
+) {
 	testCases := []struct {
-		name       string
-		hostedPass bool
-		wantHost   bool
+		name     string
+		events   func(es eventstore.Store) asynxModels.Store
+		wantHost bool
 	}{
-		{name: "hosted store exposes its database", hostedPass: true, wantHost: true},
-		{name: "unknown store hosts nothing", hostedPass: false, wantHost: false},
+		{"hosted store exposes its database", func(es eventstore.Store) asynxModels.Store { return es }, true},
+		{"unknown store hosts nothing", func(eventstore.Store) asynxModels.Store { return nil }, false},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			es, err := eventstore.NewEventStore(filepath.Join(dir, "events.db"))
+			es, ss := openStores(t)
+			built, err := Build(asynx.New[agg]().WithEventStore(es).WithSnapshotStore(ss), tc.events(es), ss)
 			require.NoError(t, err)
-			t.Cleanup(func() { _ = es.Close() })
-			ss, err := eventstore.NewSnapshotStore(filepath.Join(dir, "snapshots.db"))
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = ss.Close() })
-
-			var events asynxModels.Store
-			if tc.hostedPass {
-				events = es
-			}
-			built, err := Build(asynx.New[agg]().WithEventStore(es).WithSnapshotStore(ss), events)
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = built.Shutdown(context.Background()) })
 
 			assert.Equal(t, tc.wantHost, Host[agg](built) != nil)
+			require.NoError(t, built.Shutdown(context.Background()))
 		})
 	}
 }
 
-func TestBuild_WithoutEventStore_Fails(t *testing.T) {
-	built, err := Build(asynx.New[agg](), nil)
+func TestBuild_WithoutEventStore_Fails(
+	t *testing.T,
+) {
+	built, err := Build(asynx.New[agg](), nil, nil)
 	require.Error(t, err)
 	assert.Nil(t, built)
+}
+
+func TestErase_OnlyWhatWasBuiltHere(
+	t *testing.T,
+) {
+	built := &fakeBound{err: assert.AnError}
+
+	require.ErrorIs(t, Erase[agg](t.Context(), built, "a"), assert.AnError)
+	require.ErrorIs(t, Erase[agg](t.Context(), &plainAsynx{}, "a"), ErrNotBound)
+
+	assert.Equal(t, []string{"a"}, built.erased)
 }
