@@ -71,7 +71,7 @@ Error (any verb):
 
 Two endpoints break the envelope by design and are noted inline in the catalog:
 
-- `GET /health` returns `{"status":"ok"}` with no envelope.
+- `GET /health` returns `{"status":"ok"}`, or `{"status":"starting"}` with its reason, with no envelope. On the local socket both also say who started Core.
 - `GET /collection/{ns}/manifest` returns the raw cached manifest bytes with `Content-Type: application/json`.
 
 ---
@@ -155,6 +155,7 @@ The Arrow resource manages catalog entries: registration, version checks, manife
 | GET | `/arrow/{ns}/dependents` | List arrows that depend on this one | Sync |
 | GET | `/arrow/{ns}/dependencies` | Get the resolved dependency plan | Sync |
 | GET | `/arrow/{ns}/channels` | List the channels the repository publishes | Sync |
+| GET | `/arrow/{ns}/usage` | Measure the arrow's folder now | Sync |
 | POST | `/arrow/{ns}/manifest` | Adopt a raw manifest as a pin of `{ns}`'s own ref | Sync |
 | POST | `/arrow/{ns}/adopt` | Register `{ns}` as already installed at a declared ref | Sync |
 | POST | `/arrow/{ns}/manifest/validate` | Validate a raw YAML manifest without writing it | Sync |
@@ -204,13 +205,19 @@ Response shape (query envelope, `data` is a list):
 }
 ```
 
-`ref` is the selector the row is filed under and is always set. `resolved_ref` is the ref the row resolved to — the version, since an arrow manifest declares none of its own — and is empty only for a row that never resolved one. Whether anything is on disk is `installed_at`'s to say: it is omitted until a successful `_install` stamps it, and again after an `_uninstall`. `last_used_at` is stamped when a successful `_execute` run completes, and is omitted while the row has never been run. See [manifests/v0/versioning.md](manifests/v0/versioning.md).
+`ref` is the selector the row is filed under and is always set. `resolved_ref` is the ref the row resolved to — the version, since an arrow manifest declares none of its own — and is empty only for a row that never resolved one. Whether anything is on disk is `installed_at`'s to say: it is omitted until a successful `_install` or an adoption stamps it, and again after an `_uninstall`. `last_used_at` is stamped when a successful `_execute` run completes, and is omitted while the row has never been run. See [manifests/v0/versioning.md](manifests/v0/versioning.md).
+
+#### GET /arrow/{ns}/usage — Disk usage
+
+Counts the arrow's own folder now and answers with `{bytes, files, measured_at}`. Its dependencies have their own numbers, and what the app wrote elsewhere isn't counted. A link counts as itself. On macOS an arrow that offers a desktop app has it moved to Applications, so its folder is nearly empty and the number is small.
+
+Asking stores nothing. `usage` on the detail changes after an install or an update that ended well and after an adoption, and a client shows it until this answer arrives. Every request counts by itself, and the count stops when its client leaves. Errors: 400 (invalid namespace), 404 (not in the library), 422 (nothing is installed), 500.
 
 #### GET /arrow/{ns} — Detail
 
 Returns full detail for a single arrow including current state, the active run (if any), and the most recent completed return. Supports WS upgrade — same dispatch as `GET /arrow`.
 
-The DTO (`ArrowDetailDTO`) carries: `namespace`, `name`, `description`, `license`, `state`, `tags`, `installed_at` (omitted while the arrow is not on disk), `last_used_at` (omitted while the arrow has never been run), `user_installed`, `selector_kind` (`pin`, `channel`, `constraint` or `commit`), `resolved_ref`, `installed_commit`, `available` (`{ref, commit}`, omitted when current), `outdated` (true exactly when `available` is set), `origin`, `inference` (omitted unless inferred), `active_run` (nullable), `last_return` (nullable). `active_run` and `last_return` each contain a method name, variables map, and step list. `last_return` additionally carries an `outcome` (`success` | `failed` | `cancelled`) and the `execution_id` of the run it ended; `active_run` carries a `pid` for service-style executions.
+The DTO (`ArrowDetailDTO`) carries: `namespace`, `name`, `description`, `license`, `state`, `tags`, `installed_at` (omitted while the arrow is not on disk), `last_used_at` (omitted while the arrow has never been run), `user_installed`, `selector_kind` (`pin`, `channel`, `constraint` or `commit`), `resolved_ref`, `installed_commit`, `available` (`{ref, commit}`, omitted when current), `outdated` (true exactly when `available` is set), `origin`, `inference` (omitted unless inferred), `usage` (`{bytes, files, measured_at}`, omitted until it is measured once and while nothing is installed), `active_run` (nullable), `last_return` (nullable). `active_run` and `last_return` each contain a method name, variables map, and step list. `last_return` additionally carries an `outcome` (`success` | `failed` | `cancelled`) and the `execution_id` of the run it ended; `active_run` carries a `pid` for service-style executions.
 
 **Origin and inference.** `origin` is `declared` (the repository ships an `ARROW.md` / `arrow.yaml`) or `inferred` (Fletcher synthesized the manifest). An inferred arrow also carries `inference`:
 
@@ -404,6 +411,11 @@ A single liveness probe with no envelope. Used by container orchestrators and th
 | Method | Path | Response |
 |---|---|---|
 | GET | `/health` | **200 OK** with `{"status":"ok"}` (no envelope) |
+| GET | `/health`, until Core is ready | **503** with `{"status":"starting","reason":"its data is being prepared"}` (no envelope). The reason is `another Core still uses this folder` while it waits for its folder |
+
+Core listens before it does anything else, so from that moment on it answers instead of letting a client hang: while it waits for its folder and while it migrates its data ([subscriptions.md § What a starting Core says](subscriptions.md#what-a-starting-core-says)). Until it is ready every other path answers **503** too, with the usual envelope. The one exception is `POST /system/shutdown` over the local socket. A client that reads `starting` asks again, however long it takes; a Core that says nothing at all is the one that hangs.
+
+**`started_by`.** Whoever starts Core can give it an id in the environment variable `QUIVER_STARTED_BY`, at most 64 letters, digits and hyphens. Both answers then carry it as `started_by`, and so does the one of `POST /system/shutdown`, so the program that started Core can tell its own from another one. It is left out when there is none, and always over `tcp://`. Core takes the variable out of its environment before it does anything else, so nothing an arrow starts has it. Another shape is ignored, and the log says so. A self-update hands the id on to the new Core.
 
 ### 6.6 System
 
@@ -439,7 +451,9 @@ Errors: 500.
 
 #### POST /system/shutdown: graceful shutdown
 
-Asks the daemon to leave through the same graceful sequence a SIGTERM takes it through. Returns **200 OK** with a `ShutdownDTO` (`pid`, `exe`, `args`) naming the process that is going away, so the caller can wait for that pid and the socket to disappear and then start the same command again. It is what `quiver self-update` uses to replace the daemon's binary. Over `tcp://` it needs a bearer token like every other route.
+Asks the daemon to leave through the same graceful sequence a SIGTERM takes it through. Returns **200 OK** with a `ShutdownDTO` (`pid`, `exe`, `args`) naming the process that is going away, and with `started_by` when Core was given one, so the caller can wait for that pid and the socket to disappear and then start the same command again. It is what `quiver self-update` uses to replace the daemon's binary, and what the CLI uses to end an idle Core it started. Over `tcp://` it needs a bearer token like every other route.
+
+The local socket takes this from the moment it is bound. A Core that is still starting finishes a migration it has begun, never cuts it off, and leaves then. The request counts once Core has read it: nobody has to wait for the answer, and a sender that has already closed the connection is obeyed all the same.
 
 Errors: 422 (the daemon was built without a way to stop itself), 500.
 
@@ -467,6 +481,7 @@ Returns **200 OK** with `{"platform": "linux/amd64"}`, the operating system and 
 | `GET /v0/arrow/{ns}/dependents` | Sync | 200 |
 | `GET /v0/arrow/{ns}/dependencies` | Sync | 200 |
 | `GET /v0/arrow/{ns}/channels` | Sync | 200 |
+| `GET /v0/arrow/{ns}/usage` | Sync | 200 |
 | `POST /v0/arrow/{ns}/manifest` | Sync | 201 |
 | `POST /v0/arrow/{ns}/adopt` | Sync | 201 |
 | `POST /v0/arrow/{ns}/manifest/validate` | Sync | 200 (valid) / 422 (invalid) |
@@ -481,7 +496,7 @@ Returns **200 OK** with `{"platform": "linux/amd64"}`, the operating system and 
 | `GET /v0/runtime` | WS only | 101 (Switching Protocols) |
 | `GET /v0/runtime/{ns}` | WS only | 101 |
 | `ANY /v0/ui/{ns}/*path` | Proxy | the arrow's own status; 404 / 502 / 503 as in §6.3.1 |
-| `GET /v0/health` | Sync | 200 |
+| `GET /v0/health` | Sync | 200, or 503 while Core is starting |
 | `GET /v0/system/path` | Sync | 200 |
 | `POST /v0/system/path` | Sync | 200 |
 | `POST /v0/system/shutdown` | Sync | 200 |

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -11,14 +12,81 @@ import (
 	wizrt "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
 )
 
-func Resume(
+type StepRunner func(
 	ctx context.Context,
+	req models.RunRequest,
+	program wizrt.Program,
+	exec *models.ExecutionImpl,
+) domainRuntime.ExecutionOutcome
+
+type Supervision interface {
+	Begin(
+		req models.RunRequest,
+	) *models.ExecutionImpl
+	Run(
+		ctx context.Context,
+		req models.RunRequest,
+		exec *models.ExecutionImpl,
+		runSteps StepRunner,
+	) domainRuntime.ExecutionOutcome
+	Resume(
+		ctx context.Context,
+		req models.RunRequest,
+		opensSurface func(steps []domainstep.Step) bool,
+	) models.Execution
+}
+
+type supervision struct {
+	runtime wizrt.Runtime
+	mu      sync.Mutex
+	runs    map[string]*models.ExecutionImpl
+}
+
+func New(
 	runtime wizrt.Runtime,
+) Supervision {
+	return &supervision{runtime: runtime, runs: map[string]*models.ExecutionImpl{}}
+}
+
+func (s *supervision) Begin(
+	req models.RunRequest,
+) *models.ExecutionImpl {
+	exec := models.NewExecution()
+	if req.ID == "" || req.Stops != "" {
+		return exec
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.runs[req.ID] = exec
+	return exec
+}
+
+func (s *supervision) forget(
+	req models.RunRequest,
+	exec *models.ExecutionImpl,
+) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.runs[req.ID] == exec {
+		delete(s.runs, req.ID)
+	}
+}
+
+func (s *supervision) runToStop(
+	req models.RunRequest,
+) *models.ExecutionImpl {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.runs[req.Stops]
+}
+
+func (s *supervision) Resume(
+	ctx context.Context,
 	req models.RunRequest,
 	opensSurface func(steps []domainstep.Step) bool,
 ) models.Execution {
 	exec := models.NewExecution()
-	program, err := runtime.Take(ctx, req.PID, req.StartedAt)
+	program, err := s.runtime.Take(ctx, req.PID, req.StartedAt)
 	livesOnDetached := errors.Is(err, wizrt.ErrStartUnknown) || err == nil && opensSurface(req.Steps)
 	if livesOnDetached {
 		exec.Emit(models.Event{Kind: models.EventKindDetached})
@@ -35,19 +103,20 @@ func Resume(
 	return exec
 }
 
-func Run(
+func (s *supervision) Run(
 	ctx context.Context,
-	runtime wizrt.Runtime,
 	req models.RunRequest,
 	exec *models.ExecutionImpl,
-	runSteps func(
-		ctx context.Context,
-		req models.RunRequest,
-		program wizrt.Program,
-		exec *models.ExecutionImpl,
-	) domainRuntime.ExecutionOutcome,
+	runSteps StepRunner,
 ) domainRuntime.ExecutionOutcome {
-	program := programToStop(ctx, runtime, req)
+	defer s.forget(req, exec)
+	req, err := s.halt(ctx, req, exec)
+	if err != nil {
+		slog.WarnContext(ctx, "wizard: cancelled before the program to stop was known", "ns", req.Namespace, "err", err)
+		exec.Deliver(models.Event{Kind: models.EventKindStillRunning, Outcome: domainRuntime.ExecutionOutcomeCancelled})
+		return domainRuntime.ExecutionOutcomeCancelled
+	}
+	program := s.programToStop(ctx, req)
 	outcome := runSteps(ctx, req, program, exec)
 	if program == nil {
 		return outcome
@@ -55,15 +124,36 @@ func Run(
 	return settleStop(ctx, req, program, outcome, exec)
 }
 
-func programToStop(
+func (s *supervision) halt(
 	ctx context.Context,
-	runtime wizrt.Runtime,
+	req models.RunRequest,
+	exec *models.ExecutionImpl,
+) (models.RunRequest, error) {
+	run := s.runToStop(req)
+	if run == nil {
+		return req, nil
+	}
+	run.Halt()
+	program, isRunning, err := run.AwaitProgram(ctx)
+	if err != nil {
+		return req, err
+	}
+	isSaved := program.PID == req.PID && program.StartedAt == req.StartedAt
+	req.PID, req.StartedAt = program.PID, program.StartedAt
+	if isRunning && !isSaved {
+		exec.Deliver(models.Event{Kind: models.EventKindPID, PID: program.PID, StartedAt: program.StartedAt, OfStopped: true})
+	}
+	return req, nil
+}
+
+func (s *supervision) programToStop(
+	ctx context.Context,
 	req models.RunRequest,
 ) wizrt.Program {
 	if req.PID <= 0 {
 		return nil
 	}
-	program, err := runtime.Take(ctx, req.PID, req.StartedAt)
+	program, err := s.runtime.Take(ctx, req.PID, req.StartedAt)
 	if err != nil {
 		slog.WarnContext(ctx, "wizard: no program to stop", "ns", req.Namespace, "err", err)
 		return nil

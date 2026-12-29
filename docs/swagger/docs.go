@@ -820,6 +820,71 @@ const docTemplate = `{
                 }
             }
         },
+        "/arrow/{ns}/usage": {
+            "get": {
+                "description": "Counts the bytes and files of the arrow's own folder now and answers with the result. Nothing is stored: the usage on the arrow detail changes after an install, an update or an adoption.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "arrows"
+                ],
+                "summary": "Measure an arrow's folder",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Arrow namespace",
+                        "name": "ns",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/libs.QueryResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/disk.UsageDTO"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid namespace",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "The arrow is not installed",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/auth/devices": {
             "get": {
                 "description": "Reachable only from the daemon's own host, and only when the daemon is bound to tcp://.",
@@ -1573,7 +1638,7 @@ const docTemplate = `{
         },
         "/health": {
             "get": {
-                "description": "Returns {\"status\":\"ok\"} when the daemon is running.",
+                "description": "Returns {\"status\":\"ok\"} once Core is ready. From the moment Core answers at all until then it returns 503 with {\"status\":\"starting\",\"reason\":\"...\"}, where reason says what it waits for. On the local socket both answers also carry started_by, the id the program that started Core gave it, when it gave one. Neither answer has the envelope of the other endpoints.",
                 "produces": [
                     "application/json"
                 ],
@@ -1583,12 +1648,15 @@ const docTemplate = `{
                 "summary": "Health check",
                 "responses": {
                     "200": {
-                        "description": "Daemon is healthy",
+                        "description": "Core is ready",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
+                            "$ref": "#/definitions/health.DTO"
+                        }
+                    },
+                    "503": {
+                        "description": "Core is starting",
+                        "schema": {
+                            "$ref": "#/definitions/health.DTO"
                         }
                     }
                 }
@@ -2448,6 +2516,20 @@ const docTemplate = `{
                 }
             }
         },
+        "disk.UsageDTO": {
+            "type": "object",
+            "properties": {
+                "bytes": {
+                    "type": "integer"
+                },
+                "files": {
+                    "type": "integer"
+                },
+                "measured_at": {
+                    "type": "string"
+                }
+            }
+        },
         "domain.ArrowGenerator": {
             "type": "object",
             "properties": {
@@ -2891,6 +2973,9 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                },
+                "usage": {
+                    "$ref": "#/definitions/disk.UsageDTO"
                 },
                 "user_installed": {
                     "type": "boolean"
@@ -3672,6 +3757,9 @@ const docTemplate = `{
                 },
                 "pid": {
                     "type": "integer"
+                },
+                "started_by": {
+                    "type": "string"
                 }
             }
         },
@@ -3816,6 +3904,20 @@ const docTemplate = `{
                 },
                 "vault": {
                     "$ref": "#/definitions/config.Vault"
+                }
+            }
+        },
+        "health.DTO": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "type": "string"
+                },
+                "started_by": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
                 }
             }
         },

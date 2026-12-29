@@ -2,18 +2,26 @@ package internal
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/glebarez/sqlite"
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+
+	"github.com/rabbytesoftware/quiver.core/internal/core/filelock"
+	"github.com/rabbytesoftware/quiver.core/internal/core/gateway"
+	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 )
 
 func newTestContainer(t *testing.T) *Container {
@@ -70,23 +78,23 @@ func TestNew_WithHomeDir_ScopesConfigAndLoggingToo(t *testing.T) {
 	assert.NoError(t, statErr, "expected Quiver.log under the container's own home, not ~/.quiver")
 }
 
-func TestNew_UnusableHome_ReturnsEngineError(t *testing.T) {
+func TestNew_UnusableHome_SaysSo(
+	t *testing.T,
+) {
 	prev := slog.Default()
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
-	// A regular file where a directory must be created makes os.MkdirAll fail
-	// with ENOTDIR from its portable fast path, so this is unusable on every
-	// platform. Sabotaging HOME instead would be a no-op on Windows, which
-	// resolves the home directory from USERPROFILE.
 	home := filepath.Join(t.TempDir(), "home")
 	require.NoError(t, os.WriteFile(home, []byte("not a directory"), 0o600))
 
 	_, err := New(context.Background(), "v0.0.0-test", "test-build", WithHomeDir(home))
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "internal: engine")
+	assert.Contains(t, err.Error(), "internal: home")
 }
 
-func TestContainer_ShutdownPhases_ClosesStoresAfterEveryDrain(t *testing.T) {
+func TestContainer_ShutdownPhases_ClosesStoresAfterEveryDrain(
+	t *testing.T,
+) {
 	c := newTestContainer(t)
 	t.Cleanup(func() { _ = c.Shutdown() })
 
@@ -96,7 +104,7 @@ func TestContainer_ShutdownPhases_ClosesStoresAfterEveryDrain(t *testing.T) {
 	}
 
 	assert.Equal(t,
-		[]string{"api shutdown", "update commits drain", "app shutdown", "engine shutdown", "adapters close", "logger close"},
+		[]string{"api shutdown", "update commits drain", "app shutdown", "engine shutdown", "adapters close", "home release", "logger close"},
 		names,
 		"update commits drain under their own budget before the aggregates they write to, "+
 			"stores close only after every aggregate has drained, logger last of all")
@@ -190,16 +198,13 @@ func TestContainer_Start_TCPHost_RequiresAuth(t *testing.T) {
 	assert.True(t, c.authGate.Required())
 }
 
-func TestContainer_Start_UnixHost_DoesNotRequireAuth(t *testing.T) {
+func TestContainer_Start_UnixHost_DoesNotRequireAuth(
+	t *testing.T,
+) {
 	c := newTestContainer(t)
 	t.Cleanup(func() { _ = c.Shutdown() })
 
-	f, err := os.CreateTemp("", "qv-internal-*.sock")
-	require.NoError(t, err)
-	sockPath := f.Name()
-	require.NoError(t, f.Close())
-	require.NoError(t, os.Remove(sockPath))
-	t.Cleanup(func() { _ = os.Remove(sockPath) })
+	sockPath := shortSocketPath(t)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -208,25 +213,25 @@ func TestContainer_Start_UnixHost_DoesNotRequireAuth(t *testing.T) {
 	assert.False(t, c.authGate.Required())
 }
 
-func TestWithGateway_SetsOption(t *testing.T) {
+func TestWithGateway_SetsOption(
+	t *testing.T,
+) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer ln.Close()
 
 	cfg := internalOpts{}
-	WithGateway(ln, "tcp")(&cfg)
+	lender := gateway.NewLender(ln)
+	WithGateway(lender, "tcp")(&cfg)
 
-	assert.Same(t, ln, cfg.listener)
+	assert.Same(t, lender, cfg.listener)
 	assert.Equal(t, "tcp", cfg.scheme)
 }
 
-func TestPrepareGateway_Unix_BindsAndReturnsScheme(t *testing.T) {
-	f, err := os.CreateTemp("", "qv-internal-prepare-*.sock")
-	require.NoError(t, err)
-	sockPath := f.Name()
-	require.NoError(t, f.Close())
-	require.NoError(t, os.Remove(sockPath))
-	t.Cleanup(func() { _ = os.Remove(sockPath) })
+func TestPrepareGateway_Unix_BindsAndReturnsScheme(
+	t *testing.T,
+) {
+	sockPath := shortSocketPath(t)
 
 	ln, scheme, err := PrepareGateway("unix://" + sockPath)
 	require.NoError(t, err)
@@ -257,18 +262,10 @@ func TestPrepareGateway_MalformedHost_ReturnsGatewayError(t *testing.T) {
 	assert.Contains(t, err.Error(), "internal: gateway")
 }
 
-// The regression this whole option exists for: a daemon that loses the race
-// for its socket path must fail via PrepareGateway alone, before New -- and
-// so before adapter.New's sqlite migration -- is ever reached. See
-// cmd/quiver's daemon race test for the full end-to-end reproduction; this
-// pins the seam PrepareGateway itself is responsible for.
-func TestPrepareGateway_DaemonAlreadyRunning_ReturnsErrorWithoutBindingASecondListener(t *testing.T) {
-	f, err := os.CreateTemp("", "qv-internal-prepare-*.sock")
-	require.NoError(t, err)
-	sockPath := f.Name()
-	require.NoError(t, f.Close())
-	require.NoError(t, os.Remove(sockPath))
-	t.Cleanup(func() { _ = os.Remove(sockPath) })
+func TestPrepareGateway_DaemonAlreadyRunning_ReturnsErrorWithoutBindingASecondListener(
+	t *testing.T,
+) {
+	sockPath := shortSocketPath(t)
 
 	winner, _, err := PrepareGateway("unix://" + sockPath)
 	require.NoError(t, err)
@@ -378,13 +375,23 @@ func TestNew_ConsoleLogs_ServeTheDaemonsOwnRecords(
 		_ = c.Shutdown()
 	})
 	slog.Info("console ring probe", "component", "internal-test")
-	srv := httptest.NewServer(c.API)
+	served := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(
+		w http.ResponseWriter,
+		r *http.Request,
+	) {
+		defer close(served)
+		c.API.ServeHTTP(w, r)
+	}))
 	defer srv.Close()
 	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v0/console/logs"
 	conn, resp, err := websocket.DefaultDialer.Dial(url, nil)
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
-	defer conn.Close()
+	defer func() {
+		_ = conn.Close()
+		<-served
+	}()
 
 	var frame map[string]any
 	for frame == nil || frame["msg"] != "console ring probe" {
@@ -392,4 +399,330 @@ func TestNew_ConsoleLogs_ServeTheDaemonsOwnRecords(
 		require.NotEqual(t, "ready", frame["type"], "the probe must be replayed before ready")
 	}
 	assert.Equal(t, "internal-test", frame["component"])
+}
+
+func shortSocketPath(
+	t *testing.T,
+) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "qv-")
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(dir)) })
+	return filepath.Join(dir, "s")
+}
+
+const (
+	preparing = `{"status":"starting","reason":"its data is being prepared","started_by":"0f8b"}`
+	leave     = "POST /v0/system/shutdown HTTP/1.1\r\nHost: quiver\r\nContent-Length: 0\r\n\r\n"
+)
+
+type started struct {
+	folder  string
+	dial    func(ctx context.Context) (net.Conn, error)
+	asked   <-chan struct{}
+	stop    func()
+	release func()
+	ended   chan error
+}
+
+func startOn(
+	t *testing.T,
+	host string,
+	folder string,
+) *started {
+	t.Helper()
+	before := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(before) })
+	lender, scheme, err := PrepareGateway(host)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = lender.Close() })
+	ctx, stop := context.WithCancel(t.Context())
+	s := &started{folder: folder, asked: ctx.Done(), stop: stop, ended: make(chan error, 1)}
+	s.dial = func(ctx context.Context) (net.Conn, error) {
+		if scheme == remote {
+			return (&net.Dialer{}).DialContext(ctx, "tcp", lender.Addr().String())
+		}
+		return gateway.Dial(ctx, lender.Addr().String())
+	}
+	over := make(chan struct{})
+	t.Cleanup(func() {
+		stop()
+		<-over
+	})
+	go func() {
+		defer close(over)
+		c, err := New(ctx, "v0.0.0-test", "test-build", WithHomeDir(folder), WithStop(stop), WithStartedBy("0f8b"), WithGateway(lender, scheme))
+		if err == nil {
+			err = c.Start(ctx, host)
+		}
+		s.ended <- err
+	}()
+	return s
+}
+
+func startHeldUp(
+	t *testing.T,
+) *started {
+	t.Helper()
+	folder := t.TempDir()
+	release := holdData(t, folder)
+	s := startOn(t, localHost(t), folder)
+	s.release = release
+	return s
+}
+
+func localHost(
+	t *testing.T,
+) string {
+	t.Helper()
+	folder, err := os.MkdirTemp("", "qi")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(folder) })
+	return "unix://" + filepath.Join(folder, "q.sock")
+}
+
+func openData(
+	t *testing.T,
+	folder string,
+) *gorm.DB {
+	t.Helper()
+	events, err := paths.EventsAt(folder)
+	require.NoError(t, err)
+	db, err := gorm.Open(sqlite.Open(filepath.Join(events, "arrow.db")), &gorm.Config{})
+	require.NoError(t, err)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	pool.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = pool.Close() })
+	return db
+}
+
+func holdData(
+	t *testing.T,
+	folder string,
+) func() {
+	t.Helper()
+	db := openData(t, folder)
+	require.NoError(t, db.Exec("BEGIN EXCLUSIVE").Error)
+	return func() { require.NoError(t, db.Exec("ROLLBACK").Error) }
+}
+
+func (s *started) ask(
+	t *testing.T,
+	method string,
+	path string,
+) (int, string) {
+	t.Helper()
+	client := &http.Client{Transport: &http.Transport{
+		DisableKeepAlives: true,
+		DialContext:       func(ctx context.Context, _, _ string) (net.Conn, error) { return s.dial(ctx) },
+	}}
+	request, err := http.NewRequestWithContext(t.Context(), method, "http://quiver"+path, nil)
+	require.NoError(t, err)
+	response, err := client.Do(request)
+	require.NoError(t, err)
+	defer func() { _ = response.Body.Close() }()
+	body, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	return response.StatusCode, string(body)
+}
+
+func (s *started) untilHeld(
+	t *testing.T,
+) (int, string) {
+	t.Helper()
+	for {
+		status, body := s.ask(t, http.MethodGet, "/v0/health")
+		if strings.Contains(body, homeIsHeld) {
+			return status, body
+		}
+	}
+}
+
+func (s *started) untilReady(
+	t *testing.T,
+) string {
+	t.Helper()
+	for {
+		status, body := s.ask(t, http.MethodGet, "/v0/health")
+		if status == http.StatusOK {
+			return body
+		}
+	}
+}
+
+func (s *started) untilPreparing(
+	t *testing.T,
+) {
+	t.Helper()
+	events, err := paths.EventsAt(s.folder)
+	require.NoError(t, err)
+	for {
+		_, _ = s.ask(t, http.MethodGet, "/v0/health")
+		if _, err := os.Stat(filepath.Join(events, "netbridge.db")); err == nil {
+			return
+		}
+	}
+}
+
+func (s *started) hasTable(
+	t *testing.T,
+	name string,
+) bool {
+	t.Helper()
+	return openData(t, s.folder).Migrator().HasTable(name)
+}
+
+func TestStart_TheDataIsBeingPrepared_SaysSoUntilItServes(
+	t *testing.T,
+) {
+	s := startHeldUp(t)
+
+	status, body := s.ask(t, http.MethodGet, "/v0/health")
+	refused, sentence := s.ask(t, http.MethodGet, "/v0/runtime")
+	s.release()
+
+	assert.Equal(t, http.StatusServiceUnavailable, status)
+	assert.JSONEq(t, preparing, body)
+	assert.Equal(t, http.StatusServiceUnavailable, refused)
+	assert.Contains(t, sentence, "Core is starting: its data is being prepared")
+	assert.JSONEq(t, `{"status":"ok","started_by":"0f8b"}`, s.untilReady(t))
+	asked, _ := s.ask(t, http.MethodPost, "/v0/system/shutdown")
+	assert.Equal(t, http.StatusOK, asked)
+	assert.NoError(t, <-s.ended)
+}
+
+func TestStart_AskedToStopWhilePreparing_FinishesThatAndLeaves(
+	t *testing.T,
+) {
+	s := startHeldUp(t)
+	s.untilPreparing(t)
+
+	status, body := s.ask(t, http.MethodPost, "/v0/system/shutdown")
+	still, _ := s.ask(t, http.MethodGet, "/v0/health")
+	s.release()
+
+	assert.Equal(t, http.StatusOK, status)
+	assert.Contains(t, body, `"started_by":"0f8b"`)
+	assert.Equal(t, http.StatusServiceUnavailable, still, "it goes on until its data is safe")
+	require.NoError(t, <-s.ended)
+	assert.True(t, s.hasTable(t, "events"))
+}
+
+func TestStart_TheSenderHangsUpAtOnce_IsStoppedAllTheSame(
+	t *testing.T,
+) {
+	s := startHeldUp(t)
+	s.untilPreparing(t)
+
+	conn, err := s.dial(t.Context())
+	require.NoError(t, err)
+	_, err = io.WriteString(conn, leave)
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+	<-s.asked
+	s.release()
+
+	require.NoError(t, <-s.ended)
+	assert.True(t, s.hasTable(t, "events"))
+}
+
+func TestNew_AskedToStopBeforeItsDataIsTouched_LeavesItAlone(
+	t *testing.T,
+) {
+	before := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(before) })
+	folder := t.TempDir()
+	over, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, err := New(over, "v0.0.0-test", "test-build", WithHomeDir(folder))
+
+	require.ErrorIs(t, err, context.Canceled)
+	events, err := paths.EventsAt(folder)
+	require.NoError(t, err)
+	assert.NoFileExists(t, filepath.Join(events, "arrow.db"))
+}
+
+func TestStart_OverTheNetwork_WhoStartedItIsNotSaid(
+	t *testing.T,
+) {
+	folder := t.TempDir()
+	release := holdData(t, folder)
+	s := startOn(t, "tcp://127.0.0.1:0", folder)
+
+	_, starting := s.ask(t, http.MethodGet, "/v0/health")
+	release()
+	ready := s.untilReady(t)
+
+	assert.JSONEq(t, `{"status":"starting","reason":"its data is being prepared"}`, starting)
+	assert.JSONEq(t, `{"status":"ok"}`, ready)
+}
+
+func TestNew_SecondCoreInTheSameFolder_WaitsForTheFirstOne(
+	t *testing.T,
+) {
+	before := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(before) })
+	folder := t.TempDir()
+	first, err := New(t.Context(), "v0.0.0-test", "test-build", WithHomeDir(folder))
+	require.NoError(t, err)
+	over, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, refused := New(over, "v0.0.0-test", "test-build", WithHomeDir(folder))
+	require.NoError(t, first.Shutdown())
+	second, err := New(t.Context(), "v0.0.0-test", "test-build", WithHomeDir(folder))
+
+	require.NoError(t, err)
+	require.NoError(t, second.Shutdown())
+	require.ErrorIs(t, refused, ErrHomeInUse)
+	assert.ErrorContains(t, refused, folder)
+}
+
+func holdFolder(
+	t *testing.T,
+) string {
+	t.Helper()
+	before := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(before) })
+	folder := t.TempDir()
+	store, err := paths.StoreAt(folder)
+	require.NoError(t, err)
+	held, err := filelock.TryHold(filepath.Join(store, paths.HomeLock))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = held.Close() })
+	return folder
+}
+
+func TestNew_WaitingForItsHome_SaysThatItIsStarting(
+	t *testing.T,
+) {
+	s := startOn(t, "tcp://127.0.0.1:0", holdFolder(t))
+
+	status, body := s.untilHeld(t)
+	other, sentence := s.ask(t, http.MethodGet, "/v0/runtime")
+	refused, _ := s.ask(t, http.MethodPost, "/v0/system/shutdown")
+
+	assert.Equal(t, http.StatusServiceUnavailable, status)
+	assert.JSONEq(t, `{"status":"starting","reason":"another Core still uses this folder"}`, body)
+	assert.Equal(t, http.StatusServiceUnavailable, other)
+	assert.Contains(t, sentence, "Core is starting: another Core still uses this folder")
+	assert.Equal(t, http.StatusServiceUnavailable, refused, "nobody is paired yet, so nobody ends it over the network")
+	s.stop()
+	assert.ErrorIs(t, <-s.ended, ErrHomeInUse)
+}
+
+func TestNew_WaitingForItsHome_IsEndedByAShutdown(
+	t *testing.T,
+) {
+	s := startOn(t, localHost(t), holdFolder(t))
+
+	_, _ = s.untilHeld(t)
+	status, body := s.ask(t, http.MethodPost, "/v0/system/shutdown")
+
+	assert.Equal(t, http.StatusOK, status)
+	assert.Contains(t, body, `"pid":`+strconv.Itoa(os.Getpid()))
+	assert.Contains(t, body, `"started_by":"0f8b"`)
+	assert.ErrorIs(t, <-s.ended, ErrHomeInUse)
 }

@@ -50,7 +50,7 @@ Each repository owns exactly one Asynx aggregate (or in `Graph`'s case, a derive
 
 ### 2.1 Arrow repository
 
-Public methods (selected): `Add`, `AddDependency`, `Adopt`, `AdoptInstalled`, `Remove`, `Forget`, `Get`, `Exists`, `List`, `GetDetail`, `GetManifest`, `ResolveManifest`, `ResolveFoundManifest`, `ResolveCatalogued`, `Search`, `CheckAvailable`, `CheckVersionNow`, `TargetUnmoved`, `RefreshToTarget`, `Advance`, `ValidateManifest`, `MarkInstalled`, `MarkUninstalled`, `MarkLastUsed`, `ListChannels`, `Shutdown`, plus the `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks.
+Public methods (selected): `Add`, `AddDependency`, `Adopt`, `AdoptInstalled`, `Remove`, `Forget`, `Get`, `Exists`, `List`, `GetDetail`, `GetManifest`, `ResolveManifest`, `ResolveFoundManifest`, `ResolveCatalogued`, `Search`, `CheckAvailable`, `CheckVersionNow`, `TargetUnmoved`, `RefreshToTarget`, `Advance`, `ValidateManifest`, `MarkInstalled`, `MarkUninstalled`, `MarkLastUsed`, `MeasureUsage`, `ListChannels`, `Shutdown`, plus the `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks.
 
 Commands sent (one file each in `internal/commands/`; see [commands.md](commands.md)):
 
@@ -88,6 +88,8 @@ Four methods watch the versions of installed rows:
 - **`HoldBadgeWhile`** registers when a check must leave a row's runtime badge alone. While an update settles, the row still names the target it is about to stamp, and the update re-derives the badge itself once its commit landed.
 
 `CheckAvailable` answers nil when the row is current. `MarkUserInstalled` does nothing when the row already is user-installed; it is what keeps the orphan clean-up of a parent's uninstall away from an arrow somebody asked for. `OnArrowUpdated` hands over the whole arrow, so the dependency graph can be synced without reading it again.
+
+`MeasureUsage` finds the row, refuses one nothing is installed from and answers with `vault.Usage`; it stores nothing. The stored number is counted by the same method when an install, an update or an adoption is recorded, and saved in that record. So an install ends after its count, and an update settles after it (see [commands.md](commands.md)).
 
 ### 2.2 Runtime repository
 
@@ -224,6 +226,7 @@ Read/write surface over the catalog. Composes `arrow` + `graph` + `runtime` repo
 | `List(ctx, userInstalled)` | `arrow.List` → `runtime.GetState` per version | Hydrates each version's `State` from the runtime aggregate. Each entry also says which platforms its targets cover, sorted, and the stars its row holds. | — |
 | `Get(ctx, ns)` | `arrow.Get` | Bare metadata fetch of the row `ns` names: exactly that identity when it carries a ref (another row of the same repository is never substituted), the preferred row when it has none. | `ErrNotFound`. |
 | `GetDetail(ctx, ns)` | `arrow.GetDetail` → `runtime.GetRuntime` | Merges runtime state, active execution, last return into the detail view. | `ErrNotFound`. |
+| `MeasureUsage(ctx, ns)` | `arrow.MeasureUsage` | Counts the arrow's folder now. Stores nothing. | `ErrNotFound`, `ErrStateViolation` when nothing is installed. |
 | `GetManifest(ctx, ns)` | `arrow.ResolveManifest` | Returns the manifest as its author wrote it; a refless namespace resolves to the catalogued row, or the way an add would when uncatalogued. | `ErrNotFound`, `ErrFetchFailed`. |
 | `HasDependents(ctx, ns, excludeNs)` | `graph.HasDependents` | Direct passthrough. | — |
 | `Seed(ctx, ns, data)` | `arrow.Adopt` | Adopts the posted manifest as a pin of `ns`'s own ref (`Resolved{Ref: ns.Ref()}`, no commit). Seeding the same identity again replaces its manifest. | `ErrInvalidNamespace`, `ErrInvalidManifest`. |
@@ -297,11 +300,15 @@ The assembler builds the variable map in six priority layers (later layers win):
 | 1 | Built-ins | `INSTALL_PATH` and `WORKDIR` from `vault.WorkDir(ns)`; `ARROW_NAMESPACE` from the namespace; `REF` from the target ref during `_update`, else `Resolved.Ref`, else the namespace ref; `PLATFORM` from the configured `domain.OS`. |
 | 2 | Dep built-ins + named exports | For each `Tool` and `Service` edge in the OS target: `<dep>.INSTALL_PATH` from `vault.WorkDir(depNs)`, plus every entry in the dep target's `Exports` map (relative paths anchored to the dep's `INSTALL_PATH`). |
 | 3 | Manifest defaults | `arrow.Variables[].Default`. |
-| 4 | Netbridge ports | `netbridge.Allocate(ns, protocol, default)` per `arrow.Netbridge` entry the previous execution did not already run with; the allocated port number is stored as a string under the port name. A held port (present in the previous execution's stored variables) is not allocated again. Required ports abort the assembly on failure; optional ports are skipped. `runtime.Forget` releases them with `DeallocateByOwner`. |
+| 4 | Netbridge ports | `netbridge.Allocate(ns, protocol, default)` per `arrow.Netbridge` entry that the steps of the method use and the arrow does not hold yet; the allocated port number is stored as a string under the port name. A held port (present in the variables of the previous execution or of the running one) is not allocated again. It is asked for last, after everything else that can refuse the run, but keeps this place in the order of values. Required ports abort the assembly on failure; optional ports are skipped. `runtime.Forget` releases them with `DeallocateByOwner`. |
 | 5 | Stored vars | `runtime.LastReturn.Variables` from the previous execution — never a built-in or a dependency's `<namespace>.<name>` value, which are computed for each run, and never a declared variable without a default. |
 | 6 | User overrides | `userVars` passed by the API caller. |
 
-After all layers merge, `variables.go` enforces that every manifest variable without a `Default` has been resolved by some later layer; otherwise it returns `ErrMissingVariable`.
+`variables.go` enforces that every manifest variable without a `Default` that the steps of the method use has been resolved by some later layer; otherwise it returns `ErrMissingVariable`. The scope is the method and not the arrow: an uninstall is not asked for the asset URL only an install reads.
+
+What the steps use is `ReferencedVariables` (`references.go`): the `${NAME}` references in a `run` command, in the folder its `ui` serves (`static`), in the `url`, `to` and `checksum` of a `fetch` and in the `from` and `to` of an `extract` or `portable`, each in the text for every platform. The checksum counts because a download is refused when its checksum is empty. There is no other way in: the wizard replaces references once, so a `${NAME}` inside the default of a variable or inside a dependency's export stays text, and Quiver adds no variable to the environment of a process.
+
+A row that doesn't allow the method now is refused with `ErrStateViolation` after that check and before a port is asked for; the `Begin*` command checks it again when it is saved.
 
 The resolved map is attached to the `Begin*` command and flows through to the wizard via the runtime aggregate's `Execution.Variables`.
 

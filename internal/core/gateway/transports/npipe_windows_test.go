@@ -5,6 +5,8 @@ package transports_test
 import (
 	"context"
 	"fmt"
+	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -84,4 +86,62 @@ func TestDialPipe_MissingPipeErrors(t *testing.T) {
 	_, err := transports.DialPipe(ctx, pipePath(t))
 
 	assert.Error(t, err)
+}
+
+func TestNPipe_Close_WhileClientsComeAndLeave_Ends(
+	t *testing.T,
+) {
+	for range 100 {
+		closeAmongClients(t)
+	}
+}
+
+func closeAmongClients(
+	t *testing.T,
+) {
+	t.Helper()
+	path := pipePath(t)
+	ln, err := transports.NewNPipe(path).Listen()
+	require.NoError(t, err)
+	ctx, leave := context.WithCancel(t.Context())
+	came := make(chan struct{}, 1)
+	var others sync.WaitGroup
+	others.Go(func() { acceptAll(ln, came) })
+	for range 4 {
+		others.Go(func() { comeAndLeave(ctx, path) })
+	}
+	<-came
+
+	require.NoError(t, ln.Close())
+	require.NoError(t, ln.Close())
+
+	leave()
+	others.Wait()
+}
+
+func acceptAll(
+	ln net.Listener,
+	came chan<- struct{},
+) {
+	conn, err := ln.Accept()
+	for err == nil {
+		_ = conn.Close()
+		select {
+		case came <- struct{}{}:
+		default:
+		}
+		conn, err = ln.Accept()
+	}
+}
+
+func comeAndLeave(
+	ctx context.Context,
+	path string,
+) {
+	for ctx.Err() == nil {
+		conn, err := transports.DialPipe(ctx, path)
+		if err == nil {
+			_ = conn.Close()
+		}
+	}
 }
