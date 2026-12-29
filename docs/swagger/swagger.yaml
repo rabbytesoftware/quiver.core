@@ -510,6 +510,8 @@ definitions:
         $ref: '#/definitions/dto.RunRecordDTO'
       last_return:
         $ref: '#/definitions/dto.ReturnDTO'
+      last_side_return:
+        $ref: '#/definitions/dto.ReturnDTO'
       namespace:
         type: string
       settling:
@@ -518,6 +520,8 @@ definitions:
           moment after its steps ended and before its row advanced. Only REST
           reads set it; streamed runtime events omit it.
         type: boolean
+      side_run:
+        $ref: '#/definitions/dto.RunRecordDTO'
       state:
         type: string
     type: object

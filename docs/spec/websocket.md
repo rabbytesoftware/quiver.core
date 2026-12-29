@@ -99,7 +99,7 @@ The filter compares with `ExactMatch` against `strconv.FormatBool(a.UserInstalle
 
 Pushes an `ArrowRuntimeDTO` on every transition or progress tick of an arrow's lifecycle. This is the high-frequency channel — `runtime.step_advanced` fires as often as the wizard advances steps.
 
-**Triggers:** `runtime.begun.*`, `runtime.ended.*`, `runtime.recovered.*`, `runtime.detached.*`, `runtime.pid_recorded.*`, `runtime.outdated.*`, `runtime.outdated_cleared.*`, `runtime.step_advanced.*`.
+**Triggers:** `runtime.begun.*`, `runtime.ended.*`, `runtime.recovered.*`, `runtime.detached.*`, `runtime.pid_recorded.*`, `runtime.outdated.*`, `runtime.outdated_cleared.*`, `runtime.step_advanced.*`, `runtime.side_begun.*`, `runtime.side_advanced.*`, `runtime.side_ended.*`.
 
 ```json
 { "namespace": "github.com/user/cs2", "state": "running",
@@ -183,6 +183,10 @@ Clients should branch on `event` first. For `"upserted"`, upsert the payload int
 | State | `state` | `string` | One of: `absent`, `installing`, `updating`, `ready`, `running`, `stopping`, `draining`, `detached`, `uninstalling`, `removed`, `outdated` (see [domain.md § ArrowState](domain.md#3-arrowstate-and-the-runtime-state-machine)). |
 | ActiveRun | `active_run` | `RunRecordDTO \| null` | `omitempty` — `null` when no execution is in progress. |
 | LastReturn | `last_return` | `ReturnDTO \| null` | `omitempty` — `null` when no execution has completed yet. |
+| SideRun | `side_run` | `RunRecordDTO \| null` | `omitempty` — the method that runs beside the running arrow. |
+| LastSideReturn | `last_side_return` | `ReturnDTO \| null` | `omitempty` — how the last of those ended. |
+
+A client that waits for the end of a run it starts reads `last_return` and `last_side_return` before it starts it. The stream may bring them again, and a return with the same `execution_id` belongs to an earlier run, also of the same method.
 
 `settling` (an update that has not committed yet) is a REST-only field of `GET /v0/runtime[/{ns}]`: WebSocket events do not carry it, so idle decisions must use the REST runtime read ([http-api.md](http-api.md)).
 
@@ -202,7 +206,7 @@ Clients should branch on `event` first. For `"upserted"`, upsert the payload int
 |---|---|---|---|
 | ExecutionID | `execution_id` | `string` | `omitempty` — the run this return ended. Two returns of one method are the same run exactly when their IDs match; empty for a return recorded before returns carried one. A client waiting for the run it just started compares against the return it read before starting it. |
 | Method | `method` | `string` | Method that completed. |
-| Outcome | `outcome` | `string` | `success`, `failed`, `cancelled`. |
+| Outcome | `outcome` | `string` | `success`, `failed`, `cancelled`, or `unknown` for a process Core couldn't see the end of. |
 | Variables | `variables` | `map[string]string` | `omitempty`. |
 | Steps | `steps` | `StepProgressDTO[]` | `omitempty` — final step states. |
 
@@ -262,6 +266,7 @@ The broadcast is gated on the read-model write — if it fails, no broadcast fir
 | `runtime.outdated.*` | `OnRuntimeOutdated` | `ArrowRuntimeDTO` |
 | `runtime.outdated_cleared.*` | `OnRuntimeOutdatedCleared` | `ArrowRuntimeDTO` |
 | `runtime.step_advanced.*` | `OnRuntimeStepAdvanced` | `ArrowRuntimeDTO` |
+| `runtime.side_begun.*`, `runtime.side_advanced.*`, `runtime.side_ended.*` | `OnSideChanged` | `ArrowRuntimeDTO` |
 
 `runtime.step_advanced` is the highest-frequency event — fires twice per wizard step (pending → running, running → completed/failed).
 

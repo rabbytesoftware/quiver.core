@@ -2904,12 +2904,18 @@
                 "last_return": {
                     "$ref": "#/definitions/dto.ReturnDTO"
                 },
+                "last_side_return": {
+                    "$ref": "#/definitions/dto.ReturnDTO"
+                },
                 "namespace": {
                     "type": "string"
                 },
                 "settling": {
                     "description": "Settling is true while an update has not committed yet, including the\nmoment after its steps ended and before its row advanced. Only REST\nreads set it; streamed runtime events omit it.",
                     "type": "boolean"
+                },
+                "side_run": {
+                    "$ref": "#/definitions/dto.RunRecordDTO"
                 },
                 "state": {
                     "type": "string"
