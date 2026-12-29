@@ -256,3 +256,35 @@ func TestJobHandler_WithoutDiscoveryReturns503(t *testing.T) {
 
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 }
+
+func TestDiscover_Extensions(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name   string
+		body   string
+		err    error
+		status int
+		want   discovery.ExtensionQuery
+	}{
+		{
+			name: "of one arrow", body: `{"q":" dark ","extends":"github.com/char2cs/crowbar","type":"theme"}`, status: http.StatusAccepted,
+			want: discovery.ExtensionQuery{Text: "dark", Parent: "github.com/char2cs/crowbar", Type: "theme"},
+		},
+		{name: "a type of nothing", body: `{"q":"dark","type":"theme"}`, status: http.StatusBadRequest},
+		{
+			name: "of something else", body: `{"q":"dark","extends":"crowbar"}`, err: apperrors.ErrInvalidNamespace, status: http.StatusBadRequest,
+			want: discovery.ExtensionQuery{Text: "dark", Parent: "crowbar"},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			disc := &mocks.DiscoveryService{StartErr: tc.err}
+
+			w := post(disc, tc.body)
+
+			assert.Equal(t, tc.status, w.Code)
+			assert.Equal(t, tc.want, disc.Extensions())
+		})
+	}
+}

@@ -20,24 +20,18 @@ const defaultFetchConcurrency = 8
 
 // Discovery searches git hosts for arrows and verifies what it finds.
 type Discovery interface {
-	// Discover streams every verified arrow to emit as it verifies, rather
-	// than collecting and returning them. The Outcome summarises the pass,
-	// including which providers failed and why; a provider failing is
-	// reported there, not returned as an error.
 	Discover(
 		ctx context.Context,
 		text string,
 		emit func(Result),
 	) (Outcome, error)
 
-	// Browse streams the best repositories of req's sources without any query
-	// text, reusing the verification, indexing and concurrency of Discover.
-	// Candidates the vault already holds are emitted without a host request and
-	// candidates it knows to hold nothing installable are dropped; at most
-	// req.Budget others are resolved, and none is dispatched once req.Want
-	// results are in hand. Outcome.Order lists the surviving
-	// candidates in search order, which is the ranking and which the emitted
-	// results, arriving as they verify, do not preserve.
+	DiscoverExtensions(
+		ctx context.Context,
+		q ExtensionQuery,
+		emit func(Result),
+	) (Outcome, error)
+
 	Browse(
 		ctx context.Context,
 		req BrowseRequest,
@@ -52,16 +46,18 @@ type KnownFn func(
 	ns domain.Namespace,
 ) (bool, error)
 
-// Config holds the values read once at construction: the discovery markers, how
-// many candidates to take from each provider, and how many manifest fetches may
-// run at once. The fetch bound is politeness and local resource use, not a rate
-// limit — manifests come off the raw CDN, not the metered search API.
 type Config struct {
 	Topics           []string
 	PerProviderLimit int
 	FetchConcurrency int
 	Unmarked         UnmarkedConfig
+	Library          LibraryFn
 }
+
+type LibraryFn func(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domain.Arrow, error)
 
 type UnmarkedConfig struct {
 	MinStars   int
@@ -78,6 +74,7 @@ type discovery struct {
 	limit       int
 	concurrency int
 	unmarked    UnmarkedConfig
+	library     LibraryFn
 }
 
 // New builds the pipeline. known may be nil, in which case nothing is ever
@@ -111,6 +108,7 @@ func New(
 		limit:       cfg.PerProviderLimit,
 		concurrency: concurrency,
 		unmarked:    cfg.Unmarked,
+		library:     cfg.Library,
 	}, nil
 }
 

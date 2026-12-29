@@ -418,6 +418,12 @@ wrote, before names are filled in. A value of another arrow (`${namespace.NAME}`
 of a `*`, because that arrow decides what it holds. A text can't name one either
 (`foreign_value`).
 
+**Being found.** An extension sets the repository topic `quiver-ext-<name>`, where the name is the
+last part of the extended arrow's namespace in lower case, with everything but letters, digits and
+hyphens turned into a hyphen, cut at 39 characters. The topic only makes it a candidate: its
+manifest is read, and it is shown when it extends exactly that arrow and fits. With the topic
+`quiver-arrow` as well, it is also in the general search.
+
 **When an extension is compared.** Core compares an extension with the versions of the extended
 arrow in the library, for the platform it runs on: when the extension is added, also as a
 dependency or as already installed, and when an update or a new read brings its row another

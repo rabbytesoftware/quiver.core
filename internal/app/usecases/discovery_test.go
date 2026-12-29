@@ -25,7 +25,17 @@ type discoverFn func(
 ) (discovery.Outcome, error)
 
 type stubPipeline struct {
-	fn discoverFn
+	fn         discoverFn
+	extensions chan discovery.ExtensionQuery
+}
+
+func (s *stubPipeline) DiscoverExtensions(
+	_ context.Context,
+	q discovery.ExtensionQuery,
+	_ func(discovery.Result),
+) (discovery.Outcome, error) {
+	s.extensions <- q
+	return discovery.Outcome{}, nil
 }
 
 func (s *stubPipeline) Discover(
@@ -506,4 +516,28 @@ func TestDiscovery_ConcurrentStartsAreRaceFree(t *testing.T) {
 		waitCompleted(t, uc, id)
 	}
 	assert.Len(t, unique, starts)
+}
+
+func TestDiscoveryUsecase_StartExtensions(
+	t *testing.T,
+) {
+	pipeline := &stubPipeline{extensions: make(chan discovery.ExtensionQuery, 1)}
+	uc := NewDiscoveryUsecase(pipeline)
+
+	job, err := uc.StartExtensions(context.Background(), discovery.ExtensionQuery{Text: " dark ", Parent: "github.com/char2cs/crowbar", Type: "theme"})
+
+	require.NoError(t, err)
+	assert.Equal(t, "dark", job.Query)
+	assert.Equal(t, discovery.ExtensionQuery{Text: "dark", Parent: "github.com/char2cs/crowbar", Type: "theme"}, <-pipeline.extensions)
+}
+
+func TestDiscoveryUsecase_StartExtensions_NotOneArrow(
+	t *testing.T,
+) {
+	uc := NewDiscoveryUsecase(&stubPipeline{})
+	for _, parent := range []domain.Namespace{"crowbar", "github.com/char2cs/crowbar@stable", "github.com/char2cs/*"} {
+		_, err := uc.StartExtensions(context.Background(), discovery.ExtensionQuery{Text: "dark", Parent: parent})
+
+		assert.ErrorIs(t, err, apperrors.ErrInvalidNamespace, parent)
+	}
 }

@@ -226,6 +226,7 @@ func newDiscovery(
 			MinStars:   search.Unmarked.MinStars,
 			ProbeLimit: search.Unmarked.ProbeLimit,
 		},
+		Library: cat.ListRepository,
 	})
 }
 

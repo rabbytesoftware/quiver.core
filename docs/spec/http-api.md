@@ -362,8 +362,12 @@ Registered from `internal/api/v0/endpoints/search/routes.go`.
 | Method | Path | Summary |
 |---|---|---|
 | GET | `/search?q=&limit=&os=` | Offline search over the catalog and the vault index ("Lane A") |
-| POST | `/search/discover` | Start a network discovery pass; **202** with a job id |
+| POST | `/search/discover` | Start a network discovery pass; **202** with a job id. Body `{"q", "extends", "type"}` |
 | GET | `/search/discover/{job}` | Job summary; with `Upgrade: websocket`, the result stream ([websocket.md § 3.4](websocket.md)) |
+
+**Extensions of one arrow.** `extends` (an arrow's namespace without a version) and `type` (one of its types) are optional fields of the body of `POST /search/discover`. The pass then asks the hosts for one topic, `quiver-ext-<name>` ([manifests/v0/arrow.md §3.4](manifests/v0/arrow.md)), instead of the general ones. A candidate is streamed when its manifest extends exactly that arrow, with that type, and a version of the arrow in the library accepts it; every other one counts as skipped. Without a version in the library nothing is compared. An `extends` that isn't one namespace without a version is 400 with `invalid_namespace`, and `type` without `extends` is 400. `GET /search` doesn't know these fields.
+
+**What an arrow extends and accepts.** The arrow list, the arrow detail and search results carry `extends` and `extension_type` on an extension, and `accepts` on an arrow that takes extensions: `[{key, label, plural}]` in the manifest's order. The list and the detail also have `parent` on an installed extension: the row it is installed in. Each is omitted on every other arrow. Results of the offline search have them only for arrows of the library.
 
 **Matching (Lane A, vault lane).** The query is split on whitespace. A vault row matches when every token appears, case-insensitively, as a substring of the arrow's namespace (so the owner and repository name count), name, description, or one of its tags. Trigram FTS only ranks the matches (name above tags above description, then stars); rows it cannot score rank after those it can. This is why a one- or two-character query, a multi-word query, or an arrow whose only match is its repository name is found, and why an arrow a discovery pass indexed is found again by the query that discovered it. The catalog lane still uses a single trigram phrase over name, description and tags.
 
