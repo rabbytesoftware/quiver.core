@@ -145,7 +145,7 @@ metadata:                    # required (name is mandatory)
   tags:                      # optional — free-form strings for store discovery
     - string
   generator:                 # optional — written by Quiver on synthesized manifests, see §3.2
-    name: string             # required within generator — heuristics id, e.g. fletcher/1
+    name: string             # required within generator — heuristics id, e.g. fletcher/2
     confidence: string       # required within generator — high | medium | low
     warnings: [string]       # optional
     platforms:               # optional — os/arch: {confidence, warnings}
@@ -308,7 +308,7 @@ manifest re-parsed from the vault cache keeps its origin and confidence.
 
 | Field | Required | Meaning |
 |-------|----------|---------|
-| `name` | yes | Heuristics identifier that produced the manifest (`fletcher/1`). |
+| `name` | yes | Heuristics identifier that produced the manifest (`fletcher/2`). |
 | `confidence` | yes | `high`, `medium` or `low` (schema enum). Fletcher refuses a `low` build instead of emitting it. |
 | `warnings` | no | Why confidence is not `high`: `assumed_arch`, `emulated`, `windows_exe_unverified`, `name_mismatch`, `unpinned_rolling_tag`. |
 | `platforms` | no | For each platform, by its `os/arch` name: its own `confidence` (required, same enum) and its own `warnings` (`assumed_arch`, `emulated`, `windows_exe_unverified`). |
@@ -633,7 +633,12 @@ tools:
 ### 7.2 `services:` — runtime service dependencies
 
 `services:` lists service Arrows that must be running alongside this Arrow during execution.
-Declaring an Arrow in `services:` implies install-time installation as well. The same
+Declaring an Arrow in `services:` implies install-time installation as well, but installing
+or updating starts none of them. They are started in dependency order before this Arrow's
+`execute:` begins, each time it runs, and stopped when its run is over and no other running
+Arrow needs them. Custom methods start no services, but their end stops unneeded ones too.
+Nothing waits for a service to be ready to serve. If a service can't be started, this Arrow
+isn't either. The same
 namespace must not appear in both `tools:` and `services:` within the same target —
 `ToolsServicesRule` raises `tools_services_overlap`.
 

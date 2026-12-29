@@ -290,3 +290,16 @@ func TestNotARelease_IsAMissingManifest(
 		t.Fatalf("expected the reason %v, got %v", fletcher.ReasonNotARelease, err)
 	}
 }
+
+func TestIsEarlierDraft(
+	t *testing.T,
+) {
+	drafted := func(name string) domain.Arrow {
+		return domain.Arrow{ArrowMeta: domain.ArrowMeta{Generator: &domain.ArrowGenerator{Name: name}}}
+	}
+
+	assert.True(t, fletcher.IsEarlierDraft(drafted("fletcher/1")))
+	assert.False(t, fletcher.IsEarlierDraft(drafted("fletcher/2")))
+	assert.False(t, fletcher.IsEarlierDraft(drafted("other/1")))
+	assert.False(t, fletcher.IsEarlierDraft(domain.Arrow{}))
+}

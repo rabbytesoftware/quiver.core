@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/fletcher/internal/readme/internal/title"
 )
 
 func splitLines(
@@ -40,6 +41,18 @@ func truncate(
 		return text
 	}
 	return string(runes[:limit])
+}
+
+func Title(
+	raw []byte,
+) string {
+	lines := splitLines([]byte(strings.NewReplacer("\r\n", "\n", "\ufeff", "").Replace(string(raw))))
+	for i, isFenced := range fenceStates(lines) {
+		if isFenced {
+			lines[i] = ""
+		}
+	}
+	return title.Of(strings.Join(lines, "\n"))
 }
 
 func Transform(
