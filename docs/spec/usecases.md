@@ -251,7 +251,7 @@ The execution lifecycle surface. Each verb rejects reserved variables and hands 
 
 | Source event | Handler | Behaviour |
 |--------------|---------|-----------|
-| `runtime.ended.*` | `lifecycle/internal/services` `StopUnneeded` | When a run is over (`_execute` ended or `_stop` succeeded), stops every service of the arrow that no other running arrow needs (§8.2). |
+| `runtime.ended.*` | `lifecycle/internal/services` `StopUnneeded` | When a run is over (`_execute` or a custom method ended, or `_stop` succeeded), stops every service of the arrow that no other running arrow needs (§8.2). |
 | `runtime.ended.*`, after it | `lifecycle/internal/deps` `OnRuntimeEnded` | Dispatches on `LastReturn.Method`: `_stop` runs the orphan auto-uninstall flow; `_uninstall` runs orphan cleanup of non-user-installed deps; `_update` closes the update bracket (`lifecycle/internal/settle` `OnUpdateEnded`): on success, and only if the target ref still stands at the target commit, `arrow.Advance` then `runtime.ReconcileVersionBadge`, detached from the handler but tracked so a graceful shutdown waits for it (`Drain`); otherwise nothing is stamped. quiver.core's own row is skipped — its relaunched build adopts its new state on boot. |
 
 ### 3.3 CollectionUsecase — `usecases/collection.go`
@@ -452,7 +452,9 @@ Installing and updating an arrow installs its services and starts none. They liv
 
 1. **Start.** `Execute` with `_execute`, and no other method, resolves the plan and starts its services in the plan's order before the arrow. One that runs already (or is `detached`) is left alone. One that is `stopping` is waited for and then started. Nothing waits for a service to be ready to serve: Quiver doesn't know that.
 2. **A service can't be started.** The arrow isn't started either, and the error names the service (`detail.namespaces`). The services started for this attempt that nobody else needs are stopped again. The same happens when the arrow itself is refused.
-3. **End.** When the run is over, by a stop, by itself or by a failure, each service in the plan that no other running arrow needs is stopped. An arrow counts while its program may live (`running`, `stopping`, `detached`), also when it needs the service through a dependency that doesn't run itself. A stop that fails leaves the services running. When it can't be told who needs a service, it goes on.
+3. **End.** When the run is over, by a stop, by itself or by a failure, or when a custom method ended, each service in the plan that no other running arrow needs is stopped. An arrow counts while its program may live (`running`, `stopping`, `detached`) and from the moment its own run begins to look at its services, also when it needs the service through a dependency that doesn't run itself. A stop that fails leaves the services running. When it can't be told who needs a service, it goes on.
+
+An arrow can be run again while the end of its last run is still being handled. So `services` remembers which arrows are starting, and one mutex makes "nobody needs it, stop it" a single step: a starting arrow finds a service either still needed or already `stopping`, and waits for the latter. The mutex is never held during that wait. The per-row bracket of updates doesn't serve here: an update holds it across network requests and its own stop, and the end of a run is handled on that arrow's ordered event queue, which must not wait for them.
 
 It makes no difference who started a service: one started by hand is stopped too when the last running arrow that needs it ends, and stays when no arrow needing it ran.
 

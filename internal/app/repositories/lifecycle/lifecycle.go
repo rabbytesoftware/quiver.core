@@ -107,13 +107,12 @@ type Graph interface {
 }
 
 type lifecycle struct {
-	arrow    Arrow
 	runtime  Runtime
-	graph    Graph
 	targets  bracket.Targets
 	commits  commits.Commits
 	settler  settle.Settler
 	deps     deps.Deps
+	services services.Services
 	updater  bracket.Updater
 	advancer bracket.Advancer
 }
@@ -129,13 +128,12 @@ func New(
 	depsRunner := deps.New(arrow, runtime, graph, targets, settler.OnUpdateEnded)
 
 	return &lifecycle{
-		arrow:    arrow,
 		runtime:  runtime,
-		graph:    graph,
 		targets:  targets,
 		commits:  inFlight,
 		settler:  settler,
 		deps:     depsRunner,
+		services: services.New(arrow, runtime, graph),
 		updater:  bracket.NewUpdater(arrow, runtime, targets, settler, depsRunner),
 		advancer: bracket.NewAdvancer(arrow, runtime, graph, targets),
 	}
@@ -164,7 +162,7 @@ func (l *lifecycle) Execute(
 	vars map[string]string,
 ) error {
 	if method == domain.MethodExecute {
-		return services.Run(ctx, l.arrow, l.runtime, l.graph, ns, vars)
+		return l.services.Run(ctx, ns, vars)
 	}
 	return l.updater.Execute(ctx, ns, method, vars)
 }
@@ -225,6 +223,6 @@ func (l *lifecycle) runtimeEnded(
 	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
 ) {
-	services.StopUnneeded(ctx, l.arrow, l.runtime, l.graph, rt)
+	l.services.StopUnneeded(ctx, rt)
 	l.deps.OnRuntimeEnded(ctx, rt)
 }

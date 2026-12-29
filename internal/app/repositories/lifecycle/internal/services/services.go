@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"sync"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
@@ -52,53 +53,101 @@ type Graph interface {
 	) ([]domain.Namespace, error)
 }
 
-func Run(
-	ctx context.Context,
+type Services interface {
+	Run(
+		ctx context.Context,
+		ns domain.Namespace,
+		vars map[string]string,
+	) error
+	StopUnneeded(
+		ctx context.Context,
+		ended domainRuntime.ArrowRuntime,
+	)
+}
+
+type services struct {
+	arrow    Arrow
+	runtime  Runtime
+	graph    Graph
+	mu       sync.Mutex
+	starting []domain.Namespace
+}
+
+func New(
 	arrow Arrow,
 	runtime Runtime,
 	graph Graph,
+) Services {
+	return &services{arrow: arrow, runtime: runtime, graph: graph}
+}
+
+func (s *services) Run(
+	ctx context.Context,
 	ns domain.Namespace,
 	vars map[string]string,
 ) error {
-	ns, err := arrow.ResolveCatalogued(ctx, ns)
+	ns, err := s.arrow.ResolveCatalogued(ctx, ns)
 	if err != nil {
 		return fmt.Errorf("execute: %w", err)
 	}
-	state, err := runtime.GetState(ctx, ns)
+	state, err := s.runtime.GetState(ctx, ns)
 	if err != nil {
 		return fmt.Errorf("execute: get state: %w", err)
 	}
 	canRun := state == domain.ArrowStateReady || state == domain.ArrowStateOutdated
 	if !canRun {
-		return runtime.BeginExecution(ctx, ns, domain.MethodExecute, vars)
+		return s.runtime.BeginExecution(ctx, ns, domain.MethodExecute, vars)
 	}
 
-	started, err := startAll(ctx, arrow, runtime, graph, ns)
-	if err == nil {
-		err = runtime.BeginExecution(ctx, ns, domain.MethodExecute, vars)
-	}
+	started, err := s.startWithServices(ctx, ns, vars)
 	if err != nil {
-		stopUnneeded(context.WithoutCancel(ctx), runtime, graph, started)
+		s.stopUnneeded(context.WithoutCancel(ctx), started)
 	}
 	return err
 }
 
-func StopUnneeded(
+func (s *services) startWithServices(
 	ctx context.Context,
-	arrow Arrow,
-	runtime Runtime,
-	graph Graph,
+	ns domain.Namespace,
+	vars map[string]string,
+) (started []domain.Namespace, err error) {
+	defer s.markStarting(ns)()
+
+	started, err = s.startAll(ctx, ns)
+	if err != nil {
+		return started, err
+	}
+	return started, s.runtime.BeginExecution(ctx, ns, domain.MethodExecute, vars)
+}
+
+func (s *services) markStarting(
+	ns domain.Namespace,
+) func() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.starting = append(s.starting, ns)
+
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		marked := slices.Index(s.starting, ns)
+		s.starting = slices.Delete(s.starting, marked, marked+1)
+	}
+}
+
+func (s *services) StopUnneeded(
+	ctx context.Context,
 	ended domainRuntime.ArrowRuntime,
 ) {
 	if !isRunOver(ended) {
 		return
 	}
-	services, err := servicesOf(ctx, arrow, graph, ended.Ref)
+	services, err := s.servicesOf(ctx, ended.Ref)
 	if err != nil {
 		slog.WarnContext(ctx, "services: what an ended run needed can't be told", "ns", ended.Ref, "err", err)
 		return
 	}
-	stopUnneeded(ctx, runtime, graph, services)
+	s.stopUnneeded(ctx, services)
 }
 
 func isRunOver(
@@ -107,27 +156,23 @@ func isRunOver(
 	if ended.LastReturn == nil || ended.State == domain.ArrowStateRunning {
 		return false
 	}
-	method := ended.LastReturn.Method
-	return method == domain.MethodStop || method == domain.MethodExecute
+	withoutServices := []string{domain.MethodInstall, domain.MethodUpdate, domain.MethodUninstall}
+	return !slices.Contains(withoutServices, ended.LastReturn.Method)
 }
 
-func servicesOf(
+func (s *services) servicesOf(
 	ctx context.Context,
-	arrow Arrow,
-	graph Graph,
 	ns domain.Namespace,
-) ([]domain.Namespace, error) {
-	plan, err := graph.Resolve(ctx, ns)
+) (services []domain.Namespace, err error) {
+	plan, err := s.graph.Resolve(ctx, ns)
 	if err != nil {
 		return nil, fmt.Errorf("resolve services: %w", err)
 	}
-
-	services := make([]domain.Namespace, 0, len(plan))
 	for _, entry := range plan {
 		if entry.Type != domain.ServiceDep {
 			continue
 		}
-		service, err := arrow.ResolveCatalogued(ctx, entry.Namespace)
+		service, err := s.arrow.ResolveCatalogued(ctx, entry.Namespace)
 		if err != nil {
 			return nil, fmt.Errorf("resolve service %s: %w", entry.Namespace, err)
 		}
@@ -136,20 +181,17 @@ func servicesOf(
 	return services, nil
 }
 
-func startAll(
+func (s *services) startAll(
 	ctx context.Context,
-	arrow Arrow,
-	runtime Runtime,
-	graph Graph,
 	ns domain.Namespace,
 ) (started []domain.Namespace, err error) {
-	services, err := servicesOf(ctx, arrow, graph, ns)
+	services, err := s.servicesOf(ctx, ns)
 	if err != nil {
 		return nil, fmt.Errorf("execute: %w", err)
 	}
 
 	for _, service := range services {
-		began, err := start(ctx, runtime, service)
+		began, err := s.start(ctx, service)
 		if err != nil {
 			return started, fmt.Errorf("execute: start service: %w", apperrors.NewAffectedArrows(err, []domain.Namespace{service}))
 		}
@@ -160,45 +202,37 @@ func startAll(
 	return started, nil
 }
 
-func start(
+func (s *services) start(
 	ctx context.Context,
-	runtime Runtime,
 	service domain.Namespace,
 ) (bool, error) {
-	state, err := stateAfterAStop(ctx, runtime, service)
-	if err != nil {
+	state, err := s.stateAfterAStop(ctx, service)
+	if err != nil || isUp(state) {
 		return false, err
 	}
-	if isUp(state) {
-		return false, nil
-	}
 
-	refused := runtime.BeginExecution(ctx, service, domain.MethodExecute, nil)
+	refused := s.runtime.BeginExecution(ctx, service, domain.MethodExecute, nil)
 	if !errors.Is(refused, apperrors.ErrStateViolation) {
 		return refused == nil, refused
 	}
-	state, err = runtime.GetState(ctx, service)
-	if err != nil {
+	state, err = s.runtime.GetState(ctx, service)
+	if err != nil || isUp(state) {
 		return false, err
-	}
-	if isUp(state) {
-		return false, nil
 	}
 	return false, apperrors.NewStateViolation("start service "+service.String(), string(state))
 }
 
-func stateAfterAStop(
+func (s *services) stateAfterAStop(
 	ctx context.Context,
-	runtime Runtime,
 	service domain.Namespace,
 ) (domain.ArrowState, error) {
-	ended, unsubscribe, err := runtime.ListenEnded(ctx, service)
+	ended, unsubscribe, err := s.runtime.ListenEnded(ctx, service)
 	if err != nil {
 		return "", fmt.Errorf("listen: %w", err)
 	}
 	defer unsubscribe()
 
-	state, err := runtime.GetState(ctx, service)
+	state, err := s.runtime.GetState(ctx, service)
 	if err != nil {
 		return "", fmt.Errorf("get state: %w", err)
 	}
@@ -219,54 +253,47 @@ func isUp(
 	return state == domain.ArrowStateRunning || state == domain.ArrowStateDetached
 }
 
-func stopUnneeded(
+func (s *services) stopUnneeded(
 	ctx context.Context,
-	runtime Runtime,
-	graph Graph,
 	services []domain.Namespace,
 ) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, service := range services {
-		state, err := runtime.GetState(ctx, service)
-		if err != nil || !isUp(state) || isNeeded(ctx, runtime, graph, service) {
+		state, err := s.runtime.GetState(ctx, service)
+		if err != nil || !isUp(state) || s.isNeeded(ctx, service) {
 			continue
 		}
-		if err := runtime.BeginStop(ctx, service); err != nil {
+		if err := s.runtime.BeginStop(ctx, service); err != nil {
 			slog.WarnContext(ctx, "services: stop an unneeded service", "ns", service, "err", err)
 		}
 	}
 }
 
-func isNeeded(
+func (s *services) isNeeded(
 	ctx context.Context,
-	runtime Runtime,
-	graph Graph,
 	service domain.Namespace,
 ) bool {
-	seen := map[domain.Namespace]bool{service: true}
-	toAsk := []domain.Namespace{service}
-	for len(toAsk) > 0 {
-		dependents, err := graph.GetDependents(ctx, toAsk[0])
+	needing := []domain.Namespace{service}
+	for asked := 0; asked < len(needing); asked++ {
+		dependents, err := s.graph.GetDependents(ctx, needing[asked])
 		if err != nil {
 			slog.WarnContext(ctx, "services: who needs a service can't be told", "ns", service, "err", err)
 			return true
 		}
-		unseen := slices.DeleteFunc(slices.Clone(dependents), func(ns domain.Namespace) bool { return seen[ns] })
-		if slices.ContainsFunc(unseen, func(ns domain.Namespace) bool { return mayRun(ctx, runtime, ns) }) {
+		unseen := slices.DeleteFunc(slices.Clone(dependents), func(ns domain.Namespace) bool { return slices.Contains(needing, ns) })
+		if slices.ContainsFunc(unseen, func(ns domain.Namespace) bool { return s.mayRun(ctx, ns) }) {
 			return true
 		}
-		for _, ns := range unseen {
-			seen[ns] = true
-		}
-		toAsk = append(toAsk[1:], unseen...)
+		needing = append(needing, unseen...)
 	}
 	return false
 }
 
-func mayRun(
+func (s *services) mayRun(
 	ctx context.Context,
-	runtime Runtime,
 	ns domain.Namespace,
 ) bool {
-	state, err := runtime.GetState(ctx, ns)
-	return err != nil || isUp(state) || state == domain.ArrowStateStopping
+	state, err := s.runtime.GetState(ctx, ns)
+	return err != nil || slices.Contains(s.starting, ns) || isUp(state) || state == domain.ArrowStateStopping
 }

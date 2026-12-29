@@ -147,14 +147,19 @@ func (s *DepsSuite) TestDeps_ExportsInjectedToConsumer() {
 	env.WaitForState(s.T(), kit.NSFor("quiver-test/tool-consumer", "v1"), domain.ArrowStateReady, 120*time.Second)
 }
 
-const serviceWait = 120 * time.Second
+const (
+	serviceWait = 120 * time.Second
+	serviceB    = "quiver.test/quiver-test/service-b@v1"
+)
 
 func (s *DepsSuite) installedConsumer(
 	env *kit.Env,
 	tc *kit.TypedClient,
 	key string,
+	service string,
 ) string {
-	s.Repos.Set(key, kit.BuildUpgradeRepo(s.T(), kit.ReadFixture(s.T(), "composed-c/arrow.yaml")))
+	manifest := strings.ReplaceAll(string(kit.ReadFixture(s.T(), "composed-c/arrow.yaml")), serviceB, service)
+	s.Repos.Set(key, kit.BuildUpgradeRepo(s.T(), []byte(manifest)))
 	s.T().Cleanup(func() { s.Repos.Delete(key) })
 	ns := kit.NSFor(key, "v1")
 	s.Equal(http.StatusCreated, tc.Add(ns))
@@ -188,7 +193,7 @@ func (s *DepsSuite) TestRun_StartsItsServiceEachTime_AndAStopEndsIt() {
 	env := s.NewEnv()
 	tc := env.TypedClient(s.T())
 	service := kit.NSFor("quiver-test/service-b", "v1")
-	consumer := s.installedConsumer(env, tc, "quiver-test/consumer-again")
+	consumer := s.installedConsumer(env, tc, "quiver-test/consumer-again", serviceB)
 
 	for range 2 {
 		s.run(tc, consumer)
@@ -200,11 +205,28 @@ func (s *DepsSuite) TestRun_StartsItsServiceEachTime_AndAStopEndsIt() {
 	}
 }
 
+func (s *DepsSuite) TestRun_AgainRightAfterItsStop_KeepsItsServices() {
+	env := s.NewEnv()
+	tc := env.TypedClient(s.T())
+	middle := s.installedConsumer(env, tc, "quiver-test/consumer-middle", serviceB)
+	consumer := s.installedConsumer(env, tc, "quiver-test/consumer-top", middle)
+
+	for range 10 {
+		s.run(tc, consumer)
+		s.hasItsProgram(tc, middle)
+		s.hasItsProgram(tc, serviceB)
+		s.Equal(http.StatusAccepted, tc.Stop(consumer))
+		env.WaitForState(s.T(), consumer, domain.ArrowStateReady, serviceWait)
+	}
+	env.WaitForState(s.T(), middle, domain.ArrowStateReady, serviceWait)
+	env.WaitForState(s.T(), serviceB, domain.ArrowStateReady, serviceWait)
+}
+
 func (s *DepsSuite) TestRun_EndsByItself_StopsItsService() {
 	env := s.NewEnv()
 	tc := env.TypedClient(s.T())
 	service := kit.NSFor("quiver-test/service-b", "v1")
-	consumer := s.installedConsumer(env, tc, "quiver-test/consumer-ends")
+	consumer := s.installedConsumer(env, tc, "quiver-test/consumer-ends", serviceB)
 
 	pid := s.run(tc, consumer)
 	s.hasItsProgram(tc, service)
@@ -219,8 +241,8 @@ func (s *DepsSuite) TestStop_ASharedServiceGoesOnUntilTheLastRunEnds() {
 	env := s.NewEnv()
 	tc := env.TypedClient(s.T())
 	service := kit.NSFor("quiver-test/service-b", "v1")
-	first := s.installedConsumer(env, tc, "quiver-test/consumer-first")
-	second := s.installedConsumer(env, tc, "quiver-test/consumer-second")
+	first := s.installedConsumer(env, tc, "quiver-test/consumer-first", serviceB)
+	second := s.installedConsumer(env, tc, "quiver-test/consumer-second", serviceB)
 	s.run(tc, first)
 	s.run(tc, second)
 	s.hasItsProgram(tc, service)
