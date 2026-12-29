@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/process/internal/program"
 )
 
 // outputHandler buffers process stdout/stderr and exposes streaming channels.
@@ -165,12 +166,11 @@ func (p *baseProcess) StartedAt() string { return p.startedAt }
 func (p *baseProcess) recordStart(
 	ctx context.Context,
 ) {
-	pid := p.PID()
-	starts, err := startsOf(ctx, []int{pid})
+	startedAt, err := program.StartedAt(ctx, p.PID())
 	if err != nil {
-		slog.WarnContext(ctx, "runtime: cannot tell when a program was started", "pid", pid, "err", err)
+		slog.WarnContext(ctx, "runtime: cannot tell when a program was started", "err", err)
 	}
-	p.startedAt = starts[pid]
+	p.startedAt = startedAt
 }
 
 func (p *baseProcess) Status() models.Status {

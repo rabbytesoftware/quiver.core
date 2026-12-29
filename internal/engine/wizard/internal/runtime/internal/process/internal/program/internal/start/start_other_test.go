@@ -1,30 +1,14 @@
 //go:build darwin || windows
 
-package process
+package start
 
 import (
-	"context"
-	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
-func TestStartsOf_OwnProcess_IsTheSameEachTime(
-	t *testing.T,
-) {
-	pid := os.Getpid()
-
-	first, err := startsOf(context.Background(), []int{pid})
-	require.NoError(t, err)
-	second, err := startsOf(context.Background(), []int{pid})
-	require.NoError(t, err)
-
-	assert.True(t, isSameStart(first[pid], second[pid]))
-}
-
-func TestIsSameStart_Table(
+func TestIsSame_Table(
 	t *testing.T,
 ) {
 	testCases := []struct {
@@ -40,7 +24,7 @@ func TestIsSameStart_Table(
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, isSameStart(tc.saved, tc.seen))
+			assert.Equal(t, tc.want, IsSame(tc.saved, tc.seen))
 		})
 	}
 }

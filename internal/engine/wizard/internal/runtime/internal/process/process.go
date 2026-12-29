@@ -2,9 +2,13 @@ package process
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/process/internal/program"
 )
+
+type Program = program.Program
 
 type Process interface {
 	ID() string
@@ -32,4 +36,15 @@ func New(
 	config *models.Config,
 ) (Process, error) {
 	return newProcess(ctx, config)
+}
+
+func Take(
+	ctx context.Context,
+	pid int,
+	startedAt string,
+) (Program, error) {
+	if startedAt == "" && isAlive(pid) {
+		return nil, fmt.Errorf("take program %d: %w", pid, models.ErrStartUnknown)
+	}
+	return program.Take(ctx, pid, startedAt, signalPID)
 }

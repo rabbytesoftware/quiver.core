@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package process
+package group
 
 import (
 	"context"
@@ -15,30 +15,30 @@ import (
 
 func membersOf(
 	ctx context.Context,
-	leader int,
-) ([]int, error) {
+	leader int32,
+) ([]int32, error) {
 	pids, err := psprocess.PidsWithContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list processes: %w", err)
 	}
 
-	members := []int{leader}
+	members := []int32{leader}
 	for _, pid := range pids {
 		group, err := syscall.Getpgid(int(pid))
-		if err != nil || group != leader || int(pid) == leader {
+		if err != nil || group != int(leader) || pid == leader {
 			continue
 		}
-		members = append(members, int(pid))
+		members = append(members, pid)
 	}
 	return members, nil
 }
 
 func anyRuns(
 	ctx context.Context,
-	leader int,
-	members []int,
+	leader int32,
+	members []int32,
 ) bool {
-	err := syscall.Kill(-leader, 0)
+	err := syscall.Kill(-int(leader), 0)
 	if errors.Is(err, syscall.ESRCH) {
 		return false
 	}
@@ -47,9 +47,9 @@ func anyRuns(
 		return true
 	}
 	return slices.ContainsFunc(members, func(
-		pid int,
+		pid int32,
 	) bool {
-		status, err := lookupOf(pid).StatusWithContext(ctx)
+		status, err := (&psprocess.Process{Pid: pid}).StatusWithContext(ctx)
 		return err == nil && !slices.Contains(status, psprocess.Zombie)
 	})
 }

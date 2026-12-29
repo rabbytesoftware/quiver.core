@@ -1,4 +1,4 @@
-package process
+package group
 
 import (
 	"context"
@@ -18,9 +18,9 @@ func TestAnyRuns_AnUnreapedChild_HasEnded(
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	require.NoError(t, cmd.Start())
 	t.Cleanup(func() { _ = cmd.Wait() })
-	pid := cmd.Process.Pid
-	require.NoError(t, unix.Waitid(unix.P_PID, pid, nil, unix.WEXITED|unix.WNOWAIT, nil))
+	pid := int32(cmd.Process.Pid)
+	require.NoError(t, unix.Waitid(unix.P_PID, int(pid), nil, unix.WEXITED|unix.WNOWAIT, nil))
 
-	assert.True(t, isAlive(pid))
-	assert.False(t, anyRuns(context.Background(), pid, []int{pid}))
+	assert.NoError(t, syscall.Kill(-int(pid), 0))
+	assert.False(t, AnyRuns(context.Background(), pid, []int32{pid}))
 }

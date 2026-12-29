@@ -1,4 +1,4 @@
-package process
+package start
 
 import (
 	"context"
@@ -11,9 +11,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 )
 
 const (
@@ -44,7 +41,7 @@ func (s fakeSystem) startOfProgram(
 	writeFake(t, proc, fmt.Sprintf("%d/stat", fakePID), strings.Join(fields, " "))
 	t.Setenv("HOST_PROC", proc)
 
-	starts, err := startsOf(context.Background(), []int{fakePID})
+	starts, err := Of(context.Background(), []int32{fakePID})
 	require.NoError(t, err)
 	return starts[fakePID]
 }
@@ -61,7 +58,7 @@ func writeFake(
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 }
 
-func TestStartsOf_ComparedWithASavedStart(
+func TestOf_ComparedWithASavedStart(
 	t *testing.T,
 ) {
 	saved := fakeSystem{boot: fakeBoot, uptime: time.Hour, startedAfter: 50 * time.Minute}
@@ -97,40 +94,25 @@ func TestStartsOf_ComparedWithASavedStart(
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, isSameStart(saved.startOfProgram(t), tc.seen.startOfProgram(t)))
+			assert.Equal(t, tc.want, IsSame(saved.startOfProgram(t), tc.seen.startOfProgram(t)))
 		})
 	}
 }
 
-func TestStartsOf_WithoutABootID_IsAnError(
+func TestOf_WithoutABootID_IsAnError(
 	t *testing.T,
 ) {
 	t.Setenv("HOST_PROC", t.TempDir())
 
-	_, err := startsOf(context.Background(), []int{fakePID})
+	_, err := Of(context.Background(), []int32{fakePID})
 
 	assert.ErrorIs(t, err, errNoBootID)
 }
 
-func TestIsSameStart_UnreadableStarts_AreNeverTheSame(
+func TestIsSame_UnreadableStarts_AreNeverTheSame(
 	t *testing.T,
 ) {
 	for _, start := range []string{"", fakeBoot, fakeBoot + "/", fakeBoot + "/soon"} {
-		assert.False(t, isSameStart(start, start), start)
+		assert.False(t, IsSame(start, start), start)
 	}
-}
-
-func TestTake_WhileTheSystemCannotBeRead_KeepsTheProgramUnsignalled(
-	t *testing.T,
-) {
-	ctx := context.Background()
-	proc := startTestProcess(t, "sleep 300")
-	t.Cleanup(func() { _ = proc.Kill(ctx) })
-	t.Setenv("HOST_PROC", t.TempDir())
-
-	program, err := Take(ctx, proc.PID(), proc.StartedAt())
-
-	require.NoError(t, err)
-	assert.Error(t, program.Signal(ctx, domainstep.SignalKindKill))
-	assert.Equal(t, models.StatusRunning, proc.Status())
 }

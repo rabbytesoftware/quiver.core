@@ -100,3 +100,28 @@ func TestIsAlive_DeadProcess_ReturnsFalse(t *testing.T) {
 		t.Logf("IsAlive(%d) still true after exit — may be a zombie, which is acceptable", pid)
 	}
 }
+
+func TestTake_ByPIDAndStartTime(
+	t *testing.T,
+) {
+	proc := startTestProcess(t, "sleep 300")
+	t.Cleanup(func() { _ = proc.Kill(context.Background()) })
+	testCases := []struct {
+		name      string
+		startedAt string
+		want      error
+	}{
+		{name: "the start time it reported", startedAt: proc.StartedAt()},
+		{name: "another start time", startedAt: "1/1", want: models.ErrProgramGone},
+		{name: "no start time", want: models.ErrStartUnknown},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Take(context.Background(), proc.PID(), tc.startedAt)
+			if !errors.Is(err, tc.want) {
+				t.Errorf("Take() error = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}

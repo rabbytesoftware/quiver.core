@@ -1,4 +1,4 @@
-package process
+package start
 
 import (
 	"context"
@@ -21,10 +21,9 @@ const (
 
 var errNoBootID = errors.New("the running boot has no id")
 
-func startsOf(
+func markOfThisBoot(
 	ctx context.Context,
-	pids []int,
-) (map[int]string, error) {
+) (func(created int64) string, error) {
 	boot, err := bootID(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read boot id: %w", err)
@@ -34,16 +33,12 @@ func startsOf(
 		return nil, fmt.Errorf("read boot time: %w", err)
 	}
 
-	starts := make(map[int]string, len(pids))
-	for _, pid := range pids {
-		created, err := lookupOf(pid).CreateTimeWithContext(ctx)
-		if err != nil {
-			continue
-		}
+	return func(
+		created int64,
+	) string {
 		secondsSinceBoot := float64(created/millisPerSecond) - float64(bootTime)
-		starts[pid] = boot + startSeparator + strconv.FormatFloat(secondsSinceBoot, 'f', 0, 64)
-	}
-	return starts, nil
+		return boot + startSeparator + strconv.FormatFloat(secondsSinceBoot, 'f', 0, 64)
+	}, nil
 }
 
 func bootID(
@@ -63,7 +58,7 @@ func bootID(
 	return id, nil
 }
 
-func isSameStart(
+func isSame(
 	saved string,
 	seen string,
 ) bool {

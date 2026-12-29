@@ -1,4 +1,4 @@
-package process
+package program
 
 import (
 	"context"
@@ -12,6 +12,8 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/process/internal/program/internal/group"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/process/internal/program/internal/start"
 )
 
 const (
@@ -21,9 +23,10 @@ const (
 )
 
 type trackedProgram struct {
-	pid       int
-	starts    map[int]string
+	leader    int32
+	starts    map[int32]string
 	stopLimit time.Duration
+	signal    func(ctx context.Context, pid int, kind domainstep.SignalKind) error
 }
 
 func (p *trackedProgram) Signal(
@@ -33,7 +36,7 @@ func (p *trackedProgram) Signal(
 	if err := p.requireAlive(ctx); err != nil {
 		return fmt.Errorf("signal program: %w", err)
 	}
-	return signalPID(ctx, p.pid, kind)
+	return p.signal(ctx, int(p.leader), kind)
 }
 
 func (p *trackedProgram) StopWithin(
@@ -80,7 +83,7 @@ func (p *trackedProgram) lookUntilGone(
 			return nil
 		}
 		if !isTimeToLook(ctx, looks.C) {
-			return fmt.Errorf("pid %d: %w", p.pid, errors.Join(models.ErrStillRunning, err))
+			return fmt.Errorf("pid %d: %w", p.leader, errors.Join(models.ErrStillRunning, err))
 		}
 	}
 }
@@ -105,7 +108,7 @@ func (p *trackedProgram) requireAlive(
 		return err
 	}
 	if !alive {
-		return fmt.Errorf("pid %d: %w", p.pid, models.ErrProgramGone)
+		return fmt.Errorf("pid %d: %w", p.leader, models.ErrProgramGone)
 	}
 	return nil
 }
@@ -113,14 +116,14 @@ func (p *trackedProgram) requireAlive(
 func (p *trackedProgram) isAlive(
 	ctx context.Context,
 ) (bool, error) {
-	if p.pid <= 0 {
+	if p.leader <= 0 {
 		return false, nil
 	}
-	members, err := membersOf(ctx, p.pid)
+	members, err := group.MembersOf(ctx, p.leader)
 	if err != nil {
 		return false, err
 	}
-	starts, err := startsOf(ctx, members)
+	starts, err := start.Of(ctx, members)
 	if err != nil {
 		return false, err
 	}
@@ -129,14 +132,14 @@ func (p *trackedProgram) isAlive(
 	}
 
 	p.starts = starts
-	return anyRuns(ctx, p.pid, slices.Collect(maps.Keys(starts))), nil
+	return group.AnyRuns(ctx, p.leader, slices.Collect(maps.Keys(starts))), nil
 }
 
 func (p *trackedProgram) recognisesAny(
-	starts map[int]string,
+	starts map[int32]string,
 ) bool {
-	for pid, start := range starts {
-		if isSameStart(p.starts[pid], start) {
+	for pid, seen := range starts {
+		if start.IsSame(p.starts[pid], seen) {
 			return true
 		}
 	}
