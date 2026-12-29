@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 )
 
 func Start(
@@ -34,7 +35,7 @@ func Start(
 func open(
 	path string,
 ) (*os.File, error) {
-	output, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	output, err := os.OpenFile(filepath.Clean(path), os.O_WRONLY|os.O_APPEND, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open output: %w", err)
 	}

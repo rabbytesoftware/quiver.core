@@ -5,6 +5,7 @@ package hold
 import (
 	"errors"
 	"os"
+	"path/filepath"
 
 	"golang.org/x/sys/unix"
 )
@@ -18,7 +19,7 @@ func mark(
 func awaitFree(
 	path string,
 ) {
-	asking, err := os.Open(path)
+	asking, err := os.Open(filepath.Clean(path))
 	if err != nil {
 		return
 	}

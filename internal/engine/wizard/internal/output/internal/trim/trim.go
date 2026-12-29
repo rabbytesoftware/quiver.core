@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 )
 
 func ToTail(
@@ -21,7 +22,7 @@ func ToTail(
 		return nil
 	}
 
-	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	file, err := os.OpenFile(filepath.Clean(path), os.O_RDWR, 0)
 	if err != nil {
 		return fmt.Errorf("trim: %w", err)
 	}
@@ -49,7 +50,7 @@ func putBack(
 	path string,
 	kept []byte,
 ) error {
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	file, err := os.OpenFile(filepath.Clean(path), os.O_WRONLY|os.O_APPEND, 0)
 	if err != nil {
 		return fmt.Errorf("trim: put back: %w", err)
 	}
