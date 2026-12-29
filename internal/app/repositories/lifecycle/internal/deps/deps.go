@@ -162,6 +162,15 @@ func (d *deps) Stop(
 	return d.runtime.BeginStop(ctx, ns)
 }
 
+func refuseIfRunning(
+	ended domainRuntime.ArrowRuntime,
+) error {
+	if ended.State != domain.ArrowStateRunning {
+		return nil
+	}
+	return apperrors.NewStateViolation("update", string(ended.State))
+}
+
 func (d *deps) StopIfRunning(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -185,8 +194,8 @@ func (d *deps) StopIfRunning(
 	}
 
 	select {
-	case <-ch:
-		return nil
+	case ended := <-ch:
+		return refuseIfRunning(ended)
 	case <-ctx.Done():
 		return ctx.Err()
 	}

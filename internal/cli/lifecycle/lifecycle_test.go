@@ -215,3 +215,20 @@ func TestWait_PreviousRunsReturn_IsNotThisRunsEnd(t *testing.T) {
 }
 
 // ─── PlainPrinter ────────────────────────────────────────────────────────────
+
+func TestWait_AFailedStopThatGivesTheRunBack_IsTheEnd(
+	t *testing.T,
+) {
+	stopFailed := &apidto.ReturnDTO{Method: "_stop", Outcome: "failed", ExecutionID: "2"}
+	events := feed(
+		rt("running", &apidto.RunRecordDTO{Method: "_execute"}, &apidto.ReturnDTO{Method: "_stop", ExecutionID: "1"}),
+		rt("stopping", &apidto.RunRecordDTO{Method: "_stop"}, nil),
+		rt("running", &apidto.RunRecordDTO{Method: "_execute"}, stopFailed),
+	)
+
+	res, err := lifecycle.Wait(context.Background(), events, "stop", nil, nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, "failed", res.Outcome)
+	assert.Equal(t, "running", res.State)
+}

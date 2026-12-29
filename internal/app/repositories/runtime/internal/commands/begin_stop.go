@@ -53,6 +53,7 @@ func (c BeginStop) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.
 			PID:       pid,
 			StartedAt: startedAt,
 			WorkDir:   c.WorkDir,
+			Stopping:  current.Execution,
 		},
 		LastReturn: preserveLastReturn(current),
 	}

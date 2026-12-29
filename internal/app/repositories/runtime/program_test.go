@@ -4,7 +4,9 @@ package runtime_test
 
 import (
 	"context"
+	"os"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"testing"
 
@@ -115,4 +117,80 @@ func TestProgram_ItsStartIsSavedBesideThePID(
 	stopped := <-core.ended
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, stopped.LastReturn.Outcome)
 	assert.Equal(t, domainRuntime.StepStatusCompleted, stopped.LastReturn.Steps[0].Status)
+}
+
+func runIgnoringTERM(
+	t *testing.T,
+	home string,
+) (*programCore, map[string]domainStep.Step, domainRuntime.Execution) {
+	t.Helper()
+	begun := filepath.Join(home, "begun")
+	require.NoError(t, syscall.Mkfifo(begun, 0o600))
+	steps := map[string]domainStep.Step{
+		domain.MethodExecute: runStep("trap '' TERM; echo ready > " + begun + "; exec sleep 300"),
+		domain.MethodStop:    domainStep.NewSignalStep("stop", domainStep.SignalKindGraceful, "1ms", false),
+	}
+	core := startProgramCore(t, home, steps)
+	run := core.run(t)
+	_, err := os.ReadFile(begun)
+	require.NoError(t, err)
+	return core, steps, run
+}
+
+func TestProgram_AFailedStop_LeavesItRunningAndStoppable(
+	t *testing.T,
+) {
+	core, steps, run := runIgnoringTERM(t, t.TempDir())
+
+	require.NoError(t, core.BeginStop(context.Background(), testNs()))
+	failed := <-core.ended
+	assert.Equal(t, domain.ArrowStateRunning, failed.State)
+	assert.Equal(t, domain.MethodStop, failed.LastReturn.Method)
+	assert.Equal(t, domainRuntime.ExecutionOutcomeFailed, failed.LastReturn.Outcome)
+	assert.Contains(t, *failed.LastReturn.Steps[0].Error, strconv.Itoa(run.PID))
+	assert.Equal(t, domain.MethodExecute, failed.Execution.Method)
+	assert.Equal(t, run.PID, failed.Execution.PID)
+	assert.Equal(t, run.StartedAt, failed.Execution.StartedAt)
+
+	steps[domain.MethodStop] = signalStep(domainStep.SignalKindKill)
+	require.NoError(t, core.BeginStop(context.Background(), testNs()))
+	stopped := <-core.ended
+	assert.Equal(t, domain.ArrowStateReady, stopped.State)
+	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, stopped.LastReturn.Outcome)
+}
+
+func TestProgram_AfterAFailedStop_ItsEndIsStillReported(
+	t *testing.T,
+) {
+	core, _, run := runIgnoringTERM(t, t.TempDir())
+	require.NoError(t, core.BeginStop(context.Background(), testNs()))
+	require.Equal(t, domain.ArrowStateRunning, (<-core.ended).State)
+
+	require.NoError(t, syscall.Kill(-run.PID, syscall.SIGKILL))
+
+	ended := <-core.ended
+	assert.Equal(t, domain.ArrowStateReady, ended.State)
+	assert.Equal(t, domain.MethodExecute, ended.LastReturn.Method)
+	assert.Equal(t, domainRuntime.ExecutionOutcomeUnknown, ended.LastReturn.Outcome)
+}
+
+func TestProgram_ItsCoreShutsDownDuringAStop_StaysTheArrowsProgram(
+	t *testing.T,
+) {
+	ctx, home := context.Background(), t.TempDir()
+	core := startProgramCore(t, home, map[string]domainStep.Step{
+		domain.MethodExecute: runStep("sleep 300"),
+		domain.MethodStop:    runStep("sleep 300"),
+	})
+	run := core.run(t)
+	require.NoError(t, core.BeginStop(ctx, testNs()))
+	<-core.recorded
+
+	require.NoError(t, core.Shutdown(ctx))
+
+	next := startProgramCore(t, home, nil)
+	saved, err := next.GetRuntime(ctx, testNs())
+	require.NoError(t, err)
+	assert.Equal(t, domain.ArrowStateRunning, saved.State)
+	assert.Equal(t, run.PID, saved.Execution.PID)
 }
