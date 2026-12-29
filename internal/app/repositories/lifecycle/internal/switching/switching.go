@@ -48,6 +48,7 @@ type Runtime interface {
 	) (*domainRuntime.ArrowRuntime, error)
 	TakeOver(
 		ctx context.Context,
+		from domain.Namespace,
 		row *domain.Arrow,
 		lastRun *domainRuntime.Return,
 	) error
@@ -318,12 +319,12 @@ func (s *switcher) takeOver(
 		return err
 	}
 	if rt.LastReturn == nil {
-		return s.runtime.TakeOver(ctx, row, nil)
+		return s.runtime.TakeOver(ctx, old.Namespace, row, nil)
 	}
 	lastRun := *rt.LastReturn
 	lastRun.Variables = maps.Clone(lastRun.Variables)
 	for _, port := range old.Netbridge {
 		delete(lastRun.Variables, port.Name)
 	}
-	return s.runtime.TakeOver(ctx, row, &lastRun)
+	return s.runtime.TakeOver(ctx, old.Namespace, row, &lastRun)
 }

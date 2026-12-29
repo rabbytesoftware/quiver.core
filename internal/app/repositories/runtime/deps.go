@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
@@ -52,3 +53,16 @@ type RefreshManifestFn func(
 ) error
 
 type ParentOfFn = assembler.ParentOfFn
+
+func sensitivityOf(
+	getArrow GetArrowFn,
+) func(ctx context.Context, ns domain.Namespace) func(variable string) bool {
+	return func(ctx context.Context, ns domain.Namespace) func(string) bool {
+		arrow, err := getArrow(ctx, ns)
+		if err != nil {
+			slog.WarnContext(ctx, "runtime: every variable is taken for a secret", "ns", ns, "err", err)
+			return func(string) bool { return true }
+		}
+		return arrow.IsSensitive
+	}
+}

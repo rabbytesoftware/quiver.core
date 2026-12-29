@@ -63,6 +63,7 @@ func TestDescribe_NamedErrors(
 		"ErrUnauthorized":         {apperrors.ErrUnauthorized, "unauthorized", "unauthorized"},
 		"ErrFolderInUse":          {apperrors.ErrFolderInUse, "folder_in_use", "the folder of this arrow can't be moved; close every program that uses it and try again"},
 		"ErrNoSurface":            {apperrors.ErrNoSurface, "no_surface", "arrow has no open surface"},
+		"ErrOutputNotFound":       {apperrors.ErrOutputNotFound, "output_not_found", "method has no output"},
 		"ErrExtensionNotAccepted": {
 			apperrors.ErrExtensionNotAccepted, "extension_not_accepted", "the extended arrow doesn't accept this extension",
 		},

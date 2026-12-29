@@ -22,6 +22,7 @@ func startTestProcess(
 	t.Helper()
 	config := models.NewConfig([]string{command})
 	config.ShellWrap = true
+	config.OutputPath = newOutput(t)
 	proc, err := newProcess(context.Background(), config)
 	if err != nil {
 		t.Fatalf("newProcess() error = %v", err)
@@ -31,7 +32,6 @@ func startTestProcess(
 
 func TestUnixProcess_Stop(t *testing.T) {
 	proc := startTestProcess(t, "sleep 10")
-	defer proc.Close()
 
 	err := proc.Stop(context.Background())
 	if err != nil {
@@ -44,7 +44,6 @@ func TestUnixProcess_Stop(t *testing.T) {
 
 func TestUnixProcess_Kill(t *testing.T) {
 	proc := startTestProcess(t, "sleep 10")
-	defer proc.Close()
 
 	err := proc.Kill(context.Background())
 	if err != nil {
@@ -57,7 +56,6 @@ func TestUnixProcess_Kill(t *testing.T) {
 
 func TestUnixProcess_Interrupt(t *testing.T) {
 	proc := startTestProcess(t, "sleep 10")
-	defer proc.Close()
 
 	err := proc.Interrupt(context.Background())
 	if err != nil {
@@ -73,7 +71,6 @@ func TestUnixProcess_Interrupt(t *testing.T) {
 // TestUnixProcess_Interrupt failed now and then with the process stuck "stopping".
 func TestUnixProcess_SetStatus_FinishedIsFinal(t *testing.T) {
 	proc := startTestProcess(t, "echo done")
-	defer proc.Close()
 	if err := proc.Wait(context.Background()); err != nil {
 		t.Fatalf("Wait() error = %v", err)
 	}
@@ -92,7 +89,6 @@ func TestUnixProcess_SetStatus_FinishedIsFinal(t *testing.T) {
 
 func TestUnixProcess_Stop_InvalidState(t *testing.T) {
 	proc := startTestProcess(t, "echo done")
-	defer proc.Close()
 
 	proc.Wait(context.Background())
 
@@ -103,13 +99,14 @@ func TestUnixProcess_Stop_InvalidState(t *testing.T) {
 }
 
 func TestUnixProcess_StatusTransitions(t *testing.T) {
-	proc := startTestProcess(t, "echo hello")
-	defer proc.Close()
+	word := newWordPipe(t)
+	proc := startTestProcess(t, "read go < "+word.path)
 
 	if proc.Status() != models.StatusRunning {
 		t.Errorf("initial Status = %v, want %v", proc.Status(), models.StatusRunning)
 	}
 
+	word.say(t, "go\n")
 	proc.Wait(context.Background())
 
 	if proc.Status() != models.StatusFinished {
@@ -119,19 +116,16 @@ func TestUnixProcess_StatusTransitions(t *testing.T) {
 
 func TestUnixProcess_OutputCapture(t *testing.T) {
 	proc := startTestProcess(t, "echo hello")
-	defer proc.Close()
 
 	proc.Wait(context.Background())
 
-	output := proc.Output()
-	if output == "" {
-		t.Error("Output() should not be empty after process completes")
+	if got := printedBy(t, proc); got != "hello\n" {
+		t.Errorf("printed %q, want %q", got, "hello\n")
 	}
 }
 
 func TestUnixProcess_ExitCode(t *testing.T) {
 	proc := startTestProcess(t, "exit 0")
-	defer proc.Close()
 
 	proc.Wait(context.Background())
 
@@ -142,7 +136,6 @@ func TestUnixProcess_ExitCode(t *testing.T) {
 
 func TestUnixProcess_ExitCode_Nonzero(t *testing.T) {
 	proc := startTestProcess(t, "exit 1")
-	defer proc.Close()
 
 	proc.Wait(context.Background())
 
@@ -153,7 +146,6 @@ func TestUnixProcess_ExitCode_Nonzero(t *testing.T) {
 
 func TestUnixProcess_Done(t *testing.T) {
 	proc := startTestProcess(t, "echo hello")
-	defer proc.Close()
 
 	proc.Wait(context.Background())
 
@@ -167,7 +159,6 @@ func TestUnixProcess_Done(t *testing.T) {
 func TestUnixProcess_PID(t *testing.T) {
 	proc := startTestProcess(t, "sleep 10")
 	defer proc.Kill(context.Background())
-	defer proc.Close()
 
 	if proc.PID() <= 0 {
 		t.Errorf("PID() = %d, want positive value", proc.PID())
@@ -199,23 +190,6 @@ func TestEnvMapToSlice_Nil(t *testing.T) {
 	}
 }
 
-func TestUnixProcess_WithCustomBufferSize(t *testing.T) {
-	config := models.NewConfig([]string{"echo", "hello"})
-	config.BufferSize = 50
-
-	proc, err := newProcess(context.Background(), config)
-	if err != nil {
-		t.Fatalf("newProcess() error = %v", err)
-	}
-	defer proc.Close()
-
-	proc.Wait(context.Background())
-
-	if proc.Output() == "" {
-		t.Error("Output() should not be empty")
-	}
-}
-
 func TestUnixProcess_Stop_ZeroTimeout(t *testing.T) {
 	config := models.NewConfig([]string{"sleep", "10"})
 	config.StopTimeout = 0
@@ -224,7 +198,6 @@ func TestUnixProcess_Stop_ZeroTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newProcess() error = %v", err)
 	}
-	defer proc.Close()
 
 	err = proc.Stop(context.Background())
 	if err != nil {
@@ -240,53 +213,11 @@ func TestUnixProcess_Kill_ZeroTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newProcess() error = %v", err)
 	}
-	defer proc.Close()
 
 	err = proc.Kill(context.Background())
 	if err != nil {
 		t.Errorf("Kill() with zero timeout = %v, want nil", err)
 	}
-}
-
-func TestOutputHandler_ChannelFull(t *testing.T) {
-	h := newOutputHandler(1, 1)
-
-	h.writeOutput("first")
-	h.writeOutput("second") // channel full, drop
-
-	select {
-	case line := <-h.outChan:
-		if line != "first" {
-			t.Errorf("got %q, want \"first\"", line)
-		}
-	default:
-		t.Error("expected a line in outChan")
-	}
-}
-
-func TestOutputHandler_ErrorChannelFull(t *testing.T) {
-	h := newOutputHandler(1, 1)
-
-	h.writeError("first")
-	h.writeError("second") // channel full, drop
-
-	select {
-	case line := <-h.errChan:
-		if line != "first" {
-			t.Errorf("got %q, want \"first\"", line)
-		}
-	default:
-		t.Error("expected a line in errChan")
-	}
-}
-
-func TestOutputHandler_WriteAfterClose(t *testing.T) {
-	h := newOutputHandler(1, 1)
-	h.close()
-
-	// Should not panic; writes go to buffer only.
-	h.writeOutput("should be dropped")
-	h.writeError("should be dropped")
 }
 
 func TestUnixProcess_StartCommon_InvalidBinary(t *testing.T) {
@@ -319,7 +250,6 @@ func TestStartCommon_InvalidState(t *testing.T) {
 func TestUnixProcess_StopWithTimeout_ContextCancelled(t *testing.T) {
 	proc := startTestProcess(t, "sleep 10")
 	defer proc.Kill(context.Background())
-	defer proc.Close()
 	unix, ok := proc.(*unixProcess)
 	if !ok {
 		t.Fatalf("process is %T, want *unixProcess", proc)
@@ -342,7 +272,6 @@ func TestStopWithTimeout_DeadlineExceeded(t *testing.T) {
 		t.Fatalf("newProcess() error = %v", err)
 	}
 	defer proc.Kill(context.Background())
-	defer proc.Close()
 
 	p := proc.(*unixProcess)
 	err = p.stopWithTimeout(
@@ -371,7 +300,6 @@ func TestStopWithTimeout_SendError(t *testing.T) {
 		t.Fatalf("newProcess() error = %v", err)
 	}
 	defer proc.Kill(context.Background())
-	defer proc.Close()
 
 	p := proc.(*unixProcess)
 	sendErr := errors.New("send failed")
@@ -394,7 +322,6 @@ func TestStartCommon_ScannerContextCancelled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newProcess() error = %v", err)
 	}
-	defer proc.Close()
 
 	cancel()
 	proc.Kill(context.Background())
@@ -403,47 +330,17 @@ func TestStartCommon_ScannerContextCancelled(t *testing.T) {
 
 func TestUnixProcess_ErrorCapture(t *testing.T) {
 	proc := startTestProcess(t, "echo err >&2")
-	defer proc.Close()
 
 	proc.Wait(context.Background())
 
-	if proc.Error() == "" {
-		t.Error("Error() should not be empty when process writes to stderr")
-	}
-}
-
-func TestUnixProcess_StreamOutput(t *testing.T) {
-	proc := startTestProcess(t, "echo hello")
-	defer proc.Close()
-
-	var lines []string
-	for line := range proc.StreamOutput() {
-		lines = append(lines, line)
-	}
-
-	if len(lines) == 0 {
-		t.Error("StreamOutput() yielded no lines")
-	}
-}
-
-func TestUnixProcess_StreamError(t *testing.T) {
-	proc := startTestProcess(t, "echo err >&2")
-	defer proc.Close()
-
-	var lines []string
-	for line := range proc.StreamError() {
-		lines = append(lines, line)
-	}
-
-	if len(lines) == 0 {
-		t.Error("StreamError() yielded no lines")
+	if got := printedBy(t, proc); got != "err\n" {
+		t.Errorf("printed %q, want %q", got, "err\n")
 	}
 }
 
 func TestUnixProcess_Wait_CancelledContext(t *testing.T) {
 	proc := startTestProcess(t, "sleep 10")
 	defer proc.Kill(context.Background())
-	defer proc.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -456,7 +353,6 @@ func TestUnixProcess_Wait_CancelledContext(t *testing.T) {
 
 func TestUnixProcess_Kill_AlreadyFinished(t *testing.T) {
 	proc := startTestProcess(t, "echo done")
-	defer proc.Close()
 
 	proc.Wait(context.Background())
 
@@ -469,7 +365,6 @@ func TestUnixProcess_Kill_AlreadyFinished(t *testing.T) {
 
 func TestSignalPID_Kill(t *testing.T) {
 	proc := startTestProcess(t, "sleep 10")
-	defer proc.Close()
 
 	pid := proc.PID()
 	if pid <= 0 {
@@ -485,7 +380,6 @@ func TestSignalPID_Kill(t *testing.T) {
 
 func TestSignalPID_Graceful(t *testing.T) {
 	proc := startTestProcess(t, "sleep 10")
-	defer proc.Close()
 
 	pid := proc.PID()
 	if pid <= 0 {
@@ -501,7 +395,6 @@ func TestSignalPID_Graceful(t *testing.T) {
 
 func TestSignalPID_Interrupt(t *testing.T) {
 	proc := startTestProcess(t, "sleep 10")
-	defer proc.Close()
 
 	pid := proc.PID()
 	if pid <= 0 {
@@ -532,8 +425,10 @@ func startForkingShellProcess(
 ) (Process, int, int) {
 	t.Helper()
 
-	config := models.NewConfig([]string{"sleep 300 & echo $!; wait"})
+	said := newWordPipe(t)
+	config := models.NewConfig([]string{"sleep 300 & echo $! > " + said.path + "; wait"})
 	config.ShellWrap = true
+	config.OutputPath = newOutput(t)
 	config.KillTimeout = killTimeout
 	config.StopTimeout = killTimeout
 
@@ -549,15 +444,9 @@ func startForkingShellProcess(
 	// Never leak a 300-second sleep past this test, whichever assertion fails.
 	t.Cleanup(func() {
 		_ = syscall.Kill(-pid, syscall.SIGKILL)
-		_ = proc.Close()
 	})
 
-	var line string
-	select {
-	case line = <-proc.StreamOutput():
-	case <-time.After(5 * time.Second):
-		t.Fatal("shell never reported its background child's PID")
-	}
+	line := said.next(t)
 
 	childPID, err := strconv.Atoi(strings.TrimSpace(line))
 	if err != nil {
@@ -575,20 +464,19 @@ func startForkingShellProcess(
 
 // TestUnixProcess_Kill_ForkingShell_ReapsWrapperAndChild pins the CI failure
 // this fix exists for. Killing only the wrapper's PID leaves the forked child
-// running with the stdout/stderr pipe write-ends it inherited still open, so
-// startCommon's scanners never reach EOF, cmd.Wait is never called, and the
-// wrapper stays an unreaped zombie that isAlive — and therefore the wizard's
+// running with the output it inherited still open, so the output is never
+// released, cmd.Wait is never called, and the wrapper stays an unreaped zombie that isAlive — and therefore the wizard's
 // ProcessAlive — reports as running forever.
 //
 // Both assertions below fail without the group-wide kill: Kill returns
 // ErrKillTimeout because done never closes, and isAlive still answers true.
 // Kill returning nil is itself the proof the child was reached: done closes
-// only once every holder of those pipes is gone.
+// only once every holder of the output is gone.
 func TestUnixProcess_Kill_ForkingShell_ReapsWrapperAndChild(t *testing.T) {
 	proc, pid, childPID := startForkingShellProcess(t, context.Background(), 5*time.Second)
 
 	if err := proc.Kill(context.Background()); err != nil {
-		t.Fatalf("Kill() error = %v, want nil (child %d kept the pipes open)", err, childPID)
+		t.Fatalf("Kill() error = %v, want nil (child %d kept the output open)", err, childPID)
 	}
 	if isAlive(pid) {
 		t.Errorf("wrapper %d still reported alive after Kill: it was never reaped", pid)
@@ -652,17 +540,17 @@ func TestSignalGroup_NonPositivePID(t *testing.T) {
 func TestUnixProcess_WithEnv(t *testing.T) {
 	config := models.NewConfig([]string{"sh", "-c", "echo $TEST_VAR"})
 	config.Env["TEST_VAR"] = "hello_env"
+	config.OutputPath = newOutput(t)
 
 	proc, err := newProcess(context.Background(), config)
 	if err != nil {
 		t.Fatalf("newProcess() error = %v", err)
 	}
-	defer proc.Close()
 
 	proc.Wait(context.Background())
 
-	if proc.Output() == "" {
-		t.Error("Output() should contain env var output")
+	if got := printedBy(t, proc); got != "hello_env\n" {
+		t.Errorf("printed %q, want %q", got, "hello_env\n")
 	}
 }
 

@@ -43,6 +43,7 @@ func TestFailureOf_Statuses(
 		{apperrors.ErrExtensionNotAccepted, http.StatusUnprocessableEntity, "extension_not_accepted"},
 		{apperrors.ErrExtensionRemovalFailed, http.StatusUnprocessableEntity, "extension_removal_failed"},
 		{apperrors.ErrExtensionParentMissing, http.StatusUnprocessableEntity, "extension_parent_missing"},
+		{apperrors.ErrOutputNotFound, http.StatusNotFound, "output_not_found"},
 		{apperrors.ErrExecutionSuperseded, http.StatusInternalServerError, "execution_superseded"},
 		{deptree.ErrCyclicDependency, http.StatusConflict, "cyclic_dependency"},
 		{errors.New("unexpected"), http.StatusInternalServerError, "internal"},
