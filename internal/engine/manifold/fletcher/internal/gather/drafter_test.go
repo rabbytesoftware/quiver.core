@@ -56,7 +56,6 @@ type stubHost struct {
 	fileStatus map[string]int
 	images     map[string][]byte
 	onRequest  func(r *http.Request) bool
-	assetsWait chan struct{}
 	assetCall  int
 	pageCall   int
 	rawCalls   []string
@@ -183,9 +182,6 @@ func (s *stubHost) ReleaseAssets(
 	_ domain.Namespace,
 	_ string,
 ) ([]domain.ReleaseAsset, error) {
-	if s.assetsWait != nil {
-		<-s.assetsWait
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.assetCall++

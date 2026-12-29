@@ -329,10 +329,11 @@ escaped) and a media cascade: icon from the icon probes, then the owner's avatar
 banner from the repo page's `og:image` only. Search results, details and adds
 all come from this build and the same vault cache.
 
-**Latency.** Once the tag is known, the release assets, the repo page, the README and the icon
-probes are fetched concurrently (a fixed set of goroutines, all bound to the caller's context).
-Errors keep the sequential precedence — release assets, then repo page, then README — and a
-release-asset failure cancels the other fetches. Icon probes are an ordered table of
+**Latency and cost.** Once the tag is known, the release assets are asked for alone. Most repositories
+a search or a shelf of the home finds have none that can be installed, and then nothing else is
+asked. Otherwise the repo page, the README, the owner's avatar and the icon probes are fetched
+concurrently, all bound to the caller's context, and a failed repo page comes before a failed
+README. Icon probes are an ordered table of
 raw-file paths (`src-tauri/icons/…`, then `icon|logo|app-icon` as `png|svg` under the root,
 `assets`, `.github`, `docs`, `images`, `icons`, `resources`, `build` and `public`), pinned to the
 tag first and then to each default branch, all candidates ranked ref-major and path-minor and
