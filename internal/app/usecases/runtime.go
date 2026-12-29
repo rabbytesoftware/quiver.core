@@ -117,7 +117,7 @@ func (u *runtimeUsecase) Install(
 	if err := rejectReservedVariables(userVars); err != nil {
 		return false, fmt.Errorf("install: %w", err)
 	}
-	ctx, end := u.whileRunning(ctx)
+	ctx, end := whileRunning(u.running, ctx)
 	defer end()
 	return u.lifecycle.Install(ctx, ns, userVars)
 }
@@ -153,7 +153,7 @@ func (u *runtimeUsecase) Update(
 	if err := rejectReservedVariables(userVars); err != nil {
 		return false, fmt.Errorf("update: %w", err)
 	}
-	ctx, end := u.whileRunning(ctx)
+	ctx, end := whileRunning(u.running, ctx)
 	defer end()
 	return u.lifecycle.Update(ctx, ns, userVars)
 }
@@ -277,11 +277,12 @@ func (u *runtimeUsecase) runtimeOrAbsent(
 	return *rt
 }
 
-func (u *runtimeUsecase) whileRunning(
+func whileRunning(
+	core context.Context,
 	request context.Context,
 ) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(context.WithoutCancel(request))
-	stop := context.AfterFunc(u.running, cancel)
+	stop := context.AfterFunc(core, cancel)
 	return ctx, func() {
 		stop()
 		cancel()

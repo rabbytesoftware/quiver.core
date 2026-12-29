@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
@@ -139,4 +140,32 @@ func TestLifecycle_NothingSettling_HoldsNoBadgeAndDrainsAtOnce(t *testing.T) {
 	_, updating := lc.UpdateTarget(row)
 	assert.False(t, updating)
 	require.NoError(t, lc.Drain(context.Background()))
+}
+
+func TestLifecycle_Switch_ExchangesTheRow(
+	t *testing.T,
+) {
+	var moved []domain.Namespace
+	a := &mocks.MockArrow{
+		GetFn: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
+			return &domain.Arrow{Namespace: ns}, nil
+		},
+		ResolveCataloguedFn: func(_ context.Context, ns domain.Namespace) (domain.Namespace, error) {
+			if ns != row {
+				return "", apperrors.ErrNotFound
+			}
+			return ns, nil
+		},
+		MoveWorkDirFn: func(_ context.Context, from, to domain.Namespace) error {
+			moved = []domain.Namespace{from, to}
+			return nil
+		},
+	}
+
+	next, installing, err := lifecycle.New(a, &mocks.MockRuntime{}, &mocks.MockGraph{}).Switch(t.Context(), row, "nightly", nil)
+
+	require.NoError(t, err)
+	assert.False(t, installing)
+	assert.Equal(t, row.WithRef("nightly"), next)
+	assert.Equal(t, []domain.Namespace{row, next}, moved)
 }

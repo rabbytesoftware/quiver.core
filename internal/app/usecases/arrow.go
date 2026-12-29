@@ -18,6 +18,8 @@ import (
 
 // ArrowUsecase is the public contract for arrow read/write operations.
 type ArrowUsecase interface {
+	Start(ctx context.Context)
+
 	Add(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -44,6 +46,13 @@ type ArrowUsecase interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (models.UpdateResult, error)
+
+	Switch(
+		ctx context.Context,
+		ns domain.Namespace,
+		selector string,
+		userVars map[string]string,
+	) (row domain.Namespace, updating bool, err error)
 
 	List(
 		ctx context.Context,
@@ -113,6 +122,7 @@ type arrowUsecase struct {
 	graph     graph.Graph
 	runtime   runtimerepo.Runtime
 	lifecycle lifecycle.Lifecycle
+	running   context.Context
 }
 
 // NewArrowUsecase wires arrow, graph, and runtime repositories and the
@@ -128,7 +138,14 @@ func NewArrowUsecase(
 		graph:     graph,
 		runtime:   runtime,
 		lifecycle: lc,
+		running:   context.Background(),
 	}
+}
+
+func (u *arrowUsecase) Start(
+	ctx context.Context,
+) {
+	u.running = ctx
 }
 
 func (u *arrowUsecase) Add(
@@ -191,6 +208,20 @@ func (u *arrowUsecase) Update(
 	ns domain.Namespace,
 ) (models.UpdateResult, error) {
 	return u.lifecycle.Recheck(ctx, ns)
+}
+
+func (u *arrowUsecase) Switch(
+	ctx context.Context,
+	ns domain.Namespace,
+	selector string,
+	userVars map[string]string,
+) (row domain.Namespace, updating bool, err error) {
+	if err := rejectReservedVariables(userVars); err != nil {
+		return ns, false, fmt.Errorf("switch: %w", err)
+	}
+	ctx, end := whileRunning(u.running, ctx)
+	defer end()
+	return u.lifecycle.Switch(ctx, ns, selector, userVars)
 }
 
 func (u *arrowUsecase) List(

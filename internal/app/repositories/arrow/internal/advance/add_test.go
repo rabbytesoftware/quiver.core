@@ -521,3 +521,47 @@ func TestAdd_DetectionFails_AddsNothing(
 	require.NoError(t, err)
 	assert.False(t, exists)
 }
+
+func TestResolveRelease_NamesTheRowAndWritesNothing(
+	t *testing.T,
+) {
+	axArrow := newTestAsynxArrow(t)
+	broken := errors.New("dial tcp: refused")
+	var refused error
+	r := &arrowStoreMocks.MockCQRS{ResolveInstallFn: func(
+		context.Context,
+		domain.Namespace,
+	) (domain.Namespace, *domain.Arrow, error) {
+		return testNs(), &domain.Arrow{SelectorKind: domain.SelectorTagPin}, refused
+	}}
+	cat := newTestable(r, axArrow, nil, nil)
+
+	got, err := cat.ResolveRelease(t.Context(), "github.com/user/repo@V1.0.0")
+
+	require.NoError(t, err)
+	assert.Equal(t, &domain.Arrow{Namespace: testNs(), SelectorKind: domain.SelectorTagPin}, got)
+	exists, err := axArrow.Exists(t.Context(), testNs().String())
+	require.NoError(t, err)
+	assert.False(t, exists)
+	refused = broken
+	_, err = cat.ResolveRelease(t.Context(), testNs())
+	assert.ErrorIs(t, err, apperrors.ErrFetchFailed)
+}
+
+func TestSave_WritesOverWhatIsThere(
+	t *testing.T,
+) {
+	axArrow := newTestAsynxArrow(t)
+	cat := newTestable(&arrowStoreMocks.MockCQRS{}, axArrow, nil, nil)
+
+	for _, readme := range []string{"one", "two"} {
+		at := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+		want := domain.Arrow{Namespace: testNs(), Readme: readme, UserInstalled: true, InstalledAt: at, LastUsedAt: at.Add(time.Hour), Available: &domain.Available{Ref: "v2.0.0", Commit: "c2"}}
+		require.NoError(t, cat.Save(t.Context(), want))
+		got, err := axArrow.Get(t.Context(), testNs().String())
+		require.NoError(t, err)
+		assert.Equal(t, want, got)
+	}
+	require.NoError(t, axArrow.Shutdown(t.Context()))
+	assert.Error(t, cat.Save(t.Context(), domain.Arrow{Namespace: testNs()}))
+}

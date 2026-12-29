@@ -61,6 +61,7 @@ func TestDescribe_NamedErrors(
 		"ErrChannelNotFound":      {apperrors.ErrChannelNotFound, "channel_not_found", "channel not found"},
 		"ErrInvalidPairingCode":   {apperrors.ErrInvalidPairingCode, "invalid_pairing_code", "invalid or expired pairing code"},
 		"ErrUnauthorized":         {apperrors.ErrUnauthorized, "unauthorized", "unauthorized"},
+		"ErrFolderInUse":          {apperrors.ErrFolderInUse, "folder_in_use", "the folder of this arrow can't be moved; close every program that uses it and try again"},
 		"ErrNoSurface":            {apperrors.ErrNoSurface, "no_surface", "arrow has no open surface"},
 		"ErrExecutionSuperseded":  {apperrors.ErrExecutionSuperseded, "execution_superseded", "internal error"},
 	}

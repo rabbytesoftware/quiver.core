@@ -25,6 +25,7 @@ type Wizard struct {
 	PathStatusFn func(ctx context.Context) (wizard.PathStatus, error)
 	SetupPathFn  func(ctx context.Context) (wizard.PathStatus, error)
 	BlockStart   chan struct{}
+	PlacedIn     []string
 }
 
 func (m *Wizard) Downloads() fns.LineControl {
@@ -130,3 +131,11 @@ func NewDoneExecution(
 func (e *doneExecution) Events() <-chan wizard.Event             { return e.events }
 func (e *doneExecution) Done() <-chan struct{}                   { return e.done }
 func (e *doneExecution) Outcome() domainRuntime.ExecutionOutcome { return e.outcome }
+
+func (m *Wizard) PlaceEntries(
+	_ context.Context,
+	_ *domain.Arrow,
+	workDir string,
+) {
+	m.PlacedIn = append(m.PlacedIn, workDir)
+}

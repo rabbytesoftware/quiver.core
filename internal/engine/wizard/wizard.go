@@ -123,6 +123,12 @@ type Wizard interface {
 		ctx context.Context,
 	) error
 
+	PlaceEntries(
+		ctx context.Context,
+		arrow *domain.Arrow,
+		workDir string,
+	)
+
 	PathStatus(
 		ctx context.Context,
 	) (PathStatus, error)
@@ -566,6 +572,23 @@ func (w *wizard) expose(
 			continue
 		}
 		exec.Emit(Event{Kind: EventKindStepCompleted, StepIndex: first + k, Note: res.Note})
+	}
+}
+
+func (w *wizard) PlaceEntries(
+	ctx context.Context,
+	arrow *domain.Arrow,
+	workDir string,
+) {
+	batch := leadingExposeSteps(Plan(domain.MethodInstall, arrow, currentOSArch(), nil))
+	if len(batch) == 0 {
+		return
+	}
+	req := RunRequest{Namespace: arrow.Namespace, WorkDir: workDir}
+	for _, placed := range w.exposer.Expose(ctx, stepRequest(req, nil), batch) {
+		if placed.Err != nil {
+			slog.WarnContext(ctx, "wizard: entry not placed", "ns", arrow.Namespace, "err", placed.Err)
+		}
 	}
 }
 
