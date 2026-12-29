@@ -50,7 +50,8 @@ func TestOutput_AMethodsStepsPrintIntoOneFileUntilItIsDropped(
 
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, rec.Outcome)
 	assert.Equal(t, []string{"one two"}, printedIn(t, home))
-	w.DropOutput(t.Context(), newTestReq().Namespace)
+	w.MoveOutput(t.Context(), newTestReq().Namespace, "github.com/u/other@v1")
+	w.DropOutput(t.Context(), "github.com/u/other@v1")
 	assert.Empty(t, printedIn(t, home))
 }
 

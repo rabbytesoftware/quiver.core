@@ -126,9 +126,19 @@ type Wizard interface {
 		ctx context.Context,
 		query OutputQuery,
 	) (domainRuntime.Output, error)
+	MoveOutput(
+		ctx context.Context,
+		from domain.Namespace,
+		to domain.Namespace,
+	)
 	DropOutput(
 		ctx context.Context,
 		ns domain.Namespace,
+	)
+	PlaceEntries(
+		ctx context.Context,
+		arrow *domain.Arrow,
+		workDir string,
 	)
 
 	PathStatus(
@@ -443,6 +453,14 @@ func (w *wizard) ReadOutput(
 	return w.output.Read(ctx, query)
 }
 
+func (w *wizard) MoveOutput(
+	ctx context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+) {
+	w.output.Move(ctx, from, to)
+}
+
 func (w *wizard) DropOutput(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -590,6 +608,23 @@ func (w *wizard) expose(
 			continue
 		}
 		exec.Emit(Event{Kind: EventKindStepCompleted, StepIndex: first + k, Note: res.Note})
+	}
+}
+
+func (w *wizard) PlaceEntries(
+	ctx context.Context,
+	arrow *domain.Arrow,
+	workDir string,
+) {
+	batch := leadingExposeSteps(Plan(domain.MethodInstall, arrow, currentOSArch(), nil))
+	if len(batch) == 0 {
+		return
+	}
+	req := RunRequest{Namespace: arrow.Namespace, WorkDir: workDir}
+	for _, placed := range w.exposer.Expose(ctx, stepRequest(req, nil), batch) {
+		if placed.Err != nil {
+			slog.WarnContext(ctx, "wizard: entry not placed", "ns", arrow.Namespace, "err", placed.Err)
+		}
 	}
 }
 

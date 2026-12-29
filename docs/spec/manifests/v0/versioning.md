@@ -42,9 +42,57 @@ A row is never keyed by a bare namespace. A refless request (`quiver add
 github.com/char2cs/crowbar`) is given a selector before the row is written — the
 repository's default channel (§6) — so the identity exists from day one.
 
-**Switching what a row follows is uninstall + install.** There is no retarget operation:
-`crowbar@stable` cannot become `crowbar@nightly-latest`. Removing one row and adding the
-other creates a second, independent identity.
+### 1.1 Switching to another version
+
+`POST /v0/arrow/{ns}/switch` makes `crowbar@stable` follow another selector, such as
+`crowbar@nightly-latest`. A row's selector never changes, so the arrow gets another row: first the
+new name, then an **update** of it to the release the selector points at. Every installed arrow is
+switched this way, and nothing is uninstalled. The order is in `lifecycle/internal/switching`:
+
+| | Step | When Core ends after it |
+|---|---|---|
+| 1 | Admit it, resolve the selector and read its manifest. Nothing is written | Nothing changed |
+| 2 | `vault.MoveWorkDir` renames the folder | The old row says installed, its folder has the new name. Switch again |
+| 3 | `Arrow.Save` writes the new row: the old one with the new selector, its kind, and the release it goes to as `Available` | Both rows, the old one installed. Switch again |
+| 4 | `Runtime.TakeOver` moves what the old one's methods printed, marks the new row ready with the last run, and places its commands and shortcuts for the new folder | Both rows read installed. Switch again |
+| 5 | The old runtime is forgotten, which frees its ports, and the old row removed | The old version, installed and working under the new name |
+| 6 | The update (§8.2, `Updater.UpdateTo`): stage the manifest, sync the dependencies, run the steps, settle | As for any update that is cut off |
+
+**From step 5 on the new name stays, also when the update fails.** The old version then works under
+it, and the arrow follows the new version, which couldn't be installed yet: it is `outdated`, and
+its last return says why. Update it, switch to the same selector again, or switch back.
+
+The release recorded in step 3 also keeps a version check from staging the installed release's draft
+again (`RenewDraft`) while the update runs. An arrow that was made automatically gets the name that
+the target's manifest gives it, like everything else of a manifest.
+
+**A switch to the selector a row has already** only updates it, when the release the selector
+points at isn't the installed one. That also goes on with a switch that Core's end cut off after
+step 5, and works for a commit, to which no update is ever offered.
+
+When both rows read installed, one with the same install time as the old one is known as its copy,
+and the switch goes on. A row without an install time (a program that was found and not installed)
+can't be told apart, and the switch is refused until one of the two is removed.
+
+**What refuses it.** Only an arrow at rest switches (`ready`, `outdated`, or not installed), and not
+while an update of it settles. An arrow others depend on is refused as its removal is. So is a new
+version that is installed. One that is only in the library is used, unless its folder and the old
+one both have files. The new version must have a target for this computer. A folder that can't be
+renamed, on Windows because a program uses it as its current directory, is refused. A program that
+was only started from the folder doesn't stop the rename. The rename is the first change, so all of
+these leave everything as it was.
+
+**What goes along.** The folder with everything in it, when the arrow was installed and last used,
+whether the user asked for it, its last run, and what its methods printed
+([runtime.md](../../runtime.md#what-a-program-prints)). So the values a person set go along by the rule of
+every update, and what the request brings wins. Port numbers don't: ports are held by the full
+name, so the old ones are freed and the new row asks for the defaults of its manifest.
+
+**What an update means here.** A version without `update:` steps runs its `install:` steps again,
+in place. An older version runs its own `update:` steps on a newer install. What the old version
+put outside its folder stays, as with every update.
+
+An arrow that isn't installed has nothing to update: its row is exchanged and keeps the folder.
 
 ---
 

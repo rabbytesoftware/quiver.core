@@ -14,6 +14,19 @@ import (
 )
 
 type MockArrow struct {
+	ResolveReleaseFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error)
+	SaveFn func(
+		ctx context.Context,
+		row domain.Arrow,
+	) error
+	MoveWorkDirFn func(
+		ctx context.Context,
+		from domain.Namespace,
+		to domain.Namespace,
+	) error
 	ListFn func(
 		ctx context.Context,
 		userInstalled *bool,
@@ -497,7 +510,13 @@ func (m *MockArrow) OnArrowRemoved(
 }
 
 type MockRuntime struct {
-	ReadOutputFn   func(ctx context.Context, ns domain.Namespace, method string, since int64, wait bool) (domainRuntime.Output, error)
+	ReadOutputFn func(ctx context.Context, ns domain.Namespace, method string, since int64, wait bool) (domainRuntime.Output, error)
+	TakeOverFn   func(
+		ctx context.Context,
+		from domain.Namespace,
+		row *domain.Arrow,
+		lastRun *domainRuntime.Return,
+	) error
 	BeginInstallFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -1381,6 +1400,12 @@ type MockLifecycle struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (models.UpdateResult, error)
+	SwitchFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+		selector string,
+		vars map[string]string,
+	) (domain.Namespace, bool, error)
 	SettlingFn     func(ns domain.Namespace) bool
 	HoldBadgeFn    func(ns domain.Namespace) bool
 	UpdateTargetFn func(ns domain.Namespace) (domain.Available, bool)
@@ -1468,6 +1493,61 @@ func (m *MockLifecycle) Drain(ctx context.Context) error {
 func (m *MockLifecycle) Start() error {
 	if m.StartFn != nil {
 		return m.StartFn()
+	}
+	return nil
+}
+
+func (m *MockArrow) MoveWorkDir(
+	ctx context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+) error {
+	if m.MoveWorkDirFn != nil {
+		return m.MoveWorkDirFn(ctx, from, to)
+	}
+	return nil
+}
+
+func (m *MockLifecycle) Switch(
+	ctx context.Context,
+	ns domain.Namespace,
+	selector string,
+	vars map[string]string,
+) (row domain.Namespace, updating bool, err error) {
+	if m.SwitchFn != nil {
+		return m.SwitchFn(ctx, ns, selector, vars)
+	}
+	return ns.WithRef(selector), false, nil
+}
+
+func (m *MockArrow) ResolveRelease(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	if m.ResolveReleaseFn != nil {
+		return m.ResolveReleaseFn(ctx, ns)
+	}
+	return &domain.Arrow{Namespace: ns}, nil
+}
+
+func (m *MockArrow) Save(
+	ctx context.Context,
+	row domain.Arrow,
+) error {
+	if m.SaveFn != nil {
+		return m.SaveFn(ctx, row)
+	}
+	return nil
+}
+
+func (m *MockRuntime) TakeOver(
+	ctx context.Context,
+	from domain.Namespace,
+	row *domain.Arrow,
+	lastRun *domainRuntime.Return,
+) error {
+	if m.TakeOverFn != nil {
+		return m.TakeOverFn(ctx, from, row, lastRun)
 	}
 	return nil
 }

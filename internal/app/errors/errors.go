@@ -24,6 +24,7 @@ var (
 	ErrChannelNotFound      = errors.New("channel not found")
 	ErrNoSurface            = errors.New("arrow has no open surface")
 	ErrOutputNotFound       = errors.New("method has no output")
+	ErrFolderInUse          = errors.New("the folder of this arrow can't be moved; close every program that uses it and try again")
 
 	ErrStateUnreadable = errors.New("the state of this arrow can't be read; remove the arrow and add it again")
 )

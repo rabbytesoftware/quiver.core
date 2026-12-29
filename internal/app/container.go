@@ -70,6 +70,7 @@ type Container struct {
 func (c *Container) Start(ctx context.Context) {
 	c.repos.RecoverForgetCascade(ctx)
 	c.Runtime.Start(ctx)
+	c.Arrow.Start(ctx)
 	c.promoteRunningBinary(ctx)
 	channel := selfarrow.Channel(config.GetArrows().SelfUpdateChannel, c.channel)
 	if err := selfarrow.EnsureRegistered(ctx, c.repos.Arrow, c.repos.Runtime, c.version, c.commit, channel); err != nil {

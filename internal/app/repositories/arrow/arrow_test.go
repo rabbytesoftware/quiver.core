@@ -1920,3 +1920,29 @@ func TestMeasureUsage_AStoreThatCannotBeRead(
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, apperrors.ErrNotFound)
 }
+
+func TestMoveWorkDir_AFolderThatIsTaken_IsAConflict(
+	t *testing.T,
+) {
+	noDisk := errors.New("no disk")
+	testCases := []struct {
+		name string
+		err  error
+		want error
+	}{
+		{name: "moved"},
+		{name: "taken", err: vault.ErrWorkDirCollision, want: apperrors.ErrAlreadyExists},
+		{name: "held by a program", err: vault.ErrWorkDirHeld, want: apperrors.ErrFolderInUse},
+		{name: "broken", err: noDisk, want: noDisk},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			folders := &mocks.Vault{MoveWorkDirErr: tc.err}
+			cat := arrowRepo.NewTestable(&arrowStoreMocks.MockCQRS{}, newTestAsynxArrow(t), folders, nil)
+
+			require.ErrorIs(t, cat.MoveWorkDir(t.Context(), installedNs, absentNs), tc.want)
+
+			assert.Equal(t, [][2]domain.Namespace{{installedNs, absentNs}}, folders.MovedWorkDirs)
+		})
+	}
+}

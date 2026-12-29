@@ -1201,6 +1201,15 @@ definitions:
           type: string
         type: array
     type: object
+  switching.RequestDTO:
+    properties:
+      selector:
+        type: string
+      variables:
+        additionalProperties:
+          type: string
+        type: object
+    type: object
   usecases.Config:
     properties:
       api:
@@ -1763,6 +1772,72 @@ paths:
           schema:
             $ref: '#/definitions/libs.ErrResponse'
       summary: Get arrow readme
+      tags:
+      - arrows
+  /arrow/{ns}/switch:
+    post:
+      consumes:
+      - application/json
+      description: 'Makes the arrow follow another selector of its repository: a channel,
+        a constraint, a tag, a branch or a commit. The arrow gets its new name with
+        its folder and its last run, and is then updated to the release the selector
+        points at. The answer comes once that update began (202), or once the row
+        was exchanged when nothing was installed (200), and names the new row. When
+        the update cannot begin or fails, the arrow keeps the new name with the old
+        version, and asking again tries the update again; namespace in the answer
+        is always the row the arrow has now. The switch goes on when the client leaves.'
+      parameters:
+      - description: Arrow namespace (e.g. github.com/user/repo@stable)
+        in: path
+        name: ns
+        required: true
+        type: string
+      - description: The selector to follow, and values for the new version's variables
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/switching.RequestDTO'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: The row was exchanged and nothing is installed
+          schema:
+            $ref: '#/definitions/libs.MutationResponse'
+        "202":
+          description: The update to the new version began
+          schema:
+            $ref: '#/definitions/libs.MutationResponse'
+        "400":
+          description: Invalid namespace, a body that is not JSON, a missing selector,
+            one that names nothing the repository has, or a reserved variable
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "404":
+          description: The arrow is not in the library, or the version cannot be found
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "409":
+          description: The new version is installed already, or both folders have
+            files
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "422":
+          description: The arrow is not at rest, other arrows depend on it, a program
+            uses its folder, or the new version has no target for this platform or
+            misses a value
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "500":
+          description: Internal error
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "502":
+          description: Repository unreachable
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Switch arrow to another version
       tags:
       - arrows
   /arrow/{ns}/usage:

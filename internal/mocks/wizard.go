@@ -19,8 +19,10 @@ type Wizard struct {
 	PathStatusFn func(ctx context.Context) (wizard.PathStatus, error)
 	SetupPathFn  func(ctx context.Context) (wizard.PathStatus, error)
 	ReadOutputFn func(ctx context.Context, query wizard.OutputQuery) (domainRuntime.Output, error)
+	MoveOutputFn func(ctx context.Context, from, to domain.Namespace)
 	DropOutputFn func(ctx context.Context, ns domain.Namespace)
 	BlockStart   chan struct{}
+	PlacedIn     []string
 }
 
 func (m *Wizard) Downloads() fns.LineControl {
@@ -82,6 +84,16 @@ func (m *Wizard) ReadOutput(
 	return domainRuntime.Output{}, nil
 }
 
+func (m *Wizard) MoveOutput(
+	ctx context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+) {
+	if m.MoveOutputFn != nil {
+		m.MoveOutputFn(ctx, from, to)
+	}
+}
+
 func (m *Wizard) DropOutput(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -133,3 +145,11 @@ func NewDoneExecution(
 func (e *doneExecution) Events() <-chan wizard.Event             { return e.events }
 func (e *doneExecution) Done() <-chan struct{}                   { return e.done }
 func (e *doneExecution) Outcome() domainRuntime.ExecutionOutcome { return e.outcome }
+
+func (m *Wizard) PlaceEntries(
+	_ context.Context,
+	_ *domain.Arrow,
+	workDir string,
+) {
+	m.PlacedIn = append(m.PlacedIn, workDir)
+}

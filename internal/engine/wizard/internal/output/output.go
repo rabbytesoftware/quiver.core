@@ -50,6 +50,11 @@ type Output interface {
 		ctx context.Context,
 		query models.OutputQuery,
 	) (domainRuntime.Output, error)
+	Move(
+		ctx context.Context,
+		from domain.Namespace,
+		to domain.Namespace,
+	)
 	Drop(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -110,6 +115,22 @@ func (o *output) Read(
 	return printed, err
 }
 
+func (o *output) Move(
+	ctx context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	folder, err := o.folder()
+	if err == nil {
+		err = moveAll(folder, short(from.String())+".", short(to.String())+".")
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "wizard: output not moved", "from", from, "to", to, "err", err)
+	}
+}
+
 func (o *output) Drop(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -138,12 +159,8 @@ func (o *output) begin(
 
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	notePath, start := notePathIn(folder, req.Namespace, req.Method), int64(0)
-	if before, err := note.Load(notePath); err == nil {
-		start = before.Start + keptOf(before) + 1
-	}
-	base := strings.TrimSuffix(notePath, noteSuffix)
-	file := base + "." + strconv.FormatInt(start, 10) + ".log"
+	notePath := notePathIn(folder, req.Namespace, req.Method)
+	file, start := following(notePath)
 	if err := os.WriteFile(file, nil, fileMode); err != nil {
 		return "", fmt.Errorf("new output: %w", err)
 	}
@@ -274,6 +291,54 @@ func short(
 ) string {
 	sum := sha256.Sum256([]byte(name))
 	return hex.EncodeToString(sum[:6])
+}
+
+func following(
+	notePath string,
+) (file string, start int64) {
+	if before, err := note.Load(notePath); err == nil {
+		start = before.Start + keptOf(before) + 1
+	}
+	return strings.TrimSuffix(notePath, noteSuffix) + "." + strconv.FormatInt(start, 10) + ".log", start
+}
+
+func moveAll(
+	folder string,
+	from string,
+	to string,
+) error {
+	files, err := os.ReadDir(folder)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("move output: %w", err)
+	}
+	var refused error
+	for _, file := range files {
+		method, isFrom := strings.CutPrefix(file.Name(), from)
+		if isFrom && strings.HasSuffix(method, noteSuffix) {
+			refused = errors.Join(refused, move(filepath.Join(folder, file.Name()), filepath.Join(folder, to+method)))
+		}
+	}
+	sweepUnnoted(folder)
+	return refused
+}
+
+func move(
+	from string,
+	to string,
+) error {
+	moved, err := note.Load(from)
+	if err != nil {
+		return err
+	}
+	file, start := following(to)
+	if err := os.Rename(moved.File, file); err != nil {
+		return fmt.Errorf("move output: %w", err)
+	}
+	moved.File, moved.Start = file, start
+	if err := note.Save(to, moved); err != nil {
+		return err
+	}
+	return os.Remove(from)
 }
 
 func sweep(

@@ -38,6 +38,7 @@ func TestFailureOf_Statuses(
 		{apperrors.ErrChannelNotFound, http.StatusBadRequest, "channel_not_found"},
 		{apperrors.ErrInvalidPairingCode, http.StatusBadRequest, "invalid_pairing_code"},
 		{apperrors.ErrUnauthorized, http.StatusUnauthorized, "unauthorized"},
+		{apperrors.ErrFolderInUse, http.StatusUnprocessableEntity, "folder_in_use"},
 		{apperrors.ErrNoSurface, http.StatusServiceUnavailable, "no_surface"},
 		{apperrors.ErrOutputNotFound, http.StatusNotFound, "output_not_found"},
 		{apperrors.ErrExecutionSuperseded, http.StatusInternalServerError, "execution_superseded"},

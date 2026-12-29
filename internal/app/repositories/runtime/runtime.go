@@ -14,7 +14,6 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
-	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/readfault"
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
@@ -165,6 +164,12 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	TakeOver(
+		ctx context.Context,
+		from domain.Namespace,
+		row *domain.Arrow,
+		lastRun *domainRuntime.Return,
+	) error
 	Forget(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -185,6 +190,7 @@ type runtimeRepository struct {
 	axRuntime             asynx.Asynx[domainRuntime.ArrowRuntime]
 	reconcileBadge        func(ctx context.Context, ns domain.Namespace) error
 	wizard                wizardPkg.Wizard
+	vault                 vault.Vault
 	hasDependents         HasDependentsFn
 	listArrows            ListArrowsFn
 	listRuntimeAggregates ListRuntimeAggregatesFn
@@ -223,6 +229,7 @@ func New(
 		Hooks:                 runtimeinternal.NewHooks(axRuntime),
 		axRuntime:             axRuntime,
 		wizard:                w,
+		vault:                 v,
 		netbridge:             nb,
 		hasDependents:         hasDependents,
 		listArrows:            listArrows,
@@ -406,14 +413,7 @@ func (s *runtimeRepository) ReconcileVersionBadge(
 // a Runtime built by New, so none of MarkPreinstalled's construction-order
 // constraint applies here.
 func (s *runtimeRepository) MarkReady(ctx context.Context, ns domain.Namespace) error {
-	_, err := s.axRuntime.SendWait(ctx, runtimecmds.RecordPreinstalled{Namespace: ns})
-	if err == nil {
-		return nil
-	}
-	if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
-		return fmt.Errorf("mark ready %s: %w", ns, apperrors.ErrStateViolation)
-	}
-	return fmt.Errorf("mark ready %s: %w", ns, err)
+	return s.markReady(ctx, ns, nil)
 }
 
 func (s *runtimeRepository) OnRuntimeProgressed(

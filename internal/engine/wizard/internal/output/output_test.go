@@ -141,6 +141,7 @@ func TestOutput_WithoutAFolderNothingFails(
 			o.TakeUp(t.Context(), execute(), over())
 			_, err := o.Read(t.Context(), since(0))
 			require.Error(t, err)
+			o.Move(t.Context(), game, other)
 			o.Drop(t.Context(), game)
 		})
 	}
@@ -193,6 +194,48 @@ func TestBegin_ARunWithoutAFileDoesNotTurnTheOffsetsBack(
 	say(t, o.Begin(t.Context(), execute(), over()), "a longer text\n")
 
 	assert.Equal(t, domainRuntime.Output{Text: "a longer text\n", Next: 19, Reset: true}, read(t, o, since(4)))
+}
+
+func TestMove_TheOutputIsFoundUnderTheOtherNameOnly(
+	t *testing.T,
+) {
+	logs := t.TempDir()
+	o := output.New(inFolder(logs))
+	say(t, o.Begin(t.Context(), runOf(other, domain.MethodExecute), over()), "older\n")
+	say(t, o.Begin(t.Context(), runOf(game, domain.MethodExecute, "hunter22"), over()), "it is hunter22\n")
+	say(t, o.Begin(t.Context(), runOf(game, domain.MethodInstall), over()), "installed\n")
+
+	o.Move(t.Context(), game, other)
+	o.Move(t.Context(), game, other)
+
+	_, err := o.Read(t.Context(), since(0))
+	require.ErrorIs(t, err, models.ErrNoOutput)
+	executed := read(t, o, models.OutputQuery{Namespace: other, Method: domain.MethodExecute, Since: 6})
+	assert.Equal(t, domainRuntime.Output{Text: "it is [redacted]\n", Next: 22, Reset: true}, executed)
+	installed := read(t, o, models.OutputQuery{Namespace: other, Method: domain.MethodInstall})
+	assert.Equal(t, domainRuntime.Output{Text: "installed\n", Next: 10}, installed)
+	assert.Len(t, filesIn(t, logs, ""), 4)
+}
+
+func TestMove_WhatCannotBeMovedStaysOut(
+	t *testing.T,
+) {
+	for name, spoil := range map[string]func(path string) error{
+		"an unreadable note": func(path string) error {
+			return os.WriteFile(strings.TrimSuffix(path, ".0.log")+".json", []byte("{"), 0o600)
+		},
+		"a file that is gone": os.Remove,
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := output.New(inFolder(t.TempDir()))
+			require.NoError(t, spoil(o.Begin(t.Context(), execute(), over())))
+
+			o.Move(t.Context(), game, other)
+
+			_, err := o.Read(t.Context(), models.OutputQuery{Namespace: other, Method: domain.MethodExecute})
+			require.ErrorIs(t, err, models.ErrNoOutput)
+		})
+	}
 }
 
 func TestDrop_RemovesWhatOneArrowPrinted(
