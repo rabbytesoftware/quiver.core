@@ -369,7 +369,7 @@ func TestAbandonNetbridge_ShutsItDownAndClosesTheStores(t *testing.T) {
 
 	abandonNetbridge(context.Background(), nb, es, ss)
 
-	assert.Equal(t, 1, nb.ShutdownCalls)
+	assert.Equal(t, []string{"shutdown"}, nb.Calls())
 	assert.Equal(t, 1, es.calls)
 	assert.Equal(t, 1, ss.calls)
 }

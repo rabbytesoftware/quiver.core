@@ -3,19 +3,23 @@ package netbridge
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/char2cs/asynx"
 	"github.com/char2cs/asynx/models"
 
 	eventstore "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
+	"github.com/rabbytesoftware/quiver.core/internal/core/turn"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/ports"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/projections"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/renewal"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/router"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/strategies"
 )
 
-// Builder constructs a Netbridge instance.
 type Builder struct {
 	readModel     store.PortStore
 	dbPath        string
@@ -25,7 +29,16 @@ type Builder struct {
 	forwarding    *bool
 	portStart     int
 	portEnd       int
+	lease         time.Duration
+	renewalTicks  <-chan time.Time
+	clock         func() time.Time
 }
+
+const (
+	defaultLease         = time.Hour
+	renewalCheck         = 30 * time.Second
+	strategyProbeTimeout = 5 * time.Second
+)
 
 func New() *Builder {
 	return &Builder{}
@@ -70,12 +83,31 @@ func (b *Builder) WithSnapshotStore(
 	return b
 }
 
-// WithStrategies injects a custom set of strategies.
-// Intended for tests. If not set, strategies are discovered via Available() checks.
 func (b *Builder) WithStrategies(
 	s []strategies.Strategy,
 ) *Builder {
 	b.strategies = s
+	return b
+}
+
+func (b *Builder) WithLease(
+	lease time.Duration,
+) *Builder {
+	b.lease = lease
+	return b
+}
+
+func (b *Builder) WithRenewalTicks(
+	ticks <-chan time.Time,
+) *Builder {
+	b.renewalTicks = ticks
+	return b
+}
+
+func (b *Builder) WithClock(
+	now func() time.Time,
+) *Builder {
+	b.clock = now
 	return b
 }
 
@@ -90,11 +122,6 @@ func (b *Builder) WithEphemeralPortRange(
 	return b
 }
 
-// WithForwarding enables or disables best-effort router port forwarding.
-// When disabled, ports are still allocated and recorded, but no UPnP or
-// NAT-PMP call is ever made: strategy discovery is skipped at build time and
-// every allocation is recorded as not forwarded. If not set, falls back to
-// netbridge.enabled in configuration.
 func (b *Builder) WithForwarding(
 	enabled bool,
 ) *Builder {
@@ -103,7 +130,7 @@ func (b *Builder) WithForwarding(
 }
 
 func (b *Builder) Build(
-	ctx context.Context,
+	_ context.Context,
 ) (Netbridge, error) {
 	if b.eventStore == nil {
 		return nil, fmt.Errorf("%w: %s", ErrBuildFailed, "missing EventStore")
@@ -111,13 +138,47 @@ func (b *Builder) Build(
 	if b.snapshotStore == nil {
 		return nil, fmt.Errorf("%w: %s", ErrBuildFailed, "missing SnapshotStore")
 	}
-
 	rm, owned, err := b.resolveStore()
 	if err != nil {
 		return nil, err
 	}
+	ax, err := b.buildAggregate(rm)
+	if err != nil {
+		closeIfOwned(rm, owned)
+		return nil, fmt.Errorf("%w: %w", ErrBuildFailed, err)
+	}
+	return b.assemble(ax, rm, owned), nil
+}
 
-	ab := asynx.New[ports.PortAllocation]().
+func (b *Builder) assemble(
+	ax asynx.Asynx[ports.PortAllocation],
+	rm store.PortStore,
+	owned bool,
+) *netbridgeService {
+	portStart, portEnd := b.resolvePortRange()
+	lease := b.resolveLease()
+	nb := &netbridgeService{
+		ax:            ax,
+		readModel:     rm,
+		router:        router.New(candidates(b.resolveStrategies()).answering, lease, b.resolveClock()),
+		forwards:      b.resolveForwarding(),
+		ownsReadModel: owned,
+		portStart:     portStart,
+		portEnd:       portEnd,
+		wanted:        make(map[int]struct{}),
+		turns:         turn.New[int](),
+		asking:        shutdown.NewGroup(),
+	}
+	nb.renewal = renewal.New(nb.renewAll, func() (<-chan time.Time, func()) {
+		return b.openTicker(lease)
+	})
+	return nb
+}
+
+func (b *Builder) buildAggregate(
+	rm store.PortStore,
+) (asynx.Asynx[ports.PortAllocation], error) {
+	builder := asynx.New[ports.PortAllocation]().
 		WithEventStore(b.eventStore).
 		WithSnapshotStore(b.snapshotStore).
 		WithShardingOpts(asynx.ShardingOpts{
@@ -126,70 +187,49 @@ func (b *Builder) Build(
 		})
 	hosted, isHosted := rm.(store.HostedPortStore)
 	if isHosted {
-		ab = ab.WithSyncProjection("port.*", projections.SyncPortEvent(hosted))
+		return builder.WithSyncProjection(ports.AnyEvent, projections.SyncPortEvent(hosted)).Build()
 	}
-	ax, err := ab.Build()
+	ax, err := builder.Build()
 	if err != nil {
-		closeIfOwned(rm, owned)
-		return nil, fmt.Errorf("%w: %w", ErrBuildFailed, err)
-	}
-
-	portStart, portEnd := b.resolvePortRange()
-
-	nb, err := newNetbridge(ax, rm, b.discoverStrategies(ctx), portStart, portEnd, !isHosted)
-	if err != nil {
-		closeIfOwned(rm, owned)
 		return nil, err
 	}
-	if svc, ok := nb.(*netbridgeService); ok {
-		svc.ownsReadModel = owned
-	}
-
-	return nb, nil
+	_, err = ax.Subscribe(ports.AnyEvent, projections.HandlePortEvent(rm))
+	return ax, err
 }
 
-func (b *Builder) discoverStrategies(
-	ctx context.Context,
-) <-chan []strategies.Strategy {
-	ch := make(chan []strategies.Strategy, 1)
-
-	if !b.resolveForwarding() {
-		ch <- nil
-		close(ch)
-		return ch
-	}
-
+func (b *Builder) resolveStrategies() []strategies.Strategy {
 	if b.strategies != nil {
-		ch <- b.strategies
-		close(ch)
-		return ch
+		return b.strategies
 	}
-
-	go func() {
-		all := []strategies.Strategy{
-			strategies.NewUPnP(),
-			strategies.NewNATPMP(),
-		}
-		active := make([]strategies.Strategy, 0, len(all))
-		for _, s := range all {
-			if probeStrategy(ctx, s) {
-				active = append(active, s)
-			}
-		}
-		ch <- active
-		close(ch)
-	}()
-
-	return ch
+	return []strategies.Strategy{strategies.NewUPnP(), strategies.NewNATPMP()}
 }
 
-// probeStrategy asks s whether the router speaks its protocol, giving up after
-// strategyProbeTimeout so one silent protocol cannot hold up the next.
-func probeStrategy(ctx context.Context, s strategies.Strategy) bool {
-	ctx, cancel := context.WithTimeout(ctx, strategyProbeTimeout)
-	defer cancel()
+func (b *Builder) resolveLease() time.Duration {
+	if b.lease > 0 {
+		return b.lease
+	}
+	lease, err := time.ParseDuration(config.GetNetbridge().Lease)
+	if err != nil || lease <= 0 {
+		return defaultLease
+	}
+	return lease
+}
 
-	return s.Available(ctx)
+func (b *Builder) resolveClock() func() time.Time {
+	if b.clock != nil {
+		return b.clock
+	}
+	return time.Now
+}
+
+func (b *Builder) openTicker(
+	lease time.Duration,
+) (ticks <-chan time.Time, stop func()) {
+	if b.renewalTicks != nil {
+		return b.renewalTicks, func() {}
+	}
+	ticker := time.NewTicker(min(max(lease/2, time.Second), renewalCheck))
+	return ticker.C, ticker.Stop
 }
 
 // resolveStore returns the read model and whether Build opened it (and so

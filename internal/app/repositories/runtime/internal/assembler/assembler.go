@@ -13,7 +13,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
 
@@ -57,13 +56,10 @@ func WithTargetRef(ref string) AssembleOption {
 }
 
 type assemblerService struct {
-	getArrow    GetArrowFn
-	getDepArrow GetArrowFn
-	axRuntime   asynx.Asynx[domainRuntime.ArrowRuntime]
-	vault       vault.Vault
-	netbridge   netbridge.Netbridge
-	surfaces    assemblerinternal.SocketProvider
-	os          domain.OS
+	getArrow  GetArrowFn
+	variables assemblerinternal.Variables
+	vault     vault.Vault
+	os        domain.OS
 }
 
 func New(
@@ -71,18 +67,15 @@ func New(
 	getDepArrow GetArrowFn,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	v vault.Vault,
-	nb netbridge.Netbridge,
+	nb Ports,
 	surfaces assemblerinternal.SocketProvider,
 	os domain.OS,
 ) Assembler {
 	return &assemblerService{
-		getArrow:    getArrow,
-		getDepArrow: getDepArrow,
-		axRuntime:   axRuntime,
-		vault:       v,
-		netbridge:   nb,
-		surfaces:    surfaces,
-		os:          os,
+		getArrow:  getArrow,
+		variables: assemblerinternal.NewVariables(getDepArrow, axRuntime, v, nb, surfaces, os),
+		vault:     v,
+		os:        os,
 	}
 }
 
@@ -122,22 +115,7 @@ func (a *assemblerService) Assemble(
 		return ResolvedExecution{}, err
 	}
 
-	vars, err := assemblerinternal.ResolveVariables(
-		ctx,
-		ns,
-		arrow,
-		target,
-		a.os,
-		a.getDepArrow,
-		a.axRuntime,
-		a.vault,
-		a.netbridge,
-		a.surfaces,
-		userVars,
-		// The steps this method is about to run: only the variables THEY
-		// expand are required of the caller.
-		steps,
-	)
+	vars, err := a.variables.Resolve(ctx, ns, arrow, method, steps, userVars)
 	if err != nil {
 		return ResolvedExecution{}, err
 	}

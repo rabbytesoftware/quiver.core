@@ -10,6 +10,13 @@ type ArrowRuntime struct {
 	PendingDepSync *DepSyncInfo
 }
 
+func (r ArrowRuntime) Ports() []string {
+	if r.Execution == nil {
+		return nil
+	}
+	return r.Execution.Ports
+}
+
 type DepSyncInfo struct {
 	AddedDeps   []domain.Namespace
 	RemovedDeps []domain.Namespace

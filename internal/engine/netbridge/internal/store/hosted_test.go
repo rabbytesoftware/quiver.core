@@ -25,8 +25,10 @@ func hostedES(t *testing.T) eventstore.Store {
 	return es
 }
 
-func alloc(port int) ports.PortAllocation {
-	return ports.PortAllocation{Port: port, Protocol: netbridge.ProtocolTCP, OwnerKey: "owner", Forwarded: true}
+func alloc(
+	port int,
+) ports.PortAllocation {
+	return ports.PortAllocation{Port: port, Protocol: netbridge.ProtocolTCP, OwnerKey: "owner", Name: "GAME_PORT", Open: true}
 }
 
 func TestHostedPortStore_Tx_CommitsAndRollsBack(t *testing.T) {
@@ -154,3 +156,18 @@ func TestNewPortHosted_LegacyEdgeCases(t *testing.T) {
 type nonSQLTx struct{ asynxModels.Tx }
 
 func (nonSQLTx) Native() any { return "not a connection" }
+
+func TestNewPortHosted_RowsWrittenByAnEarlierVersion(
+	t *testing.T,
+) {
+	db := hostedES(t).(eventstore.Hosted).DB()
+	require.NoError(t, db.Exec("CREATE TABLE port_allocations (port integer PRIMARY KEY, protocol text, owner_key text, forwarded numeric)").Error)
+	require.NoError(t, db.Exec("INSERT INTO port_allocations VALUES (50020, 'tcp', 'owner', 1)").Error)
+
+	st, err := NewPortHosted(db, "")
+	require.NoError(t, err)
+	all, err := st.FindAll(context.Background())
+
+	require.NoError(t, err)
+	assert.Equal(t, []ports.PortAllocation{{Port: 50020, Protocol: netbridge.ProtocolTCP, OwnerKey: "owner"}}, all)
+}

@@ -50,6 +50,14 @@ func (s *StubReadModel) FindByOwner(
 	return nil, nil
 }
 
+func (s *StubReadModel) FindByName(
+	_ context.Context,
+	_ string,
+	_ string,
+) (*ports.PortAllocation, error) {
+	return nil, s.FindErr
+}
+
 func (s *StubReadModel) FindByKey(
 	_ context.Context,
 	id int,

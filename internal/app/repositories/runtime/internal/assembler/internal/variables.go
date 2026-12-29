@@ -7,17 +7,16 @@ import (
 	"log/slog"
 	"maps"
 	"path/filepath"
-	"strconv"
+	"slices"
 	"strings"
 
-	"github.com/char2cs/asynx"
+	asynxModels "github.com/char2cs/asynx/models"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/stepreferences"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/surface"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
@@ -47,140 +46,165 @@ func provisionSocket(ns domain.Namespace, surfaces SocketProvider) (string, erro
 	return socket, nil
 }
 
-// ResolveVariables builds the variable map for an execution using 6 priority
-// layers: built-ins -> dep built-ins + named exports -> version defaults ->
-// netbridge ports -> stored vars -> user vars. steps decides which declared
-// variables are required, by name, for this execution; see requireReferenced.
-func ResolveVariables( //nolint:gocyclo
+func (r *resolver) Resolve(
 	ctx context.Context,
 	ns domain.Namespace,
 	arrow *domain.Arrow,
-	target domain.Target,
-	os domain.OS,
-	getArrow GetArrowFn,
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	v vault.Vault,
-	nb netbridge.Netbridge,
-	surfaces SocketProvider,
-	userVars map[string]string,
+	method string,
 	steps []domainStep.Step,
+	userVars map[string]string,
 ) (map[string]string, error) {
-	// Layer 1: built-ins
-	vars, err := builtIns(ctx, ns, arrow, os, v)
+	vars, err := builtIns(ctx, ns, arrow, r.os, r.vault)
 	if err != nil {
 		return nil, err
 	}
-	if surfaces != nil && hasListenUI(steps) {
-		socket, err := provisionSocket(ns, surfaces)
-		if err != nil {
-			return nil, err
-		}
-		vars[domain.VarArrowUIListen] = socket
-	}
-
-	// Layer 2: dep built-ins and named exports
-	for _, edge := range append(target.Tools, target.Services...) {
-		depNs := edge.Namespace.BareNamespace()
-
-		depArrow, err := getArrow(ctx, edge.Namespace)
-		if err != nil {
-			if !errors.Is(err, apperrors.ErrNotFound) {
-				slog.WarnContext(
-					ctx,
-					"resolveVariables: unexpected error fetching dep",
-					"dep",
-					depNs,
-					"err",
-					err,
-				)
-			}
-			continue
-		}
-
-		depTarget, ok := depArrow.Targets[os]
-		if !ok {
-			continue
-		}
-
-		// INSTALL_PATH from vault
-		if v != nil {
-			if workdir, err := v.WorkDir(ctx, depArrow.Namespace); err == nil {
-				vars[depNs.String()+".INSTALL_PATH"] = workdir
-			}
-		}
-
-		// Named exports — anchor relative paths to dep's INSTALL_PATH
-		installPath := vars[depNs.String()+".INSTALL_PATH"]
-		for exportName, exportValue := range depTarget.Exports {
-			resolved := exportValue
-			if strings.HasPrefix(exportValue, "./") && installPath != "" {
-				resolved = filepath.Join(installPath, exportValue)
-			}
-			vars[depNs.String()+"."+exportName] = resolved
-		}
-	}
-
-	// Layer 3: arrow defaults
-	for _, v := range arrow.Variables {
-		if v.Default != "" {
-			vars[v.Name] = v.Default
-		}
-	}
-
-	// A port the previous execution already ran with is the arrow's own for as
-	// long as its runtime lives: allocating another would leak the first and
-	// hand a method run beside a live server a port that server is not on.
-	var stored map[string]string
-	if runtime, err := axRuntime.Get(ctx, ns.String()); err == nil && runtime.LastReturn != nil {
-		stored = carryForward(arrow, runtime.LastReturn.Variables)
-	}
-
-	// Layer 4: netbridge ports
-	if err := allocatePorts(ctx, ns, arrow, nb, stored, vars); err != nil {
+	err = r.addSocket(ns, steps, vars)
+	if err != nil {
 		return nil, err
 	}
-
-	// Layer 5: stored vars from last return
-	maps.Copy(vars, stored)
-
-	// Layer 6: user vars (highest priority, built-ins excepted)
-	applyUserVars(vars, userVars)
-
-	if err := requireReferenced(arrow, steps, vars); err != nil {
+	r.addDependencies(ctx, arrow, vars)
+	addDefaults(arrow, vars)
+	err = r.addAnswersAndPorts(ctx, ns, arrow, method, userVars, vars)
+	if err != nil {
 		return nil, err
 	}
-
+	err = requireReferenced(arrow, steps, vars)
+	if err != nil {
+		return nil, err
+	}
 	return vars, nil
 }
 
-// allocatePorts asks Netbridge for every declared port the arrow does not hold
-// yet and binds each name to its number in vars.
-func allocatePorts(
+func (r *resolver) addSocket(
+	ns domain.Namespace,
+	steps []domainStep.Step,
+	vars map[string]string,
+) error {
+	if r.surfaces == nil || !hasListenUI(steps) {
+		return nil
+	}
+	socket, err := provisionSocket(ns, r.surfaces)
+	if err != nil {
+		return err
+	}
+	vars[domain.VarArrowUIListen] = socket
+	return nil
+}
+
+func (r *resolver) addDependencies(
+	ctx context.Context,
+	arrow *domain.Arrow,
+	vars map[string]string,
+) {
+	target := arrow.Targets[r.os]
+	for _, edge := range slices.Concat(target.Tools, target.Services) {
+		r.addDependency(ctx, edge.Namespace, vars)
+	}
+}
+
+func (r *resolver) addDependency(
+	ctx context.Context,
+	ns domain.Namespace,
+	vars map[string]string,
+) {
+	dependency, err := r.getDepArrow(ctx, ns)
+	if errors.Is(err, apperrors.ErrNotFound) {
+		return
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "resolveVariables: unexpected error fetching dep", "dep", ns.BareNamespace(), "err", err)
+		return
+	}
+	target, isCovered := dependency.Targets[r.os]
+	if !isCovered {
+		return
+	}
+	scope := ns.BareNamespace().String() + "."
+	r.addInstallPath(ctx, dependency.Namespace, scope, vars)
+	addExports(target.Exports, scope, vars)
+}
+
+func (r *resolver) addInstallPath(
+	ctx context.Context,
+	ns domain.Namespace,
+	scope string,
+	vars map[string]string,
+) {
+	if r.vault == nil {
+		return
+	}
+	workdir, err := r.vault.WorkDir(ctx, ns)
+	if err != nil {
+		return
+	}
+	vars[scope+domain.VarInstallPath] = workdir
+}
+
+func addExports(
+	exports map[string]string,
+	scope string,
+	vars map[string]string,
+) {
+	installPath := vars[scope+domain.VarInstallPath]
+	for name, value := range exports {
+		if strings.HasPrefix(value, "./") && installPath != "" {
+			value = filepath.Join(installPath, value)
+		}
+		vars[scope+name] = value
+	}
+}
+
+func addDefaults(
+	arrow *domain.Arrow,
+	vars map[string]string,
+) {
+	for _, declared := range arrow.Variables {
+		if declared.Default != "" {
+			vars[declared.Name] = declared.Default
+		}
+	}
+}
+
+func (r *resolver) addAnswersAndPorts(
 	ctx context.Context,
 	ns domain.Namespace,
 	arrow *domain.Arrow,
-	nb netbridge.Netbridge,
-	held map[string]string,
+	method string,
+	userVars map[string]string,
 	vars map[string]string,
 ) error {
-	if nb == nil {
-		return nil
+	runtime, err := r.runtimeOf(ctx, ns)
+	if err != nil {
+		return err
 	}
-	for _, port := range arrow.Netbridge {
-		if held[port.Name] != "" {
-			continue
-		}
-		allocated, err := nb.Allocate(ctx, ns.String(), port.Protocol, port.Default)
-		if err != nil {
-			if port.Required {
-				return fmt.Errorf("allocate port %s: %w", port.Name, err)
-			}
-			continue
-		}
-		vars[port.Name] = strconv.Itoa(allocated)
+	var stored map[string]string
+	if runtime.LastReturn != nil {
+		stored = carryForward(arrow, runtime.LastReturn.Variables)
 	}
-
+	chosen := make(map[string]string, len(userVars))
+	applyUserVars(chosen, userVars)
+	ports, err := r.reservePorts(ctx, ns, arrow, method, runtime, stored, chosen)
+	if err != nil {
+		return err
+	}
+	maps.Copy(vars, withoutPorts(arrow, stored))
+	maps.Copy(vars, withoutPorts(arrow, chosen))
+	maps.Copy(vars, ports)
 	return nil
+}
+
+func (r *resolver) runtimeOf(
+	ctx context.Context,
+	ns domain.Namespace,
+) (domainRuntime.ArrowRuntime, error) {
+	runtime, err := r.axRuntime.Get(ctx, ns.String())
+	if errors.Is(err, asynxModels.ErrNotFound) {
+		return domainRuntime.ArrowRuntime{}, nil
+	}
+	if err != nil {
+		return domainRuntime.ArrowRuntime{}, fmt.Errorf("resolve variables: read the arrow's runs: %w", err)
+	}
+	return runtime, nil
 }
 
 // builtIns computes the variables every run gets: its workdir, identity,

@@ -20,6 +20,7 @@ type Execution struct {
 	PID       int               `json:"pid,omitempty"`
 	WorkDir   string            `json:"workDir,omitempty"`
 	Surface   *Surface          `json:"surface,omitempty"`
+	Ports     []string          `json:"ports,omitempty"`
 }
 
 // Return is how a run ended. ExecutionID is the ID of the Execution it

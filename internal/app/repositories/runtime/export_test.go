@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
-
 	"github.com/char2cs/asynx"
 
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
@@ -14,6 +12,7 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/surface"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
+	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
 // Re-export for tests.
@@ -42,6 +41,7 @@ func NewTestable(
 		hasDependents:         hasDependents,
 		listArrows:            listArrows,
 		listRuntimeAggregates: listRuntimeAggregates,
+		nb:                    &mocks.Netbridge{Closed: true},
 	}
 
 	hooks := runtimeinternal.CatalogHooks{
@@ -74,8 +74,10 @@ func SurfaceHooks(
 	return hooks.SurfaceReady, hooks.CloseSurface
 }
 
-// WithNetbridge hands a test repository the Netbridge New would have been given.
-func WithNetbridge(rt Runtime, nb netbridge.Netbridge) Runtime {
-	rt.(*runtimeRepository).netbridge = nb
+func WithPorts(
+	rt Runtime,
+	nb Ports,
+) Runtime {
+	rt.(*runtimeRepository).nb = nb
 	return rt
 }
