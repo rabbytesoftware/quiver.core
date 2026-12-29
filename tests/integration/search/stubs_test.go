@@ -277,6 +277,14 @@ func (m *countingManifold) ResolveArrow(
 	return m.Manifold.ResolveArrow(ctx, ns)
 }
 
+func (m *countingManifold) ResolveFoundArrow(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, []byte, string, error) {
+	m.count()
+	return m.Manifold.ResolveFoundArrow(ctx, ns)
+}
+
 func (m *countingManifold) ResolveArrowAtCommit(
 	ctx context.Context,
 	ns domain.Namespace,

@@ -20,7 +20,6 @@ import (
 	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
-	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
@@ -112,15 +111,16 @@ func drainOnly(
 	return runtimeinternal.DrainEvents(t.Context(), exec, probeNs.String(), testExecutionID, runtimeinternal.CatalogHooks{}, ax)
 }
 
-func TestRecordReady_SurvivesATransientVersionConflict(
-	t *testing.T,
-) {
+func TestRecordReady_SurvivesATransientVersionConflict(t *testing.T) {
 	ax := withConflicts(newTestRuntimeWithSurface(t), map[string]int{"commands.SetSurface": 2})
 	hooks := runtimeinternal.CatalogHooks{
 		SurfaceReady: func(context.Context, domain.Namespace, domainRuntime.Surface) bool { return true },
 	}
 
-	runtimeinternal.ProbeSurface(t.Context(), hooks, ax, probeNs, testExecutionID, testSurface, atOnce)
+	runProbe(t, func() {
+		runtimeinternal.ProbeSurface(t.Context(), hooks, ax, probeNs.String(), testExecutionID,
+			testSurface, time.Millisecond, time.Second)
+	})
 
 	rt, err := ax.Get(t.Context(), probeNs.String())
 	require.NoError(t, err)
@@ -129,17 +129,15 @@ func TestRecordReady_SurvivesATransientVersionConflict(
 	assert.Equal(t, 3, ax.sendsOf("commands.SetSurface"))
 }
 
-func TestSendPID_SurvivesATransientVersionConflict(
-	t *testing.T,
-) {
+func TestSendPID_SurvivesATransientVersionConflict(t *testing.T) {
 	ax := withConflicts(newTestRuntime(t), map[string]int{"commands.RecordPID": 2})
 
-	superseded := drainOnly(t, ax, wizard.Event{Kind: wizard.EventKindPID, Process: started(22502)})
+	superseded := drainOnly(t, ax, wizard.Event{Kind: wizard.EventKindPID, PID: 22502})
 
 	assert.False(t, superseded)
 	rt, err := ax.Get(t.Context(), probeNs.String())
 	require.NoError(t, err)
-	assert.Equal(t, program(22502), rt.Execution.ProcessID)
+	assert.Equal(t, 22502, rt.Execution.PID)
 	assert.Equal(t, 3, ax.sendsOf("commands.RecordPID"))
 }
 
@@ -196,45 +194,42 @@ func TestSendEndExecution_SurvivesATransientVersionConflict(t *testing.T) {
 	assert.Equal(t, 3, ax.sendsOf("commands.EndExecution"))
 }
 
-func TestSendPID_PersistentVersionConflict_GivesUpBoundedAndLogsOnce(
-	t *testing.T,
-) {
+func TestSendPID_PersistentVersionConflict_GivesUpBoundedAndLogsOnce(t *testing.T) {
 	logs := captureLogs(t)
 	ax := withConflicts(newTestRuntime(t), map[string]int{"commands.RecordPID": persistentConflict})
 
 	start := time.Now()
-	superseded := drainOnly(t, ax, wizard.Event{Kind: wizard.EventKindPID, Process: started(42)})
+	superseded := drainOnly(t, ax, wizard.Event{Kind: wizard.EventKindPID, PID: 42})
 
 	assert.False(t, superseded)
 	assert.Less(t, time.Since(start), 5*time.Second)
 	assert.Equal(t, runtimeinternal.ConflictRetryAttempts, ax.sendsOf("commands.RecordPID"))
-	assert.Equal(t, 1, logs.count("runtime: recording an event failed"))
+	assert.Equal(t, 1, logs.count("runtime: sendPID failed"))
 	rt, err := ax.Get(t.Context(), probeNs.String())
 	require.NoError(t, err)
 	assert.Zero(t, rt.Execution.PID)
 }
 
-func TestRecordReady_PersistentVersionConflict_GivesUpBoundedAndLogsOnce(
-	t *testing.T,
-) {
+func TestRecordReady_PersistentVersionConflict_GivesUpBoundedAndLogsOnce(t *testing.T) {
 	logs := captureLogs(t)
 	ax := withConflicts(newTestRuntimeWithSurface(t), map[string]int{"commands.SetSurface": persistentConflict})
 	hooks := runtimeinternal.CatalogHooks{
 		SurfaceReady: func(context.Context, domain.Namespace, domainRuntime.Surface) bool { return true },
 	}
 
-	runtimeinternal.ProbeSurface(t.Context(), hooks, ax, probeNs, testExecutionID, testSurface, atOnce)
+	runProbe(t, func() {
+		runtimeinternal.ProbeSurface(t.Context(), hooks, ax, probeNs.String(), testExecutionID,
+			testSurface, time.Millisecond, time.Second)
+	})
 
 	assert.Equal(t, runtimeinternal.ConflictRetryAttempts, ax.sendsOf("commands.SetSurface"))
 	assert.Equal(t, 1, logs.count("runtime: recording surface ready failed"))
 }
 
-func TestSendPID_Superseded_IsNotRetried(
-	t *testing.T,
-) {
+func TestSendPID_Superseded_IsNotRetried(t *testing.T) {
 	ax := withConflicts(newTestRuntime(t), map[string]int{})
 	exec := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
-	exec.emit(wizard.Event{Kind: wizard.EventKindPID, Process: started(42)})
+	exec.emit(wizard.Event{Kind: wizard.EventKindPID, PID: 42})
 	exec.close()
 
 	superseded := runtimeinternal.DrainEvents(t.Context(), exec, probeNs.String(), "an-older-execution",
@@ -244,30 +239,26 @@ func TestSendPID_Superseded_IsNotRetried(
 	assert.Equal(t, 1, ax.sendsOf("commands.RecordPID"))
 }
 
-func TestSendRetryingConflicts_StopsWaitingWhenTheContextEnds(
-	t *testing.T,
-) {
+func TestSendRetryingConflicts_StopsWaitingWhenTheContextEnds(t *testing.T) {
 	ax := withConflicts(newTestRuntime(t), map[string]int{"commands.RecordPID": persistentConflict})
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
 	err := runtimeinternal.SendRetryingConflicts(ctx, ax, commands.RecordPID{
-		Namespace: probeNs, ExecutionID: testExecutionID, Process: started(42),
+		Namespace: probeNs, ExecutionID: testExecutionID, PID: 42,
 	})
 
 	require.ErrorIs(t, err, asynxModels.ErrPipelineFailed)
 	assert.Equal(t, 1, ax.sendsOf("commands.RecordPID"))
 }
 
-func TestSendRetryingConflicts_DoesNotRetryAWriteThatLanded(
-	t *testing.T,
-) {
+func TestSendRetryingConflicts_DoesNotRetryAWriteThatLanded(t *testing.T) {
 	ax := withConflicts(newTestRuntime(t), map[string]int{})
 	landed := 0
 	closed := &dispatcherClosedRuntime{Asynx: ax, onSend: func() { landed++ }}
 
 	err := runtimeinternal.SendRetryingConflicts(t.Context(), closed, commands.RecordPID{
-		Namespace: probeNs, ExecutionID: testExecutionID, Process: started(42),
+		Namespace: probeNs, ExecutionID: testExecutionID, PID: 42,
 	})
 
 	require.ErrorIs(t, err, asynxModels.ErrDispatcherClosed)
@@ -293,12 +284,10 @@ func (d *dispatcherClosedRuntime) Send(
 	return evt, fmt.Errorf("%w: %w", asynxModels.ErrPipelineFailed, asynxModels.ErrDispatcherClosed)
 }
 
-func TestConcurrentWriters_DrainAndProbe_NeitherIsLost(
-	t *testing.T,
-) {
-	hooks := runtimeinternal.CatalogHooks{
-		SurfaceReady: func(context.Context, domain.Namespace, domainRuntime.Surface) bool { return true },
-	}
+// TestConcurrentWriters_DrainAndProbe_NeitherIsLost races the drain
+// goroutine's step and PID writes against the probe's ready write on one
+// aggregate, the interleaving the tcp daemon hit.
+func TestConcurrentWriters_DrainAndProbe_NeitherIsLost(t *testing.T) {
 	for range 20 {
 		ax := newTestRuntime(t)
 		s := domainRuntime.Surface{Mode: domainRuntime.SurfaceModeListen, Path: "/"}
@@ -309,17 +298,20 @@ func TestConcurrentWriters_DrainAndProbe_NeitherIsLost(
 		wg.Go(func() {
 			drainOnly(t, ax,
 				wizard.Event{Kind: wizard.EventKindStepStarted, StepIndex: 0},
-				wizard.Event{Kind: wizard.EventKindPID, Process: started(4242)},
+				wizard.Event{Kind: wizard.EventKindPID, PID: 4242},
 			)
 		})
 		wg.Go(func() {
-			runtimeinternal.ProbeSurface(t.Context(), hooks, ax, probeNs, testExecutionID, s, atOnce)
+			hooks := runtimeinternal.CatalogHooks{
+				SurfaceReady: func(context.Context, domain.Namespace, domainRuntime.Surface) bool { return true },
+			}
+			runtimeinternal.ProbeSurface(t.Context(), hooks, ax, probeNs.String(), testExecutionID, s, time.Millisecond, time.Second)
 		})
 		wg.Wait()
 
 		rt, err := ax.Get(t.Context(), probeNs.String())
 		require.NoError(t, err)
-		require.Equal(t, program(4242), rt.Execution.ProcessID)
+		require.Equal(t, 4242, rt.Execution.PID)
 		require.NotNil(t, rt.Execution.Surface)
 		require.True(t, rt.Execution.Surface.Ready)
 		require.Equal(t, domainRuntime.StepStatusRunning, rt.Execution.Steps[0].Status)
@@ -373,14 +365,12 @@ func TestSendRetryingConflicts_SnapshotFailureAfterACommittedAppendDoesNotFailOr
 	assert.Nil(t, rt.Execution, "the committed end must be visible")
 }
 
-func TestSendRetryingConflicts_PlainPipelineFailureIsNotRetried(
-	t *testing.T,
-) {
+func TestSendRetryingConflicts_PlainPipelineFailureIsNotRetried(t *testing.T) {
 	sends := 0
 	ax := &pipelineFailingRuntime{Asynx: newTestRuntime(t), onSend: func() { sends++ }}
 
 	err := runtimeinternal.SendRetryingConflicts(t.Context(), ax, commands.RecordPID{
-		Namespace: probeNs, ExecutionID: testExecutionID, Process: started(42),
+		Namespace: probeNs, ExecutionID: testExecutionID, PID: 42,
 	})
 
 	require.ErrorIs(t, err, asynxModels.ErrPipelineFailed)
@@ -398,61 +388,4 @@ func (p *pipelineFailingRuntime) Send(
 ) (asynxModels.Event[domainRuntime.ArrowRuntime], error) {
 	p.onSend()
 	return asynxModels.Event[domainRuntime.ArrowRuntime]{}, fmt.Errorf("%w: eventstore: append: disk I/O error", asynxModels.ErrPipelineFailed)
-}
-
-func goneRuntime(
-	t *testing.T,
-) asynx.Asynx[domainRuntime.ArrowRuntime] {
-	t.Helper()
-	ax := newTestRuntimeWithSurface(t)
-	require.NoError(t, ax.Forget(t.Context(), probeNs.String()))
-	return ax
-}
-
-func refusingTheStamp(
-	context.Context,
-	domain.Namespace,
-	time.Time,
-) error {
-	return asynxModels.ErrValidation
-}
-
-func TestDrain_ItsStampIsRefused_IsAnErrorOnlyWhenTheRowIsThere(
-	t *testing.T,
-) {
-	tests := map[string]struct {
-		runtime func(
-			t *testing.T,
-		) asynx.Asynx[domainRuntime.ArrowRuntime]
-		errors int
-	}{
-		"the row is gone": {goneRuntime, 0},
-		"it is there":     {newTestRuntimeWithSurface, 1},
-	}
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			logs, runtime := captureLogs(t), tt.runtime(t)
-			run := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
-			run.close()
-
-			runtimeinternal.DrainExecutionWithHooks(t.Context(), run, probeNs.String(), testExecutionID, domain.MethodExecute,
-				runtimeinternal.CatalogHooks{Drains: shutdown.NewGroup(), MarkLastUsed: refusingTheStamp}, runtime)
-
-			assert.Equal(t, tt.errors, logs.count("level=ERROR"))
-		})
-	}
-}
-
-func TestDrain_TheStoreRefusesItsEnd_IsAnError(
-	t *testing.T,
-) {
-	logs := captureLogs(t)
-	ax := withConflicts(newTestRuntime(t), map[string]int{"commands.EndExecution": persistentConflict})
-	run := newFakeExecution(domainRuntime.ExecutionOutcomeCancelled)
-	run.close()
-
-	runtimeinternal.DrainExecutionWithHooks(t.Context(), run, probeNs.String(), testExecutionID, domain.MethodExecute,
-		runtimeinternal.CatalogHooks{}, ax)
-
-	assert.Equal(t, 1, logs.count("runtime: recording an event failed"))
 }

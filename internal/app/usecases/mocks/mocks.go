@@ -38,6 +38,10 @@ type MockArrow struct {
 		ns domain.Namespace,
 	) (*domain.Arrow, error)
 
+	ResolveFoundManifestFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error)
 	ResolveCataloguedFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -211,6 +215,16 @@ func (m *MockArrow) ResolveManifest(
 
 // ResolveCatalogued defaults to the identity so tests that predate namespace
 // resolution keep exercising the namespace they passed in.
+func (m *MockArrow) ResolveFoundManifest(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	if m.ResolveFoundManifestFn != nil {
+		return m.ResolveFoundManifestFn(ctx, ns)
+	}
+	return nil, nil
+}
+
 func (m *MockArrow) ResolveCatalogued(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -475,9 +489,6 @@ func (m *MockArrow) OnArrowRemoved(
 }
 
 type MockRuntime struct {
-	MockRemnant
-	MockRunning
-
 	BeginInstallFn func(
 		ctx context.Context,
 		ns domain.Namespace,

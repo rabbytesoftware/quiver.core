@@ -1,352 +1,257 @@
 package resolvers
 
 import (
+	"bytes"
 	"context"
-	"errors"
+	"io"
+	"math/rand/v2"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 
-	billy "github.com/go-git/go-billy/v5"
 	gogit "github.com/go-git/go-git/v5"
-	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/plumbing/transport"
-	"github.com/go-git/go-git/v5/storage"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-func makeTaggedRepo(
+const servedFiles = 1 << 20
+
+func TestGitFetcher_CanResolve_AnyHost(
 	t *testing.T,
-	filename string,
-	content []byte,
-	tagName string,
-) string {
-	t.Helper()
+) {
+	fetcher := NewGit(t.TempDir())
 
-	dir := makeLocalRepo(t, filename, content)
-
-	repo, err := gogit.PlainOpen(dir)
-	if err != nil {
-		t.Fatalf("PlainOpen: %v", err)
-	}
-
-	head, err := repo.Head()
-	if err != nil {
-		t.Fatalf("Head: %v", err)
-	}
-
-	if _, err := repo.CreateTag(tagName, head.Hash(), nil); err != nil {
-		t.Fatalf("CreateTag: %v", err)
-	}
-
-	return dir
+	assert.True(t, fetcher.CanResolve("github.com/user/repo"))
+	assert.True(t, fetcher.CanResolve("unknown.example.com/user/repo"))
 }
 
-// makeLocalRepo initialises a temporary git repo, writes filename with content,
-// commits it, and returns the repo directory path.
-func makeLocalRepo(
+func writeFile(
 	t *testing.T,
-	filename string,
+	dir string,
+	name string,
 	content []byte,
-) string {
+) {
 	t.Helper()
+	path := filepath.Join(dir, filepath.FromSlash(name))
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+	require.NoError(t, os.WriteFile(path, content, 0o600))
+}
 
+func noise(
+	t *testing.T,
+) []byte {
+	t.Helper()
+	content := make([]byte, servedFiles)
+	_, err := rand.NewChaCha8([32]byte{}).Read(content)
+	require.NoError(t, err)
+	return content
+}
+
+func link(
+	t *testing.T,
+	dir string,
+	name string,
+	target string,
+) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "target")
+	require.NoError(t, os.WriteFile(path, []byte(target), 0o600))
+	blob := gitCLI(t, dir, "hash-object", "-w", "--no-filters", path)
+	gitCLI(t, dir, "update-index", "--add", "--cacheinfo", "120000,"+blob+","+name)
+}
+
+func served(
+	t *testing.T,
+) (url, first string) {
+	t.Helper()
+	requireGit(t)
 	dir := t.TempDir()
+	gitCLI(t, dir, "init", "-q", "-b", "main")
+	gitCLI(t, dir, "config", "uploadpack.allowReachableSHA1InWant", "true")
+	writeFile(t, dir, "arrow.yaml", []byte("released"))
+	writeFile(t, dir, "tools/deep.yaml", []byte("nested"))
+	writeFile(t, dir, "assets/noise", noise(t))
+	writeFile(t, dir, "large.yaml", bytes.Repeat([]byte("0"), manifestLimit+1))
+	gitCLI(t, dir, "add", ".")
+	link(t, dir, "ARROW.md", "tools/deep.yaml")
+	link(t, dir, "tools/up.yaml", "../ARROW.md")
+	link(t, dir, "circle", "circle")
+	link(t, dir, "out", "../../etc/passwd")
+	link(t, dir, "absolute", "/arrow.yaml")
+	gitCLI(t, dir, "update-index", "--add", "--cacheinfo", "160000,1111111111111111111111111111111111111111,module")
+	gitCLI(t, dir, "commit", "-q", "-m", "one")
+	gitCLI(t, dir, "tag", "-a", "v1.0.0", "-m", "annotated")
+	gitCLI(t, dir, "tag", "light")
+	first = gitCLI(t, dir, "rev-parse", "HEAD")
+	writeFile(t, dir, "arrow.yaml", []byte("newest"))
+	gitCLI(t, dir, "add", "arrow.yaml")
+	gitCLI(t, dir, "commit", "-q", "-m", "two")
+	gitCLI(t, dir, "tag", "twice", first)
+	gitCLI(t, dir, "branch", "twice")
+	return serveRepository(t, dir), first
+}
 
-	repo, err := gogit.PlainInit(dir, false)
-	if err != nil {
-		t.Fatalf("PlainInit: %v", err)
-	}
-
-	wt, err := repo.Worktree()
-	if err != nil {
-		t.Fatalf("Worktree: %v", err)
-	}
-
-	p := dir + "/" + filename
-	if err := os.WriteFile(p, content, 0o644); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
-
-	if _, err := wt.Add(filename); err != nil {
-		t.Fatalf("Add: %v", err)
-	}
-
-	_, err = wt.Commit("init", &gogit.CommitOptions{
-		Author: &object.Signature{Name: "test", Email: "test@test.com"},
+func serveRepository(
+	t *testing.T,
+	dir string,
+) string {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /info/refs", func(
+		w http.ResponseWriter,
+		r *http.Request,
+	) {
+		_, _ = io.WriteString(w, "001e# service=git-upload-pack\n0000")
+		uploadPack(w, r.Body, "--advertise-refs", dir)
 	})
-	if err != nil {
-		t.Fatalf("Commit: %v", err)
-	}
-
-	return dir
+	mux.HandleFunc("POST /git-upload-pack", func(
+		w http.ResponseWriter,
+		r *http.Request,
+	) {
+		uploadPack(w, r.Body, dir)
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	return server.URL
 }
 
-// ─── GitFetcher ────────────────────────────────────────────────────────────────
+func uploadPack(
+	w io.Writer,
+	wanted io.Reader,
+	args ...string,
+) {
+	serving := exec.Command("git", append([]string{"upload-pack", "--stateless-rpc"}, args...)...)
+	serving.Stdin = wanted
+	serving.Stdout = w
+	_ = serving.Run()
+}
 
-func TestGitFetcher_CanResolve_AlwaysTrue(t *testing.T) {
-	fetcher := NewGit()
+func assertEmpty(
+	t *testing.T,
+	folder string,
+) {
+	t.Helper()
+	left, err := os.ReadDir(folder)
+	require.NoError(t, err)
+	assert.Empty(t, left)
+}
 
-	ok := fetcher.CanResolve(domain.Namespace("github.com/user/repo"))
-	if !ok {
-		t.Error("CanResolve() = false, want true")
+func TestGitFetcher_FetchFile(
+	t *testing.T,
+) {
+	url, first := served(t)
+	testCases := []struct {
+		name  string
+		ref   string
+		limit int64
+		paths []string
+		want  string
+		at    string
+		err   error
+	}{
+		{name: "no ref is the head", limit: repositoryLimit, paths: []string{"arrow.yaml"}, want: "newest", at: "arrow.yaml"},
+		{name: "an annotated tag", ref: "v1.0.0", limit: repositoryLimit, paths: []string{"arrow.yaml"}, want: "released", at: "arrow.yaml"},
+		{name: "a light tag", ref: "light", limit: repositoryLimit, paths: []string{"arrow.yaml"}, want: "released", at: "arrow.yaml"},
+		{name: "a branch", ref: "main", limit: repositoryLimit, paths: []string{"arrow.yaml"}, want: "newest", at: "arrow.yaml"},
+		{name: "a tag before a branch", ref: "twice", limit: repositoryLimit, paths: []string{"arrow.yaml"}, want: "released", at: "arrow.yaml"},
+		{name: "a commit", ref: first, limit: repositoryLimit, paths: []string{"arrow.yaml"}, want: "released", at: "arrow.yaml"},
+		{name: "the first name that is there", limit: repositoryLimit, paths: []string{"gone.md", "tools", "module", "arrow.yaml/deeper", "tools/deep.yaml"}, want: "nested", at: "tools/deep.yaml"},
+		{name: "a link", limit: repositoryLimit, paths: []string{"ARROW.md", "arrow.yaml"}, want: "nested", at: "ARROW.md"},
+		{name: "a link through a link", limit: repositoryLimit, paths: []string{"tools/up.yaml"}, want: "nested", at: "tools/up.yaml"},
+		{name: "links that lead to no file", limit: repositoryLimit, paths: []string{"circle", "out", "absolute"}, err: ErrNotFound},
+		{name: "no such file", limit: repositoryLimit, paths: []string{"gone.md"}, err: ErrNotFound},
+		{name: "a manifest over its limit", limit: repositoryLimit, paths: []string{"large.yaml", "arrow.yaml"}, at: "large.yaml", err: ErrManifestTooLarge},
+		{name: "a repository over its limit", limit: servedFiles / 2, paths: []string{"arrow.yaml"}, err: ErrRepositoryTooLarge},
 	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			t.Parallel()
+			folder := t.TempDir()
 
-	ok = fetcher.CanResolve(domain.Namespace("unknown.example.com/user/repo"))
-	if !ok {
-		t.Error("CanResolve() = false, want true")
+			content, path, err := (&gitFetcher{folder: folder, limit: tc.limit, unpacked: unpackedLimit}).
+				fetchFile(context.Background(), url, tc.ref, tc.paths)
+
+			require.ErrorIs(t, err, tc.err)
+			assert.Equal(t, tc.want, string(content))
+			assert.Equal(t, tc.at, path)
+			assertEmpty(t, folder)
+		})
 	}
 }
 
-// TestGitFetcher_Fetch_ReturnsErrorForUnreachableRemote exercises the public
-// Fetch method. CloneURL() always constructs an https:// URL so we use a
-// namespace whose domain is unreachable; the method must return a non-nil error.
-func TestGitFetcher_Fetch_ReturnsErrorForUnreachableRemote(t *testing.T) {
-	fetcher := NewGit()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
+func TestGitFetcher_Fetch_EndsWithItsTime(
+	t *testing.T,
+) {
+	folder := t.TempDir()
 
-	_, _, err := fetcher.Fetch(
-		ctx,
-		domain.Namespace("localhost/user/nonexistent"),
-		[]string{"ARROW.md", "arrow.yaml"},
-		2*time.Second,
+	_, _, err := NewGit(folder).Fetch(
+		context.Background(), "127.0.0.1:1/user/repo", []string{"ARROW.md"}, 0,
 	)
-	if err == nil {
-		t.Fatal("Fetch() expected error for unreachable remote, got nil")
+
+	require.ErrorIs(t, err, ErrFetchFailed)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assertEmpty(t, folder)
+}
+
+func TestGitFetcher_Fetch_Failures(
+	t *testing.T,
+) {
+	folder := t.TempDir()
+	testCases := []struct {
+		name      string
+		folder    string
+		namespace domain.Namespace
+		want      error
+	}{
+		{name: "nobody there", folder: folder, namespace: "127.0.0.1:1/user/repo", want: ErrFetchFailed},
+		{name: "a ref that can't be one", folder: folder, namespace: "127.0.0.1:1/user/repo@a:b", want: ErrFetchFailed},
+		{name: "no folder to clone into", folder: filepath.Join(folder, "gone"), namespace: "127.0.0.1:1/user/repo", want: os.ErrNotExist},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			_, _, err := NewGit(tc.folder).Fetch(context.Background(), tc.namespace, []string{"ARROW.md"}, time.Hour)
+
+			require.ErrorIs(t, err, tc.want)
+			assert.NotErrorIs(t, err, ErrNotFound)
+			assertEmpty(t, folder)
+		})
 	}
 }
 
-// ─── fetchFile ────────────────────────────────────────────────────────────────
+func TestWrapFetchErr(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name    string
+		err     error
+		want    error
+		wantNot error
+	}{
+		{name: "no file is absence", err: ErrNotFound, want: ErrNotFound, wantNot: ErrFetchFailed},
+		{name: "no repository is absence", err: transport.ErrRepositoryNotFound, want: ErrNotFound, wantNot: ErrFetchFailed},
+		{name: "a repository that is too large", err: ErrRepositoryTooLarge, want: ErrFetchFailed, wantNot: ErrNotFound},
+		{name: "a ref nobody serves", err: gogit.NoMatchingRefSpecError{}, want: ErrFetchFailed, wantNot: ErrNotFound},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			err := wrapFetchErr(tc.err, "https://example.org/user/repo")
 
-// countingClone wraps cloneRepo, counting how many times it is actually
-// invoked — the regression guard for the single-clone fix: trying multiple
-// candidate filenames against a repo that has neither must still clone
-// exactly once, not once per candidate.
-func countingClone(calls *int) cloneFn {
-	return func(
-		ctx context.Context,
-		storer storage.Storer,
-		worktree billy.Filesystem,
-		o *gogit.CloneOptions,
-	) (*gogit.Repository, error) {
-		*calls++
-		return cloneRepo(ctx, storer, worktree, o)
-	}
-}
-
-func TestFetchFile_HappyPath(t *testing.T) {
-	content := []byte("schema: arrow@v0\n")
-	dir := makeLocalRepo(t, "arrow.yaml", content)
-
-	data, matched, err := fetchFile(
-		context.Background(),
-		dir,
-		[]string{"arrow.yaml"},
-		5*time.Second,
-		"",
-		cloneRepo,
-	)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if string(data) != string(content) {
-		t.Errorf("data = %q, want %q", data, content)
-	}
-	if matched != "arrow.yaml" {
-		t.Errorf("matched = %q, want arrow.yaml", matched)
-	}
-}
-
-func TestFetchFile_FileNotFound(t *testing.T) {
-	dir := makeLocalRepo(t, "arrow.yaml", []byte("content"))
-
-	_, _, err := fetchFile(
-		context.Background(),
-		dir,
-		[]string{"nonexistent.yaml"},
-		5*time.Second,
-		"",
-		cloneRepo,
-	)
-	if !errors.Is(err, ErrNotFound) {
-		t.Errorf("expected ErrNotFound, got %v", err)
-	}
-}
-
-// TestFetchFile_MultipleCandidates_OnlyOneClone is the regression guard for
-// the double-clone bug: a repository carrying neither candidate filename
-// must still be cloned exactly once before fetchFile reports not-found —
-// not once per candidate.
-func TestFetchFile_MultipleCandidates_OnlyOneClone(t *testing.T) {
-	dir := makeLocalRepo(t, "README.md", []byte("neither candidate lives here"))
-
-	var clones int
-	_, _, err := fetchFile(
-		context.Background(),
-		dir,
-		[]string{"ARROW.md", "arrow.yaml"},
-		5*time.Second,
-		"",
-		countingClone(&clones),
-	)
-	if !errors.Is(err, ErrNotFound) {
-		t.Errorf("expected ErrNotFound, got %v", err)
-	}
-	if clones != 1 {
-		t.Errorf("clone calls = %d, want exactly 1", clones)
-	}
-}
-
-// TestFetchFile_MultipleCandidates_SecondMatches proves the second
-// candidate is still found from the same clone the first candidate's
-// (failed) lookup already produced.
-func TestFetchFile_MultipleCandidates_SecondMatches(t *testing.T) {
-	content := []byte("schema: arrow@v0\n")
-	dir := makeLocalRepo(t, "arrow.yaml", content)
-
-	var clones int
-	data, matched, err := fetchFile(
-		context.Background(),
-		dir,
-		[]string{"ARROW.md", "arrow.yaml"},
-		5*time.Second,
-		"",
-		countingClone(&clones),
-	)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if matched != "arrow.yaml" {
-		t.Errorf("matched = %q, want arrow.yaml", matched)
-	}
-	if string(data) != string(content) {
-		t.Errorf("data = %q, want %q", data, content)
-	}
-	if clones != 1 {
-		t.Errorf("clone calls = %d, want exactly 1", clones)
-	}
-}
-
-func TestFetchFile_CloneError(t *testing.T) {
-	_, _, err := fetchFile(
-		context.Background(),
-		"/nonexistent/path/repo",
-		[]string{"arrow.yaml"},
-		5*time.Second,
-		"",
-		cloneRepo,
-	)
-	if err == nil {
-		t.Fatal("expected error for nonexistent clone path")
-	}
-	if !errors.Is(err, ErrFetchFailed) && !errors.Is(err, ErrNotFound) {
-		t.Errorf("expected ErrFetchFailed or ErrNotFound, got %v", err)
-	}
-}
-
-func TestFetchFile_ContextTimeout(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Nanosecond)
-	defer cancel()
-
-	_, _, err := fetchFile(
-		ctx,
-		"https://github.com/rabbytesoftware/nonexistent-repo",
-		[]string{"arrow.yaml"},
-		30*time.Second,
-		"",
-		cloneRepo,
-	)
-	if err == nil {
-		t.Fatal("expected error for cancelled context")
-	}
-}
-
-func TestFetchFile_WithTagRef_Success(t *testing.T) {
-	content := []byte("schema: arrow@v0\n")
-	dir := makeTaggedRepo(t, "arrow.yaml", content, "v1.0.0")
-
-	data, _, err := fetchFile(
-		context.Background(),
-		dir,
-		[]string{"arrow.yaml"},
-		5*time.Second,
-		"v1.0.0",
-		cloneRepo,
-	)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if string(data) != string(content) {
-		t.Errorf("data = %q, want %q", data, content)
-	}
-}
-
-// TestFetchFile_BranchRetry verifies that when a ref exists as a branch (not a
-// tag), fetchFile retries after the tag clone fails and succeeds via the branch
-// reference. go-git PlainInit creates the commit on "master" by default.
-func TestFetchFile_BranchRetry(t *testing.T) {
-	content := []byte("schema: arrow@v0\n")
-	dir := makeLocalRepo(t, "arrow.yaml", content)
-
-	// "master" is a branch, not a tag — tag clone fails, branch retry succeeds.
-	data, _, err := fetchFile(
-		context.Background(),
-		dir,
-		[]string{"arrow.yaml"},
-		5*time.Second,
-		"master",
-		cloneRepo,
-	)
-	if err != nil {
-		t.Fatalf("branch retry: unexpected error: %v", err)
-	}
-	if string(data) != string(content) {
-		t.Errorf("data = %q, want %q", data, content)
-	}
-}
-
-// ─── wrapFetchErr ─────────────────────────────────────────────────────────────
-
-func TestWrapFetchErr_GenericError(t *testing.T) {
-	err := wrapFetchErr(
-		errors.New("connection refused"),
-		"https://github.com/user/repo",
-	)
-	if !errors.Is(err, ErrFetchFailed) {
-		t.Errorf("expected ErrFetchFailed, got %v", err)
-	}
-}
-
-func TestWrapFetchErr_RepositoryNotFound(t *testing.T) {
-	err := wrapFetchErr(
-		transport.ErrRepositoryNotFound,
-		"https://github.com/user/repo",
-	)
-	if !errors.Is(err, ErrNotFound) {
-		t.Errorf("expected ErrNotFound, got %v", err)
-	}
-}
-
-// The clone path names its ref as a tag, then as a branch; neither is a commit
-// SHA, so a manifest cannot be fetched by commit through a clone. Manifold
-// falls back to the namespace's own ref when this happens.
-func TestFetchFile_CommitSHA_CloneCannotCheckOutACommit(t *testing.T) {
-	dir := makeLocalRepo(t, "arrow.yaml", []byte("schema: arrow@v0\n"))
-	repo, err := gogit.PlainOpen(dir)
-	if err != nil {
-		t.Fatalf("PlainOpen: %v", err)
-	}
-	head, err := repo.Head()
-	if err != nil {
-		t.Fatalf("Head: %v", err)
-	}
-
-	for _, sha := range []string{head.Hash().String(), head.Hash().String()[:7]} {
-		_, _, err := fetchFile(context.Background(), dir, []string{"arrow.yaml"}, 5*time.Second, sha, cloneRepo)
-		if !errors.Is(err, ErrFetchFailed) {
-			t.Errorf("fetchFile(%s) error = %v, want ErrFetchFailed", sha, err)
-		}
+			require.ErrorIs(t, err, tc.want)
+			require.ErrorIs(t, err, tc.err)
+			assert.NotErrorIs(t, err, tc.wantNot)
+		})
 	}
 }

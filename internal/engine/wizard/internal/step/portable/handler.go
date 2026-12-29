@@ -8,7 +8,6 @@ import (
 	wizstep "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/portable/internal/install"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/unpack"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/workfs"
 )
 
 type handler struct {
@@ -17,9 +16,8 @@ type handler struct {
 
 func NewHandler(
 	maxBytes int64,
-	isUsed workfs.InUse,
 ) wizstep.Handler[domainstep.PortableStep] {
-	return &handler{installer: install.New(unpack.New(maxBytes), isUsed)}
+	return &handler{installer: install.New(unpack.New(maxBytes))}
 }
 
 func (h *handler) Execute(

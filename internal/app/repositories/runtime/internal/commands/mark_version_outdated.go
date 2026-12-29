@@ -46,8 +46,17 @@ func (c MarkVersionOutdated) Validate(current *domainRuntime.ArrowRuntime) error
 }
 
 func (c MarkVersionOutdated) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	next := carried(current)
-	next.Ref = c.Namespace
-	next.State = domain.ArrowStateOutdated
-	return next
+	return domainRuntime.ArrowRuntime{
+		Ref:            c.Namespace,
+		State:          domain.ArrowStateOutdated,
+		LastReturn:     preserveLastReturn(current),
+		PendingDepSync: preservePendingDepSync(current),
+	}
+}
+
+func preservePendingDepSync(current *domainRuntime.ArrowRuntime) *domainRuntime.DepSyncInfo {
+	if current == nil {
+		return nil
+	}
+	return current.PendingDepSync
 }

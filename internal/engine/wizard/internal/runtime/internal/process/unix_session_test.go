@@ -3,104 +3,75 @@
 package process
 
 import (
-	"bufio"
-	"os"
+	"context"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 
-	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 )
 
-type placement struct {
-	session int
-	group   int
+func TestUnixProcess_RunsInItsOwnSession(t *testing.T) {
+	proc, pid, _ := startForkingShellProcess(t, context.Background(), 5*time.Second)
+
+	childSID, err := unix.Getsid(pid)
+	if err != nil {
+		t.Fatalf("Getsid(%d) error = %v", pid, err)
+	}
+	if parentSID, _ := unix.Getsid(0); childSID == parentSID {
+		t.Errorf("child session %d equals the daemon's: it still shares the controlling terminal", childSID)
+	}
+	if childSID != pid {
+		t.Errorf("child session = %d, want its own pid %d", childSID, pid)
+	}
+
+	pgid, err := syscall.Getpgid(pid)
+	if err != nil {
+		t.Fatalf("Getpgid(%d) error = %v", pid, err)
+	}
+	if pgid != pid {
+		t.Errorf("pgid = %d, want %d: the child must lead its own group", pgid, pid)
+	}
+	_ = proc
 }
 
-func placementOf(
-	t *testing.T,
-	pid int,
-) placement {
-	t.Helper()
-	session, err := unix.Getsid(pid)
-	require.NoError(t, err)
-	group, err := syscall.Getpgid(pid)
-	require.NoError(t, err)
-	return placement{session: session, group: group}
-}
+func TestUnixProcess_Stop_OwnSession_TakesTheGrandchild(t *testing.T) {
+	config := models.NewConfig([]string{"sleep 300 & echo $!; wait"})
+	config.ShellWrap = true
+	config.StopTimeout = 5 * time.Second
+	proc, err := newProcess(context.Background(), config)
+	if err != nil {
+		t.Fatalf("newProcess() error = %v", err)
+	}
+	t.Cleanup(func() {
+		_ = syscall.Kill(-proc.PID(), syscall.SIGKILL)
+		_ = proc.Close()
+	})
 
-func startWithAnother(
-	t *testing.T,
-	line string,
-) (proc Process, other domainRuntime.ProcessID) {
-	t.Helper()
-	printed, output, err := os.Pipe()
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, printed.Close()) })
-	proc, err = printing(t.Context(), shell(line), output, proclist.New().Identify)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = syscall.Kill(-startedOf(proc).PID, syscall.SIGKILL) })
-	require.NoError(t, output.Close())
+	var line string
+	select {
+	case line = <-proc.StreamOutput():
+	case <-time.After(5 * time.Second):
+		t.Fatal("shell never reported its background child's PID")
+	}
+	grandchild, err := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil {
+		t.Fatalf("grandchild PID %q: %v", line, err)
+	}
 
-	number, err := bufio.NewReader(printed).ReadString('\n')
-	require.NoError(t, err)
-	pid, err := strconv.Atoi(strings.TrimSpace(number))
-	require.NoError(t, err)
-	other, err = proclist.New().Identify(pid)
-	require.NoError(t, err)
-	return proc, other
-}
+	if err := proc.Stop(context.Background()); err != nil {
+		t.Fatalf("Stop() error = %v", err)
+	}
 
-func TestUnixProcess_RunsInItsOwnSession(
-	t *testing.T,
-) {
-	proc, other := startWithAnother(t, "sleep 300 & echo $!; wait")
-	first := startedOf(proc).PID
-	own := placement{session: first, group: first}
-
-	assert.Equal(t, own, placementOf(t, first))
-	assert.Equal(t, own, placementOf(t, other.PID))
-	assert.NotEqual(t, own.session, placementOf(t, os.Getpid()).session, "it would share the terminal of Core")
-}
-
-func TestUnixProcess_Stop_OwnSession_TakesTheGrandchild(
-	t *testing.T,
-) {
-	proc, other := startWithAnother(t, "sleep 300 & echo $!; wait")
-	running := open(startedOf(proc))
-
-	require.NoError(t, running.Signal(t.Context(), domainstep.SignalKindGraceful))
-	require.NoError(t, running.AwaitEnd(t.Context(), testGrace))
-
-	<-proc.Done()
-	assert.False(t, proclist.New().IsRunning(other))
-}
-
-func TestUnixProcess_OwnSession_TheOneThatGoesOnIsTakenBackFromItsRow(
-	t *testing.T,
-) {
-	proc, other := startWithAnother(t, "sleep 300 & echo $!")
-	first := startedOf(proc)
-	var row domainRuntime.Process
-
-	require.NoError(t, proc.Wait(t.Context(), func(
-		process domainRuntime.Process,
-	) {
-		row = process
-		again := open(row)
-		require.NoError(t, again.Signal(t.Context(), domainstep.SignalKindGraceful))
-		require.NoError(t, again.AwaitEnd(t.Context(), testGrace))
-	}))
-
-	want := domainRuntime.Process{Family: domainRuntime.Family{ProcessID: other, First: first.ProcessID, Group: first.PID}}
-	assert.Equal(t, want, row)
-	assert.Empty(t, leftOf(proc))
-	assert.Equal(t, 0, proc.ExitCode())
+	deadline := time.Now().Add(5 * time.Second)
+	for isAlive(grandchild) && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if isAlive(grandchild) {
+		t.Errorf("grandchild %d survived Stop of its session leader", grandchild)
+	}
 }

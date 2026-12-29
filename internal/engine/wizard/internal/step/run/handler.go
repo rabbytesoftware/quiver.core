@@ -4,14 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
-	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/sighting"
 	wizstep "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step"
 )
 
@@ -39,9 +36,15 @@ func (h *handler) Execute(
 	if req.WorkDir == "" {
 		return ErrNoWorkDir
 	}
-	limited, err := limitOf(s.Timeout.Resolve(req.OSArch.String()))
-	if err != nil {
-		return err
+	stepCtx := ctx
+	var cancel context.CancelFunc
+	if ts := s.Timeout.Resolve(req.OSArch.String()); ts != "" {
+		d, err := time.ParseDuration(ts)
+		if err != nil {
+			return fmt.Errorf("invalid timeout %q: %w", ts, err)
+		}
+		stepCtx, cancel = context.WithTimeout(ctx, d)
+		defer cancel()
 	}
 
 	command := req.Expand(s.Command.Resolve(req.OSArch.String()))
@@ -55,108 +58,21 @@ func (h *handler) Execute(
 	config := runtime.NewConfig([]string{command})
 	config.ShellWrap = true
 	config.WorkDir = req.WorkDir
-	config.Patience = req.Patience
-	config.IsApart = isPlaced(ctx, req)
 
-	var latest domainRuntime.Process
-	config.Record = func(
-		process domainRuntime.Process,
-	) error {
-		latest = process
-		return record(ctx, req, process)
-	}
-
-	stepCtx, cancel := ctx, func() {}
-	config.Within = func(
-		ctx context.Context,
-	) context.Context {
-		stepCtx, cancel = limited(ctx)
-		return stepCtx
-	}
-
-	proc, err := h.rt.Start(ctx, config)
+	proc, err := h.rt.Start(stepCtx, config)
 	if err != nil {
 		return err
 	}
-	defer cancel()
-	err = proc.Wait(stepCtx, func(
-		process domainRuntime.Process,
-	) {
-		latest = process
-		emit(req, models.Event{Kind: models.EventKindPID, Process: process})
-	})
-	if err != nil {
-		h.tellUnended(req, latest)
+
+	emit(req, models.Event{Kind: models.EventKindPID, PID: proc.PID(), StartedAt: proc.StartedAt()})
+
+	if err := proc.Wait(stepCtx); err != nil {
 		return err
 	}
+
 	if proc.ExitCode() != 0 {
 		return fmt.Errorf("%w: %d", ErrNonZeroExit, proc.ExitCode())
 	}
+
 	return nil
-}
-
-func (h *handler) tellUnended(
-	req wizstep.Request,
-	process domainRuntime.Process,
-) {
-	living := h.rt.Living(process)
-	if living == nil {
-		return
-	}
-	emit(req, models.Event{Kind: models.EventKindUnended, Process: *living})
-}
-
-func record(
-	ctx context.Context,
-	req wizstep.Request,
-	process domainRuntime.Process,
-) error {
-	if req.Record != nil {
-		return req.Record(ctx, process)
-	}
-	emit(req, models.Event{Kind: models.EventKindPID, Process: process})
-	return nil
-}
-
-func isPlaced(
-	ctx context.Context,
-	req wizstep.Request,
-) func(
-	program runtime.Entry,
-) bool {
-	if req.Placed == nil {
-		return nil
-	}
-	placed := sync.OnceValue(func() []string { return req.Placed(context.WithoutCancel(ctx)) })
-	return func(
-		program runtime.Entry,
-	) bool {
-		return sighting.IsFrom(program, placed())
-	}
-}
-
-func limitOf(
-	timeout string,
-) (func(
-	ctx context.Context,
-) (context.Context, context.CancelFunc), error,
-) {
-	if timeout == "" {
-		return withoutLimit, nil
-	}
-	length, err := time.ParseDuration(timeout)
-	if err != nil {
-		return nil, fmt.Errorf("invalid timeout %q: %w", timeout, err)
-	}
-	return func(
-		ctx context.Context,
-	) (context.Context, context.CancelFunc) {
-		return context.WithTimeout(ctx, length)
-	}, nil
-}
-
-func withoutLimit(
-	ctx context.Context,
-) (context.Context, context.CancelFunc) {
-	return ctx, func() {}
 }

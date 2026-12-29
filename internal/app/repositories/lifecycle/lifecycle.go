@@ -93,9 +93,6 @@ type Runtime interface {
 	bracket.Runtime
 	settle.Runtime
 	deps.Runtime
-	LookForApps(
-		ctx context.Context,
-	)
 	OnRuntimeEnded(fn func(
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
@@ -152,7 +149,6 @@ func (l *lifecycle) Uninstall(
 	ns domain.Namespace,
 	vars map[string]string,
 ) error {
-	l.runtime.LookForApps(ctx)
 	return l.deps.Uninstall(ctx, ns, vars)
 }
 
@@ -162,7 +158,6 @@ func (l *lifecycle) Execute(
 	method string,
 	vars map[string]string,
 ) error {
-	l.runtime.LookForApps(ctx)
 	return l.updater.Execute(ctx, ns, method, vars)
 }
 
@@ -171,7 +166,6 @@ func (l *lifecycle) Update(
 	ns domain.Namespace,
 	vars map[string]string,
 ) (bool, error) {
-	l.runtime.LookForApps(ctx)
 	return l.updater.Update(ctx, ns, vars)
 }
 

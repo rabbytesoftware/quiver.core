@@ -12,7 +12,6 @@ import (
 
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
-	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -46,9 +45,7 @@ func newTestRuntimeWithSurface(t *testing.T) asynx.Asynx[domainRuntime.ArrowRunt
 	return ax
 }
 
-func TestProbeSurface_FlipsReadyOnceServing(
-	t *testing.T,
-) {
+func TestProbeSurface_FlipsReadyOnceServing(t *testing.T) {
 	ax := newTestRuntimeWithSurface(t)
 	calls := 0
 	hooks := runtimeinternal.CatalogHooks{
@@ -57,7 +54,7 @@ func TestProbeSurface_FlipsReadyOnceServing(
 			return calls >= 3
 		},
 	}
-	runtimeinternal.ProbeSurface(t.Context(), hooks, ax, probeNs, testExecutionID, testSurface, atOnce)
+	runtimeinternal.ProbeSurface(t.Context(), hooks, ax, probeNs.String(), testExecutionID, testSurface, time.Millisecond, time.Second)
 
 	rt, err := ax.Get(t.Context(), probeNs.String())
 	require.NoError(t, err)
@@ -66,16 +63,23 @@ func TestProbeSurface_FlipsReadyOnceServing(
 	require.Equal(t, 3, calls)
 }
 
-func atOnce(
-	ctx context.Context,
-	_ time.Duration,
-) bool {
-	return ctx.Err() == nil
+// runProbe runs the probe in the background and fails the test if it has not
+// returned within a few seconds.
+func runProbe(
+	t *testing.T,
+	run func(),
+) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() { defer close(done); run() }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the probe never returned")
+	}
 }
 
-func TestProbeSurface_StopsWhenTheExecutionEnds(
-	t *testing.T,
-) {
+func TestProbeSurface_StopsWhenTheExecutionEnds(t *testing.T) {
 	ax := newTestRuntimeWithSurface(t)
 	var calls atomic.Int32
 	hooks := runtimeinternal.CatalogHooks{
@@ -90,14 +94,15 @@ func TestProbeSurface_StopsWhenTheExecutionEnds(
 		},
 	}
 
-	runtimeinternal.ProbeSurface(t.Context(), hooks, ax, probeNs, testExecutionID, testSurface, atOnce)
+	runProbe(t, func() {
+		runtimeinternal.ProbeSurface(t.Context(), hooks, ax, probeNs.String(), testExecutionID,
+			testSurface, time.Millisecond, 200*time.Millisecond)
+	})
 
 	assert.Equal(t, int32(3), calls.Load(), "no dial after the execution ended")
 }
 
-func TestProbeSurface_StopsWhenTheRunIsOverDuringItsStop(
-	t *testing.T,
-) {
+func TestProbeSurface_StopsWhenTheExecutionIsReplaced(t *testing.T) {
 	ax := newTestRuntimeWithSurface(t)
 	var calls atomic.Int32
 	hooks := runtimeinternal.CatalogHooks{
@@ -109,77 +114,46 @@ func TestProbeSurface_StopsWhenTheRunIsOverDuringItsStop(
 					Steps:       domainStep.StepList{domainStep.NewSignalStep("stop", domainStep.SignalKindGraceful, "10s", false)},
 				})
 				assert.NoError(t, err)
-				_, err = ax.Send(ctx, commands.EndStoppedRun{Namespace: probeNs, ExecutionID: testExecutionID})
-				assert.NoError(t, err)
 			}
 			return false
 		},
 	}
 
-	runtimeinternal.ProbeSurface(t.Context(), hooks, ax, probeNs, testExecutionID, testSurface, atOnce)
+	runProbe(t, func() {
+		runtimeinternal.ProbeSurface(t.Context(), hooks, ax, probeNs.String(), testExecutionID,
+			testSurface, time.Millisecond, 200*time.Millisecond)
+	})
 
-	assert.Equal(t, int32(3), calls.Load(), "no dial after the run is over")
+	assert.Equal(t, int32(3), calls.Load(), "no dial after another execution took over")
 	rt, err := ax.Get(t.Context(), probeNs.String())
 	require.NoError(t, err)
 	assert.Equal(t, "stop", rt.Execution.ID)
 	assert.Nil(t, rt.Execution.Surface)
 }
 
-func TestProbeSurface_SlowArrow_LooksEverMoreSeldom(
-	t *testing.T,
-) {
+func TestProbeSurface_KeepsPollingWhileTheExecutionIsCurrent(t *testing.T) {
 	ax := newTestRuntimeWithSurface(t)
-	calls := 0
+	var calls atomic.Int32
 	hooks := runtimeinternal.CatalogHooks{
 		SurfaceReady: func(context.Context, domain.Namespace, domainRuntime.Surface) bool {
-			calls++
-			return calls == 7
+			return calls.Add(1) >= 40
 		},
 	}
-	var waits []time.Duration
 
-	runtimeinternal.ProbeSurface(t.Context(), hooks, ax, probeNs, testExecutionID, testSurface, func(
-		_ context.Context,
-		length time.Duration,
-	) bool {
-		waits = append(waits, length)
-		return true
+	start := time.Now()
+	runProbe(t, func() {
+		runtimeinternal.ProbeSurface(t.Context(), hooks, ax, probeNs.String(), testExecutionID,
+			testSurface, time.Millisecond, 2*time.Millisecond)
 	})
 
-	assert.Equal(t, []time.Duration{
-		250 * time.Millisecond, 500 * time.Millisecond, time.Second, 2 * time.Second, 2 * time.Second, 2 * time.Second,
-	}, waits)
+	require.Greater(t, time.Since(start), 2*time.Millisecond)
 	rt, err := ax.Get(t.Context(), probeNs.String())
 	require.NoError(t, err)
 	require.NotNil(t, rt.Execution.Surface)
 	assert.True(t, rt.Execution.Surface.Ready, "a slow arrow still becomes ready")
 }
 
-func TestProbeSurface_CoreStops_StopsLooking(
-	t *testing.T,
-) {
-	ax := newTestRuntimeWithSurface(t)
-	calls := 0
-	hooks := runtimeinternal.CatalogHooks{
-		SurfaceReady: func(context.Context, domain.Namespace, domainRuntime.Surface) bool {
-			calls++
-			return false
-		},
-	}
-
-	runtimeinternal.ProbeSurface(t.Context(), hooks, ax, probeNs, testExecutionID, testSurface, func(
-		context.Context,
-		time.Duration,
-	) bool {
-		return false
-	})
-
-	assert.Equal(t, 1, calls)
-}
-
-func TestProbeSurface_StopsWhenTheSurfaceIsCleared(
-	t *testing.T,
-) {
+func TestProbeSurface_StopsWhenTheSurfaceIsCleared(t *testing.T) {
 	ax := newTestRuntimeWithSurface(t)
 	var calls atomic.Int32
 	hooks := runtimeinternal.CatalogHooks{
@@ -192,7 +166,10 @@ func TestProbeSurface_StopsWhenTheSurfaceIsCleared(
 		},
 	}
 
-	runtimeinternal.ProbeSurface(t.Context(), hooks, ax, probeNs, testExecutionID, testSurface, atOnce)
+	runProbe(t, func() {
+		runtimeinternal.ProbeSurface(t.Context(), hooks, ax, probeNs.String(), testExecutionID,
+			testSurface, time.Millisecond, 200*time.Millisecond)
+	})
 
 	assert.Equal(t, int32(3), calls.Load(), "no dial after the run that opened the surface exited")
 	rt, err := ax.Get(t.Context(), probeNs.String())
@@ -201,9 +178,7 @@ func TestProbeSurface_StopsWhenTheSurfaceIsCleared(
 	assert.Nil(t, rt.Execution.Surface)
 }
 
-func TestProbeSurface_LeavesALaterRunsSurfaceAlone(
-	t *testing.T,
-) {
+func TestProbeSurface_LeavesALaterRunsSurfaceAlone(t *testing.T) {
 	ax := newTestRuntimeWithSurface(t)
 	later := domainRuntime.Surface{Mode: domainRuntime.SurfaceModeStatic, Path: "/docs", Dir: "/srv/docs", Ready: true}
 	var calls atomic.Int32
@@ -217,7 +192,10 @@ func TestProbeSurface_LeavesALaterRunsSurfaceAlone(
 		},
 	}
 
-	runtimeinternal.ProbeSurface(t.Context(), hooks, ax, probeNs, testExecutionID, testSurface, atOnce)
+	runProbe(t, func() {
+		runtimeinternal.ProbeSurface(t.Context(), hooks, ax, probeNs.String(), testExecutionID,
+			testSurface, time.Millisecond, 200*time.Millisecond)
+	})
 
 	assert.Equal(t, int32(2), calls.Load())
 	rt, err := ax.Get(t.Context(), probeNs.String())
@@ -225,38 +203,52 @@ func TestProbeSurface_LeavesALaterRunsSurfaceAlone(
 	assert.Equal(t, &later, rt.Execution.Surface)
 }
 
-func TestDrain_NothingToAskWhetherItIsReady_LeavesTheSurfaceAsItIs(
-	t *testing.T,
-) {
-	ax := newTestRuntime(t)
-	exec := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
-	exec.emit(wizard.Event{Kind: wizard.EventKindSurface, Surface: &testSurface})
-	exec.close()
-
-	runtimeinternal.DrainEvents(t.Context(), exec, probeNs.String(), testExecutionID, runtimeinternal.CatalogHooks{}, ax)
-
-	rt, err := ax.Get(t.Context(), probeNs.String())
-	require.NoError(t, err)
-	assert.Equal(t, &testSurface, rt.Execution.Surface)
+func TestNextProbeInterval_BacksOffToTheCeiling(t *testing.T) {
+	got := []time.Duration{}
+	d := 250 * time.Millisecond
+	for range 6 {
+		d = runtimeinternal.NextProbeInterval(d, 2*time.Second)
+		got = append(got, d)
+	}
+	assert.Equal(t, []time.Duration{
+		500 * time.Millisecond, time.Second, 2 * time.Second, 2 * time.Second, 2 * time.Second, 2 * time.Second,
+	}, got)
+	assert.Equal(t, 2*time.Second, runtimeinternal.NextProbeInterval(1500*time.Millisecond, 2*time.Second))
 }
 
-func TestProbeSurface_ReadyWhileItIsStopped_IsKeptWithItsRun(
-	t *testing.T,
-) {
-	ax := newTestRuntimeWithSurface(t)
-	_, err := ax.Send(t.Context(), commands.BeginStop{Namespace: probeNs, ExecutionID: "stop"})
-	require.NoError(t, err)
+func TestProbeSurface_AlreadyReadyIsNoOp(t *testing.T) {
+	called := false
+	hooks := runtimeinternal.CatalogHooks{
+		SurfaceReady: func(context.Context, domain.Namespace, domainRuntime.Surface) bool { called = true; return true },
+	}
+
+	runtimeinternal.ProbeSurface(t.Context(), hooks, nil, "a/b", testExecutionID, domainRuntime.Surface{Ready: true}, time.Millisecond, time.Second)
+
+	require.False(t, called)
+}
+
+func TestProbeSurface_NoReadyHookIsNoOp(t *testing.T) {
+	require.NotPanics(t, func() {
+		runtimeinternal.ProbeSurface(t.Context(), runtimeinternal.CatalogHooks{}, nil, "a/b", testExecutionID,
+			domainRuntime.Surface{Mode: domainRuntime.SurfaceModeListen}, time.Millisecond, time.Second)
+	})
+}
+
+func TestProbeSurface_SupersededReadyIsDropped(t *testing.T) {
+	ns := domain.Namespace("github.com/user/chat-superseded@v1.0.0")
+	ax := newTestAsynxRuntimeForHooks(t)
+	runID, stopID := seedStoppedOverRun(t, ax, ns)
 	hooks := runtimeinternal.CatalogHooks{
 		SurfaceReady: func(context.Context, domain.Namespace, domainRuntime.Surface) bool { return true },
 	}
 
-	runtimeinternal.ProbeSurface(t.Context(), hooks, ax, probeNs, testExecutionID, testSurface, atOnce)
+	runtimeinternal.ProbeSurface(t.Context(), hooks, ax, ns.String(), runID,
+		domainRuntime.Surface{Mode: domainRuntime.SurfaceModeListen}, time.Millisecond, time.Second)
 
-	rt, err := ax.Get(t.Context(), probeNs.String())
+	rt, err := ax.Get(t.Context(), ns.String())
 	require.NoError(t, err)
-	assert.Equal(t, "stop", rt.Execution.ID)
+	assert.Equal(t, stopID, rt.Execution.ID)
 	assert.Nil(t, rt.Execution.Surface)
-	assert.True(t, rt.Execution.Stops.Surface.Ready)
 }
 
 func TestDrainExecution_SurfaceEvent_SetsSurfaceOnExecution(t *testing.T) {
@@ -280,17 +272,11 @@ func TestDrainExecution_SurfaceEvent_SetsSurfaceOnExecution(t *testing.T) {
 	assert.Equal(t, "/srv/dist", rt.Execution.Surface.Dir)
 }
 
-func TestDrainExecution_SurfaceEvent_StartsTheProbe(
-	t *testing.T,
-) {
+func TestDrainExecution_SurfaceEvent_StartsTheProbe(t *testing.T) {
 	ax := newTestRuntime(t)
 	hooks := runtimeinternal.CatalogHooks{
 		SurfaceReady: func(context.Context, domain.Namespace, domainRuntime.Surface) bool { return true },
-		Drains:       shutdown.NewGroup(),
 	}
-	shown, stop, err := ax.Listen("runtime.surface_set."+probeNs.String(), 2)
-	require.NoError(t, err)
-	defer stop()
 	exec := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
 	exec.emit(wizard.Event{
 		Kind:    wizard.EventKindSurface,
@@ -300,16 +286,16 @@ func TestDrainExecution_SurfaceEvent_StartsTheProbe(
 
 	runtimeinternal.DrainEvents(t.Context(), exec, probeNs.String(), testExecutionID, hooks, ax)
 
-	assert.False(t, (<-shown).Aggregate.Execution.Surface.Ready)
-	assert.True(t, (<-shown).Aggregate.Execution.Surface.Ready)
+	require.Eventually(t, func() bool {
+		rt, err := ax.Get(t.Context(), probeNs.String())
+		return err == nil && rt.Execution.Surface != nil && rt.Execution.Surface.Ready
+	}, 5*time.Second, 10*time.Millisecond, "the readiness probe never flipped Ready")
 }
 
-func TestDrainExecution_SurfaceEventAfterAnotherRunBegan_IsDropped(
-	t *testing.T,
-) {
+func TestDrainExecution_SurfaceEventAfterTakeover_IsDropped(t *testing.T) {
 	ns := domain.Namespace("github.com/user/chat-takeover@v1.0.0")
 	ax := newTestAsynxRuntimeForHooks(t)
-	runID, _ := seedReplacedRun(t, ax, ns)
+	runID, _ := seedStoppedOverRun(t, ax, ns)
 	var probes atomic.Int32
 	hooks := runtimeinternal.CatalogHooks{
 		SurfaceReady: func(context.Context, domain.Namespace, domainRuntime.Surface) bool {
@@ -390,12 +376,10 @@ func TestDrainExecution_SecondRunSurfaceIsReleasedAtEndWhenItsCloseWasLost(t *te
 	assert.Equal(t, 2, closed)
 }
 
-func TestDrainExecution_SurfaceClosedAfterTakeover_ClosesNothing(
-	t *testing.T,
-) {
+func TestDrainExecution_SurfaceClosedAfterTakeover_ClosesNothing(t *testing.T) {
 	ns := domain.Namespace("github.com/user/chat-closed-takeover@v1.0.0")
 	ax := newTestAsynxRuntimeForHooks(t)
-	runID, _ := seedReplacedRun(t, ax, ns)
+	runID, _ := seedStoppedOverRun(t, ax, ns)
 	closed := 0
 	hooks := runtimeinternal.CatalogHooks{
 		CloseSurface: func(domain.Namespace) { closed++ },
@@ -436,12 +420,10 @@ func TestFinishExecution_ClosesSurfaceOnceOnSuccessfulEnd(t *testing.T) {
 	assert.Equal(t, []domain.Namespace{probeNs}, closed)
 }
 
-func TestFinishExecution_SupersededRunLeavesSurfaceOpen(
-	t *testing.T,
-) {
+func TestFinishExecution_SupersededRunLeavesSurfaceOpen(t *testing.T) {
 	ns := domain.Namespace("github.com/user/chat-keep@v1.0.0")
 	ax := newTestAsynxRuntimeForHooks(t)
-	runID, _ := seedReplacedRun(t, ax, ns)
+	runID, _ := seedStoppedOverRun(t, ax, ns)
 	closed := 0
 	hooks := runtimeinternal.CatalogHooks{
 		CloseSurface: func(domain.Namespace) { closed++ },

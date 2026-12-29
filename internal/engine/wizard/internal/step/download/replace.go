@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/workfs"
 )
 
 const (
@@ -51,11 +49,11 @@ func replaceFile(
 	}
 	aside := dst + asideMarker + randomSuffix()
 	if asideErr := rename(dst, aside); asideErr != nil {
-		return fmt.Errorf("download: replace %s: %w", dst, workfs.Explained(err))
+		return fmt.Errorf("download: replace %s: %w", dst, err)
 	}
 	if err := rename(staged, dst); err != nil {
 		_ = rename(aside, dst)
-		return fmt.Errorf("download: replace %s: %w", dst, workfs.Explained(err))
+		return fmt.Errorf("download: replace %s: %w", dst, err)
 	}
 	return nil
 }

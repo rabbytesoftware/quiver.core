@@ -18,7 +18,9 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-func TestMarkPreinstalled_FiresOnRuntimePreinstalled(t *testing.T) {
+func TestMarkPreinstalled_FiresOnRuntimePreinstalled(
+	t *testing.T,
+) {
 	axRuntime := newTestAsynxRuntime(t)
 	ns := testNs()
 
@@ -39,7 +41,9 @@ func TestMarkPreinstalled_FiresOnRuntimePreinstalled(t *testing.T) {
 	assert.Equal(t, ns, rt.Ref)
 }
 
-func TestMarkPreinstalled_CreatesReadyRuntime(t *testing.T) {
+func TestMarkPreinstalled_CreatesReadyRuntime(
+	t *testing.T,
+) {
 	ctx := context.Background()
 	ax := newTestAsynxRuntime(t)
 	ns := testNs()
@@ -53,7 +57,9 @@ func TestMarkPreinstalled_CreatesReadyRuntime(t *testing.T) {
 	assert.Nil(t, got.Execution)
 }
 
-func TestMarkPreinstalled_IsIdempotent(t *testing.T) {
+func TestMarkPreinstalled_IsIdempotent(
+	t *testing.T,
+) {
 	ctx := context.Background()
 	ax := newTestAsynxRuntime(t)
 	ns := testNs()
@@ -67,7 +73,9 @@ func TestMarkPreinstalled_IsIdempotent(t *testing.T) {
 	assert.Equal(t, domain.ArrowStateReady, got.State)
 }
 
-func TestMarkPreinstalled_MidInstall_ReturnsStateViolation(t *testing.T) {
+func TestMarkPreinstalled_MidInstall_ReturnsStateViolation(
+	t *testing.T,
+) {
 	ctx := context.Background()
 	ax := newTestAsynxRuntime(t)
 	ns := testNs()
@@ -85,7 +93,9 @@ func TestMarkPreinstalled_MidInstall_ReturnsStateViolation(t *testing.T) {
 	assert.ErrorIs(t, markErr, apperrors.ErrStateViolation)
 }
 
-func TestMarkPreinstalled_TransportError_IsWrappedNotSwallowed(t *testing.T) {
+func TestMarkPreinstalled_TransportError_IsWrappedNotSwallowed(
+	t *testing.T,
+) {
 	sendErr := errors.New("runtime store unavailable")
 	ax := &appMocks.AsynxRuntime{
 		SendWaitFn: func(context.Context, asynxModels.Command[domainRuntime.ArrowRuntime]) (asynxModels.Event[domainRuntime.ArrowRuntime], error) {
@@ -99,7 +109,9 @@ func TestMarkPreinstalled_TransportError_IsWrappedNotSwallowed(t *testing.T) {
 	assert.NotErrorIs(t, err, apperrors.ErrStateViolation)
 }
 
-func TestForgetPreinstalled_NoAggregate_DoesNothing(t *testing.T) {
+func TestForgetPreinstalled_NoAggregate_DoesNothing(
+	t *testing.T,
+) {
 	ctx := context.Background()
 	ax := newTestAsynxRuntime(t)
 	ns := testNs()
@@ -111,7 +123,9 @@ func TestForgetPreinstalled_NoAggregate_DoesNothing(t *testing.T) {
 	assert.False(t, exists)
 }
 
-func TestForgetPreinstalled_ClearsExistingReadyAggregate(t *testing.T) {
+func TestForgetPreinstalled_ClearsExistingReadyAggregate(
+	t *testing.T,
+) {
 	ctx := context.Background()
 	ax := newTestAsynxRuntime(t)
 	ns := testNs()
@@ -128,7 +142,9 @@ func TestForgetPreinstalled_ClearsExistingReadyAggregate(t *testing.T) {
 	assert.False(t, exists, "the orphan Ready aggregate must be gone, not merely stale")
 }
 
-func TestForgetPreinstalled_ExistsCheckFails_IsWrappedNotSwallowed(t *testing.T) {
+func TestForgetPreinstalled_ExistsCheckFails_IsWrappedNotSwallowed(
+	t *testing.T,
+) {
 	existsErr := errors.New("runtime store unavailable")
 	ax := &appMocks.AsynxRuntime{
 		ExistsFn: func(context.Context, string) (bool, error) {
@@ -141,7 +157,9 @@ func TestForgetPreinstalled_ExistsCheckFails_IsWrappedNotSwallowed(t *testing.T)
 	require.ErrorIs(t, err, existsErr)
 }
 
-func TestForgetPreinstalled_ForgetCallFails_IsWrappedNotSwallowed(t *testing.T) {
+func TestForgetPreinstalled_ForgetCallFails_IsWrappedNotSwallowed(
+	t *testing.T,
+) {
 	forgetErr := errors.New("runtime store unavailable")
 	ax := &appMocks.AsynxRuntime{
 		ExistsFn: func(context.Context, string) (bool, error) {

@@ -1,0 +1,16 @@
+{
+  "generator": "fletcher/1",
+  "confidence": "medium",
+  "warnings": [
+    "unpinned_rolling_tag"
+  ],
+  "platforms": {
+    "darwin/arm64": {
+      "confidence": "medium",
+      "warnings": []
+    }
+  },
+  "general_warnings": [
+    "unpinned_rolling_tag"
+  ]
+}

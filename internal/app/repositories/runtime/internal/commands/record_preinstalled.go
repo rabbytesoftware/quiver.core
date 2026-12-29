@@ -47,8 +47,16 @@ func (c RecordPreinstalled) Validate(current *domainRuntime.ArrowRuntime) error 
 }
 
 func (c RecordPreinstalled) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	next := carried(current)
-	next.Ref = c.Namespace
-	next.State = domain.ArrowStateReady
+	next := domainRuntime.ArrowRuntime{
+		Ref:   c.Namespace,
+		State: domain.ArrowStateReady,
+	}
+	if current == nil {
+		return next
+	}
+
+	next.LastReturn = current.LastReturn
+	next.PendingDepSync = current.PendingDepSync
+
 	return next
 }

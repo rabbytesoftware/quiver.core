@@ -221,23 +221,6 @@ func (s *store) WorkDir(
 	return dir, nil
 }
 
-func (s *store) FindWorkDir(
-	_ context.Context,
-	ns domain.Namespace,
-) (string, error) {
-	if err := ns.Validate(); err != nil {
-		return "", ErrInvalidNamespace
-	}
-	dir, err := s.namespacePath(ns)
-	if err != nil {
-		return "", err
-	}
-	if _, err := os.Stat(dir); err != nil {
-		return "", fmt.Errorf("workdir %s: %w", ns, err)
-	}
-	return dir, nil
-}
-
 func (s *store) GetArrow(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -372,6 +355,17 @@ func (s *store) SearchArrows(
 		return nil, err
 	}
 	return rows, nil
+}
+
+func (s *store) FindStars(
+	_ context.Context,
+	ns domain.Namespace,
+) (stars *int, err error) {
+	err = s.withIndex(func(i *index) error {
+		stars, err = i.findStars(ns, s.clock())
+		return err
+	})
+	return stars, err
 }
 
 func (s *store) ForgetArrow(

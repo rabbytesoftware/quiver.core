@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
-	"time"
 
 	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
@@ -16,12 +15,12 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/adapter"
 	"github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	adapterSqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	ucmocks "github.com/rabbytesoftware/quiver.core/internal/app/usecases/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine"
+	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
 // testAddArrowCmd is a minimal Command[domain.Arrow] used to drive newAsynx's
@@ -269,6 +268,7 @@ func newContainer(t *testing.T) *Container {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = adapters.Close() })
 
+	engines.Manifold = &mocks.HostlessManifold{Manifold: engines.Manifold}
 	c, err := New(engines, adapters, WithHomeDir(home))
 	require.NoError(t, err)
 	release(t, c)
@@ -560,35 +560,4 @@ func TestRetireLegacyDeviceDB_FileGone_StillReleasesTheHandle(t *testing.T) {
 
 func TestDiscardDB_Nil_IsANoOp(t *testing.T) {
 	assert.NotPanics(t, func() { discardDB(nil) })
-}
-
-func TestRepoOptions_CarryTheAppWatchInterval(
-	t *testing.T,
-) {
-	cfg := appOpts{}
-	WithAppWatchInterval(time.Minute)(&cfg)
-
-	assert.Equal(t, time.Minute, *cfg.appWatchInterval)
-	assert.Len(t, repoOptions(cfg), 1)
-}
-
-func TestContainer_StopsWatchingAppsAndVersions(
-	t *testing.T,
-) {
-	var stopped []string
-	c := &Container{repos: &repositories.Container{
-		Arrow: &ucmocks.MockArrow{StopWatchingVersionsFn: func() { stopped = append(stopped, "version checks") }},
-		Runtime: &ucmocks.MockRuntime{
-			MockRunning: ucmocks.MockRunning{StopWatchingAppsFn: func(
-				context.Context,
-			) {
-				stopped = append(stopped, "apps")
-			}},
-		},
-	}}
-
-	c.stopWatchingApps(t.Context())
-	c.stopWatchingVersions()
-
-	assert.Equal(t, []string{"apps", "version checks"}, stopped)
 }

@@ -9,9 +9,6 @@ import (
 )
 
 func (d *deps) OnRuntimeEnded(ctx context.Context, rt domainRuntime.ArrowRuntime) {
-	if rt.State == domain.ArrowStateRunning {
-		return
-	}
 	if rt.LastReturn == nil {
 		return
 	}
@@ -27,6 +24,9 @@ func (d *deps) OnRuntimeEnded(ctx context.Context, rt domainRuntime.ArrowRuntime
 }
 
 func (d *deps) onStopEnded(ctx context.Context, rt domainRuntime.ArrowRuntime) {
+	if rt.State == domain.ArrowStateRunning {
+		return
+	}
 	plan, err := d.graph.Resolve(ctx, rt.Ref)
 	if err != nil {
 		return
@@ -63,8 +63,6 @@ func (d *deps) onStopEnded(ctx context.Context, rt domainRuntime.ArrowRuntime) {
 		}
 	}
 
-	// After cascading stops, check if the arrow that just stopped is itself
-	// an orphaned non-user-installed dep that should be auto-uninstalled.
 	d.maybeAutoUninstallStopped(ctx, rt.Ref)
 }
 

@@ -28,13 +28,19 @@ func (c ClearSurface) ShouldSnapshot() bool {
 func (c ClearSurface) Validate(
 	current *domainRuntime.ArrowRuntime,
 ) error {
-	return requireRun("clear surface", current, c.ExecutionID)
+	return requireCurrentExecution("clear surface", current, c.ExecutionID)
 }
 
 func (c ClearSurface) EmitEvent(
 	current *domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
-	run := *current.Run(c.ExecutionID)
-	run.Surface = nil
-	return withRun(current, run)
+	next := *current.Execution
+	next.Surface = nil
+	return domainRuntime.ArrowRuntime{
+		Ref:            current.Ref,
+		State:          current.State,
+		Execution:      &next,
+		LastReturn:     current.LastReturn,
+		PendingDepSync: current.PendingDepSync,
+	}
 }

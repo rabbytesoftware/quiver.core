@@ -7,43 +7,48 @@ import (
 	"time"
 
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
 	wizstep "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step"
 )
 
-const unsaid = 0
-
-var ErrNoProcess = errors.New("signal: no process for namespace")
+var (
+	ErrNoProcess     = errors.New("signal: no process for namespace")
+	ErrInvalidSignal = errors.New("signal: invalid signal kind")
+)
 
 type handler struct{}
 
 func NewHandler() wizstep.Handler[domainstep.SignalStep] {
-	return handler{}
+	return &handler{}
 }
 
-func (handler) Execute(
+func (h *handler) Execute(
 	ctx context.Context,
 	req wizstep.Request,
 	s domainstep.SignalStep,
 ) error {
-	patience, err := patienceOf(s.Timeout.Resolve(req.OSArch.String()))
-	if err != nil {
-		return err
-	}
-	if req.Target == nil {
+	if req.Program == nil {
 		return ErrNoProcess
 	}
-	return req.Target.Signal(ctx, s.Signal.Resolve(req.OSArch.String()), patience)
-}
+	sig := s.Signal.Resolve(req.OSArch.String())
 
-func patienceOf(
-	timeout string,
-) (time.Duration, error) {
-	if timeout == "" {
-		return unsaid, nil
+	stepCtx := ctx
+	var cancel context.CancelFunc
+	if ts := s.Timeout.Resolve(req.OSArch.String()); ts != "" {
+		d, err := time.ParseDuration(ts)
+		if err != nil {
+			return fmt.Errorf("invalid timeout %q: %w", ts, err)
+		}
+		req.Program.StopWithin(d)
+		stepCtx, cancel = context.WithTimeout(ctx, d)
+		defer cancel()
 	}
-	patience, err := time.ParseDuration(timeout)
-	if err != nil {
-		return unsaid, fmt.Errorf("invalid timeout %q: %w", timeout, err)
+
+	if err := req.Program.Signal(stepCtx, sig); err != nil {
+		if errors.Is(err, runtime.ErrInvalidSignal) {
+			return ErrInvalidSignal
+		}
+		return err
 	}
-	return patience, nil
+	return nil
 }

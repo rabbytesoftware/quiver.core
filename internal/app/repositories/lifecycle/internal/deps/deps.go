@@ -134,9 +134,20 @@ func (d *deps) Uninstall(
 		return err
 	}
 	if hasDeps {
-		return fmt.Errorf("uninstall: %w", apperrors.ErrDependentsExist)
+		return d.refuseUninstall(ctx, ns)
 	}
 	return d.runtime.BeginUninstall(ctx, ns, vars)
+}
+
+func (d *deps) refuseUninstall(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	dependents, err := d.graph.GetDependents(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("uninstall: name dependents: %w", err)
+	}
+	return fmt.Errorf("uninstall: %w", apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, dependents))
 }
 
 func (d *deps) Stop(
@@ -151,6 +162,15 @@ func (d *deps) Stop(
 	return d.runtime.BeginStop(ctx, ns)
 }
 
+func refuseIfRunning(
+	ended domainRuntime.ArrowRuntime,
+) error {
+	if ended.State != domain.ArrowStateRunning {
+		return nil
+	}
+	return apperrors.NewStateViolation("update", string(ended.State))
+}
+
 func (d *deps) StopIfRunning(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -159,7 +179,7 @@ func (d *deps) StopIfRunning(
 	if err != nil {
 		return fmt.Errorf("get state: %w", err)
 	}
-	if !isGoingOn(state) {
+	if state != domain.ArrowStateRunning {
 		return nil
 	}
 
@@ -175,23 +195,8 @@ func (d *deps) StopIfRunning(
 
 	select {
 	case ended := <-ch:
-		return requireStopped(ended)
+		return refuseIfRunning(ended)
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-}
-
-func requireStopped(
-	ended domainRuntime.ArrowRuntime,
-) error {
-	if isGoingOn(ended.State) {
-		return apperrors.NewStateViolation("stop", string(ended.State))
-	}
-	return nil
-}
-
-func isGoingOn(
-	state domain.ArrowState,
-) bool {
-	return state == domain.ArrowStateRunning || state == domain.ArrowStateDetached
 }

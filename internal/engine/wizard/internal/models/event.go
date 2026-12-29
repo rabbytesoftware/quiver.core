@@ -9,8 +9,9 @@ const (
 	EventKindStepCompleted EventKind = "step.completed"
 	EventKindStepFailed    EventKind = "step.failed"
 	EventKindPID           EventKind = "pid"
-	EventKindUnended       EventKind = "unended"
 	EventKindEnded         EventKind = "ended"
+	EventKindStillRunning  EventKind = "still_running"
+	EventKindDetached      EventKind = "detached"
 	EventKindSurface       EventKind = "surface"
 	// EventKindSurfaceClosed says the run that opened the surface has ended.
 	EventKindSurfaceClosed EventKind = "surface.closed"
@@ -19,18 +20,10 @@ const (
 type Event struct {
 	Kind      EventKind
 	StepIndex int
-	Process   domainRuntime.Process
+	PID       int
+	StartedAt string
 	Err       error
 	Note      string
 	Outcome   domainRuntime.ExecutionOutcome
 	Surface   *domainRuntime.Surface
-	Saved     chan<- error
-}
-
-func (e Event) Answer(
-	err error,
-) {
-	if e.Saved != nil {
-		e.Saved <- err
-	}
 }

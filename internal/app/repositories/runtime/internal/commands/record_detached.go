@@ -9,6 +9,9 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
+// RecordDetached transitions a running arrow to detached when its OS process
+// survived a crash. The arrow is alive but Quiver cannot monitor it — the user
+// must stop and restart it through Quiver to restore monitoring.
 type RecordDetached struct {
 	Namespace domain.Namespace
 }
@@ -36,11 +39,10 @@ func (c RecordDetached) Validate(current *domainRuntime.ArrowRuntime) error {
 }
 
 func (c RecordDetached) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	process := current.Process
-	if process == nil {
-		process = &domainRuntime.Process{Family: executionOf(current).Family}
+	return domainRuntime.ArrowRuntime{
+		Ref:        current.Ref,
+		State:      domain.ArrowStateDetached,
+		Execution:  nil,
+		LastReturn: current.LastReturn,
 	}
-	next := detached(current, *process)
-	next.PendingDepSync = nil
-	return next
 }

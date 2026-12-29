@@ -29,21 +29,21 @@ func (c BeginUpdate) Validate(current *domainRuntime.ArrowRuntime) error {
 	if current.State != domain.ArrowStateOutdated && current.State != domain.ArrowStateReady {
 		return fmt.Errorf("begin update: %w", asynxModels.ErrValidation)
 	}
-	return requireAlone("begin update", current)
+	return nil
 }
 
 func (c BeginUpdate) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	next := carried(current)
-	next.Ref = c.Namespace
-	next.State = domain.ArrowStateUpdating
-	next.Execution = &domainRuntime.Execution{
-		ID:        c.ExecutionID,
-		Method:    domain.MethodUpdate,
-		Steps:     initialSteps(c.Steps),
-		Variables: c.Variables,
-		WorkDir:   c.WorkDir,
+	return domainRuntime.ArrowRuntime{
+		Ref:   c.Namespace,
+		State: domain.ArrowStateUpdating,
+		Execution: &domainRuntime.Execution{
+			ID:        c.ExecutionID,
+			Method:    domain.MethodUpdate,
+			Steps:     initialSteps(c.Steps),
+			Variables: c.Variables,
+			WorkDir:   c.WorkDir,
+		},
+		LastReturn:     preserveLastReturn(current),
+		PendingDepSync: nil,
 	}
-	next.PendingDepSync = nil
-	next.Process = nil
-	return next
 }

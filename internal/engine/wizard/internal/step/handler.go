@@ -2,11 +2,10 @@ package step
 
 import (
 	"context"
-	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
 )
 
 type Request struct {
@@ -14,18 +13,8 @@ type Request struct {
 	WorkDir string
 	Vars    map[string]string
 	OSArch  domain.OS
-	Target  models.Target
-	Placed  func(
-		ctx context.Context,
-	) []string
-	Patience time.Duration
-	Record   func(
-		ctx context.Context,
-		process domainRuntime.Process,
-	) error
-	Emit func(
-		models.Event,
-	)
+	Program runtime.Program
+	Emit    func(models.Event)
 }
 
 type Handler[S any] interface {

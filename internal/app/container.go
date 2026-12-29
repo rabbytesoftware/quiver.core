@@ -30,8 +30,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine"
 )
 
-const stoppingParts = 4
-
 type Container struct {
 	Arrow      usecases.ArrowUsecase
 	Runtime    usecases.RuntimeUsecase
@@ -78,7 +76,6 @@ func (c *Container) Start(ctx context.Context) {
 		slog.WarnContext(ctx, "app: self-registration failed", "err", err)
 	}
 	c.repos.Arrow.WatchVersions(ctx)
-	c.repos.Runtime.WatchApps(ctx)
 }
 
 // StartRecommendation launches the home refresh loop: it refreshes once at once
@@ -114,7 +111,6 @@ func (c *Container) promoteRunningBinary(ctx context.Context) {
 func (c *Container) Shutdown(ctx context.Context) error {
 	var errs []error
 
-	c.stopWatchingApps(ctx)
 	c.stopWatchingVersions()
 
 	if err := c.DrainUpdates(ctx); err != nil {
@@ -134,17 +130,6 @@ func (c *Container) Shutdown(ctx context.Context) error {
 	}
 
 	return errors.Join(errs...)
-}
-
-func (c *Container) stopWatchingApps(
-	ctx context.Context,
-) {
-	if c.repos == nil {
-		return
-	}
-	part, release := shutdown.Share(ctx, stoppingParts)
-	defer release()
-	c.repos.Runtime.StopWatchingApps(part)
 }
 
 // stopWatchingVersions ends the version check before anything drains: a
@@ -219,7 +204,6 @@ type appOpts struct {
 	channel              string
 	stop                 func()
 	versionCheckInterval *time.Duration
-	appWatchInterval     *time.Duration
 }
 
 type Option func(*appOpts)
@@ -257,16 +241,6 @@ func WithStop(stop func()) Option {
 // period of the installed rows' version check; zero turns it off.
 func WithVersionCheckInterval(d time.Duration) Option {
 	return func(o *appOpts) { o.versionCheckInterval = &d }
-}
-
-func WithAppWatchInterval(
-	d time.Duration,
-) Option {
-	return func(
-		o *appOpts,
-	) {
-		o.appWatchInterval = &d
-	}
 }
 
 // New constructs Arrow, Runtime, and Quiver usecases wired to the provided engine
@@ -410,9 +384,6 @@ func repoOptions(
 	if cfg.versionCheckInterval != nil {
 		opts = append(opts, repositories.WithVersionCheckInterval(*cfg.versionCheckInterval))
 	}
-	if cfg.appWatchInterval != nil {
-		opts = append(opts, repositories.WithAppWatchInterval(*cfg.appWatchInterval))
-	}
 	return opts
 }
 
@@ -526,7 +497,7 @@ func newAsynx[T any](
 		WithPublishErrorHandler(func(ctx context.Context, evt asynxModels.Event[T], err error) {
 			slog.ErrorContext(ctx, "asynx publish failed; event is durable but was not delivered",
 				"aggregate", evt.AggregateID, "event", evt.EventName, "version", evt.Version, "err", err)
-		}), s.Events)
+		}), s.Events, s.Snapshots)
 }
 
 const legacyDeviceDBFile = "device_store.db"

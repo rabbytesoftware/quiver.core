@@ -7,29 +7,25 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-func TestClearVersionOutdated_Metadata(
-	t *testing.T,
-) {
+func TestClearVersionOutdated_Metadata(t *testing.T) {
 	ns := testNs()
-	cmd := commands.ClearVersionOutdated{Namespace: ns}
+	cmd := runtimecmds.ClearVersionOutdated{Namespace: ns}
 
 	assert.Equal(t, ns.String(), cmd.AggregateID())
 	assert.Equal(t, "runtime.outdated_cleared."+ns.String(), cmd.EventName())
 	assert.True(t, cmd.ShouldSnapshot())
 }
 
-func TestClearVersionOutdated_FromOutdated_SetsReady(
-	t *testing.T,
-) {
+func TestClearVersionOutdated_FromOutdated_SetsReady(t *testing.T) {
 	ns := testNs()
 	ret := &domainRuntime.Return{Method: domain.MethodInstall}
 	current := &domainRuntime.ArrowRuntime{Ref: ns, State: domain.ArrowStateOutdated, LastReturn: ret}
-	cmd := commands.ClearVersionOutdated{Namespace: ns}
+	cmd := runtimecmds.ClearVersionOutdated{Namespace: ns}
 
 	require.NoError(t, cmd.Validate(current))
 	next := cmd.EmitEvent(current)
@@ -41,9 +37,10 @@ func TestClearVersionOutdated_FromOutdated_SetsReady(
 	assert.Nil(t, next.PendingDepSync)
 }
 
-func TestClearVersionOutdated_Validate_RejectsPendingDepSync(
-	t *testing.T,
-) {
+// The guard rail that makes the reverse transition safe at all: an Outdated a
+// dependency sync put there is not a version check's to clear. The deleted
+// ClearOutdated discarded PendingDepSync; this refuses instead.
+func TestClearVersionOutdated_Validate_RejectsPendingDepSync(t *testing.T) {
 	ns := testNs()
 	current := &domainRuntime.ArrowRuntime{
 		Ref:            ns,
@@ -51,16 +48,30 @@ func TestClearVersionOutdated_Validate_RejectsPendingDepSync(
 		PendingDepSync: &domainRuntime.DepSyncInfo{AddedDeps: []domain.Namespace{"a/b/c@v1"}},
 	}
 
-	err := commands.ClearVersionOutdated{Namespace: ns}.Validate(current)
+	err := runtimecmds.ClearVersionOutdated{Namespace: ns}.Validate(current)
 
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
 }
 
-func TestClearVersionOutdated_Validate_RejectsNoAggregate(
-	t *testing.T,
-) {
-	cmd := commands.ClearVersionOutdated{Namespace: testNs()}
+// An empty-but-present DepSyncInfo is still a dependency sync as far as
+// syncDeps' own nil test is concerned, so it must be refused too.
+func TestClearVersionOutdated_Validate_RejectsEmptyPendingDepSync(t *testing.T) {
+	ns := testNs()
+	current := &domainRuntime.ArrowRuntime{
+		Ref:            ns,
+		State:          domain.ArrowStateOutdated,
+		PendingDepSync: &domainRuntime.DepSyncInfo{},
+	}
+
+	err := runtimecmds.ClearVersionOutdated{Namespace: ns}.Validate(current)
+
+	require.Error(t, err)
+	assert.True(t, isValidationErr(err))
+}
+
+func TestClearVersionOutdated_Validate_RejectsNoAggregate(t *testing.T) {
+	cmd := runtimecmds.ClearVersionOutdated{Namespace: testNs()}
 
 	require.Error(t, cmd.Validate(nil))
 	assert.True(t, isValidationErr(cmd.Validate(nil)))
@@ -70,9 +81,7 @@ func TestClearVersionOutdated_Validate_RejectsNoAggregate(
 	assert.True(t, isValidationErr(err))
 }
 
-func TestClearVersionOutdated_Validate_RejectsInFlightExecution(
-	t *testing.T,
-) {
+func TestClearVersionOutdated_Validate_RejectsInFlightExecution(t *testing.T) {
 	ns := testNs()
 	current := &domainRuntime.ArrowRuntime{
 		Ref:       ns,
@@ -80,15 +89,13 @@ func TestClearVersionOutdated_Validate_RejectsInFlightExecution(
 		Execution: &domainRuntime.Execution{ID: "exec-1"},
 	}
 
-	err := commands.ClearVersionOutdated{Namespace: ns}.Validate(current)
+	err := runtimecmds.ClearVersionOutdated{Namespace: ns}.Validate(current)
 
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
 }
 
-func TestClearVersionOutdated_Validate_RejectsOtherStates(
-	t *testing.T,
-) {
+func TestClearVersionOutdated_Validate_RejectsOtherStates(t *testing.T) {
 	ns := testNs()
 	testCases := []struct {
 		name  string
@@ -105,10 +112,8 @@ func TestClearVersionOutdated_Validate_RejectsOtherStates(
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.name, func(
-			t *testing.T,
-		) {
-			err := commands.ClearVersionOutdated{Namespace: ns}.Validate(
+		t.Run(tc.name, func(t *testing.T) {
+			err := runtimecmds.ClearVersionOutdated{Namespace: ns}.Validate(
 				&domainRuntime.ArrowRuntime{Ref: ns, State: tc.state},
 			)
 
@@ -118,17 +123,15 @@ func TestClearVersionOutdated_Validate_RejectsOtherStates(
 	}
 }
 
-func TestClearVersionOutdated_ThroughAsynx_OutdatedBecomesReady(
-	t *testing.T,
-) {
+func TestClearVersionOutdated_ThroughAsynx_OutdatedBecomesReady(t *testing.T) {
 	ax := buildAsynx(t)
 	ns := testNs()
 	seedReadyRuntime(t, ax, ns)
 
-	_, err := ax.SendWait(context.Background(), commands.MarkVersionOutdated{Namespace: ns})
+	_, err := ax.SendWait(context.Background(), runtimecmds.MarkVersionOutdated{Namespace: ns})
 	require.NoError(t, err)
 
-	_, err = ax.SendWait(context.Background(), commands.ClearVersionOutdated{Namespace: ns})
+	_, err = ax.SendWait(context.Background(), runtimecmds.ClearVersionOutdated{Namespace: ns})
 	require.NoError(t, err)
 
 	got, err := ax.Get(context.Background(), ns.String())
@@ -136,20 +139,20 @@ func TestClearVersionOutdated_ThroughAsynx_OutdatedBecomesReady(
 	assert.Equal(t, domain.ArrowStateReady, got.State)
 }
 
-func TestClearVersionOutdated_ThroughAsynx_DepSyncOutdated_Refused(
-	t *testing.T,
-) {
+// Proven end to end through the aggregate rather than by inspecting Validate:
+// a dependency-sync Outdated survives a version check deciding drift is over.
+func TestClearVersionOutdated_ThroughAsynx_DepSyncOutdated_Refused(t *testing.T) {
 	ax := buildAsynx(t)
 	ns := testNs()
 	seedReadyRuntime(t, ax, ns)
 
-	_, err := ax.SendWait(context.Background(), commands.MarkOutdated{
+	_, err := ax.SendWait(context.Background(), runtimecmds.MarkOutdated{
 		Namespace: ns,
 		AddedDeps: []domain.Namespace{"a/b/c@v1"},
 	})
 	require.NoError(t, err)
 
-	_, err = ax.SendWait(context.Background(), commands.ClearVersionOutdated{Namespace: ns})
+	_, err = ax.SendWait(context.Background(), runtimecmds.ClearVersionOutdated{Namespace: ns})
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
 
@@ -158,14 +161,4 @@ func TestClearVersionOutdated_ThroughAsynx_DepSyncOutdated_Refused(
 	assert.Equal(t, domain.ArrowStateOutdated, got.State)
 	require.NotNil(t, got.PendingDepSync)
 	assert.Equal(t, []domain.Namespace{"a/b/c@v1"}, got.PendingDepSync.AddedDeps)
-}
-
-func TestClearVersionOutdated_WithARunBeside_CarriesItAndTheProcess(
-	t *testing.T,
-) {
-	row := rowWithARunBeside(domain.ArrowStateOutdated)
-	want := row
-	want.State = domain.ArrowStateReady
-
-	assert.Equal(t, want, commands.ClearVersionOutdated{Namespace: row.Ref}.EmitEvent(&row))
 }

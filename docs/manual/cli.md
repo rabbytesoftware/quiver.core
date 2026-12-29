@@ -80,13 +80,6 @@ When you detach, the arrow keeps running in the background:
     run `quiver status github.com/rabbyte/chat` to check
 ```
 
-An arrow counts as running until everything it started has ended, also when its own command ended first. Every other method, such as an install or one of the arrow's own, waits 30 seconds at most for the programs it started and then leaves them running. `quiver stop` ends all of it. On Linux and Windows that includes a web browser that wasn't running before and that a link of the arrow opened.
-
-Quiver doesn't see a program that detaches itself completely, so it isn't shown as running and `quiver stop` doesn't end it:
-
-- On macOS and Linux: a program that starts a session of its own, as classic Unix daemons do. After Quiver itself was restarted, also what a command left when it ended while Quiver was away, unless it is an app that Quiver placed.
-- On Windows: a program that breaks away from the arrow's job, and one that the arrow starts through a service, the task scheduler or Explorer. After Quiver itself was restarted, for an update or after a crash, it still sees the program it was following and what that started, but not others the arrow had started beside it.
-
 ### Custom methods
 
 Arrows can ship their own methods beyond the built-in five. Invoke them with the arrow's namespace first:

@@ -19,6 +19,5 @@ func linux(
 		Desktop:  xdg.New(h, scan),
 		Path:     pathenv.NewRC(h, "", []string{".bashrc"}),
 		SafeName: fsguard.SafeName,
-		Former:   leavesNone,
 	}
 }

@@ -1,0 +1,13 @@
+{
+  "event": "removed",
+  "namespace": "github.com/char2cs/crowbar@stable",
+  "name": "",
+  "description": "",
+  "tags": null,
+  "media": {
+    "icon": "",
+    "banner": ""
+  },
+  "user_installed": false,
+  "origin": ""
+}

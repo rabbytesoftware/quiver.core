@@ -59,8 +59,9 @@ func (c ClearVersionOutdated) Validate(current *domainRuntime.ArrowRuntime) erro
 }
 
 func (c ClearVersionOutdated) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	next := carried(current)
-	next.Ref = c.Namespace
-	next.State = domain.ArrowStateReady
-	return next
+	return domainRuntime.ArrowRuntime{
+		Ref:        c.Namespace,
+		State:      domain.ArrowStateReady,
+		LastReturn: preserveLastReturn(current),
+	}
 }

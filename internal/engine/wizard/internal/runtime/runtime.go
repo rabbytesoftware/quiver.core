@@ -2,55 +2,39 @@ package runtime
 
 import (
 	"context"
-	"errors"
 	stdruntime "runtime"
-	"slices"
-	"time"
 
-	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/process"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/proclist"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/program"
 )
 
 type (
 	Process = process.Process
+	Program = process.Program
+	Status  = models.Status
 	Config  = models.Config
-	Entry   = proclist.Entry
-	Program = program.Program
 )
 
-const killPatience = 5 * time.Second
-
-var ErrNobody = proclist.ErrNotRunning
+const (
+	StatusPrepared = models.StatusPrepared
+	StatusRunning  = models.StatusRunning
+	StatusStopping = models.StatusStopping
+	StatusKilling  = models.StatusKilling
+	StatusFinished = models.StatusFinished
+)
 
 type Runtime interface {
 	Start(
 		ctx context.Context,
 		config *Config,
 	) (Process, error)
-	Program(
-		process domainRuntime.Process,
-	) Program
-	End(
+
+	Take(
 		ctx context.Context,
-		process domainRuntime.Process,
-		patience time.Duration,
-	) error
-	Living(
-		process domainRuntime.Process,
-	) *domainRuntime.Process
-	IsTaken(
 		pid int,
-	) bool
-	Identify(
-		pid int,
-	) (domainRuntime.ProcessID, error)
-	Running(
-		ctx context.Context,
-	) ([]Entry, error)
+		startedAt string,
+	) (Program, error)
 }
 
 func NewConfig(
@@ -60,107 +44,59 @@ func NewConfig(
 }
 
 type runtime struct {
-	list   proclist.Proclist
-	ticker Ticker
+	os string
 }
 
-func New(
-	ticker Ticker,
-) (Runtime, error) {
-	return newForOS(stdruntime.GOOS, ticker)
+func New() (Runtime, error) {
+	return newForOS(stdruntime.GOOS)
 }
 
 func newForOS(
 	os string,
-	ticker Ticker,
 ) (Runtime, error) {
-	if !slices.Contains([]string{"darwin", "linux", "windows"}, os) {
+	if !isSupportedOS(os) {
 		return nil, ErrUnsupportedOS
 	}
-	return &runtime{list: proclist.New(), ticker: ticker}, nil
+	return &runtime{os: os}, nil
 }
 
 func (r *runtime) Start(
 	ctx context.Context,
 	config *Config,
 ) (Process, error) {
-	return process.New(ctx, config, r.list.Identify, r.Program, killPatience)
+	return process.New(ctx, config)
 }
 
-func (r *runtime) Program(
-	process domainRuntime.Process,
-) Program {
-	return program.New(r.list, r.ticker, process)
-}
-
-func (r *runtime) End(
+func (r *runtime) signal(
 	ctx context.Context,
-	process domainRuntime.Process,
-	patience time.Duration,
+	proc Process,
+	sig domainstep.SignalKind,
 ) error {
-	return end(ctx, r.Program(process), patience)
+	switch sig {
+	case domainstep.SignalKindGraceful:
+		return proc.Stop(ctx)
+	case domainstep.SignalKindKill:
+		return proc.Kill(ctx)
+	case domainstep.SignalKindInterrupt:
+		return proc.Interrupt(ctx)
+	default:
+		return ErrInvalidSignal
+	}
 }
 
-func end(
+func (r *runtime) Take(
 	ctx context.Context,
-	running Program,
-	patience time.Duration,
-) error {
-	err := signalled(ctx, running, domainstep.SignalKindGraceful, patience)
-	running.Look()
-	if running.Left() == nil {
-		return nil
-	}
-	killErr := signalled(context.WithoutCancel(ctx), running, domainstep.SignalKindKill, killPatience)
-	if killErr == nil || errors.Is(killErr, ErrNotRunning) {
-		return nil
-	}
-	return errors.Join(err, killErr)
-}
-
-func signalled(
-	ctx context.Context,
-	running Program,
-	kind domainstep.SignalKind,
-	patience time.Duration,
-) error {
-	bound, cancel := context.WithTimeout(ctx, patience)
-	defer cancel()
-	if err := running.Signal(bound, kind); err != nil {
-		return err
-	}
-	return running.AwaitEnd(ctx, patience)
-}
-
-func (r *runtime) Living(
-	process domainRuntime.Process,
-) *domainRuntime.Process {
-	if !process.IsIdentified() {
-		return nil
-	}
-	running := r.Program(process)
-	running.Look()
-	return running.Left()
-}
-
-func (r *runtime) IsTaken(
 	pid int,
-) bool {
-	process, err := r.list.Identify(pid)
-	if err != nil {
-		return !errors.Is(err, ErrNobody)
+	startedAt string,
+) (Program, error) {
+	return process.Take(ctx, pid, startedAt)
+}
+
+func isSupportedOS(os string) bool {
+	switch os {
+	case "darwin", "linux", "windows":
+		return true
+	default:
+		return false
 	}
-	return r.list.IsRunning(process)
-}
-
-func (r *runtime) Identify(
-	pid int,
-) (domainRuntime.ProcessID, error) {
-	return r.list.Identify(pid)
-}
-
-func (r *runtime) Running(
-	ctx context.Context,
-) ([]Entry, error) {
-	return r.list.List(ctx)
 }

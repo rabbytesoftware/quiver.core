@@ -373,3 +373,37 @@ func TestAbandonNetbridge_ShutsItDownAndClosesTheStores(t *testing.T) {
 	assert.Equal(t, 1, es.calls)
 	assert.Equal(t, 1, ss.calls)
 }
+
+func TestNew_RemovesTheClonesAnEarlierCoreLeft(
+	t *testing.T,
+) {
+	home := t.TempDir()
+	clones, err := paths.ClonesAt(home)
+	require.NoError(t, err)
+	left := filepath.Join(clones, "repository-1", "objects")
+	require.NoError(t, os.MkdirAll(left, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(left, "pack"), []byte("half"), 0o400))
+
+	c, err := New(context.Background(), WithHomeDir(home))
+	require.NoError(t, err)
+	release(t, c)
+
+	entries, err := os.ReadDir(clones)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+}
+
+func TestNew_WhatGoesThroughGitGoesToTheFolderOfCore(
+	t *testing.T,
+) {
+	home := t.TempDir()
+	c, err := New(context.Background(), WithHomeDir(home))
+	require.NoError(t, err)
+	release(t, c)
+	clones := metadata.GetClonesPathAt(home)
+	require.NoError(t, os.RemoveAll(clones))
+
+	_, _, _, err = c.Manifold.ResolveArrow(context.Background(), "127.0.0.1:1/user/repo")
+
+	assert.ErrorContains(t, err, clones)
+}

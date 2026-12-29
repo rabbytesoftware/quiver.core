@@ -146,11 +146,6 @@ func (m *MockArrow) Advance(
 }
 
 type MockRuntime struct {
-	MockRemnant
-
-	LookForAppsFn func(
-		ctx context.Context,
-	)
 	BeginInstallFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -209,14 +204,6 @@ type MockRuntime struct {
 	) error
 	ForgottenNamespaces []domain.Namespace
 	ForgetErr           error
-}
-
-func (m *MockRuntime) LookForApps(
-	ctx context.Context,
-) {
-	if m.LookForAppsFn != nil {
-		m.LookForAppsFn(ctx)
-	}
 }
 
 func (m *MockRuntime) BeginInstall(ctx context.Context, ns domain.Namespace, vars map[string]string) error {

@@ -2,7 +2,6 @@ package vault
 
 import (
 	"context"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -716,6 +715,34 @@ func TestVault_ForgetArrow_RemovesEveryRef(t *testing.T) {
 	assert.Empty(t, rows)
 }
 
+func TestVault_FindStars(
+	t *testing.T,
+) {
+	v := newTestVault(t)
+	require.NoError(t, v.PutArrow(context.Background(), "github.com/u/r@v1", ManifestFile{
+		Content:  []byte("x"),
+		Filename: "ARROW.md",
+		Meta:     &IndexMeta{Arrow: domain.ArrowMeta{Name: "Chromium"}, Stars: 42},
+	}))
+
+	got, err := v.FindStars(context.Background(), "github.com/u/r@v2")
+
+	require.NoError(t, err)
+	assert.Equal(t, new(42), got)
+}
+
+func TestVault_FindStars_AfterClose(
+	t *testing.T,
+) {
+	v := newTestVault(t)
+	require.NoError(t, v.Close())
+
+	got, err := v.FindStars(context.Background(), "github.com/u/r")
+
+	require.ErrorIs(t, err, ErrClosed)
+	assert.Nil(t, got)
+}
+
 func TestVault_ForgetArrow_InvalidNamespace(t *testing.T) {
 	v := newTestVault(t)
 
@@ -799,22 +826,4 @@ func TestVault_Close_ThenPutUnindexedArrow_Succeeds(t *testing.T) {
 	require.NoError(t, v.Close())
 
 	assert.NoError(t, v.PutArrow(context.Background(), "github.com/u/r@v1", testManifest))
-}
-
-func TestFindWorkDir_OnlyLooks(
-	t *testing.T,
-) {
-	v := newTestVault(t)
-	ns := domain.Namespace("github.com/user/repo@stable")
-
-	_, missing := v.FindWorkDir(t.Context(), ns)
-	_, invalid := v.FindWorkDir(t.Context(), "")
-	made, err := v.WorkDir(t.Context(), ns)
-	require.NoError(t, err)
-	found, err := v.FindWorkDir(t.Context(), ns)
-
-	require.NoError(t, err)
-	assert.Equal(t, made, found)
-	require.ErrorIs(t, missing, fs.ErrNotExist)
-	assert.ErrorIs(t, invalid, ErrInvalidNamespace)
 }

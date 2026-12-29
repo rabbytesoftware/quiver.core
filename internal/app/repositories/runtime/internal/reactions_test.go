@@ -2,6 +2,7 @@ package runtimeinternal_test
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -9,176 +10,189 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
-	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
+	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
-type begunRow struct {
-	seededRow
-}
-
-func (c begunRow) EventName() string {
-	return "runtime.begun." + c.row.Ref.String()
-}
-
-func begun(
-	t *testing.T,
-	hooks runtimeinternal.CatalogHooks,
-	w wizard.Wizard,
-	method string,
-	steps []domainRuntime.StepProgress,
-) asynx.Asynx[domainRuntime.ArrowRuntime] {
+func newTestAsynxRuntimeForReactions(t *testing.T) asynx.Asynx[domainRuntime.ArrowRuntime] {
 	t.Helper()
-	return begunWith(t, hooks, w, rowOf(domain.ArrowStateRunning, method, 0, steps))
-}
-
-func begunWith(
-	t *testing.T,
-	hooks runtimeinternal.CatalogHooks,
-	w wizard.Wizard,
-	row domainRuntime.ArrowRuntime,
-) asynx.Asynx[domainRuntime.ArrowRuntime] {
-	t.Helper()
-	ax := newTestAsynxRuntime(t)
-	require.NoError(t, runtimeinternal.RegisterReactions(ax, hooks, w))
-	_, err := ax.SendWait(t.Context(), begunRow{seededRow{row: row}})
+	es, err := sqlite.NewEventStore(":memory:")
 	require.NoError(t, err)
-	ax.WaitPublish()
+	ss, err := sqlite.NewSnapshotStore(":memory:")
+	require.NoError(t, err)
+	ax, err := asynx.New[domainRuntime.ArrowRuntime]().
+		WithEventStore(es).
+		WithSnapshotStore(ss).
+		WithShardingOpts(asynx.ShardingOpts{Shards: 4, QueueDepth: 100}).
+		Build()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ax.Shutdown(context.Background()) })
 	return ax
 }
 
-func startsOnly(
-	run wizard.Execution,
-) *mocks.Wizard {
-	return &mocks.Wizard{StartFn: func(
-		context.Context,
-		wizard.RunRequest,
-	) wizard.Execution {
-		return run
-	}}
-}
-
-func startsNothing(
-	t *testing.T,
-) *mocks.Wizard {
-	return &mocks.Wizard{StartFn: func(
-		context.Context,
-		wizard.RunRequest,
-	) wizard.Execution {
-		t.Error("a run started")
+func TestRegisterReactions_Success(t *testing.T) {
+	axRuntime := newTestAsynxRuntimeForReactions(t)
+	w := &mocks.Wizard{}
+	markInstalled := func(ctx context.Context, ns domain.Namespace, at time.Time) error {
 		return nil
-	}}
+	}
+
+	err := runtimeinternal.RegisterReactions(axRuntime, runtimeinternal.CatalogHooks{MarkInstalled: markInstalled, MarkUninstalled: noopMarkUninstalled, MarkLastUsed: noopMarkLastUsed}, w, noopDrain())
+	require.NoError(t, err)
 }
 
-func TestRegisterReactions_StoreIsClosed_Fails(
-	t *testing.T,
-) {
-	ax := newTestAsynxRuntime(t)
-	require.NoError(t, ax.Shutdown(t.Context()))
+func TestRegisterReactions_NilWizard_DoesNotPanic(t *testing.T) {
+	axRuntime := newTestAsynxRuntimeForReactions(t)
+	markInstalled := func(ctx context.Context, ns domain.Namespace, at time.Time) error {
+		return nil
+	}
 
-	err := runtimeinternal.RegisterReactions(ax, runtimeinternal.CatalogHooks{}, nil)
-
-	assert.ErrorContains(t, err, "runtime.begun subscription")
+	err := runtimeinternal.RegisterReactions(axRuntime, runtimeinternal.CatalogHooks{MarkInstalled: markInstalled, MarkUninstalled: noopMarkUninstalled, MarkLastUsed: noopMarkLastUsed}, nil, noopDrain())
+	require.NoError(t, err)
 }
 
-func TestOnBegun_NoExecution_StartsNothing(
-	t *testing.T,
-) {
-	begunWith(t, runtimeinternal.CatalogHooks{}, startsNothing(t), domainRuntime.ArrowRuntime{
-		Ref:   testNs(),
-		State: domain.ArrowStateRunning,
+func TestOnBegun_NilExecution_NoOp(t *testing.T) {
+	axRuntime := newTestAsynxRuntimeForReactions(t)
+	w := &mocks.Wizard{}
+	called := atomic.Bool{}
+	markInstalled := func(ctx context.Context, ns domain.Namespace, at time.Time) error {
+		called.Store(true)
+		return nil
+	}
+
+	err := runtimeinternal.RegisterReactions(axRuntime, runtimeinternal.CatalogHooks{MarkInstalled: markInstalled, MarkUninstalled: noopMarkUninstalled, MarkLastUsed: noopMarkLastUsed}, w, noopDrain())
+	require.NoError(t, err)
+
+	// Send a runtime event with nil Execution - onBegun should be a no-op
+	ns := domain.Namespace("github.com/user/repo@v1.0.0")
+	_, err = axRuntime.Send(context.Background(), beginExecCmdWithNilExec{ns: ns})
+	require.NoError(t, err)
+	axRuntime.WaitPublish()
+
+	// markInstalled should NOT have been called since execution is nil
+	assert.False(t, called.Load())
+}
+
+func TestOnBegun_NilWizard_NoOp(t *testing.T) {
+	axRuntime := newTestAsynxRuntimeForReactions(t)
+	called := atomic.Bool{}
+	markInstalled := func(ctx context.Context, ns domain.Namespace, at time.Time) error {
+		called.Store(true)
+		return nil
+	}
+
+	err := runtimeinternal.RegisterReactions(axRuntime, runtimeinternal.CatalogHooks{MarkInstalled: markInstalled, MarkUninstalled: noopMarkUninstalled, MarkLastUsed: noopMarkLastUsed}, nil, noopDrain())
+	require.NoError(t, err)
+
+	// Send a BeginInstall — wizard is nil so onBegun is a no-op
+	ns := domain.Namespace("github.com/user/repo@v1.0.0")
+	_, err = axRuntime.Send(context.Background(), commands.BeginInstall{
+		Namespace: ns,
+		Steps:     domainStep.StepList{domainStep.NewRunStep("s", "echo hi", false, "", true)},
 	})
+	require.NoError(t, err)
+	axRuntime.WaitPublish()
+
+	// No wizard = no execution started
+	assert.False(t, called.Load())
 }
 
-func TestOnBegun_NoWizard_DrainsNothing(
-	t *testing.T,
-) {
-	drains := shutdown.NewGroup()
-
-	begun(t, runtimeinternal.CatalogHooks{Drains: drains}, nil, domain.MethodInstall, plainSteps())
-
-	assert.NoError(t, drains.Stop(t.Context()))
-}
-
-func TestOnBegun_AnInstallEnds_MarksItInstalled(
-	t *testing.T,
-) {
-	marked := make(chan domain.Namespace, 1)
-	run := newFakeExecution(domainRuntime.ExecutionOutcomeSuccess)
-	run.close()
-
-	begun(t, runtimeinternal.CatalogHooks{
-		Drains: shutdown.NewGroup(),
-		MarkInstalled: func(
-			_ context.Context,
-			ns domain.Namespace,
-			_ time.Time,
-		) error {
-			marked <- ns
-			return nil
-		},
-	}, startsOnly(run), domain.MethodInstall, plainSteps())
-
-	assert.Equal(t, testNs(), <-marked)
-}
-
-func TestOnBegun_CoreStops_WaitsForARunThatEndsWithIt(
-	t *testing.T,
-) {
-	tests := map[string]struct {
-		method string
-		steps  []domainRuntime.StepProgress
-	}{
-		"a one-shot method":    {domain.MethodInstall, plainSteps()},
-		"a run with a surface": {domain.MethodExecute, windowSteps()},
+func TestOnBegun_WithWizard_ExecutesAndDrains(t *testing.T) {
+	axRuntime := newTestAsynxRuntimeForReactions(t)
+	markInstalledCalled := atomic.Bool{}
+	markInstalled := func(ctx context.Context, ns domain.Namespace, at time.Time) error {
+		markInstalledCalled.Store(true)
+		return nil
 	}
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			drains, run := shutdown.NewGroup(), newFakeExecution("")
-			begun(t, runtimeinternal.CatalogHooks{Drains: drains}, startsOnly(run), tt.method, tt.steps)
-			spent, cancel := context.WithCancel(t.Context())
-			cancel()
 
-			assert.ErrorIs(t, drains.Stop(spent), context.Canceled)
+	w := &mocks.Wizard{}
+	err := runtimeinternal.RegisterReactions(axRuntime, runtimeinternal.CatalogHooks{MarkInstalled: markInstalled, MarkUninstalled: noopMarkUninstalled, MarkLastUsed: noopMarkLastUsed}, w, noopDrain())
+	require.NoError(t, err)
 
-			run.close()
-			assert.NoError(t, drains.Stop(t.Context()))
-		})
+	ns := domain.Namespace("github.com/user/repo@v1.0.0")
+	_, err = axRuntime.Send(context.Background(), commands.BeginInstall{
+		Namespace: ns,
+		Steps:     domainStep.StepList{domainStep.NewRunStep("s", "echo hi", false, "", true)},
+	})
+	require.NoError(t, err)
+	axRuntime.WaitPublish()
+
+	// The mock wizard returns success, so MarkInstalled should be called.
+	// drainExecution runs async, so poll for the result.
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for !markInstalledCalled.Load() && time.Now().Before(deadline) {
+	}
+	assert.True(t, markInstalledCalled.Load())
+}
+
+func TestRegisterReactions_ShutdownAsynx_Error(t *testing.T) {
+	axRuntime := newTestAsynxRuntimeForReactions(t)
+	// Shut down first so Subscribe will fail.
+	_ = axRuntime.Shutdown(context.Background())
+
+	markInstalled := func(ctx context.Context, ns domain.Namespace, at time.Time) error {
+		return nil
+	}
+
+	err := runtimeinternal.RegisterReactions(axRuntime, runtimeinternal.CatalogHooks{MarkInstalled: markInstalled, MarkUninstalled: noopMarkUninstalled, MarkLastUsed: noopMarkLastUsed}, nil, noopDrain())
+	require.Error(t, err)
+}
+
+// noopDrain returns a tryAddDrain stub that always succeeds with a no-op done.
+func noopDrain() func(method string) (func(), bool) {
+	return func(_ string) (func(), bool) {
+		return func() {}, true
 	}
 }
 
-func TestOnBegun_CoreStops_RecordsWhatHasAlreadyHappened(
-	t *testing.T,
-) {
-	drains, run := shutdown.NewGroup(), newFakeExecution("")
-	run.emit(wizard.Event{Kind: wizard.EventKindPID, Process: started(4821)})
-	ax := begun(t, runtimeinternal.CatalogHooks{Drains: drains}, startsOnly(run), domain.MethodExecute, plainSteps())
+// ─── Seeding helpers ─────────────────────────────────────────────────────────
 
-	require.NoError(t, drains.Stop(t.Context()))
-
-	got, err := ax.Get(t.Context(), testNs().String())
-	require.NoError(t, err)
-	assert.Equal(t, new(started(4821)), got.Process)
+// beginExecCmdWithNilExec forces an event where the runtime.Execution is nil
+// to test the onBegun nil-guard branch. We bypass the normal BeginExecution cmd
+// by directly emitting a "begun" event with no execution.
+type beginExecCmdWithNilExec struct {
+	ns domain.Namespace
 }
 
-func TestOnBegun_CoreStops_LeavesARunThatOutlivesIt(
-	t *testing.T,
-) {
-	drains, run := shutdown.NewGroup(), newFakeExecution("")
-	ax := begun(t, runtimeinternal.CatalogHooks{Drains: drains}, startsOnly(run), domain.MethodExecute, plainSteps())
-	before, err := ax.Get(t.Context(), testNs().String())
+func (c beginExecCmdWithNilExec) AggregateID() string  { return c.ns.String() }
+func (c beginExecCmdWithNilExec) EventName() string    { return "runtime.begun." + c.ns.String() }
+func (c beginExecCmdWithNilExec) ShouldSnapshot() bool { return true }
+func (c beginExecCmdWithNilExec) Validate(current *domainRuntime.ArrowRuntime) error {
+	return nil
+}
+
+func (c beginExecCmdWithNilExec) EmitEvent(_ *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
+	return domainRuntime.ArrowRuntime{
+		Ref:       c.ns,
+		State:     domain.ArrowStateRunning,
+		Execution: nil, // explicitly nil
+	}
+}
+
+func TestOnBegun_DrainGateClosed_DoesNotDrain(t *testing.T) {
+	axRuntime := newTestAsynxRuntimeForReactions(t)
+	markInstalledCalled := atomic.Bool{}
+	markInstalled := func(ctx context.Context, ns domain.Namespace, at time.Time) error {
+		markInstalledCalled.Store(true)
+		return nil
+	}
+
+	closedGate := func(_ string) (func(), bool) { return nil, false }
+	err := runtimeinternal.RegisterReactions(axRuntime, runtimeinternal.CatalogHooks{MarkInstalled: markInstalled, MarkUninstalled: noopMarkUninstalled, MarkLastUsed: noopMarkLastUsed}, &mocks.Wizard{}, closedGate)
 	require.NoError(t, err)
 
-	require.NoError(t, drains.Stop(t.Context()))
-	run.emit(wizard.Event{Kind: wizard.EventKindPID, Process: started(4821)})
-	run.close()
-
-	ax.WaitPublish()
-	after, err := ax.Get(t.Context(), testNs().String())
+	ns := domain.Namespace("github.com/user/gate-closed@v1.0.0")
+	_, err = axRuntime.Send(context.Background(), commands.BeginInstall{
+		Namespace: ns,
+		Steps:     domainStep.StepList{domainStep.NewRunStep("s", "echo hi", false, "", true)},
+	})
 	require.NoError(t, err)
-	assert.Equal(t, before, after)
+	axRuntime.WaitPublish()
+
+	assert.False(t, markInstalledCalled.Load(), "a closed drain gate must not start a drain")
 }

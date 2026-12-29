@@ -28,7 +28,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/hosts"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/provider"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
 // Env is a fully wired test server.
@@ -38,7 +37,6 @@ type Env struct {
 	Vault                 vault.Vault
 	socketPath            string
 	ws                    *wshandler.Handler
-	wizard                wizard.Wizard
 	closeOnce             sync.Once
 	closeFn               func()
 	closeWithoutKillingFn func()
@@ -59,17 +57,6 @@ type envConfig struct {
 	cloneOnly bool
 	fletcher  hosts.Lookup
 	logs      logring.Ring
-	appWatch  time.Duration
-}
-
-func WithAppWatch(
-	interval time.Duration,
-) EnvOption {
-	return func(
-		c *envConfig,
-	) {
-		c.appWatch = interval
-	}
 }
 
 // WithLogRing sets the ring the console's log stream reads from, so a test can
@@ -188,16 +175,27 @@ func (e *Env) HTTPClient(timeout time.Duration) *http.Client {
 	}
 }
 
-func (e *Env) TypedClient(
-	t *testing.T,
-) *TypedClient {
-	return newTypedClient(t, e.URL, e.socketPath, e.states)
+// TypedClient returns a typed HTTP client pointed at this Env.
+func (e *Env) TypedClient(t *testing.T) *TypedClient {
+	return NewTypedClient(t, e.URL, e.socketPath)
 }
 
-func (e *Env) ProcessAlive(
-	pid int,
-) bool {
-	return e.wizard.IsTaken(pid)
+// ProcessAlive reports whether pid is still a live OS process — a raw check,
+// needed because RecordDetached clears Execution the moment an arrow lands
+// Detached, leaving no read-model field left to compare a captured PID against.
+func (e *Env) ProcessAlive(pid int) bool {
+	return processAlive(pid)
+}
+
+// KillDetachedProcess force-kills pid directly at the OS level: a Detached
+// arrow has no PID left in the read model for the normal Stop API to use, so
+// a test that captured the PID before detaching must clean it up this way.
+func (e *Env) KillDetachedProcess(t *testing.T, pid int) {
+	t.Helper()
+	if !processAlive(pid) {
+		return
+	}
+	killProcessGroup(pid)
 }
 
 // WaitForState blocks until ns reaches want state or timeout elapses.
@@ -316,7 +314,6 @@ func BuildEnv(
 		app.WithCommit(cfg.build.commit),
 		app.WithChannel(cfg.build.channel),
 		app.WithVersionCheckInterval(0),
-		app.WithAppWatchInterval(cfg.appWatch),
 	)
 	require.NoError(t, err)
 
@@ -370,22 +367,12 @@ func BuildEnv(
 		catalog.close()
 		collections.close()
 	}
-	stopCore := func() {
-		closeHTTP()
-		cancel()
-		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer shutdownCancel()
-		_ = appContainer.Shutdown(shutdownCtx)
-		_ = engines.Shutdown(shutdownCtx)
-		_ = adapters.Close()
-	}
 	e := &Env{
 		URL:         baseURL,
 		Home:        home,
 		Vault:       engines.Vault,
 		socketPath:  socketPath,
 		ws:          wsHandler,
-		wizard:      engines.Wizard,
 		states:      states,
 		arrows:      arrows,
 		catalog:     catalog,
@@ -396,10 +383,19 @@ func BuildEnv(
 			// Runs before appContainer.Shutdown: wizard.Shutdown doesn't cancel
 			// a surviving _execute/custom-method process, and killing it here,
 			// while drainExecution is still reading, avoids racing shutdown.
-			killSurvivingProcesses(states, pids, engines.Wizard)
-			stopCore()
+			killSurvivingProcesses(states, pids)
+			closeHTTP()
+			cancel()
+			shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer shutdownCancel()
+			_ = appContainer.Shutdown(shutdownCtx)
+			_ = engines.Shutdown(shutdownCtx)
+			_ = adapters.Close()
 		},
-		closeWithoutKillingFn: stopCore,
+		// Simulate alive-PID crash: skip cancel and Shutdown so OS processes survive.
+		closeWithoutKillingFn: func() {
+			closeHTTP()
+		},
 		// Simulate dead-PID crash: kill OS processes but skip graceful Shutdown,
 		// leaving the event store in a mid-flight transient state for recovery tests.
 		closeCrashingFn: func() {
@@ -407,6 +403,7 @@ func BuildEnv(
 			cancel()
 		},
 	}
+	t.Cleanup(func() { killRecorded(pids) })
 	t.Cleanup(e.Close)
 	return e
 }
@@ -418,11 +415,8 @@ func (s *IntegrationSuite) NewEnv(opts ...EnvOption) *Env {
 
 // NewEnvWithHome creates an Env using an explicit home directory.
 // Used for restart-survival tests that need two envs pointing at the same storage.
-func (s *IntegrationSuite) NewEnvWithHome(
-	home string,
-	opts ...EnvOption,
-) *Env {
-	return BuildEnv(s.T(), s.Repos, s.CollectionRepos, home, opts...)
+func (s *IntegrationSuite) NewEnvWithHome(home string) *Env {
+	return BuildEnv(s.T(), s.Repos, s.CollectionRepos, home)
 }
 
 // runtimeEvent mirrors the relevant fields of ArrowRuntimeDTO from the WebSocket stream.
@@ -444,42 +438,25 @@ type activeRunFields struct {
 // cycles through the same state multiple times (e.g. ready → running → ready).
 type stateWatcher struct {
 	mu         sync.Mutex
-	current    map[string]string
+	current    map[string]string // latest state per namespace
 	history    map[string][]string
-	currentPID map[string]int
+	currentPID map[string]int // latest active PID per namespace
 	subs       []chan struct{}
 	done       chan struct{}
-	gone       chan struct{}
 }
 
-func newStateWatcher(
-	t *testing.T,
-	baseURL string,
-	socketPath string,
-) *stateWatcher {
+func newStateWatcher(t *testing.T, baseURL, socketPath string) *stateWatcher {
 	t.Helper()
 	w := &stateWatcher{
 		current:    make(map[string]string),
 		history:    make(map[string][]string),
 		currentPID: make(map[string]int),
 		done:       make(chan struct{}),
-		gone:       make(chan struct{}),
 	}
 	wsURL := strings.Replace(baseURL, "http://", "ws://", 1) + "/v0/runtime"
 	conn, _, err := unixWSDialer(socketPath).Dial(wsURL, nil)
 	require.NoError(t, err)
-	listens := make(chan struct{})
-	conn.SetPongHandler(func(string) error {
-		close(listens)
-		return nil
-	})
-	require.NoError(t, conn.WriteControl(websocket.PingMessage, nil, time.Time{}))
 	go w.readLoop(conn)
-	select {
-	case <-listens:
-	case <-w.gone:
-		require.Fail(t, "the stream of the runtimes ended before it began")
-	}
 	return w
 }
 
@@ -493,47 +470,35 @@ func unixWSDialer(socketPath string) *websocket.Dialer {
 	}
 }
 
-func (w *stateWatcher) readLoop(
-	conn *websocket.Conn,
-) {
-	defer close(w.gone)
+func (w *stateWatcher) readLoop(conn *websocket.Conn) {
 	defer conn.Close()
-	for !w.isClosed() {
+	for {
+		select {
+		case <-w.done:
+			return
+		default:
+		}
 		_, msg, err := conn.ReadMessage()
 		if err != nil {
 			return
 		}
 		var evt runtimeEvent
-		if json.Unmarshal(msg, &evt) != nil || evt.State == "" {
-			continue
-		}
-		w.record(evt)
-	}
-}
-
-func (w *stateWatcher) isClosed() bool {
-	select {
-	case <-w.done:
-		return true
-	default:
-		return false
-	}
-}
-
-func (w *stateWatcher) record(
-	evt runtimeEvent,
-) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.current[evt.Namespace] = evt.State
-	w.history[evt.Namespace] = append(w.history[evt.Namespace], evt.State)
-	if evt.ActiveRun != nil && evt.ActiveRun.PID > 0 {
-		w.currentPID[evt.Namespace] = evt.ActiveRun.PID
-	}
-	for _, ch := range w.subs {
-		select {
-		case ch <- struct{}{}:
-		default:
+		if json.Unmarshal(msg, &evt) == nil && evt.State != "" {
+			w.mu.Lock()
+			w.current[evt.Namespace] = evt.State
+			w.history[evt.Namespace] = append(w.history[evt.Namespace], evt.State)
+			if evt.ActiveRun != nil && evt.ActiveRun.PID > 0 {
+				w.currentPID[evt.Namespace] = evt.ActiveRun.PID
+			}
+			subs := make([]chan struct{}, len(w.subs))
+			copy(subs, w.subs)
+			w.mu.Unlock()
+			for _, ch := range subs {
+				select {
+				case ch <- struct{}{}:
+				default:
+				}
+			}
 		}
 	}
 }

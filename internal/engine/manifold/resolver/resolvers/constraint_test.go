@@ -2,6 +2,9 @@ package resolvers
 
 import (
 	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path"
 	"testing"
@@ -263,7 +266,10 @@ func commitOnRepo(
 
 // ─── Refs ─────────────────────────────────────────────────────────────────────
 
-func TestConstraintResolver_Refs_SnapshotsTagsBranchesAndHead(t *testing.T) {
+func TestConstraintResolver_Refs_SnapshotsTagsBranchesAndHead(
+	t *testing.T,
+) {
+	requireGit(t)
 	dir := makeRepoOnBranch(t, "develop")
 	repo, err := gogit.PlainOpen(dir)
 	require.NoError(t, err)
@@ -301,7 +307,10 @@ func TestConstraintResolver_Refs_SnapshotsTagsBranchesAndHead(t *testing.T) {
 	assert.Equal(t, "develop", snap.Head)
 }
 
-func TestConstraintResolver_Refs_EmptyRepoHasNoRefsAndNoError(t *testing.T) {
+func TestConstraintResolver_Refs_EmptyRepoHasNoRefsAndNoError(
+	t *testing.T,
+) {
+	requireGit(t)
 	dir := t.TempDir()
 	_, err := gogit.PlainInit(dir, false)
 	require.NoError(t, err)
@@ -471,4 +480,57 @@ func TestHighestMatch_ChannelWordPrefixedTagsRankByTheChannelOrder(t *testing.T)
 			}
 		})
 	}
+}
+
+func TestConstraintResolver_Refs_OnlyARepositoryThatIsNotThereIsNotFound(
+	t *testing.T,
+) {
+	testCases := map[string]struct {
+		status int
+		text   string
+		want   bool
+	}{
+		"as github says it":        {status: http.StatusUnauthorized, text: "Repository not found.", want: true},
+		"as other hosts say it":    {status: http.StatusNotFound, text: "Not Found", want: true},
+		"the host is out of order": {status: http.StatusBadGateway, text: "Bad Gateway"},
+		"the host asks to wait":    {status: http.StatusTooManyRequests, text: "Slow down"},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			_, err := newCR(time.Minute).refsWithCloneURL(t.Context(), hostAnswering(t, tc.status, tc.text)+"/nobody-xyz/nothing-here")
+
+			require.Error(t, err)
+			assert.Equal(t, tc.want, errors.Is(err, ErrNotFound), err)
+		})
+	}
+}
+
+func hostAnswering(
+	t *testing.T,
+	status int,
+	text string,
+) (url string) {
+	t.Helper()
+	host := httptest.NewServer(http.HandlerFunc(func(
+		w http.ResponseWriter,
+		_ *http.Request,
+	) {
+		http.Error(w, text, status)
+	}))
+	t.Cleanup(host.Close)
+	return host.URL
+}
+
+func TestConstraintResolver_Refs_AHostThatIsAway_IsNotNotFound(
+	t *testing.T,
+) {
+	host := httptest.NewServer(http.NotFoundHandler())
+	host.Close()
+
+	_, err := newCR(time.Minute).refsWithCloneURL(t.Context(), host.URL+"/nobody-xyz/nothing-here")
+
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrNotFound)
 }

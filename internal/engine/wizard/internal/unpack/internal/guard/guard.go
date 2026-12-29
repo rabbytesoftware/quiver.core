@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,7 +12,6 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/unpack/internal/models"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/workfs"
 )
 
 const (
@@ -238,9 +236,7 @@ func (g *Guard) recordTop(
 func (g *Guard) place(
 	cleaned string,
 ) error {
-	if err := g.root.Remove(cleaned); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("unpack: replace %s: %w", cleaned, workfs.Explained(err))
-	}
+	_ = g.root.Remove(cleaned)
 
 	parent := filepath.Dir(cleaned)
 	if parent == "." {

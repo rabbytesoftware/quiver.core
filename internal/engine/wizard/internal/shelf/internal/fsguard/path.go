@@ -104,18 +104,6 @@ func ResolveInside(
 	return resolved, true
 }
 
-func StaysIn(
-	folder string,
-	target string,
-) bool {
-	parent, err := filepath.EvalSymlinks(filepath.Dir(folder))
-	if err != nil {
-		return false
-	}
-	resolved, err := filepath.EvalSymlinks(target)
-	return err == nil && workfs.Inside(filepath.Join(parent, filepath.Base(folder)), resolved)
-}
-
 func UnsafePath(
 	path string,
 	reserved string,

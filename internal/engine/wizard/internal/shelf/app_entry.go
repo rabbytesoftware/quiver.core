@@ -26,9 +26,18 @@ func (s *shelf) AppEntry(
 	if err != nil {
 		return "", err
 	}
-	target, err := appTarget(l, filepath.Clean(workdir))
+	clean := filepath.Clean(workdir)
+	if ownership.WorkdirOwner(l.Namespaces, clean) == "" {
+		return "", ErrNotAWorkdir
+	}
+
+	data, err := os.ReadFile(filepath.Join(clean, appMarker)) // #nosec G304 -- the shelf's own marker inside a validated workdir
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", ErrNoApp, err)
+	}
+	target := filepath.Clean(strings.TrimSpace(string(data)))
+	if !appAllowed(l, clean, target) {
+		return "", fmt.Errorf("%w: %s is outside the arrow", ErrNoApp, target)
 	}
 	exe, err := appExecutable(target)
 	if err != nil {
@@ -37,36 +46,20 @@ func (s *shelf) AppEntry(
 	return exe, nil
 }
 
-func appTarget(
-	l models.Layout,
-	workdir string,
-) (string, error) {
-	if ownership.WorkdirOwner(l.Namespaces, workdir) == "" {
-		return "", ErrNotAWorkdir
-	}
-	target, err := markedIn(workdir, appMarker)
-	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrNoApp, err)
-	}
-	if !appAllowed(l, workdir, target) {
-		return "", fmt.Errorf("%w: %s is outside the arrow", ErrNoApp, target)
-	}
-	return target, nil
-}
-
 func (s *shelf) recordApp(
 	workdir string,
 	out Applied,
 ) error {
+	marker := filepath.Join(workdir, appMarker)
 	for _, e := range out.Entries {
 		if e.Kind == domain.ExposeKindDesktop {
-			return markApp(workdir, appPath(e))
+			return os.WriteFile(marker, []byte(appPath(e)+"\n"), 0o600)
 		}
 	}
 	if len(out.Unclaimed) > 0 {
-		return markApp(workdir, out.Unclaimed[0].Target)
+		return os.WriteFile(marker, []byte(out.Unclaimed[0].Target+"\n"), 0o600)
 	}
-	if err := os.Remove(filepath.Join(workdir, appMarker)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := os.Remove(marker); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil
@@ -89,29 +82,16 @@ func appAllowed(
 	if workfs.Inside(workdir, target) {
 		return true
 	}
-	if isExternal(l, target) {
-		return true
+	for _, dir := range l.External {
+		if _, ok := fsguard.ResolveInside(dir, target); ok && fsguard.HasSuffixFold(target, ".exe") {
+			return true
+		}
 	}
 	if !strings.EqualFold(filepath.Ext(target), models.BundleExt) {
 		return false
 	}
 	for _, apps := range l.Apps {
 		if filepath.Dir(target) == filepath.Clean(apps) {
-			return true
-		}
-	}
-	return false
-}
-
-func isExternal(
-	l models.Layout,
-	target string,
-) bool {
-	if !fsguard.HasSuffixFold(target, ".exe") {
-		return false
-	}
-	for _, dir := range l.External {
-		if _, ok := fsguard.ResolveInside(dir, target); ok {
 			return true
 		}
 	}

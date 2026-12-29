@@ -116,7 +116,6 @@ func toExposeEntries(
 		result[i] = domain.ExposeEntry{
 			Name:       e.Name,
 			Path:       e.Path,
-			Process:    e.Process,
 			Icon:       e.Icon,
 			Categories: e.Categories,
 		}
@@ -174,9 +173,11 @@ func toGenerator(
 		return nil
 	}
 	return &domain.ArrowGenerator{
-		Name:       g.Name,
-		Confidence: g.Confidence,
-		Warnings:   g.Warnings,
+		Name:            g.Name,
+		Confidence:      g.Confidence,
+		Warnings:        g.Warnings,
+		Platforms:       g.Platforms,
+		GeneralWarnings: g.GeneralWarnings,
 	}
 }
 

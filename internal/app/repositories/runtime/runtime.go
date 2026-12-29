@@ -4,20 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
+	"sync"
 
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/appwatch"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/remnant"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/siderun"
-	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/readfault"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
@@ -27,12 +24,6 @@ import (
 )
 
 type Runtime interface {
-	appwatch.AppWatch
-
-	RequireFree(
-		ctx context.Context,
-		ns domain.Namespace,
-	) error
 	BeginInstall(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -71,16 +62,6 @@ type Runtime interface {
 	Start(
 		ctx context.Context,
 	)
-	// Shutdown stops the wizard, waits for the one-shot-method drain goroutines
-	// to finish, then drains the runtime aggregate. It does not
-	// wait for the drain goroutine of an _execute or custom-method execution —
-	// those are supervised processes meant to outlive the daemon's own shutdown,
-	// so waiting for them here would defeat that. Every phase runs even when an
-	// earlier one fails, and each gets its own share of ctx rather than all
-	// three sharing it: a process that refuses to stop makes the wizard spend a
-	// whole shared budget, and the aggregate would then drain on a dead context
-	// — returning at once, leaving its remaining writes to land on an
-	// already-closing store.
 	Shutdown(
 		ctx context.Context,
 	) error
@@ -131,12 +112,6 @@ type Runtime interface {
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
 	)) error
-	OnSideChanged(
-		fn func(
-			ctx context.Context,
-			rt domainRuntime.ArrowRuntime,
-		),
-	) error
 	GetState(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -185,8 +160,6 @@ type Runtime interface {
 type runtimeRepository struct {
 	launch.Launch
 	runtimeinternal.Hooks
-	appwatch.AppWatch
-	remnant.Remnant
 
 	axRuntime             asynx.Asynx[domainRuntime.ArrowRuntime]
 	reconcileBadge        func(ctx context.Context, ns domain.Namespace) error
@@ -194,10 +167,11 @@ type runtimeRepository struct {
 	hasDependents         HasDependentsFn
 	listArrows            ListArrowsFn
 	listRuntimeAggregates ListRuntimeAggregatesFn
+	hooks                 runtimeinternal.CatalogHooks
 	netbridge             netbridge.Netbridge
-	drains                shutdown.Group
-	reactions             runtimeinternal.CatalogHooks
-	recovery              runtimeinternal.Recovery
+	drainWg               sync.WaitGroup // tracks only one-shot-method drains; see waitDrains
+	drainMu               sync.Mutex
+	drainClosed           bool
 }
 
 func New(
@@ -216,9 +190,13 @@ func New(
 	os domain.OS,
 	listRuntimeAggregates ListRuntimeAggregatesFn,
 	refreshManifest RefreshManifestFn,
-	appWatchInterval *time.Duration,
 ) (Runtime, error) {
-	planned := plannedAssembler{assembler.New(assembler.GetArrowFn(getArrow), assembler.GetArrowFn(getDepArrow), axRuntime, v, nb, surfaces, os), getArrow, os}
+	planned := assembler.NewPlanned(
+		assembler.New(assembler.GetArrowFn(getArrow), assembler.GetArrowFn(getDepArrow), readfault.Reading(axRuntime), v, nb, surfaces, os),
+		assembler.GetArrowFn(getArrow),
+		os,
+	)
+	surfaceReady, closeSurface := assembler.SurfaceHooks(surfaces)
 	repo := &runtimeRepository{
 		Hooks:                 runtimeinternal.NewHooks(axRuntime),
 		axRuntime:             axRuntime,
@@ -228,77 +206,25 @@ func New(
 		listArrows:            listArrows,
 		listRuntimeAggregates: listRuntimeAggregates,
 		reconcileBadge:        ReconcileVersionBadge(getArrow, axRuntime),
-		drains:                shutdown.NewGroup(),
-		AppWatch: appwatch.New(
-			axRuntime, w, v, listArrows, os, appwatch.Every(appwatch.Interval(appWatchInterval)),
-		),
 	}
-	repo.Remnant = remnant.New(repo.GetRuntime, w)
-	repo.Launch = launch.Guarded(launch.New(axRuntime, planned, repo.GetRuntime), repo.RequireEnded)
-	repo.reactions = withSurface(runtimeinternal.CatalogHooks{
+	repo.Launch = launch.New(axRuntime, planned, repo.GetRuntime)
+
+	repo.hooks = runtimeinternal.CatalogHooks{
 		MarkInstalled:         markInstalled,
 		MarkUninstalled:       markUninstalled,
 		MarkLastUsed:          markLastUsed,
 		ReconcileVersionBadge: repo.reconcileBadge,
 		RefreshManifest:       refreshManifest,
 		Reassemble:            repo.Reassemble,
-		Drains:                repo.drains,
-	}, surfaces)
-	repo.recovery = runtimeinternal.NewRecovery(axRuntime, w, repo.reactions)
-	if err := repo.react(); err != nil {
+		SurfaceReady:          surfaceReady,
+		CloseSurface:          closeSurface,
+	}
+
+	if err := runtimeinternal.RegisterReactions(axRuntime, repo.hooks, w, repo.tryAddDrain); err != nil {
 		return nil, fmt.Errorf("runtime: register reactions: %w", err)
 	}
 
 	return repo, nil
-}
-
-func (s *runtimeRepository) react() error {
-	return errors.Join(
-		runtimeinternal.RegisterReactions(s.axRuntime, s.reactions, s.wizard),
-		siderun.SideRun(s.axRuntime, s.wizard, s.drains),
-	)
-}
-
-// withSurface lets the drain probe and release the surfaces executions open.
-func withSurface(
-	hooks runtimeinternal.CatalogHooks,
-	surfaces surface.Surface,
-) runtimeinternal.CatalogHooks {
-	if surfaces == nil {
-		return hooks
-	}
-	hooks.SurfaceReady = func(ctx context.Context, ns domain.Namespace, s domainRuntime.Surface) bool {
-		return surfaces.Ready(ctx, surface.Spec{Mode: s.Mode, Namespace: ns, Dir: s.Dir}, s.Path)
-	}
-	hooks.CloseSurface = surfaces.Cleanup
-	return hooks
-}
-
-// plannedAssembler hands every assembled run to wizard.Plan, which adds the
-// steps the wizard itself runs for the method.
-type plannedAssembler struct {
-	assembler.Assembler
-	getArrow GetArrowFn
-	os       domain.OS
-}
-
-func (a plannedAssembler) Assemble(
-	ctx context.Context,
-	ns domain.Namespace,
-	method string,
-	userVars map[string]string,
-	opts ...assembler.AssembleOption,
-) (assembler.ResolvedExecution, error) {
-	resolved, err := a.Assembler.Assemble(ctx, ns, method, userVars, opts...)
-	if err != nil {
-		return resolved, err
-	}
-	arrow, err := a.getArrow(ctx, ns)
-	if err != nil {
-		return assembler.ResolvedExecution{}, fmt.Errorf("plan: %w", err)
-	}
-	resolved.Steps = wizardPkg.Plan(method, arrow, a.os, resolved.Steps)
-	return resolved, nil
 }
 
 func (s *runtimeRepository) RuntimeExists(
@@ -316,22 +242,66 @@ func (s *runtimeRepository) RuntimeExists(
 }
 
 func (s *runtimeRepository) Start(ctx context.Context) {
-	s.recovery.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates)
+	runtimeinternal.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, s.axRuntime, s.wizard, s.hooks, s.tryAddDrain)
 }
 
-func (s *runtimeRepository) Shutdown(ctx context.Context) error {
-	return shutdown.Split(ctx, "runtime shutdown", []shutdown.Phase{
-		{Name: "wizard", Run: s.shutdownWizard},
-		{Name: "drain", Run: s.drains.Stop},
-		{Name: "aggregate", Run: s.axRuntime.Shutdown},
-	})
-}
-
-func (s *runtimeRepository) shutdownWizard(ctx context.Context) error {
-	if s.wizard == nil {
-		return nil
+// tryAddDrain registers one drain goroutine, if Shutdown should wait for it.
+// Returns (nil, false) if Shutdown has already closed the gate — the caller
+// must not start the goroutine. Otherwise it returns (done, true): done must
+// be called when the goroutine exits, but is only wired into s.drainWg for a
+// one-shot method (_install, _uninstall, _update, _stop). A drain for
+// _execute or a custom method — a supervised process that survives the
+// daemon's own shutdown, per wizard.Shutdown's own contract — gets a no-op
+// done instead, so waitDrains never waits on a goroutine that only returns
+// once that survivor's Events() channel closes, which during shutdown it
+// correctly never does.
+func (s *runtimeRepository) tryAddDrain(method string) (func(), bool) {
+	s.drainMu.Lock()
+	defer s.drainMu.Unlock()
+	if s.drainClosed {
+		return nil, false
 	}
-	return s.wizard.Shutdown(ctx)
+	if !wizardPkg.IsOneShotMethod(method) {
+		return func() {}, true
+	}
+	s.drainWg.Add(1)
+	return s.drainWg.Done, true
+}
+
+// waitDrains closes the drain gate, then waits only for the one-shot-method
+// drain goroutines already past it (_install, _uninstall, _update, _stop) —
+// bounded by ctx, which carries this phase's own share of the shutdown budget
+// rather than whatever the wizard left behind. It does not wait for the drain
+// goroutine of an _execute or custom-method execution: that goroutine only
+// returns once its Execution's Events() channel closes, which happens when
+// wizard.Shutdown lets that execution finish — and per wizard.Shutdown's own
+// contract, a supervised process like this is deliberately left running, not
+// finished, so waiting for it here would just re-introduce the same bug one
+// layer up.
+//
+// The bound on the drains it does wait for is still not optional. A one-shot
+// execution's drain goroutine is only guaranteed to finish once wizard.Shutdown
+// itself returns, and wizard.Shutdown can report a timeout for that same
+// execution — leaving its drainExecution partner still ranging and still
+// counted here. An unbounded Wait would therefore hang the whole shutdown
+// sequence in exactly the case the caller gave us a deadline for.
+func (s *runtimeRepository) waitDrains(ctx context.Context) error {
+	s.drainMu.Lock()
+	s.drainClosed = true
+	s.drainMu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		s.drainWg.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (s *runtimeRepository) GetState(
@@ -343,7 +313,7 @@ func (s *runtimeRepository) GetState(
 		if errors.Is(err, asynxModels.ErrNotFound) {
 			return domain.ArrowStateAbsent, nil
 		}
-		return "", err
+		return "", readfault.Of(ns, err)
 	}
 	return got.State, nil
 }
@@ -357,7 +327,7 @@ func (s *runtimeRepository) GetRuntime(
 		if errors.Is(err, asynxModels.ErrNotFound) {
 			return nil, nil
 		}
-		return nil, err
+		return nil, readfault.Of(ns, err)
 	}
 	return &got, nil
 }
@@ -377,36 +347,6 @@ func (s *runtimeRepository) ListenEnded(
 		}
 	}()
 	return resultCh, unsub, nil
-}
-
-func (s *runtimeRepository) MarkOutdated(
-	ctx context.Context,
-	ns domain.Namespace,
-	addedDeps []domain.Namespace,
-	removedDeps []domain.Namespace,
-) error {
-	_, err := s.axRuntime.Send(ctx, runtimecmds.MarkOutdated{
-		Namespace:   ns,
-		AddedDeps:   addedDeps,
-		RemovedDeps: removedDeps,
-	})
-	if err != nil {
-		if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
-			return apperrors.ErrStateViolation
-		}
-		return err
-	}
-	return nil
-}
-
-func (s *runtimeRepository) ClearVersionBadge(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	if err := SetVersionOutdated(s.axRuntime)(ctx, ns, false); err != nil {
-		return fmt.Errorf("clear version badge: %w", err)
-	}
-	return nil
 }
 
 func (s *runtimeRepository) ReconcileVersionBadge(
@@ -432,20 +372,4 @@ func (s *runtimeRepository) MarkReady(ctx context.Context, ns domain.Namespace) 
 		return fmt.Errorf("mark ready %s: %w", ns, apperrors.ErrStateViolation)
 	}
 	return fmt.Errorf("mark ready %s: %w", ns, err)
-}
-
-func (s *runtimeRepository) Forget(ctx context.Context, ns domain.Namespace) error {
-	if s.netbridge != nil {
-		if err := s.netbridge.DeallocateByOwner(ctx, ns.String()); err != nil {
-			return fmt.Errorf("forget runtime: release ports: %w", err)
-		}
-	}
-	exists, err := s.axRuntime.Exists(ctx, ns.String())
-	if err != nil {
-		return fmt.Errorf("forget runtime: %w", err)
-	}
-	if !exists {
-		return nil
-	}
-	return apperrors.FromForget(s.axRuntime.Forget(ctx, ns.String()))
 }

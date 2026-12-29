@@ -15,16 +15,13 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf/mocks"
 )
 
-func TestNew_Defaults(
-	t *testing.T,
-) {
+func TestNew_Defaults(t *testing.T) {
 	h := host.New()
 
 	assert.Equal(t, runtime.GOARCH, h.GOARCH)
 	assert.NotNil(t, h.Commander)
 	assert.Empty(t, h.HomeDir)
 	assert.Nil(t, h.AppsDirs)
-	assert.False(t, h.IsUsed(t.Context(), t.TempDir()))
 }
 
 func TestHost_Layout_ExplicitDirs(t *testing.T) {

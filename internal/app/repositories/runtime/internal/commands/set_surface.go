@@ -29,13 +29,24 @@ func (c SetSurface) ShouldSnapshot() bool {
 func (c SetSurface) Validate(
 	current *domainRuntime.ArrowRuntime,
 ) error {
-	return requireRun("set surface", current, c.ExecutionID)
+	return requireCurrentExecution("set surface", current, c.ExecutionID)
 }
 
 func (c SetSurface) EmitEvent(
 	current *domainRuntime.ArrowRuntime,
 ) domainRuntime.ArrowRuntime {
-	run := *current.Run(c.ExecutionID)
-	run.Surface = &c.Surface
-	return withRun(current, run)
+	var exec *domainRuntime.Execution
+	if current.Execution != nil {
+		next := *current.Execution
+		surface := c.Surface
+		next.Surface = &surface
+		exec = &next
+	}
+	return domainRuntime.ArrowRuntime{
+		Ref:            current.Ref,
+		State:          current.State,
+		Execution:      exec,
+		LastReturn:     current.LastReturn,
+		PendingDepSync: current.PendingDepSync,
+	}
 }

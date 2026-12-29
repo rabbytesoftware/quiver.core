@@ -39,21 +39,20 @@ func (c BeginUninstall) Validate(current *domainRuntime.ArrowRuntime) error {
 	if current.Execution != nil {
 		return fmt.Errorf("begin uninstall: %w", asynxModels.ErrValidation)
 	}
-	return requireAlone("begin uninstall", current)
+	return nil
 }
 
 func (c BeginUninstall) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	next := carried(current)
-	next.Ref = c.Namespace
-	next.State = domain.ArrowStateUninstalling
-	next.Execution = &domainRuntime.Execution{
-		ID:        c.ExecutionID,
-		Method:    domain.MethodUninstall,
-		Steps:     initialSteps(c.Steps),
-		Variables: c.Variables,
-		WorkDir:   c.WorkDir,
+	return domainRuntime.ArrowRuntime{
+		Ref:   c.Namespace,
+		State: domain.ArrowStateUninstalling,
+		Execution: &domainRuntime.Execution{
+			ID:        c.ExecutionID,
+			Method:    domain.MethodUninstall,
+			Steps:     initialSteps(c.Steps),
+			Variables: c.Variables,
+			WorkDir:   c.WorkDir,
+		},
+		LastReturn: preserveLastReturn(current),
 	}
-	next.PendingDepSync = nil
-	next.Process = nil
-	return next
 }

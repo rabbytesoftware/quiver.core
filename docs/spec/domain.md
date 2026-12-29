@@ -102,18 +102,23 @@ manifold contexts) — in those uses the installation fields stay zero.
 | `Variables`            | `[]Variable`                        | User-configurable parameters declared by the manifest.                |
 | `Netbridge`            | `[]netbridge.PortDef`               | Required network ports.                                               |
 | `Targets`              | `map[OS]Target`                     | Per-OS execution recipes — already compiled from manifest globs.      |
+| `Readme`               | `string`                            | The prose around the manifest block of an `ARROW.md`; empty for `arrow.yaml`. It is here and not in `ArrowMeta`, because every catalog and search row embeds `ArrowMeta`. |
 | `InstalledAt`          | `time.Time`                         | Timestamp written when the install transitions to `ready`; zero until then and again after an uninstall. |
 | `LastUsedAt`           | `time.Time`                         | Timestamp written when an `_execute` run completes successfully; zero if the arrow has never been run. |
 | `UserInstalled`        | `bool`                              | True when a user explicitly installed this arrow; false for deps.     |
 | `SelectorKind`         | `SelectorKind`                      | How the selector is followed: `pin` (the zero value), `channel`, `constraint`, `commit`, refined by the ref it named at creation (`pin:tag`, `pin:branch`, `channel:ordered`, `channel:pointer`, `channel:branch`; `Family()` maps back). Decided at creation and stored. |
 | `Resolved`             | `Resolved{Ref, Commit, Fingerprint}`| What is installed: the ref, its full commit, and a fingerprint (the commit today). Moved only by an advance or an adoption. |
 | `Available`            | `*Available{Ref, Commit}`           | What the last version check found ahead of `Resolved`; `nil` when current. "Outdated" is derived from it. |
+| `Stars`                | `*int`                              | The repository's stars; `nil` when they were never learned, which is not 0. |
+| `StarsCheckedAt`       | `time.Time`                         | When the host was last asked for them, also when it didn't answer; zero if never. |
 
 `ArrowMeta` carries: `Name`, `Description`, `License`, `URL`,
 `Maintainers []Credit`, `Credits []Credit`, `Tags []string`, `Media`, and `Generator *ArrowGenerator`
-(name, confidence, warnings) on a manifest Fletcher synthesized; `Origin()` is `inferred` when
+(name, confidence, warnings, the `assessment.Assessment` of each platform and the warnings of
+the whole arrow) on a manifest Fletcher synthesized; `Origin()` is `inferred` when
 `Generator.Name` is set, `declared` otherwise, and `Confidence()` returns the generator's
-confidence (empty when declared). Maximum lengths `MaxNameLength = 255` and
+confidence (empty when declared). `HostConfidence(os)` returns the level on one platform, empty when
+the arrow is declared, doesn't cover it, or was made before the platforms were kept apart. Maximum lengths `MaxNameLength = 255` and
 `MaxDescriptionLength = 1000` apply.
 
 There is no version field. An arrow's version is the ref it resolved to,
@@ -186,8 +191,8 @@ stateDiagram-v2
     running --> stopping
     running --> detached
     stopping --> ready
+    stopping --> running
     stopping --> draining
-    stopping --> detached
     draining --> ready
     detached --> ready
     detached --> stopping
@@ -384,44 +389,21 @@ recovered on process restart.
 | `State`          | `ArrowState`    | Current state from §3.                                          |
 | `Execution`      | `*Execution`    | Non-nil only while a method is in flight.                       |
 | `LastReturn`     | `*Return`       | The most recent finished execution's outcome.                   |
-| `SideRun`        | `*Execution`    | The method that runs beside the running arrow, one at a time.   |
-| `Unended`        | `Processes`     | The programs of earlier runs that could not be ended, one entry each: the arrow's own run and a method beside it can leave one each. Nothing begins while any of them lives, and the start of a run takes none off, because one can be noted between the check and the start. |
-| `LastSideReturn` | `*Return`       | How the last run beside the arrow ended.                        |
-| `Process`        | `*Process`      | The arrow's own process, kept until it has ended.               |
 | `PendingDepSync` | `*DepSyncInfo`  | Signals a post-update reconciliation owed by the runtime.       |
 
 `DepSyncInfo` carries `AddedDeps []Namespace` and `RemovedDeps []Namespace` so
 the dep-sync reaction knows what changed.
 
-`Process` is a `Family` and `HasInterface`, and a `Family` is a `ProcessID` with the program it belongs to. A number alone
-doesn't name a process, because the system uses numbers again, so a `ProcessID`
-is a number and a birth, a text only the process list can make and that is only
-ever compared ([runtime.md](runtime.md#who-a-process-is)). `HasInterface` says whether the
-process serves an interface through Core, which is what a restart has to know.
-
-`Family` says who belongs to the program, so that a stop and a restarted Core
-find all of it from the row:
-
-| Field       | Type        | Notes                                                              |
-|-------------|-------------|--------------------------------------------------------------------|
-| `ProcessID` | `ProcessID` | The process that stands for the program now.                       |
-| `Group`     | `int`       | The process group it runs in, 0 when that isn't known.             |
-| `First`     | `ProcessID` | The first process, set as soon as another one carries the program on. Windows names the job after it. |
-
-`Execution` embeds the same `Family`, so a process moves between the two with one
-assignment, and the saved shape is the one older versions wrote.
-
 ### `Execution`
 
 | Field       | Type                 | Notes                                                           |
 |-------------|----------------------|-----------------------------------------------------------------|
-| `ID`        | `string`             | Names this run. Its return carries the same one.                |
 | `Method`    | `string`             | Method name (`_install`, `_execute`, `backup`, …).              |
 | `Steps`     | `[]StepProgress`     | One entry per step in the resolved list.                        |
 | `Variables` | `map[string]string`  | Values resolved at execution start.                             |
-| `Family` | as in `Process` | The process of the step that runs now, and nothing between two steps. Without a birth in rows saved before it was recorded. |
-| `Stops`     | `*Execution`         | On a `_stop`: the run it ends. It comes back when the stop fails. |
-| `IsOver`    | `bool`               | The run has ended while a stop held the row.                    |
+| `PID`       | `int`                | Process id of the spawned child (for `_execute`).               |
+| `StartedAt` | `string`             | When that process was started, as the wizard reported it.       |
+| `Stopping`  | `*Execution`         | On a `_stop`: the run it stops, put back if the stop fails.     |
 | `WorkDir`   | `string`             | Working directory of the child.                                 |
 | `Surface`   | `*Surface`           | The interface opened by the `ui` node of the `run` step currently running; nil until that run opens it, cleared when the run exits, dropped with the execution. |
 
@@ -432,7 +414,6 @@ assignment, and the saved shape is the one older versions wrote.
 | Field       | Type                | Notes                                                  |
 |-------------|---------------------|--------------------------------------------------------|
 | `Method`    | `string`            | Same as `Execution.Method` of the finished run.        |
-| `ExecutionID` | `string`          | The run this return ended.                             |
 | `Outcome`   | `ExecutionOutcome`  | `success` / `failed` / `cancelled` / `unknown`.        |
 | `Steps`     | `[]StepProgress`    | Final per-step status.                                 |
 | `Variables` | `map[string]string` | Snapshot of resolved variables.                        |
@@ -459,9 +440,6 @@ through `step.StepList`.
 | `ExecutionOutcomeFailed`      | `failed`      |
 | `ExecutionOutcomeCancelled`   | `cancelled`   |
 | `ExecutionOutcomeUnknown`     | `unknown`     |
-
-`unknown` is the end of a process Core didn't start itself: only the program that
-started it can read how it ended.
 
 ---
 
@@ -536,9 +514,9 @@ All concrete steps embed `BasicStep` (private fields written by
 | `Signal`  | `Overrideable[SignalKind]`    | One of `graceful`, `kill`, `interrupt`.                |
 | `Timeout` | `Overrideable[string]`        | Duration string.                                       |
 
-`SignalKind` constants: `SignalKindGraceful` (SIGTERM), `SignalKindKill`
-(SIGKILL) and `SignalKindInterrupt` (SIGINT). On Windows all three end the
-program ([runtime.md](runtime.md#signals)). Never raw POSIX names.
+`SignalKind` constants: `SignalKindGraceful` (SIGTERM / Stop-Process),
+`SignalKindKill` (SIGKILL / `taskkill /F`), `SignalKindInterrupt` (SIGINT /
+`GenerateConsoleCtrlEvent`). Cross-platform by design — never raw POSIX names.
 
 ### `DependenciesStep`
 

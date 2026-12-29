@@ -9,7 +9,6 @@ import (
 	asynxModels "github.com/char2cs/asynx/models"
 
 	eventstoreSqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
-	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -18,7 +17,7 @@ const (
 	conflictRetryBackoff  = 10 * time.Millisecond
 )
 
-// SendRetryingConflicts resends cmd when it loses an optimistic-concurrency
+// sendRetryingConflicts resends cmd when it loses an optimistic-concurrency
 // race on the aggregate. The drain goroutine and the readiness probe both
 // write one execution's aggregate, so either can validate against a version
 // the other has just appended to. Only a version conflict is retried, because
@@ -27,7 +26,7 @@ const (
 // (a failed snapshot write). Each resend is revalidated, so a superseded
 // execution still stops on ErrValidation. Callers must still pass only
 // commands that are idempotent under their ExecutionID guard.
-func SendRetryingConflicts(
+func sendRetryingConflicts(
 	ctx context.Context,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	cmd asynxModels.Command[domainRuntime.ArrowRuntime],
@@ -54,17 +53,4 @@ func lostWriteRace(
 ) bool {
 	return errors.Is(err, eventstoreSqlite.ErrVersionConflict) &&
 		!errors.Is(err, asynxModels.ErrDispatcherClosed)
-}
-
-func isRefusedByAGoneRow(
-	ctx context.Context,
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	ns domain.Namespace,
-	refusal error,
-) bool {
-	if !errors.Is(refusal, asynxModels.ErrValidation) {
-		return false
-	}
-	isThere, err := axRuntime.Exists(ctx, ns.String())
-	return err == nil && !isThere
 }

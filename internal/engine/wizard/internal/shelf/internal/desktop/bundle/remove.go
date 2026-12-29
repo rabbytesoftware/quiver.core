@@ -13,64 +13,43 @@ import (
 )
 
 func (e *exposer) Remove(
-	ctx context.Context,
+	_ context.Context,
 	l models.Layout,
 	claim models.Claim,
 	keep map[string]bool,
 ) error {
-	claimed, err := e.claimedBy(l, claim)
-	return errors.Join(err, e.setAside(claimed, keep), e.clearClaimed(ctx, l, claim))
-}
-
-func (e *exposer) claimedBy(
-	l models.Layout,
-	claim models.Claim,
-) (claimed []string, err error) {
-	return e.claimedAs(l, claim, isBundle)
-}
-
-func isBundle(
-	name string,
-) bool {
-	return strings.HasSuffix(name, models.BundleExt)
-}
-
-func (e *exposer) claimedAs(
-	l models.Layout,
-	claim models.Claim,
-	isWanted func(
-		name string,
-	) bool,
-) (claimed []string, err error) {
-	failures := []error{}
+	var errs []error
 	for _, dir := range l.Apps {
-		found, err := e.claimedIn(dir, claim, isWanted)
-		claimed = append(claimed, found...)
-		failures = append(failures, err)
+		errs = append(errs, e.removeAppsIn(dir, claim, keep))
 	}
-	return claimed, errors.Join(failures...)
+	return errors.Join(errs...)
 }
 
-func (e *exposer) claimedIn(
+func (e *exposer) removeAppsIn(
 	dir string,
 	claim models.Claim,
-	isWanted func(
-		name string,
-	) bool,
-) (claimed []string, err error) {
+	keep map[string]bool,
+) error {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("list %s: %w", dir, err)
+		return fmt.Errorf("list %s: %w", dir, err)
 	}
+
+	var errs []error
 	for _, d := range entries {
 		path := filepath.Join(dir, d.Name())
-		if !d.IsDir() || !isWanted(d.Name()) || !e.bundles.Owner(path).ClaimedBy(claim) {
+		if keep[path] || !d.IsDir() || !strings.HasSuffix(d.Name(), models.BundleExt) {
 			continue
 		}
-		claimed = append(claimed, path)
+		if !e.bundles.Owner(path).ClaimedBy(claim) {
+			continue
+		}
+		if err := os.RemoveAll(path); err != nil {
+			errs = append(errs, fmt.Errorf("remove %s: %w", path, err))
+		}
 	}
-	return claimed, nil
+	return errors.Join(errs...)
 }

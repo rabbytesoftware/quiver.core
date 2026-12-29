@@ -1,10 +1,8 @@
 package dest
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -15,16 +13,17 @@ import (
 const stagingSuffix = ".quiver-tmp"
 
 func stageOwned(
-	ctx context.Context,
 	to string,
 	source string,
 	unit unpack.Unit,
 	build Build,
-	isUsed workfs.InUse,
 ) (unpack.Result, error) {
 	staging := sibling(to, stagingSuffix)
-	if err := clearLeftovers(ctx, staging, to, isUsed); err != nil {
-		return unpack.Result{}, err
+	aside := sibling(to, workfs.AsideSuffix)
+	for _, leftover := range []string{staging, aside} {
+		if err := os.RemoveAll(leftover); err != nil {
+			return unpack.Result{}, fmt.Errorf("portable: remove leftover %s: %w", leftover, err)
+		}
 	}
 
 	result, err := build(filepath.Join(staging, unit.Dir))
@@ -32,76 +31,41 @@ func stageOwned(
 		err = markOwned(staging, source)
 	}
 	if err == nil {
-		err = replace(ctx, staging, to, isUsed)
+		err = workfs.Swap(staging, to, aside, os.Rename)
 	}
 	if err != nil {
 		_ = os.RemoveAll(staging)
 		return unpack.Result{}, fmt.Errorf("portable: %w", err)
 	}
+	_ = os.RemoveAll(aside)
 
 	return relocate(result, staging, to), nil
 }
 
 func stageUnit(
-	ctx context.Context,
 	to string,
 	unit unpack.Unit,
 	build Build,
-	isUsed workfs.InUse,
 ) (unpack.Result, error) {
 	final, staging, err := unitPaths(to, unit.Dir)
 	if err != nil {
 		return unpack.Result{}, err
 	}
 
-	if err := clearLeftovers(ctx, staging, final, isUsed); err != nil {
-		return unpack.Result{}, err
+	if err := os.RemoveAll(staging); err != nil {
+		return unpack.Result{}, fmt.Errorf("portable: remove leftover %s: %w", staging, err)
 	}
 
 	result, err := build(staging)
 	if err == nil {
-		err = requireUnit(final, unit.Proof)
-	}
-	if err == nil {
-		err = replace(ctx, staging, final, isUsed)
+		err = replaceUnit(staging, final, unit.Proof)
 	}
 	if err != nil {
 		_ = os.RemoveAll(staging)
-		return unpack.Result{}, fmt.Errorf("portable: %w", err)
+		return unpack.Result{}, err
 	}
 
 	return relocate(result, staging, final), nil
-}
-
-func clearLeftovers(
-	ctx context.Context,
-	staging string,
-	place string,
-	isUsed workfs.InUse,
-) error {
-	if err := os.RemoveAll(staging); err != nil {
-		return fmt.Errorf("portable: remove leftover %s: %w", staging, workfs.Explained(err))
-	}
-	if err := workfs.Retire(ctx, workfs.HiddenAside(place), isUsed, os.Rename); err != nil {
-		return fmt.Errorf("portable: leftovers: %w", err)
-	}
-	return nil
-}
-
-func replace(
-	ctx context.Context,
-	staging string,
-	place string,
-	isUsed workfs.InUse,
-) error {
-	aside := workfs.HiddenAside(place)
-	if err := workfs.Swap(staging, place, aside, os.Rename); err != nil {
-		return err
-	}
-	if err := workfs.Retire(ctx, aside, isUsed, os.Rename); err != nil {
-		slog.WarnContext(ctx, "portable: the files of the previous version are left behind", "path", place, "err", err)
-	}
-	return nil
 }
 
 func unitPaths(
@@ -118,7 +82,23 @@ func unitPaths(
 	return final, staging, nil
 }
 
-func requireUnit(
+func replaceUnit(
+	staging string,
+	final string,
+	proof string,
+) error {
+	if err := removeUnit(final, proof); err != nil {
+		return err
+	}
+
+	if err := os.Rename(staging, final); err != nil {
+		return fmt.Errorf("portable: move %s into place: %w", final, err)
+	}
+
+	return nil
+}
+
+func removeUnit(
 	final string,
 	proof string,
 ) error {
@@ -127,11 +107,17 @@ func requireUnit(
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("stat %s: %w", final, err)
+		return fmt.Errorf("portable: stat %s: %w", final, err)
 	}
+
 	if _, err := os.Lstat(filepath.Join(final, proof)); err != nil {
 		return fmt.Errorf("%w: %s has no %s", ErrUnowned, final, proof)
 	}
+
+	if err := os.RemoveAll(final); err != nil {
+		return fmt.Errorf("portable: remove previous %s: %w", final, err)
+	}
+
 	return nil
 }
 

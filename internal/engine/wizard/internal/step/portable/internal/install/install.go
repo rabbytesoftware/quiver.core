@@ -10,7 +10,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/portable/internal/dest"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/portable/internal/record"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/unpack"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/workfs"
 )
 
 var ErrInvalidName = errors.New("portable: name must be a single file name")
@@ -32,14 +31,12 @@ type Installer interface {
 
 type installer struct {
 	unpacker unpack.Unpacker
-	isUsed   workfs.InUse
 }
 
 func New(
 	unpacker unpack.Unpacker,
-	isUsed workfs.InUse,
 ) Installer {
-	return &installer{unpacker: unpacker, isUsed: isUsed}
+	return &installer{unpacker: unpacker}
 }
 
 func (i *installer) Install(
@@ -50,7 +47,7 @@ func (i *installer) Install(
 		return err
 	}
 
-	target, err := dest.Claim(req.WorkDir, req.From, req.To, i.isUsed)
+	target, err := dest.Claim(req.WorkDir, req.From, req.To)
 	if err != nil {
 		return err
 	}
@@ -88,7 +85,7 @@ func (i *installer) place(
 		return unpack.Result{}, err
 	}
 
-	return target.Stage(ctx, format.Unit(), func(dir string) (unpack.Result, error) {
+	return target.Stage(format.Unit(), func(dir string) (unpack.Result, error) {
 		return format.Unpack(ctx, unpack.Target{Dir: dir, Name: req.Name})
 	})
 }

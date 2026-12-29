@@ -2,173 +2,228 @@ package runtime
 
 import (
 	"context"
-	stdruntime "runtime"
-	"slices"
+	"errors"
 	"testing"
-	"time"
 
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
-
-	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/program"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/mocks"
 )
 
-func newRuntime(
+func TestNew(t *testing.T) {
+	rt, err := New()
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	if rt == nil {
+		t.Fatal("New() returned nil")
+	}
+}
+
+func TestNew_UnsupportedOS(t *testing.T) {
+	_, err := newForOS("freebsd")
+	if !errors.Is(err, ErrUnsupportedOS) {
+		t.Errorf("newForOS(freebsd) = %v, want ErrUnsupportedOS", err)
+	}
+}
+
+func TestNew_SupportedOS(t *testing.T) {
+	tests := []struct {
+		name      string
+		os        string
+		wantError bool
+	}{
+		{"darwin", "darwin", false},
+		{"linux", "linux", false},
+		{"windows", "windows", false},
+		{"freebsd", "freebsd", true},
+		{"empty", "", true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := &runtime{os: tt.os}
+			if !isSupportedOS(r.os) && !tt.wantError {
+				t.Errorf("expected %s to be supported", tt.os)
+			}
+			if isSupportedOS(r.os) && tt.wantError {
+				t.Errorf("expected %s to be unsupported", tt.os)
+			}
+		})
+	}
+}
+
+func TestRuntime_Start(t *testing.T) {
+	rt, err := New()
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+
+	ctx := context.Background()
+	config := NewConfig([]string{"echo", "hello"})
+
+	proc, err := rt.Start(ctx, config)
+	if err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+	defer proc.Close()
+
+	if proc.ID() == "" {
+		t.Error("Start() returned process with empty ID")
+	}
+
+	proc.Wait(ctx)
+}
+
+func TestRuntime_Start_EmptyCommand(t *testing.T) {
+	rt, err := New()
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+
+	ctx := context.Background()
+	config := NewConfig([]string{})
+
+	_, err = rt.Start(ctx, config)
+	if !errors.Is(err, ErrEmptyCommand) {
+		t.Errorf("Start() error = %v, want ErrEmptyCommand", err)
+	}
+}
+
+func TestRuntime_Signal_Graceful(t *testing.T) {
+	rt, err := New()
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+
+	proc := mocks.NewProcess("p1", StatusRunning)
+
+	err = rt.(*runtime).signal(context.Background(), proc, domainstep.SignalKindGraceful)
+	if err != nil {
+		t.Errorf("Signal(graceful) error = %v", err)
+	}
+	if proc.Status() != StatusFinished {
+		t.Errorf("Status = %v, want %v", proc.Status(), StatusFinished)
+	}
+}
+
+func TestRuntime_Signal_Kill(t *testing.T) {
+	rt, err := New()
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+
+	proc := mocks.NewProcess("p1", StatusRunning)
+
+	err = rt.(*runtime).signal(context.Background(), proc, domainstep.SignalKindKill)
+	if err != nil {
+		t.Errorf("Signal(kill) error = %v", err)
+	}
+	if proc.Status() != StatusFinished {
+		t.Errorf("Status = %v, want %v", proc.Status(), StatusFinished)
+	}
+}
+
+func TestRuntime_Signal_Interrupt(t *testing.T) {
+	rt, err := New()
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+
+	proc := mocks.NewProcess("p1", StatusRunning)
+
+	err = rt.(*runtime).signal(context.Background(), proc, domainstep.SignalKindInterrupt)
+	if err != nil {
+		t.Errorf("Signal(interrupt) error = %v", err)
+	}
+	if proc.Status() != StatusFinished {
+		t.Errorf("Status = %v, want %v", proc.Status(), StatusFinished)
+	}
+}
+
+func TestRuntime_Signal_Invalid(t *testing.T) {
+	rt, err := New()
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+
+	proc := mocks.NewProcess("p1", StatusRunning)
+
+	err = rt.(*runtime).signal(context.Background(), proc, domainstep.SignalKind("bogus"))
+	if !errors.Is(err, ErrInvalidSignal) {
+		t.Errorf("Signal(bogus) error = %v, want ErrInvalidSignal", err)
+	}
+}
+
+func TestRuntime_Take_InvalidPID(
 	t *testing.T,
-) Runtime {
-	t.Helper()
-	rt, err := New(everyTickAtOnce)
-	require.NoError(t, err)
-	return rt
+) {
+	rt, err := New()
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+
+	_, err = rt.Take(context.Background(), -1, "")
+	if !errors.Is(err, ErrProgramGone) {
+		t.Errorf("Take(-1) error = %v, want ErrProgramGone", err)
+	}
 }
 
-func everyTickAtOnce(
-	every time.Duration,
-) (<-chan time.Time, func()) {
-	if every >= killPatience {
-		return nil, func() {}
+func TestRuntime_Start_WithShellWrap(t *testing.T) {
+	rt, err := New()
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
 	}
-	ticks := make(chan time.Time)
-	close(ticks)
-	return ticks, func() {}
-}
 
-func recorded(
-	config *Config,
-) *domainRuntime.Process {
-	started := &domainRuntime.Process{}
-	config.Record = func(
-		process domainRuntime.Process,
-	) error {
-		*started = process
-		return nil
-	}
-	return started
-}
-
-func startWaiting(
-	t *testing.T,
-	rt Runtime,
-) (Process, domainRuntime.Process) {
-	t.Helper()
-	command := "sleep 300"
-	if stdruntime.GOOS == "windows" {
-		command = "ping -n 300 127.0.0.1"
-	}
-	config := NewConfig([]string{command})
+	ctx := context.Background()
+	config := NewConfig([]string{"echo hello && echo world"})
 	config.ShellWrap = true
-	started := recorded(config)
-	proc, err := rt.Start(t.Context(), config)
-	require.NoError(t, err)
-	return proc, *started
-}
 
-func TestNewForOS_OnlyWhatQuiverRunsOn(
-	t *testing.T,
-) {
-	for os, want := range map[string]error{
-		"darwin": nil, "linux": nil, "windows": nil, "freebsd": ErrUnsupportedOS, "": ErrUnsupportedOS,
-	} {
-		_, err := newForOS(os, NewTicker)
+	proc, err := rt.Start(ctx, config)
+	if err != nil {
+		t.Fatalf("Start() with ShellWrap error = %v", err)
+	}
+	defer proc.Close()
 
-		assert.ErrorIs(t, err, want, os)
+	proc.Wait(ctx)
+
+	if proc.ExitCode() != 0 {
+		t.Errorf("ExitCode = %d, want 0", proc.ExitCode())
 	}
 }
 
-func TestStart_RunsTheCommand(
-	t *testing.T,
-) {
-	config := NewConfig([]string{"echo hello && exit 3"})
-	config.ShellWrap = true
-
-	proc, err := newRuntime(t).Start(t.Context(), config)
-
-	require.NoError(t, err)
-	require.NoError(t, proc.Wait(t.Context(), func(domainRuntime.Process) {}))
-	assert.Equal(t, 3, proc.ExitCode())
-
-	_, err = newRuntime(t).Start(t.Context(), NewConfig(nil))
-	assert.ErrorIs(t, err, ErrEmptyCommand)
-}
-
-func TestRuntime_KnowsTheProcessItStarted(
-	t *testing.T,
-) {
-	rt := newRuntime(t)
-	proc, started := startWaiting(t, rt)
-	process := started.ProcessID
-
-	running, err := rt.Running(t.Context())
-
-	require.NoError(t, err)
-	assert.True(t, slices.ContainsFunc(running, func(
-		entry Entry,
-	) bool {
-		return entry.ProcessID == process
-	}))
-	assert.True(t, rt.IsTaken(process.PID))
-	assert.False(t, rt.IsTaken(0))
-
-	require.NoError(t, rt.End(t.Context(), domainRuntime.Process{Family: domainRuntime.Family{ProcessID: process}}, time.Minute))
-	<-proc.Done()
-	assert.Nil(t, rt.Program(domainRuntime.Process{Family: domainRuntime.Family{ProcessID: process}}).Left())
-	assert.NoError(t, rt.End(t.Context(), domainRuntime.Process{Family: domainRuntime.Family{ProcessID: process}}, time.Minute))
-}
-
-func TestEnd_ShutdownIsUnderWay_EndsItAllTheSame(
-	t *testing.T,
-) {
-	rt := newRuntime(t)
-	proc, started := startWaiting(t, rt)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-
-	require.NoError(t, rt.End(ctx, started, time.Minute))
-
-	<-proc.Done()
-}
-
-type endsBeforeTheKill struct {
-	Program
-	finish func()
-}
-
-func (e endsBeforeTheKill) Signal(
-	ctx context.Context,
-	kind domainstep.SignalKind,
-) error {
-	if kind != domainstep.SignalKindKill {
-		return nil
+func TestRuntime_Start_OutputCapture(t *testing.T) {
+	rt, err := New()
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
 	}
-	e.finish()
-	return e.Program.Signal(ctx, kind)
+
+	ctx := context.Background()
+	config := NewConfig([]string{"echo", "hello"})
+
+	proc, err := rt.Start(ctx, config)
+	if err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+	defer proc.Close()
+
+	proc.Wait(ctx)
+
+	output := proc.Output()
+	if output == "" {
+		t.Error("Output() should not be empty after process completes")
+	}
 }
 
-func TestEnd_ItEndsBetweenTheLookAndTheKill_IsWhatWasAskedFor(
-	t *testing.T,
-) {
-	rt := newRuntime(t)
-	proc, started := startWaiting(t, rt)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	running := endsBeforeTheKill{Program: rt.Program(started), finish: func() {
-		require.NoError(t, rt.Program(started).Signal(t.Context(), domainstep.SignalKindKill))
-		<-proc.Done()
-	}}
+func TestNewConfig_Defaults(t *testing.T) {
+	config := NewConfig([]string{"echo", "test"})
 
-	assert.NoError(t, end(ctx, running, time.Minute))
-}
-
-func TestSignalled_UnknownKind_SaysSo(
-	t *testing.T,
-) {
-	rt := newRuntime(t)
-	_, started := startWaiting(t, rt)
-	running := rt.Program(started)
-
-	require.ErrorIs(t, signalled(t.Context(), running, "bogus", time.Minute), program.ErrInvalidSignal)
-
-	require.NoError(t, signalled(t.Context(), running, domainstep.SignalKindKill, time.Minute))
+	if config.WorkDir != "." {
+		t.Errorf("WorkDir = %q, want \".\"", config.WorkDir)
+	}
+	if config.KillTimeout == 0 {
+		t.Error("KillTimeout should have a default value")
+	}
+	if config.StopTimeout == 0 {
+		t.Error("StopTimeout should have a default value")
+	}
 }

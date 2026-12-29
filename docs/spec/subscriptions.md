@@ -45,7 +45,7 @@ The table below enumerates every `Subscribe` and `OnForget` registration in the 
 
 ### Arrow Repository — `Asynx[domain.Arrow]`
 
-The arrow repository claims exactly one subscriber per arrow topic (`registerProjections` in `arrow/arrow.go`). Asynx runs concurrent subscribers of one topic in no particular order, so everything an arrow event has to do happens inside that one subscriber, in a fixed order: the `OnArrow*` callbacks first (dependency edges), then the read-model write, then the hub broadcast. A read model that could not be written is never announced.
+The arrow repository claims exactly one subscriber per arrow topic (`RegisterReactions` in `arrow/internal/reactions.go`; the callbacks are kept in `arrow/internal/hooks.go`). Asynx runs concurrent subscribers of one topic in no particular order, so everything an arrow event has to do happens inside that one subscriber, in a fixed order: the `OnArrow*` callbacks first (dependency edges), then the read-model write, then the hub broadcast. A read model that could not be written is never announced.
 
 | Pattern | Handler | Callbacks run first | Then |
 |---|---|---|---|
@@ -55,9 +55,22 @@ The arrow repository claims exactly one subscriber per arrow topic (`registerPro
 | `arrow.installed.*` | `projectInstallStamp` | — | Read-model write (stamps `InstalledAt`) + broadcast |
 | `arrow.uninstalled.*` | `projectInstallStamp` | — | Read-model write (clears `InstalledAt`) + broadcast |
 | `arrow.available_checked.*` | `projectVersionCheck` | — | Read-model write (`Available`) + broadcast |
+| `arrow.stars_checked.*` | `projectStars` | — | Read-model write (`Stars`, `StarsCheckedAt`) + broadcast |
 | `arrow.user_installed.*` | `projectUsage` | — | Read-model write (`UserInstalled`) + broadcast |
 | `arrow.last_used.*` | `projectUsage` | — | Read-model write (`LastUsedAt`) + broadcast |
 | `OnForget` | `projectForgotten` | — | Read-model delete, then `OnArrowRemoved` callbacks, vault `DeleteWorkDir`, broadcast (removed) |
+
+- **A callback that fails** is logged and the arrow is still written. Nothing rebuilds the catalog from the event stream, so refusing the write would hide the arrow for good, with no way left to remove it. The next event of the same arrow runs the callback again.
+- **A forgotten arrow** goes the other way round. Its row goes first, because an arrow may be readable only while its dependency edges exist, and the edges go once nothing can read it. If the row can't be deleted, nothing after it runs. The removal is announced last.
+- **`Add` and `Remove`** return after these steps and not only after the write. The caller's next move is to install the arrow, and that reads the edges the event produced: returning earlier would let an arrow be removed while another still needs it.
+- **`MarkInstalled`, `MarkUninstalled` and `MarkLastUsed`** don't wait. They are sent while a run ends, and waiting there could close a circle between the two aggregates' workers.
+
+**The stars** are asked by the version check (`arrow/internal/versioncheck`), which is what sends `arrow.stars_checked`:
+
+- Every version check of a row also asks for the stars of its repository when the row's number is older than `arrows.star_ttl` (default `24h`). A check runs in the background when the page of an arrow in the library is opened (`GetDetail`), installed or not, at most once per `arrows.version_check_ttl`; every `arrows.version_check_interval` for the installed rows; and for Core's own row at boot. A page doesn't wait for it. A list never starts one, and an arrow that isn't in the library asks nothing.
+- One answer serves every row of the repository. Who asks at the same time shares the request, which the provider sees to ([manifold.md](./manifold.md)). A row added later, by a person, as a dependency or by an adoption, takes the number the others have. A fork is a repository of its own.
+- A repository is asked at most once per `arrows.star_ttl`, whether it answers or not, also over a restart, since the time is on the rows. Only a limit that names its time is different: nothing is recorded, nobody asks the host's API for any repository until the time is over, and the next version check after it asks again.
+- An arrow without a number of its own shows what the repository's other rows have, or else what a search found (`store.KnownStars`, over `vault.FindStars`). When neither knows, there is no number: never 0.
 
 The graph repository has no subscription of its own: its edges are written by the `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks the repositories container wires (see [Use-Case Wiring](#use-case-wiring)).
 
@@ -65,18 +78,17 @@ The graph repository has no subscription of its own: its edges are written by th
 
 | Pattern | Where registered | Purpose |
 |---|---|---|
-| `runtime.begun.*` | `runtime/internal/reactions.go::RegisterReactions()` | Starts a `wizard.Start()` execution, or follows a process that was adopted with `wizard.Attach()`, and a goroutine that drains its events back into Asynx via `AdvanceStep`, `RecordPID`, and `EndExecution` commands. |
-| `runtime.side_begun.*` | `runtime/internal/siderun/siderun.go::SideRun()` | Runs a method beside a running arrow and records it with `AdvanceSide` and `EndSide`. |
-| `runtime.side_*` | `runtime/internal/hooks.go::OnSideChanged()` (callback API) | The run beside the arrow began, moved on or ended — wired to hub and to nothing else |
-| `runtime.begun.*` | `runtime/runtime.go::OnRuntimeBegun()` (callback API) | Public registration shape — wired to hub |
-| `runtime.ended.*` | `runtime/runtime.go::OnRuntimeEnded()` (callback API) | Public registration shape — wired to hub and to usecases (`onRuntimeEnded`) |
-| `runtime.stopped.*` | nobody | The run that a `_stop` ended is over. The end of the stop itself is what anyone wants to hear |
-| `runtime.recovered.*` | `runtime/runtime.go::OnRuntimeRecovered()` (callback API) | Public registration shape — wired to hub |
-| `runtime.detached.*` | `runtime/runtime.go::OnRuntimeDetached()` (callback API) | Public registration shape — wired to hub |
-| `runtime.pid_recorded.*` | `runtime/runtime.go::OnRuntimePIDRecorded()` (callback API) | Public registration shape — wired to hub |
-| `runtime.outdated.*` | `runtime/runtime.go::OnRuntimeOutdated()` (callback API) | Public registration shape — wired to hub |
-| `runtime.outdated_cleared.*` | `runtime/runtime.go::OnRuntimeOutdatedCleared()` (callback API) | Public registration shape — wired to hub |
-| `runtime.step_advanced.*` | `runtime/runtime.go::OnRuntimeStepAdvanced()` (callback API) | Public registration shape — wired to hub. This is the high-frequency feed — fires on every `AdvanceStep` |
+| `runtime.begun.*` | `runtime/internal/reactions.go::RegisterReactions()` | Starts a `wizard.Start()` execution and a goroutine that drains its events back into Asynx via `AdvanceStep`, `RecordPID`, and `EndExecution` commands |
+| `runtime.begun.*` | `runtime/internal/hooks.go::OnRuntimeBegun()` (callback API) | Public registration shape — wired to hub |
+| `runtime.ended.*` | `runtime/internal/hooks.go::OnRuntimeEnded()` (callback API) | Public registration shape — wired to hub and to usecases (`onRuntimeEnded`) |
+| `runtime.recovered.*` | `runtime/internal/hooks.go::OnRuntimeRecovered()` (callback API) | Public registration shape — wired to hub |
+| `runtime.detached.*` | `runtime/internal/hooks.go::OnRuntimeDetached()` (callback API) | Public registration shape — wired to hub |
+| `runtime.pid_recorded.*` | `runtime/internal/hooks.go::OnRuntimePIDRecorded()` (callback API) | Public registration shape — wired to hub |
+| `runtime.outdated.*` | `runtime/internal/hooks.go::OnRuntimeOutdated()` (callback API) | Public registration shape — wired to hub |
+| `runtime.outdated_cleared.*` | `runtime/internal/hooks.go::OnRuntimeOutdatedCleared()` (callback API) | Public registration shape — wired to hub |
+| `runtime.step_advanced.*` | `runtime/internal/hooks.go::OnRuntimeStepAdvanced()` (callback API) | Public registration shape — wired to hub. This is the high-frequency feed — fires on every `AdvanceStep` |
+
+Every callback of this repository is delivered durably, so a restart replays what was still unacknowledged, except `OnRuntimeEnded`. The update bracket reacts through that one, and settling an update twice is not harmless. `OnRuntimeEndedDurable` is the same event for observers that only project it outward, such as the hub.
 
 The runtime repository does not expose `OnForget(runtime)` as a public callback. `Runtime.Forget(ns)` is invoked from the arrow `OnArrowRemoved` callback (see use-case wiring) to drop the runtime aggregate when the arrow is forgotten.
 
@@ -132,7 +144,6 @@ The lifecycle repository (`app/repositories/lifecycle`) registers one further ca
 | `Runtime.OnRuntimeOutdated` | `BroadcastArrowRuntime` | `ArrowRuntime` |
 | `Runtime.OnRuntimeOutdatedCleared` | `BroadcastArrowRuntime` | `ArrowRuntime` |
 | `Runtime.OnRuntimeStepAdvanced` | `BroadcastArrowRuntime` | `ArrowRuntime` |
-| `Runtime.OnSideChanged` | `BroadcastArrowRuntime` | `ArrowRuntime` |
 | `Collection.OnCollectionFollowed` | `BroadcastCollection` | `Collection` |
 | `Collection.OnCollectionUnfollowed` | `BroadcastCollection` | `Collection{Namespace: ns}` (zero-valued except for the namespace, signalling deletion) |
 
@@ -156,15 +167,12 @@ The hub fans out to all registered API-version `Subscriber`s. The current v0 sub
 | `runtime.detached.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
 | `runtime.outdated.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
 | `runtime.outdated_cleared.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
-| `runtime.side_begun.*`, `runtime.side_advanced.*`, `runtime.side_ended.*` | `/v0/runtime`, `/v0/runtime/:ns` | `dto.ArrowRuntimeDTO` |
 | `collection.followed` | `/v0/collection`, `/v0/collection/:ns` | `dto.QuiverDTO` (namespace filter via `StreamDef.Namespace`) |
 | Asynx forget on collection | `/v0/collection`, `/v0/collection/:ns` | `dto.QuiverDTO` (zero aggregate carrying the namespace) |
 
 `runtime.step_advanced.*` is the high-frequency message — it fires on every step transition (`Running` → `Completed`/`Failed`). Runtime events push only on the runtime channels; the arrow catalog channels see no runtime traffic.
 
 There is no `runtime.begun.*` namespace separation between Begin-Install / Begin-Execution / Begin-Stop / Begin-Update / Begin-Uninstall: all five commands emit the same `runtime.begun.<namespace>` event name, with the method discriminated by `rt.Execution.Method` inside the aggregate body. Subscribers that need the method must read the aggregate.
-
-The run of a method beside a running arrow has event names of its own for the same reason: whoever reacts to an arrow starting or ending must not hear about it.
 
 ---
 
@@ -200,7 +208,9 @@ sequenceDiagram
 
 Every wizard event becomes another Asynx command on the same `ArrowRuntime` aggregate. Those commands emit further events (`runtime.step_advanced.*`, `runtime.pid_recorded.*`, `runtime.ended.*`) that the WebSocket hub picks up. This single subscription closes the loop: a `Begin*` command from the use-case layer eventually produces an `EndExecution` event that triggers the cascade callbacks in the use-case layer.
 
-The drain goroutine starts through the repository's `shutdown.Group` (`drains`). `Runtime.Shutdown` stops the wizard, stops the group (no new drains accepted, and the drains of runs that end with Core are waited for), and shuts down the Asynx instance last (see [Shutdown](#shutdown)).
+The drain goroutine is registered with the repository's `drainWg` via `tryAddDrain()`. `Runtime.Shutdown` closes the gate (no new drains accepted) and waits for in-flight drains to finish before shutting down the wizard and the Asynx instance.
+
+The catalog calls a run makes as it ends (`CatalogHooks`) are handed to the runtime repository as functions, because `runtime.New` is itself built with the arrow repository's functions and neither can be built first. They run on the drain goroutine, which belongs to no Asynx worker pool. That is what makes it safe for them to wait on the arrow aggregate.
 
 ---
 
@@ -222,56 +232,46 @@ sequenceDiagram
   UC->>Repo: BeginStop(ns)
   Repo->>Repo: assemble _stop steps from manifest
   Repo->>AX: Send(BeginStop)
-  Note over AX: precondition: state ∈ {Running, Detached}<br/>retries on ErrPipelineFailed<br/>(a conflict with a second process, or any other pipeline failure)
-  AX->>AX: emit runtime.begun.<ns> (state=Stopping, method=_stop, with the run it stops)
+  Note over AX: precondition: state ∈ {Running, Detached}<br/>retries on ErrPipelineFailed<br/>(OCC conflict with concurrent AdvanceStep / RecordPID)
+  AX->>AX: emit runtime.begun.<ns> (state=Stopping, method=_stop, PID and start time carried over)
   AX-)Reac: dispatch
-  Reac->>Wiz: Start(ctx, RunRequest{Method:"_stop", Stops, Process, Steps:[...]})
-  Wiz->>Proc: the signal steps, each waiting for the end
+  Reac->>Wiz: Start(ctx, RunRequest{Method:"_stop", PID, StartedAt, Steps:[...]})
+  Wiz->>Proc: the manifest's steps, e.g. SignalStep → SIGTERM
+  Wiz->>Wiz: wait for the process group to end
   Proc-->>Wiz: process exit
-  Wiz-)Reac: events of the run
+  Wiz-)Reac: events drain via drainExecution
   Reac->>AX: EndExecution(Success)
   AX->>AX: emit runtime.ended.<ns>
   AX-)UC: OnRuntimeEnded → onStopEnded (cascade dep stops)
 ```
 
-Two runs are drained during a stop:
+Two concurrent goroutines run during stop:
 
-1. The run that is stopped. It starts no further step while the stop lasts, and when it ends in that time its drain finds that the row belongs to the stop. It then sends `EndStoppedRun`, which marks that run as over inside the row (`Execution.Stops`), and its event `runtime.stopped.<ns>` has a name of its own so nothing takes it for the end of the arrow.
-2. The `_stop` run. It decides: its end is the only `runtime.ended.<ns>`.
+1. The original `_execute` drain goroutine continues to drain wizard events for the long-lived `_execute` execution. Its `RunRequest.Method == MethodExecute`. The aggregate now holds the `_stop` execution, so nothing this drain reports is written any more (`ErrExecutionSuperseded`).
+2. The new `_stop` execution starts in parallel via the `runtime.begun.*` reaction firing for the `BeginStop` event. It runs the manifest's stop steps (typically a `SignalStep` with `SIGTERM`/`SIGKILL`), waits until the program has ended, and then emits `EndExecution`.
 
-When the stop didn't end the program, `EndExecution` carries what still runs. The row is `running` again with the run that was being stopped, and `LastReturn` is the failed `_stop`. That event is broadcast like every other end, so a client that waits for the stop learns that it failed, and nothing has to ask. Nothing that reacts to a stopped arrow happens then: no dependency is stopped, nothing is uninstalled, and an update that needed the stop is refused with `ErrStateViolation`. The drain answers the end of the stop once the row has it, or with the error when it could not be written. The run that was being stopped goes on with its next step only when the row has it. When it ends later, its drain sends the usual end, and the row is `ready`.
+Neither goroutine waits for the other. If the program goes on, the stop reports `still_running`: `EndExecution{StillRuns: true}` makes the failed `_stop` the last return and puts the run back, state `Running`. The same drain goroutine then stays with the program and ends the run when it ends. `onStopEnded` cascades dep stops only for a stop that left the arrow stopped, and an update that was waiting for the stop is refused.
 
-Both commands target the same aggregate, so Asynx runs them one after the other: one process never has two commands for an aggregate in flight. The use-case layer hears only the end of the stop, and then stops the dependencies nothing needs any more.
+The retry loop in `runtime/internal/launch/launch.go::sendAgain`, which `BeginStop` sends with, (5 attempts on `ErrPipelineFailed`) covers a conflict and every other pipeline failure. The only conflict comes from a second process that writes to the same store between the `Validate` and the append; `ErrPipelineFailed` also wraps store, projection and enqueue failures, and those are retried too. Inside one process Asynx runs the commands of an aggregate strictly one at a time, so the drain goroutine's `AdvanceStep` and `RecordPID` wait for the stop, or the stop for them, and never conflict with it. `ErrValidation` is never retried — it means the arrow is not in a stoppable state.
 
-The retry loop in `runtime/internal/launch/launch.go::BeginStop` (5 attempts on `ErrPipelineFailed`) covers a conflict and every other pipeline failure. The only conflict comes from a second process that writes to the same store between the `Validate` and the append; `ErrPipelineFailed` also wraps store, projection and enqueue failures, and those are retried too. Inside one process Asynx runs the commands of an aggregate strictly one at a time, so the drain goroutine's `AdvanceStep` and `RecordPID` wait for the stop, or the stop for them, and never conflict with it. `ErrValidation` is never retried — it means the arrow is not in a stoppable state.
-
-See [wizard.md § Cancel / Stop Flow](wizard.md#cancel--stop-flow) for the wizard-side perspective and the context of each run.
+See [wizard.md § Cancel / Stop Flow](wizard.md#cancel--stop-flow) for the wizard-side perspective and the per-execution `runCtx` / `shutdownCtx` plumbing.
 
 ---
 
 ## Crash Recovery
 
-`Runtime.Start(ctx)` calls `RecoverTransients` of `runtimeinternal.Recovery` once at startup. This is **not** a subscription. It is one pass over the persisted aggregates, eight at a time, that finishes before anything else starts. Only ending a process that was left behind goes on after it, because that can take half a minute. A program counts as the same one as long as any process of it lives (`wizard.Living`). A row that can't be read, or whose end can't be written, is logged and stays as it is until the next start. It sends these commands:
+`Runtime.Start(ctx)` calls `runtimeinternal.RecoverTransients` once at startup. This is **not** a subscription — it is a reconciliation pass over the persisted aggregates. `Running` arrows are handed to `Wizard.Resume`, and a drain goroutine writes what it reports.
 
-| What the row says | Process on record | Command |
+| Persisted state | What Resume reports | Command emitted |
 |---|---|---|
-| `Running` | the same one, no interface | none: the wizard follows it again and the run goes on |
-| `Running` | the same one, with an interface | the process is ended, then `RecoverInterrupted` (state → Ready) |
-| `Running` | gone, or another program | `RecoverInterrupted` (state → Ready) |
-| `Stopping` | the same one, no interface | `TakeBack` → `runtime.recovered.<ns>` (state → Running, with the run that was being stopped) |
-| `Stopping` | the same one, with an interface | the process is ended, then `RecoverInterrupted` (state → Ready) |
-| `Stopping` | gone | `RecoverInterrupted` (state → Ready) |
-| `Installing` / `Updating` / `Uninstalling` | the same one | the process is ended, then `RecoverInterrupted` (state → Absent) |
-| `Installing` / `Uninstalling` | every step had ended | the catalogue is stamped and `EndExecution` sent as a success, after every row was looked at |
-| `Installing` / `Updating` / `Uninstalling` | the same one, and it can't be ended | `AdvanceStep` with the reason and `EndExecution` as failed (state → Absent for installing, Ready otherwise) |
-| `Installing` / `Updating` / `Uninstalling` | gone, or another program | `RecoverInterrupted` (state → Absent) |
-| `Draining` | ended if its step had an interface | `RecoverInterrupted` (state → Ready) |
-| any state, with a method beside the arrow | ended | `EndSide{cancelled}` → `runtime.side_ended.<ns>`, before the row itself is looked at |
-| `Running` or `Stopping`, saved without a birth | its number is in use | `RecordDetached` → `runtime.detached.<ns>` (state → Detached) |
-| `Running`, `Stopping` or `Detached`, saved without a birth | its number is free | `RecoverInterrupted` (state → Ready) |
-| `Ready` / `Absent` / `Detached` otherwise / `Removed` / `Outdated` | — | none |
+| `Running` | the program lives | none until it ends, then `EndExecution` with `unknown` → `runtime.ended.<ns>` (state → Ready) |
+| `Running` | the program is gone | `EndExecution` with `unknown` → `runtime.ended.<ns>` (state → Ready) |
+| `Running` | alive, but no start time or an interface | `RecordDetached` → `runtime.detached.<ns>` (state → Detached) |
+| `Stopping` | — | `RecoverInterrupted` → `runtime.recovered.<ns>` (state → Running, then as above; Ready without a saved program) |
+| `Installing` / `Uninstalling` / `Updating` / `Draining` | — | `RecoverInterrupted` → `runtime.recovered.<ns>` (state → Absent for install/uninstall/update; Ready for draining) |
+| `Ready` / `Absent` / `Detached` / `Removed` / `Outdated` | — | no-op (already stable) |
 
-The hub broadcasts these events through the runtime callback wiring, so a client that is connected sees the corrected row at once. A running arrow that is followed again sends no event, because its row didn't change.
+The hub broadcasts these events through the runtime callback wiring, so the WebSocket frontend sees the state-corrected aggregate immediately on daemon startup.
 
 See [runtime.md § PID Persistence and Crash Recovery](runtime.md#pid-persistence-and-crash-recovery) and [wizard.md § Crash Recovery](wizard.md#crash-recovery) for the full reconciliation algorithm.
 
@@ -283,18 +283,16 @@ There is no SIGTERM/SIGINT signal handler in `cmd/quiver/daemon.go` today. `daem
 
 `App.Shutdown(ctx)` exists and delegates to `Runtime.Shutdown(ctx)`, which:
 
-1. Calls `wizard.Shutdown(ctx)` — cancels the runs that end with the daemon and waits for them.
-2. Stops the group of drains (`drains.Stop`) so no further drain goroutines spawn from late-arriving `runtime.begun.*` events.
-3. Waits for the in-flight drain goroutines of runs that end with Core (`_install`, `_uninstall`, `_update`, `_stop`, and any run that holds a surface), of methods beside an arrow and of attached processes, for no longer than this phase's share of the context. The wizard can time out on one of them, and its drain would then never end. The drain of a plain `_execute` or custom method stops listening instead: that process is meant to outlive the daemon, so its events never close here, and the row stays `running` for the next Core to take back. Nothing is recorded after this phase.
+1. Calls `wizard.Shutdown(ctx)` — cancels the wizard's `shutdownCtx` so all in-flight wizard goroutines exit, then waits for the wizard's own waitgroup.
+2. Closes the drain gate (`drainClosed = true`) so no further drain goroutines spawn from late-arriving `runtime.begun.*` events.
+3. Waits for the in-flight drain goroutines of one-shot methods (`_install`, `_uninstall`, `_update`, `_stop`), for no longer than this phase's share of the context. The wizard can time out on one of them, and its drain would then never end. The drain of `_execute` or of a custom method is not counted: that process is meant to outlive the daemon, so its events never close here.
 4. Calls `axRuntime.Shutdown(ctx)` to stop the Asynx instance.
 
-Before all of this `app.Container.Shutdown` stops the look for apps and the version check, so none of them starts something new meanwhile.
+Every phase runs even when an earlier one fails, and each gets its own share of the context. A process that refuses to stop would otherwise spend the whole budget in the wizard, and the aggregate would drain on a dead context: it would return at once and leave its last writes to land on a store that is closing.
 
 Because nothing wires this to a process signal, in practice the daemon currently terminates abruptly. Subscriptions stop firing the moment the process dies; partial executions are surfaced on the next start by `RecoverTransients`.
 
 See [wizard.md § Shutdown](wizard.md#shutdown) and [runtime.md § Shutdown](runtime.md#shutdown) for the engine-side details.
-
----
 
 ## Event Fan-Out — Diagram
 

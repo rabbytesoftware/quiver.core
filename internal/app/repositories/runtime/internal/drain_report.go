@@ -8,11 +8,9 @@ import (
 
 type drainReport struct {
 	superseded       bool
+	stillRuns        bool
 	checksumMismatch bool
 	surfaceReleased  bool
-	goesOn           bool
-	ended            wizardPkg.Event
-	unwritten        error
 }
 
 func (r *drainReport) observe(

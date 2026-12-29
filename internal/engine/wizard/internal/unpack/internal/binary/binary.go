@@ -7,13 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/unpack/internal/models"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/workfs"
 )
 
 const (
@@ -94,9 +92,7 @@ func copyExecutable(
 	size int64,
 	out string,
 ) error {
-	if err := os.Remove(out); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return workfs.Explained(err)
-	}
+	_ = os.Remove(out)
 
 	dst, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 -- path is the step's own output, resolved against the workdir
 	if err != nil {

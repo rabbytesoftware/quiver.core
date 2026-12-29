@@ -110,6 +110,12 @@ const docTemplate = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "Invalid namespace",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
                     "404": {
                         "description": "Not Found",
                         "schema": {
@@ -396,6 +402,12 @@ const docTemplate = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "Invalid namespace",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
                     "404": {
                         "description": "Arrow not found",
                         "schema": {
@@ -447,6 +459,12 @@ const docTemplate = `{
                                     }
                                 }
                             ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid namespace",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
                         }
                     },
                     "404": {
@@ -553,6 +571,12 @@ const docTemplate = `{
                                     }
                                 }
                             ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid namespace",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
                         }
                     },
                     "404": {
@@ -761,6 +785,12 @@ const docTemplate = `{
                                     }
                                 }
                             ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid namespace",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
                         }
                     },
                     "404": {
@@ -2063,6 +2093,44 @@ const docTemplate = `{
                 }
             }
         },
+        "/system/platform": {
+            "get": {
+                "description": "Names the machine this daemon runs on as os/architecture, the same names a manifest's targets and compatible_os use.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "system"
+                ],
+                "summary": "Read the daemon's platform",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/libs.QueryResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/platform.DTO"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/system/shutdown": {
             "post": {
                 "description": "Asks the daemon to leave through its graceful shutdown sequence, the same one a SIGTERM takes it through, and answers before it is gone with the process to wait for: its pid, executable and arguments. A caller that wants to replace the daemon waits for that pid and the socket to disappear, then starts the same command again.\n\nMeant for a local caller (quiver self-update). Over tcp:// it needs a bearer token like every other route.",
@@ -2163,6 +2231,20 @@ const docTemplate = `{
         }
     },
     "definitions": {
+        "assessment.Assessment": {
+            "type": "object",
+            "properties": {
+                "confidence": {
+                    "type": "string"
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "config.API": {
             "type": "object",
             "properties": {
@@ -2171,32 +2253,17 @@ const docTemplate = `{
                 }
             }
         },
-        "config.ArrowAutoRetry": {
-            "type": "object",
-            "properties": {
-                "enabled": {
-                    "type": "boolean"
-                },
-                "retries": {
-                    "type": "integer",
-                    "minimum": 0
-                }
-            }
-        },
         "config.Arrows": {
             "type": "object",
             "properties": {
-                "app_watch_interval": {
-                    "type": "string"
-                },
-                "auto_retry": {
-                    "$ref": "#/definitions/config.ArrowAutoRetry"
-                },
                 "extract_max_bytes": {
                     "type": "integer",
                     "minimum": 1
                 },
                 "self_update_channel": {
+                    "type": "string"
+                },
+                "star_ttl": {
                     "type": "string"
                 },
                 "version_check_interval": {
@@ -2387,8 +2454,20 @@ const docTemplate = `{
                 "confidence": {
                     "type": "string"
                 },
+                "general_warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "name": {
                     "type": "string"
+                },
+                "platforms": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/assessment.Assessment"
+                    }
                 },
                 "warnings": {
                     "type": "array",
@@ -2551,9 +2630,6 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "path": {
-                    "type": "string"
-                },
-                "process": {
                     "type": "string"
                 }
             }
@@ -2790,14 +2866,12 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "outdated": {
-                    "description": "Outdated is true exactly when Available is set.",
                     "type": "boolean"
                 },
                 "resolved_ref": {
                     "type": "string"
                 },
                 "selector_kind": {
-                    "description": "SelectorKind is one of \"pin\", \"channel\", \"constraint\" or \"commit\".",
                     "type": "string",
                     "enum": [
                         "pin",
@@ -2805,6 +2879,9 @@ const docTemplate = `{
                         "constraint",
                         "commit"
                     ]
+                },
+                "stars": {
+                    "type": "integer"
                 },
                 "state": {
                     "type": "string"
@@ -2823,10 +2900,19 @@ const docTemplate = `{
         "dto.ArrowListItemDTO": {
             "type": "object",
             "properties": {
+                "compatible_os": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "confidence": {
                     "type": "string"
                 },
                 "description": {
+                    "type": "string"
+                },
+                "host_confidence": {
                     "type": "string"
                 },
                 "media": {
@@ -2840,6 +2926,9 @@ const docTemplate = `{
                 },
                 "origin": {
                     "type": "string"
+                },
+                "stars": {
+                    "type": "integer"
                 },
                 "tags": {
                     "type": "array",
@@ -2910,18 +2999,12 @@ const docTemplate = `{
                 "last_return": {
                     "$ref": "#/definitions/dto.ReturnDTO"
                 },
-                "last_side_return": {
-                    "$ref": "#/definitions/dto.ReturnDTO"
-                },
                 "namespace": {
                     "type": "string"
                 },
                 "settling": {
                     "description": "Settling is true while an update has not committed yet, including the\nmoment after its steps ended and before its row advanced. Only REST\nreads set it; streamed runtime events omit it.",
                     "type": "boolean"
-                },
-                "side_run": {
-                    "$ref": "#/definitions/dto.RunRecordDTO"
                 },
                 "state": {
                     "type": "string"
@@ -2976,7 +3059,13 @@ const docTemplate = `{
         "dto.CollectionArrowDTO": {
             "type": "object",
             "properties": {
+                "confidence": {
+                    "type": "string"
+                },
                 "description": {
+                    "type": "string"
+                },
+                "host_confidence": {
                     "type": "string"
                 },
                 "media": {
@@ -2986,6 +3075,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "namespace": {
+                    "type": "string"
+                },
+                "origin": {
                     "type": "string"
                 },
                 "resolved": {
@@ -3323,8 +3415,20 @@ const docTemplate = `{
                 "confidence": {
                     "type": "string"
                 },
+                "general_warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "generator": {
                     "type": "string"
+                },
+                "platforms": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/platform.InferenceDTO"
+                    }
                 },
                 "warnings": {
                     "type": "array",
@@ -3443,7 +3547,8 @@ const docTemplate = `{
                     "enum": [
                         "success",
                         "failed",
-                        "cancelled"
+                        "cancelled",
+                        "unknown"
                     ]
                 },
                 "steps": {
@@ -3490,7 +3595,6 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "compatible_os": {
-                    "description": "CompatibleOS is a denormalised projection of the last compile and is\nadvisory: install-time re-resolution is authoritative.",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -3502,21 +3606,17 @@ const docTemplate = `{
                 "description": {
                     "type": "string"
                 },
+                "host_confidence": {
+                    "type": "string"
+                },
                 "installed": {
-                    "description": "Installed says the catalog holds the arrow, which is the only thing that\nseparates what you have from what you could have. It is narrower than\nKnown and never follows from it: an arrow can be on this machine because\na search once cached its manifest, which installs nothing.",
                     "type": "boolean"
                 },
                 "known": {
-                    "description": "Known says the arrow is already on this machine by either route — the\ncatalog holds it, or the vault index cached its manifest. Every GET\n/v0/search result is known by construction. A client merging streamed\nresults over an already-rendered list must keep its own row when this is\ntrue, or it will overwrite a correct provenance with a less specific one.",
                     "type": "boolean"
                 },
                 "media": {
-                    "description": "Media is the icon/banner pair declared by the manifest.",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/domain.ArrowMedia"
-                        }
-                    ]
+                    "$ref": "#/definitions/domain.ArrowMedia"
                 },
                 "name": {
                     "type": "string"
@@ -3528,7 +3628,6 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "provenance": {
-                    "description": "Provenance is empty when the server cannot say: a streamed result the\ncatalog already holds is known to be yours, but discovery does not know\nwhich provenance your catalog recorded for it.",
                     "type": "string"
                 },
                 "source": {
@@ -3544,7 +3643,6 @@ const docTemplate = `{
                     }
                 },
                 "versions": {
-                    "description": "Versions are the refs known locally, not every ref that exists upstream.",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -3724,6 +3822,13 @@ const docTemplate = `{
         "libs.ErrResponse": {
             "type": "object",
             "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "detail": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
                 "error": {
                     "type": "string"
                 },
@@ -3796,6 +3901,28 @@ const docTemplate = `{
                 "ProtocolUDP",
                 "ProtocolTCPUDP"
             ]
+        },
+        "platform.DTO": {
+            "type": "object",
+            "properties": {
+                "platform": {
+                    "type": "string"
+                }
+            }
+        },
+        "platform.InferenceDTO": {
+            "type": "object",
+            "properties": {
+                "confidence": {
+                    "type": "string"
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
         },
         "usecases.Config": {
             "type": "object",

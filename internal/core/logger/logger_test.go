@@ -1,6 +1,7 @@
 package logger_test
 
 import (
+	"bufio"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
 	"github.com/rabbytesoftware/quiver.core/internal/core/logger"
 	"github.com/rabbytesoftware/quiver.core/internal/core/logring"
+	"github.com/rabbytesoftware/quiver.core/internal/core/metadata"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 )
 
@@ -123,4 +125,57 @@ func TestInit_Wrap_DecoratesTheDefaultHandler(
 	defer stream.Close()
 	require.NoError(t, shutdown())
 	assert.Equal(t, "captured", stream.Replay()[0].Msg)
+}
+
+func TestInitAt_LogsGoOnWhereSomebodyTakesThem(
+	t *testing.T,
+) {
+	t.Run("in the file when nobody reads stdout", func(
+		t *testing.T,
+	) {
+		home := t.TempDir()
+		reader := stdoutPipe(t)
+		require.NoError(t, reader.Close())
+		shutdown := logger.InitAt(home, config.Logger{Enabled: true, Level: "info"})
+
+		slog.Info("still here")
+
+		require.NoError(t, shutdown())
+		written, err := os.ReadFile(filepath.Join(metadata.GetLogsPathAt(home), "Quiver.log"))
+		require.NoError(t, err)
+		assert.Contains(t, string(written), "still here")
+	})
+	t.Run("on stdout when the file can't be written", func(
+		t *testing.T,
+	) {
+		home := t.TempDir()
+		reader := stdoutPipe(t)
+		require.NoError(t, os.MkdirAll(filepath.Join(metadata.GetLogsPathAt(home), "Quiver.log"), 0o750))
+		shutdown := logger.InitAt(home, config.Logger{Enabled: true, Level: "info"})
+
+		slog.Info("still here")
+
+		_ = shutdown()
+		line, err := bufio.NewReader(reader).ReadString('\n')
+		require.NoError(t, err)
+		assert.Contains(t, line, "still here")
+	})
+}
+
+func stdoutPipe(
+	t *testing.T,
+) *os.File {
+	t.Helper()
+	reader, writer, err := os.Pipe()
+	require.NoError(t, err)
+	stdout := os.Stdout
+	previous := slog.Default()
+	os.Stdout = writer
+	t.Cleanup(func() {
+		os.Stdout = stdout
+		slog.SetDefault(previous)
+		_ = writer.Close()
+		_ = reader.Close()
+	})
+	return reader
 }

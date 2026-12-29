@@ -7,33 +7,14 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
-// Wizard is a test double for wizard.Wizard.
 type Wizard struct {
-	StartFn    func(ctx context.Context, req wizard.RunRequest) wizard.Execution
-	ProbeFn    func(ctx context.Context, req wizard.RunRequest) error
-	ShutdownFn func(ctx context.Context) error
-	IsTakenFn  func(
-		pid int,
-	) bool
+	StartFn      func(ctx context.Context, req wizard.RunRequest) wizard.Execution
+	ResumeFn     func(ctx context.Context, req wizard.RunRequest) wizard.Execution
+	ProbeFn      func(ctx context.Context, req wizard.RunRequest) error
+	ShutdownFn   func(ctx context.Context) error
 	PathStatusFn func(ctx context.Context) (wizard.PathStatus, error)
 	SetupPathFn  func(ctx context.Context) (wizard.PathStatus, error)
-	LivingFn     func(
-		process domainRuntime.Process,
-	) *domainRuntime.Process
-	AttachFn func(
-		ctx context.Context,
-		process domainRuntime.Process,
-	) wizard.Execution
-	DetectFn func(
-		ctx context.Context,
-		requests []wizard.DetectRequest,
-	) ([]wizard.Detection, error)
-	EndProcessFn func(
-		ctx context.Context,
-		process domainRuntime.Process,
-	) error
-	// BlockStart, when non-nil, blocks Start until the channel is closed.
-	BlockStart chan struct{}
+	BlockStart   chan struct{}
 }
 
 func (m *Wizard) Start(
@@ -47,6 +28,16 @@ func (m *Wizard) Start(
 		return m.StartFn(ctx, req)
 	}
 	return NewDoneExecution(domainRuntime.ExecutionOutcomeSuccess)
+}
+
+func (m *Wizard) Resume(
+	ctx context.Context,
+	req wizard.RunRequest,
+) wizard.Execution {
+	if m.ResumeFn != nil {
+		return m.ResumeFn(ctx, req)
+	}
+	return NewDoneExecution(domainRuntime.ExecutionOutcomeUnknown)
 }
 
 // Probe reports a successful detection unless ProbeFn says otherwise, matching
@@ -64,54 +55,6 @@ func (m *Wizard) Probe(
 func (m *Wizard) Shutdown(ctx context.Context) error {
 	if m.ShutdownFn != nil {
 		return m.ShutdownFn(ctx)
-	}
-	return nil
-}
-
-func (m *Wizard) IsTaken(
-	pid int,
-) bool {
-	if m.IsTakenFn != nil {
-		return m.IsTakenFn(pid)
-	}
-	return false
-}
-
-func (m *Wizard) Living(
-	process domainRuntime.Process,
-) *domainRuntime.Process {
-	if m.LivingFn != nil {
-		return m.LivingFn(process)
-	}
-	return nil
-}
-
-func (m *Wizard) Attach(
-	ctx context.Context,
-	process domainRuntime.Process,
-) wizard.Execution {
-	if m.AttachFn != nil {
-		return m.AttachFn(ctx, process)
-	}
-	return NewDoneExecution(domainRuntime.ExecutionOutcomeUnknown)
-}
-
-func (m *Wizard) Detect(
-	ctx context.Context,
-	requests []wizard.DetectRequest,
-) ([]wizard.Detection, error) {
-	if m.DetectFn != nil {
-		return m.DetectFn(ctx, requests)
-	}
-	return nil, nil
-}
-
-func (m *Wizard) EndProcess(
-	ctx context.Context,
-	process domainRuntime.Process,
-) error {
-	if m.EndProcessFn != nil {
-		return m.EndProcessFn(ctx, process)
 	}
 	return nil
 }
@@ -158,7 +101,3 @@ func NewDoneExecution(
 func (e *doneExecution) Events() <-chan wizard.Event             { return e.events }
 func (e *doneExecution) Done() <-chan struct{}                   { return e.done }
 func (e *doneExecution) Outcome() domainRuntime.ExecutionOutcome { return e.outcome }
-
-func (e *doneExecution) Left() *domainRuntime.Process {
-	return nil
-}

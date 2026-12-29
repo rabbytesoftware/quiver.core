@@ -15,9 +15,7 @@ import (
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
-func runningWithSurface(
-	t *testing.T,
-) (asynx.Asynx[domainRuntime.ArrowRuntime], domain.Namespace) {
+func runningWithSurface(t *testing.T) (asynx.Asynx[domainRuntime.ArrowRuntime], domain.Namespace) {
 	t.Helper()
 	ax := buildAsynx(t)
 	ns := testNs()
@@ -30,7 +28,7 @@ func runningWithSurface(
 		Steps:       domainStep.StepList{domainStep.NewRunStep("s", "echo hi", false, "", true)},
 	})
 	require.NoError(t, err)
-	_, err = ax.Send(context.Background(), commands.RecordPID{Namespace: ns, ExecutionID: "e1", Process: started(42)})
+	_, err = ax.Send(context.Background(), commands.RecordPID{Namespace: ns, ExecutionID: "e1", PID: 42})
 	require.NoError(t, err)
 	_, err = ax.Send(context.Background(), commands.SetSurface{
 		Namespace:   ns,
@@ -69,11 +67,9 @@ func TestSetSurface_RejectsSupersededExecution(t *testing.T) {
 	assert.ErrorIs(t, err, apperrors.ErrExecutionSuperseded)
 }
 
-func TestSurface_SurvivesRecordPID(
-	t *testing.T,
-) {
+func TestSurface_SurvivesRecordPID(t *testing.T) {
 	ax, ns := runningWithSurface(t)
-	_, err := ax.Send(context.Background(), commands.RecordPID{Namespace: ns, ExecutionID: "e1", Process: started(7)})
+	_, err := ax.Send(context.Background(), commands.RecordPID{Namespace: ns, ExecutionID: "e1", PID: 7})
 	require.NoError(t, err)
 
 	got, err := ax.Get(context.Background(), ns.String())
@@ -138,29 +134,39 @@ func TestSurface_DroppedByRecordDetached(t *testing.T) {
 	assert.Nil(t, got.Execution)
 }
 
-func TestSetSurface_WithARunBeside_CarriesItAndTheProcess(
-	t *testing.T,
-) {
-	row := surfaceRowWithARunBeside()
+func TestClearSurface_RemovesSurfaceAndKeepsRest(t *testing.T) {
+	ax, ns := runningWithSurface(t)
+	_, err := ax.Send(context.Background(), commands.ClearSurface{Namespace: ns, ExecutionID: "e1"})
+	require.NoError(t, err)
 
-	got := commands.SetSurface{Namespace: row.Ref, ExecutionID: "main", Surface: domainRuntime.Surface{Mode: "bridge"}}.EmitEvent(&row)
-
-	want := row
-	execution := *row.Execution
-	execution.Surface = &domainRuntime.Surface{Mode: "bridge"}
-	want.Execution = &execution
-	assert.Equal(t, want, got)
+	got, err := ax.Get(context.Background(), ns.String())
+	require.NoError(t, err)
+	assert.Equal(t, domain.ArrowStateRunning, got.State)
+	assert.Equal(t, 42, got.Execution.PID)
+	assert.Nil(t, got.Execution.Surface)
 }
 
-func surfaceRowWithARunBeside() domainRuntime.ArrowRuntime {
-	process := started(4821)
-	side := started(50)
-	return domainRuntime.ArrowRuntime{
-		Ref:            testNs(),
-		State:          domain.ArrowStateRunning,
-		Execution:      &domainRuntime.Execution{ID: "main", Method: domain.MethodExecute, Family: process.Family},
-		SideRun:        &domainRuntime.Execution{ID: "side", Method: "backup", Family: side.Family},
-		LastSideReturn: &domainRuntime.Return{ExecutionID: "side-before", Method: "backup"},
-		Process:        &process,
-	}
+func TestClearSurface_DoesNotMutatePrevious(t *testing.T) {
+	cur := &domainRuntime.ArrowRuntime{Execution: &domainRuntime.Execution{ID: "e1", Surface: &domainRuntime.Surface{Path: "/"}}}
+	next := commands.ClearSurface{ExecutionID: "e1"}.EmitEvent(cur)
+	assert.NotNil(t, cur.Execution.Surface)
+	assert.Nil(t, next.Execution.Surface)
+}
+
+func TestClearSurface_RejectsSupersededExecution(t *testing.T) {
+	ax, ns := runningWithSurface(t)
+	_, err := ax.Send(context.Background(), commands.ClearSurface{Namespace: ns, ExecutionID: "other"})
+	require.Error(t, err)
+	assert.ErrorIs(t, err, apperrors.ErrExecutionSuperseded)
+
+	got, err := ax.Get(context.Background(), ns.String())
+	require.NoError(t, err)
+	assert.NotNil(t, got.Execution.Surface)
+}
+
+func TestClearSurface_NamesItsEvent(t *testing.T) {
+	ns := testNs()
+	cmd := commands.ClearSurface{Namespace: ns}
+	assert.Equal(t, "runtime.surface_cleared."+ns.String(), cmd.EventName())
+	assert.Equal(t, ns.String(), cmd.AggregateID())
 }

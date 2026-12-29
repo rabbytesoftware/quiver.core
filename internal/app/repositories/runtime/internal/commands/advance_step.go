@@ -7,7 +7,6 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
 type AdvanceStep struct {
@@ -36,31 +35,30 @@ func (c AdvanceStep) ShouldSnapshot() bool {
 }
 
 func (c AdvanceStep) Validate(current *domainRuntime.ArrowRuntime) error {
-	if err := requireRun("advance step", current, c.ExecutionID); err != nil {
+	if err := requireCurrentExecution("advance step", current, c.ExecutionID); err != nil {
 		return err
 	}
-	if c.StepIndex < 0 || c.StepIndex >= len(current.Run(c.ExecutionID).Steps) {
+	if c.StepIndex < 0 || c.StepIndex >= len(current.Execution.Steps) {
 		return fmt.Errorf("advance step: %w", asynxModels.ErrValidation)
 	}
 	return nil
 }
 
 func (c AdvanceStep) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	run := *current.Run(c.ExecutionID)
-	run.Steps = stepChange{
-		Status: c.ToStatus,
-		Error:  c.Error,
-		Note:   c.Note,
-	}.at(run.Steps, c.StepIndex)
-	if !c.endsProgram(run.Steps[c.StepIndex].Step) {
-		return withRun(current, run)
-	}
-	return withoutProgram(current, run)
-}
+	steps := make([]domainRuntime.StepProgress, len(current.Execution.Steps))
+	copy(steps, current.Execution.Steps)
+	steps[c.StepIndex].Status = c.ToStatus
+	steps[c.StepIndex].Error = c.Error
+	steps[c.StepIndex].Note = c.Note
 
-func (c AdvanceStep) endsProgram(
-	step domainStep.Step,
-) bool {
-	hasEnded := c.ToStatus == domainRuntime.StepStatusCompleted || c.ToStatus == domainRuntime.StepStatusFailed
-	return hasEnded && step != nil && step.Type() == domainStep.StepTypeRun
+	updatedRun := *current.Execution
+	updatedRun.Steps = steps
+
+	return domainRuntime.ArrowRuntime{
+		Ref:            current.Ref,
+		State:          current.State,
+		Execution:      &updatedRun,
+		LastReturn:     current.LastReturn,
+		PendingDepSync: current.PendingDepSync,
+	}
 }

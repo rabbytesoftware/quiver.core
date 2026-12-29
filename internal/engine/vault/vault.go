@@ -34,11 +34,6 @@ type Vault interface {
 		ns domain.Namespace,
 	) (string, error)
 
-	FindWorkDir(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (string, error)
-
 	// PutArrow also creates the namespace workdir as a side effect.
 	PutArrow(
 		ctx context.Context,
@@ -99,6 +94,11 @@ type Vault interface {
 		ctx context.Context,
 		q IndexQuery,
 	) ([]IndexRow, error)
+
+	FindStars(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*int, error)
 
 	// ForgetArrow drops every indexed ref under a namespace. The cached
 	// manifest files are left alone.

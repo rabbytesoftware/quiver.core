@@ -25,7 +25,7 @@ func hostedAsynx(t *testing.T, dir string) bind.Bound[domain.Collection] {
 	require.NoError(t, err)
 	ax, err := bind.Build(asynx.New[domain.Collection]().
 		WithEventStore(es).WithSnapshotStore(ss).
-		WithShardingOpts(asynx.ShardingOpts{Shards: 2, QueueDepth: 100}), es)
+		WithShardingOpts(asynx.ShardingOpts{Shards: 2, QueueDepth: 100}), es, ss)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		_ = ax.Shutdown(context.Background())

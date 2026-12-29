@@ -97,9 +97,6 @@ func (u *updater) Reset(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	if err := u.runtime.RequireFree(ctx, ns); err != nil {
-		return fmt.Errorf("reset: %w", err)
-	}
 	if err := u.runtime.Forget(ctx, ns); err != nil {
 		return fmt.Errorf("reset: %w", err)
 	}
@@ -130,9 +127,6 @@ func (u *updater) executeUpdate(
 		return false, fmt.Errorf("update: previous update of %s not settled: %w", ns, apperrors.ErrStateViolation)
 	}
 
-	if err := u.runtime.RequireFree(ctx, ns); err != nil {
-		return false, fmt.Errorf("update: %w", err)
-	}
 	state, err := u.runtime.GetState(ctx, ns)
 	if err != nil {
 		return false, fmt.Errorf("execute: get state: %w", err)

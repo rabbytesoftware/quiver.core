@@ -23,20 +23,13 @@ func superviseExecution(
 	w wizardPkg.Wizard,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 ) {
-	d := drain{
-		axRuntime:   axRuntime,
-		hooks:       hooks,
-		ns:          req.Namespace,
-		executionID: executionID,
-		method:      req.Method,
-		attacher:    w,
-	}
-	d.events(ctx, exec)
-	if retried, ok := retryOnChecksumMismatch(ctx, exec, d.report, req, executionID, hooks, w, axRuntime); ok {
+	ns := req.Namespace.String()
+	report := drainEvents(ctx, exec, ns, executionID, hooks, axRuntime)
+	if retried, ok := retryOnChecksumMismatch(ctx, exec, report, req, executionID, hooks, w, axRuntime); ok {
 		exec = retried
-		d.events(ctx, exec)
+		report = drainEvents(ctx, exec, ns, executionID, hooks, axRuntime)
 	}
-	d.finish(ctx, exec)
+	finishExecution(ctx, exec, report, ns, executionID, req.Method, hooks, axRuntime)
 }
 
 func retryOnChecksumMismatch(
@@ -107,7 +100,7 @@ func restart(
 	executionID string,
 	steps []domainStep.Step,
 ) bool {
-	err := SendRetryingConflicts(ctx, axRuntime, runtimecmds.RestartExecution{
+	err := sendRetryingConflicts(ctx, axRuntime, runtimecmds.RestartExecution{
 		Namespace:   ns,
 		ExecutionID: executionID,
 		Steps:       steps,

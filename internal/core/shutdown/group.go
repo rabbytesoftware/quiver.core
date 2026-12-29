@@ -3,17 +3,10 @@ package shutdown
 import (
 	"context"
 	"sync"
-	"time"
 )
 
 type Group interface {
 	Go(
-		ctx context.Context,
-		run func(
-			ctx context.Context,
-		),
-	) bool
-	Linger(
 		ctx context.Context,
 		run func(
 			ctx context.Context,
@@ -29,7 +22,6 @@ type group struct {
 	stopped bool
 	end     sync.Once
 	ending  chan struct{}
-	half    time.Duration
 	running sync.WaitGroup
 }
 
@@ -43,37 +35,15 @@ func (g *group) Go(
 		ctx context.Context,
 	),
 ) bool {
-	return g.start(ctx, run, g.cancelAtStop)
-}
-
-func (g *group) Linger(
-	ctx context.Context,
-	run func(
-		ctx context.Context,
-	),
-) bool {
-	return g.start(ctx, run, g.cancelHalfway)
-}
-
-func (g *group) start(
-	ctx context.Context,
-	run func(
-		ctx context.Context,
-	),
-	watch func(
-		run context.Context,
-		cancel context.CancelCauseFunc,
-	),
-) bool {
 	if !g.admit() {
 		return false
 	}
 
-	runCtx, cancel := context.WithCancelCause(ctx)
-	go watch(runCtx, cancel)
+	runCtx, cancel := context.WithCancel(ctx)
+	go g.cancelAtStop(runCtx, cancel)
 	go func() {
 		defer g.running.Done()
-		defer cancel(nil)
+		defer cancel()
 		run(runCtx)
 	}()
 	return true
@@ -83,15 +53,8 @@ func (g *group) Stop(
 	ctx context.Context,
 ) error {
 	g.refuse()
-	g.end.Do(func() { g.finish(shareOf(ctx, 2)) })
+	g.end.Do(func() { close(g.ending) })
 	return g.untilEnded(ctx)
-}
-
-func (g *group) finish(
-	half time.Duration,
-) {
-	g.half = half
-	close(g.ending)
 }
 
 func (g *group) untilEnded(
@@ -113,32 +76,13 @@ func (g *group) untilEnded(
 
 func (g *group) cancelAtStop(
 	run context.Context,
-	cancel context.CancelCauseFunc,
+	cancel context.CancelFunc,
 ) {
 	select {
 	case <-g.ending:
-		cancel(ErrEnding)
+		cancel()
 	case <-run.Done():
 	}
-}
-
-func (g *group) cancelHalfway(
-	run context.Context,
-	cancel context.CancelCauseFunc,
-) {
-	defer cancel(ErrEnding)
-	select {
-	case <-run.Done():
-		return
-	case <-g.ending:
-	}
-	if g.half == unbounded {
-		<-run.Done()
-		return
-	}
-	half, end := context.WithTimeout(run, g.half)
-	defer end()
-	<-half.Done()
 }
 
 func (g *group) admit() bool {

@@ -8,7 +8,8 @@ import (
 type RecordPID struct {
 	Namespace   domain.Namespace
 	ExecutionID string
-	Process     domainRuntime.Process
+	PID         int
+	StartedAt   string
 }
 
 func (c RecordPID) AggregateID() string {
@@ -28,19 +29,22 @@ func (c RecordPID) ShouldSnapshot() bool {
 }
 
 func (c RecordPID) Validate(current *domainRuntime.ArrowRuntime) error {
-	return requireRun("record pid", current, c.ExecutionID)
+	return requireCurrentExecution("record pid", current, c.ExecutionID)
 }
 
 func (c RecordPID) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	run := *current.Run(c.ExecutionID)
-	run.Family = c.Process.Family
-
-	next := withRun(current, run)
-	isStopped := current.Execution.ID != run.ID
-	if isStopped || current.State == domain.ArrowStateRunning {
-		process := c.Process
-		process.HasInterface = process.HasInterface || run.HasInterface()
-		next.Process = &process
+	var exec *domainRuntime.Execution
+	if current.Execution != nil {
+		copy := *current.Execution
+		copy.PID = c.PID
+		copy.StartedAt = c.StartedAt
+		exec = &copy
 	}
-	return next
+	return domainRuntime.ArrowRuntime{
+		Ref:            current.Ref,
+		State:          current.State,
+		Execution:      exec,
+		LastReturn:     current.LastReturn,
+		PendingDepSync: current.PendingDepSync,
+	}
 }

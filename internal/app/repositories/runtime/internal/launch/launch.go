@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
+	"maps"
 	"strings"
 
 	"github.com/char2cs/asynx"
@@ -114,7 +114,7 @@ func (l *launch) BeginExecution(
 	if err != nil {
 		return fmt.Errorf("begin execution: %w", err)
 	}
-	run := runtimecmds.BeginExecution{
+	_, err = l.axRuntime.Send(ctx, runtimecmds.BeginExecution{
 		Namespace:   ns,
 		ExecutionID: uuid.NewString(),
 		Method:      method,
@@ -122,66 +122,8 @@ func (l *launch) BeginExecution(
 		Variables:   resolved.Variables,
 		AvailableIn: resolved.AvailableIn,
 		WorkDir:     resolved.WorkDir,
-	}
-	if l.goesBeside(ctx, ns, run.AvailableIn) {
-		return l.beginSide(ctx, run)
-	}
-	_, err = l.axRuntime.Send(ctx, run)
+	})
 	return l.answerSendError(ctx, ns, "begin execution", methodOp(method), err)
-}
-
-func (l *launch) goesBeside(
-	ctx context.Context,
-	ns domain.Namespace,
-	availableIn []domain.ArrowState,
-) bool {
-	if !slices.Contains(availableIn, domain.ArrowStateRunning) {
-		return false
-	}
-	rt, err := l.runtimeOf(ctx, ns)
-	return err == nil && rt != nil && rt.State == domain.ArrowStateRunning
-}
-
-func (l *launch) beginSide(
-	ctx context.Context,
-	run runtimecmds.BeginExecution,
-) error {
-	err := l.sendAgain(ctx, runtimecmds.BeginSide{
-		Namespace:   run.Namespace,
-		ExecutionID: run.ExecutionID,
-		Method:      run.Method,
-		Steps:       run.Steps,
-		Variables:   run.Variables,
-		WorkDir:     run.WorkDir,
-	})
-	return l.answerSendError(ctx, run.Namespace, "begin side", methodOp(run.Method), err)
-}
-
-func (l *launch) BeginStop(
-	ctx context.Context,
-	ns domain.Namespace,
-) error {
-	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodStop, nil)
-	if errors.Is(err, apperrors.ErrMethodNotFound) {
-		resolved, err = assembler.ResolvedExecution{}, nil
-	}
-	if err != nil {
-		return fmt.Errorf("begin stop: %w", err)
-	}
-	err = l.sendAgain(ctx, runtimecmds.BeginStop{
-		Namespace:   ns,
-		ExecutionID: uuid.NewString(),
-		Steps:       resolved.Steps,
-		Variables:   resolved.Variables,
-		WorkDir:     resolved.WorkDir,
-	})
-	if errors.Is(err, asynxModels.ErrValidation) {
-		return l.stateViolation(ctx, "stop", ns)
-	}
-	if errors.Is(err, asynxModels.ErrPipelineFailed) {
-		return apperrors.ErrStateViolation
-	}
-	return err
 }
 
 func (l *launch) sendAgain(
@@ -260,18 +202,14 @@ func (l *launch) Reassemble(
 	return resolved.Steps, nil
 }
 
-// answersOf keeps the values a run was given, dropping the ones Quiver
-// computed for it: a retry computes those again.
 func answersOf(
 	vars map[string]string,
 ) map[string]string {
 	answers := make(map[string]string, len(vars))
-	for name, value := range vars {
-		if domain.IsReservedVariable(name) || strings.Contains(name, domain.NamespaceSeparator) {
-			continue
-		}
-		answers[name] = value
-	}
+	maps.Copy(answers, vars)
+	maps.DeleteFunc(answers, func(name, _ string) bool {
+		return domain.IsReservedVariable(name) || strings.Contains(name, domain.NamespaceSeparator)
+	})
 	return answers
 }
 
@@ -284,9 +222,6 @@ func (l *launch) answerSendError(
 ) error {
 	if err == nil {
 		return nil
-	}
-	if errors.Is(err, apperrors.ErrMethodRunning) {
-		return fmt.Errorf("%s: %w", stage, err)
 	}
 	if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
 		return l.stateViolation(ctx, op, ns)
@@ -303,8 +238,9 @@ func (l *launch) stateViolation(
 	return apperrors.NewStateViolation(op, string(stateOf(rt)))
 }
 
-// methodOp turns a runtime method name into the verb shown to the user.
-func methodOp(method string) string {
+func methodOp(
+	method string,
+) string {
 	op := strings.TrimPrefix(method, "_")
 	if op == "execute" {
 		return "run"

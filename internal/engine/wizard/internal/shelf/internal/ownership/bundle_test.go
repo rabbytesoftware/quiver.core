@@ -105,39 +105,3 @@ func TestBundles_Enclosing(t *testing.T) {
 	tagger.ReadErr = errors.New("boom")
 	assert.Equal(t, Holder{}, b.Enclosing(filepath.Join(tagged, "Contents", "tool")))
 }
-
-func TestPlacedAs_IsWhereTheBundleStoodBeforeItWasSetAside(
-	t *testing.T,
-) {
-	folder := filepath.Join("Applications", "Old.app.quiver-old")
-	tests := map[string]struct {
-		bundle string
-		want   string
-		aside  bool
-	}{
-		"in its place":      {bundle: filepath.Join(folder, "Tool.app"), want: filepath.Join(folder, "Tool.app")},
-		"set aside":         {bundle: filepath.Join(folder, "Tool.app.quiver-old"), want: filepath.Join(folder, "Tool.app"), aside: true},
-		"the second one":    {bundle: filepath.Join(folder, "Tool.app.quiver-old2"), want: filepath.Join(folder, "Tool.app"), aside: true},
-		"about to come":     {bundle: filepath.Join(folder, "Tool.app.quiver-new"), want: filepath.Join(folder, "Tool.app.quiver-new")},
-		"a file, no bundle": {bundle: filepath.Join(folder, "tool.quiver-old"), want: filepath.Join(folder, "tool.quiver-old")},
-	}
-	for name, tc := range tests {
-		t.Run(name, func(
-			t *testing.T,
-		) {
-			assert.Equal(t, tc.want, PlacedAs(tc.bundle))
-			assert.Equal(t, tc.aside, IsBundleAside(filepath.Base(tc.bundle)))
-		})
-	}
-}
-
-func TestBundles_Owner_OfOneSetAside_IsWhoPlacedIt(
-	t *testing.T,
-) {
-	b := NewBundles(&mocks.Tagger{})
-	aside := filepath.Join(t.TempDir(), "Tool.app.quiver-old")
-	mocks.WriteBundle(t, aside, "v1")
-	require.NoError(t, b.Tag(aside, mocks.BareA, "/wd", "Tool.app"))
-
-	assert.Equal(t, Holder{Exists: true, Namespace: mocks.BareA, Target: "/wd"}, b.Owner(aside))
-}

@@ -33,12 +33,17 @@ func (c RestartExecution) Validate(current *domainRuntime.ArrowRuntime) error {
 }
 
 func (c RestartExecution) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	restarted := *current.Execution
-	restarted.Steps = initialSteps(c.Steps)
-	restarted.Surface = nil
-	restarted.Family = domainRuntime.Family{}
-
-	next := *current
-	next.Execution = &restarted
-	return next
+	return domainRuntime.ArrowRuntime{
+		Ref:   current.Ref,
+		State: current.State,
+		Execution: &domainRuntime.Execution{
+			ID:        current.Execution.ID,
+			Method:    current.Execution.Method,
+			Steps:     initialSteps(c.Steps),
+			Variables: current.Execution.Variables,
+			WorkDir:   current.Execution.WorkDir,
+		},
+		LastReturn:     current.LastReturn,
+		PendingDepSync: current.PendingDepSync,
+	}
 }

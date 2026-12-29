@@ -45,13 +45,11 @@ func TestHandler_Execute_AppImage(t *testing.T) {
 	assert.Equal(t, os.FileMode(0o755), info.Mode().Perm())
 }
 
-func TestHandler_Execute_ExpandsVariablesAndOverrides(
-	t *testing.T,
-) {
+func TestHandler_Execute_ExpandsVariablesAndOverrides(t *testing.T) {
 	workDir := t.TempDir()
 	mocks.WriteFile(t, filepath.Join(workDir, "dl", "tool"), []byte(mocks.ElfExecutable))
 
-	h := portable.NewHandler(mocks.TestMaxBytes, nobodyRuns)
+	h := portable.NewHandler(mocks.TestMaxBytes)
 	s := domainstep.NewPortableStep("portable", "missing", "${DIR}", "", true)
 	s.From.OSArch = map[string]string{"linux/amd64": "dl/tool"}
 	req := wizstep.Request{WorkDir: workDir, OSArch: "linux/amd64", Vars: map[string]string{"DIR": "bin"}}
@@ -141,29 +139,25 @@ func TestHandler_Execute_Failures(t *testing.T) {
 	}
 }
 
-func TestHandler_Execute_ExecutableTakesTheStepName(
-	t *testing.T,
-) {
+func TestHandler_Execute_ExecutableTakesTheStepName(t *testing.T) {
 	workDir := t.TempDir()
 	from := mocks.WriteFile(t, filepath.Join(workDir, ".tool.download"), []byte(mocks.ElfExecutable))
 	s := domainstep.NewPortableStep("portable", ".tool.download", "bin", "", true)
 	s.Name = "tool"
 
-	err := portable.NewHandler(mocks.TestMaxBytes, nobodyRuns).Execute(context.Background(), wizstep.Request{WorkDir: workDir}, s)
+	err := portable.NewHandler(mocks.TestMaxBytes).Execute(context.Background(), wizstep.Request{WorkDir: workDir}, s)
 
 	require.NoError(t, err)
 	assert.Equal(t, mocks.ElfExecutable, mocks.ReadString(t, filepath.Join(workDir, "bin", "tool")))
 	assert.NoFileExists(t, from)
 }
 
-func TestHandler_Execute_MaxBytesLimitsExecutable(
-	t *testing.T,
-) {
+func TestHandler_Execute_MaxBytesLimitsExecutable(t *testing.T) {
 	workDir := t.TempDir()
 	mocks.WriteFile(t, filepath.Join(workDir, "tool"), []byte(mocks.ElfExecutable))
 	s := domainstep.NewPortableStep("portable", "tool", "bin", "", true)
 
-	err := portable.NewHandler(1, nobodyRuns).Execute(context.Background(), wizstep.Request{WorkDir: workDir}, s)
+	err := portable.NewHandler(1).Execute(context.Background(), wizstep.Request{WorkDir: workDir}, s)
 
 	require.ErrorIs(t, err, unpack.ErrTooLarge)
 	assert.FileExists(t, filepath.Join(workDir, "tool"))

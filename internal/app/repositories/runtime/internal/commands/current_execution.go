@@ -9,16 +9,6 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-func requireAlone(
-	op string,
-	current *domainRuntime.ArrowRuntime,
-) error {
-	if current.SideRun != nil {
-		return fmt.Errorf("%s: %w: %w", op, apperrors.ErrMethodRunning, asynxModels.ErrValidation)
-	}
-	return nil
-}
-
 // requireCurrentExecution rejects progress reported for a run the arrow is no
 // longer performing. A nil execution means the run already ended; a different
 // id means a stop or an update took the arrow over, and the earlier run's
@@ -31,28 +21,11 @@ func requireCurrentExecution(
 	if current == nil || current.Ref == "" {
 		return fmt.Errorf("%s: %w", op, asynxModels.ErrValidation)
 	}
-	if current.Execution == nil || current.Execution.ID != executionID {
-		return superseded(op)
-	}
-	return nil
-}
-
-func requireRun(
-	op string,
-	current *domainRuntime.ArrowRuntime,
-	executionID string,
-) error {
-	if current == nil || current.Ref == "" {
+	if current.Execution == nil {
 		return fmt.Errorf("%s: %w", op, asynxModels.ErrValidation)
 	}
-	if current.Run(executionID) == nil {
-		return superseded(op)
+	if current.Execution.ID != executionID {
+		return fmt.Errorf("%s: %w: %w", op, apperrors.ErrExecutionSuperseded, asynxModels.ErrValidation)
 	}
 	return nil
-}
-
-func superseded(
-	op string,
-) error {
-	return fmt.Errorf("%s: %w: %w", op, apperrors.ErrExecutionSuperseded, asynxModels.ErrValidation)
 }
