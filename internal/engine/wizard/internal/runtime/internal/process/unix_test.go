@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 )
 
@@ -662,5 +663,16 @@ func TestUnixProcess_WithEnv(t *testing.T) {
 
 	if proc.Output() == "" {
 		t.Error("Output() should contain env var output")
+	}
+}
+
+func TestSignalPID_AProgramThatIsGone_SaysSo(
+	t *testing.T,
+) {
+	const pidOfNobody = 0x7FFFFFFC
+
+	err := signalPID(context.Background(), pidOfNobody, domainstep.SignalKindKill)
+	if !errors.Is(err, models.ErrProgramGone) {
+		t.Errorf("signalPID() error = %v, want ErrProgramGone", err)
 	}
 }

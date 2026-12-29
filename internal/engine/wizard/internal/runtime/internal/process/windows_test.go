@@ -4,6 +4,7 @@ package process
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 )
 
@@ -419,5 +421,16 @@ func TestIsAlive_FollowsTheProcess(t *testing.T) {
 	}
 	if isAlive(0) || isAlive(-1) {
 		t.Error("isAlive must refuse a non positive pid")
+	}
+}
+
+func TestSignalPID_AProgramThatIsGone_SaysSo(
+	t *testing.T,
+) {
+	const pidOfNobody = 0x7FFFFFFC
+
+	err := signalPID(context.Background(), pidOfNobody, domainstep.SignalKindKill)
+	if !errors.Is(err, models.ErrProgramGone) {
+		t.Errorf("signalPID() error = %v, want ErrProgramGone", err)
 	}
 }

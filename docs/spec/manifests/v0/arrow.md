@@ -1116,11 +1116,13 @@ workdir still installs, but nothing is recorded, so no desktop entry is derived 
 
 The `signal` value is an enum (`step.SignalKind`):
 
-| Value | Linux / macOS | Windows |
-|-------|---------------|---------|
-| `graceful` | `SIGTERM` | `Stop-Process` |
-| `kill` | `SIGKILL` | the program and everything it started is ended |
-| `interrupt` | `SIGINT` | `GenerateConsoleCtrlEvent` |
+| Value | Linux / macOS |
+|-------|---------------|
+| `graceful` | `SIGTERM` |
+| `kill` | `SIGKILL` |
+| `interrupt` | `SIGINT` |
+
+On Windows all three end the program and everything it started, at once.
 
 #### `dependencies` — synthetic, never written by hand
 

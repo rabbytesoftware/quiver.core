@@ -238,13 +238,23 @@ func signalPID(
 
 	switch sig {
 	case domainstep.SignalKindKill, domainstep.SignalKindGraceful, domainstep.SignalKindInterrupt:
-		if err := killTree(pid); err != nil {
-			return fmt.Errorf("signalPID %d: %w", pid, err)
-		}
-		return nil
+		return endTree(pid)
 	default:
 		return fmt.Errorf("unsupported signal: %s", sig)
 	}
+}
+
+func endTree(
+	pid int,
+) error {
+	err := killTree(pid)
+	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+		return fmt.Errorf("signalPID %d: %w: %w", pid, models.ErrProgramGone, err)
+	}
+	if err != nil {
+		return fmt.Errorf("signalPID %d: %w", pid, err)
+	}
+	return nil
 }
 
 func isProcessGone(err error) bool {
