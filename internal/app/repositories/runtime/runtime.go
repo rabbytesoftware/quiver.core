@@ -4,22 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
-	"github.com/google/uuid"
 
-	"github.com/rabbytesoftware/quiver.core/internal/app/bind"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/surface"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
@@ -171,10 +168,12 @@ type Runtime interface {
 }
 
 type runtimeRepository struct {
+	launch.Launch
+	runtimeinternal.Hooks
+
 	axRuntime             asynx.Asynx[domainRuntime.ArrowRuntime]
 	reconcileBadge        func(ctx context.Context, ns domain.Namespace) error
 	wizard                wizardPkg.Wizard
-	assembler             assembler.Assembler
 	hasDependents         HasDependentsFn
 	listArrows            ListArrowsFn
 	listRuntimeAggregates ListRuntimeAggregatesFn
@@ -202,16 +201,18 @@ func New(
 	listRuntimeAggregates ListRuntimeAggregatesFn,
 	refreshManifest RefreshManifestFn,
 ) (Runtime, error) {
+	planned := plannedAssembler{assembler.New(assembler.GetArrowFn(getArrow), assembler.GetArrowFn(getDepArrow), axRuntime, v, nb, surfaces, os), getArrow, os}
 	repo := &runtimeRepository{
+		Hooks:                 runtimeinternal.NewHooks(axRuntime),
 		axRuntime:             axRuntime,
 		wizard:                w,
-		assembler:             plannedAssembler{assembler.New(assembler.GetArrowFn(getArrow), assembler.GetArrowFn(getDepArrow), axRuntime, v, nb, surfaces, os), getArrow, os},
 		netbridge:             nb,
 		hasDependents:         hasDependents,
 		listArrows:            listArrows,
 		listRuntimeAggregates: listRuntimeAggregates,
 		reconcileBadge:        ReconcileVersionBadge(getArrow, axRuntime),
 	}
+	repo.Launch = launch.New(axRuntime, planned, repo.GetRuntime)
 	if surfaces != nil {
 		repo.closeSurface = surfaces.Cleanup
 	}
@@ -222,7 +223,7 @@ func New(
 		MarkLastUsed:          markLastUsed,
 		ReconcileVersionBadge: repo.reconcileBadge,
 		RefreshManifest:       refreshManifest,
-		Reassemble:            repo.reassemble,
+		Reassemble:            repo.Reassemble,
 	}
 
 	if err := runtimeinternal.RegisterReactions(
@@ -247,38 +248,6 @@ func withSurface(
 	}
 	hooks.CloseSurface = surfaces.Cleanup
 	return hooks
-}
-
-func (s *runtimeRepository) reassemble(
-	ctx context.Context,
-	ns domain.Namespace,
-	method string,
-	vars map[string]string,
-) ([]domainStep.Step, error) {
-	var opts []assembler.AssembleOption
-	if method == domain.MethodUpdate {
-		opts = append(opts, assembler.WithTargetRef(vars[domain.VarRef]))
-	}
-	resolved, err := s.assembler.Assemble(ctx, ns, method, answersOf(vars), opts...)
-	if err != nil {
-		return nil, fmt.Errorf("reassemble %s: %w", method, err)
-	}
-	return resolved.Steps, nil
-}
-
-// answersOf keeps the values a run was given, dropping the ones Quiver
-// computed for it: a retry computes those again.
-func answersOf(
-	vars map[string]string,
-) map[string]string {
-	answers := make(map[string]string, len(vars))
-	for name, value := range vars {
-		if domain.IsReservedVariable(name) || strings.Contains(name, domain.NamespaceSeparator) {
-			continue
-		}
-		answers[name] = value
-	}
-	return answers
 }
 
 // plannedAssembler hands every assembled run to wizard.Plan, which adds the
@@ -306,159 +275,6 @@ func (a plannedAssembler) Assemble(
 	}
 	resolved.Steps = wizardPkg.Plan(method, arrow, a.os, resolved.Steps)
 	return resolved, nil
-}
-
-// stateViolation builds an ErrStateViolation naming the operation and the
-// arrow's current state, so the user sees why a transition was rejected.
-func (s *runtimeRepository) stateViolation(ctx context.Context, op string, ns domain.Namespace) error {
-	state, _ := s.GetState(ctx, ns)
-	return apperrors.NewStateViolation(op, string(state))
-}
-
-// methodOp turns a runtime method name into the verb shown to the user.
-func methodOp(method string) string {
-	op := strings.TrimPrefix(method, "_")
-	if op == "execute" {
-		return "run"
-	}
-	return op
-}
-
-func (s *runtimeRepository) BeginInstall(
-	ctx context.Context,
-	ns domain.Namespace,
-	vars map[string]string,
-) error {
-	resolved, err := s.assembler.Assemble(ctx, ns, domain.MethodInstall, vars)
-	if err != nil {
-		return fmt.Errorf("begin install: %w", err)
-	}
-	_, err = s.axRuntime.Send(ctx, runtimecmds.BeginInstall{
-		Namespace:   ns,
-		ExecutionID: uuid.NewString(),
-		Steps:       resolved.Steps,
-		Variables:   resolved.Variables,
-		WorkDir:     resolved.WorkDir,
-	})
-	if err != nil {
-		if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
-			return s.stateViolation(ctx, "install", ns)
-		}
-		return fmt.Errorf("begin install: %w", err)
-	}
-	return nil
-}
-
-func (s *runtimeRepository) BeginExecution(
-	ctx context.Context,
-	ns domain.Namespace,
-	method string,
-	vars map[string]string,
-) error {
-	resolved, err := s.assembler.Assemble(ctx, ns, method, vars)
-	if err != nil {
-		return fmt.Errorf("begin execution: %w", err)
-	}
-	_, err = s.axRuntime.Send(ctx, runtimecmds.BeginExecution{
-		Namespace:   ns,
-		ExecutionID: uuid.NewString(),
-		Method:      method,
-		Steps:       resolved.Steps,
-		Variables:   resolved.Variables,
-		AvailableIn: resolved.AvailableIn,
-		WorkDir:     resolved.WorkDir,
-	})
-	if err != nil {
-		if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
-			return s.stateViolation(ctx, methodOp(method), ns)
-		}
-		return fmt.Errorf("begin execution: %w", err)
-	}
-	return nil
-}
-
-func (s *runtimeRepository) BeginStop(ctx context.Context, ns domain.Namespace) error {
-	resolved, err := s.assembler.Assemble(ctx, ns, domain.MethodStop, nil)
-	if err != nil {
-		if !errors.Is(err, apperrors.ErrMethodNotFound) {
-			return fmt.Errorf("begin stop: %w", err)
-		}
-		resolved = assembler.ResolvedExecution{}
-	}
-	cmd := runtimecmds.BeginStop{
-		Namespace:   ns,
-		ExecutionID: uuid.NewString(),
-		Steps:       resolved.Steps,
-		Variables:   resolved.Variables,
-		WorkDir:     resolved.WorkDir,
-	}
-	// Retry on ErrPipelineFailed: drainExecution goroutine may concurrently send
-	// AdvanceStep/RecordPID events, causing an OCC conflict. ErrValidation is never
-	// retried — it means the arrow is not in a stoppable state.
-	for range 5 {
-		_, err = s.axRuntime.Send(ctx, cmd)
-		if err == nil {
-			return nil
-		}
-		if errors.Is(err, asynxModels.ErrValidation) {
-			return s.stateViolation(ctx, "stop", ns)
-		}
-		if !errors.Is(err, asynxModels.ErrPipelineFailed) {
-			return err
-		}
-	}
-	return apperrors.ErrStateViolation
-}
-
-func (s *runtimeRepository) BeginUninstall(
-	ctx context.Context,
-	ns domain.Namespace,
-	vars map[string]string,
-) error {
-	resolved, err := s.assembler.Assemble(ctx, ns, domain.MethodUninstall, vars)
-	if err != nil {
-		return fmt.Errorf("begin uninstall: %w", err)
-	}
-	_, err = s.axRuntime.Send(ctx, runtimecmds.BeginUninstall{
-		Namespace:   ns,
-		ExecutionID: uuid.NewString(),
-		Steps:       resolved.Steps,
-		Variables:   resolved.Variables,
-		WorkDir:     resolved.WorkDir,
-	})
-	if err != nil {
-		if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
-			return s.stateViolation(ctx, "uninstall", ns)
-		}
-		return fmt.Errorf("begin uninstall: %w", err)
-	}
-	return nil
-}
-
-func (s *runtimeRepository) BeginUpdate(
-	ctx context.Context,
-	ns domain.Namespace,
-	vars map[string]string,
-	targetRef string,
-) error {
-	resolved, err := s.assembler.Assemble(ctx, ns, domain.MethodUpdate, vars, assembler.WithTargetRef(targetRef))
-	if err != nil {
-		return fmt.Errorf("begin update: %w", err)
-	}
-	_, err = s.axRuntime.Send(ctx, runtimecmds.BeginUpdate{
-		Namespace:   ns,
-		ExecutionID: uuid.NewString(),
-		Steps:       resolved.Steps,
-		Variables:   resolved.Variables,
-		WorkDir:     resolved.WorkDir,
-	})
-	if err != nil {
-		if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
-			return s.stateViolation(ctx, "update", ns)
-		}
-		return fmt.Errorf("begin update: %w", err)
-	}
-	return nil
 }
 
 func (s *runtimeRepository) RuntimeExists(
@@ -555,104 +371,6 @@ func (s *runtimeRepository) waitDrains(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-}
-
-func (s *runtimeRepository) OnRuntimeEnded(fn func(
-	ctx context.Context,
-	rt domainRuntime.ArrowRuntime,
-),
-) error {
-	_, err := s.axRuntime.Subscribe(asynx.Topic("runtime.ended.*"), func(
-		ctx context.Context,
-		evt asynxModels.Event[domainRuntime.ArrowRuntime],
-	) {
-		fn(ctx, evt.Aggregate)
-	})
-	return err
-}
-
-// OnRuntimeEndedDurable is OnRuntimeEnded for observers that only project the
-// event outward (the hub): delivered durably, so a restart replays what was
-// still unacknowledged. The update bracket's reaction uses OnRuntimeEnded
-// instead, because settling an update twice is not harmless.
-func (s *runtimeRepository) OnRuntimeEndedDurable(fn func(
-	ctx context.Context,
-	rt domainRuntime.ArrowRuntime,
-),
-) error {
-	return s.onDurable("runtime.ended.*", fn)
-}
-
-func (s *runtimeRepository) OnRuntimeBegun(fn func(
-	ctx context.Context,
-	rt domainRuntime.ArrowRuntime,
-),
-) error {
-	return s.onDurable("runtime.begun.*", fn)
-}
-
-func (s *runtimeRepository) OnRuntimeRecovered(fn func(
-	ctx context.Context,
-	rt domainRuntime.ArrowRuntime,
-),
-) error {
-	return s.onDurable("runtime.recovered.*", fn)
-}
-
-func (s *runtimeRepository) OnRuntimeDetached(fn func(
-	ctx context.Context,
-	rt domainRuntime.ArrowRuntime,
-),
-) error {
-	return s.onDurable("runtime.detached.*", fn)
-}
-
-func (s *runtimeRepository) OnRuntimePIDRecorded(fn func(
-	ctx context.Context,
-	rt domainRuntime.ArrowRuntime,
-),
-) error {
-	return s.onDurable("runtime.pid_recorded.*", fn)
-}
-
-func (s *runtimeRepository) OnRuntimeSurfaceSet(fn func(
-	ctx context.Context,
-	rt domainRuntime.ArrowRuntime,
-),
-) error {
-	return s.onDurable("runtime.surface_set.*", fn)
-}
-
-func (s *runtimeRepository) OnRuntimeOutdated(fn func(
-	ctx context.Context,
-	rt domainRuntime.ArrowRuntime,
-),
-) error {
-	return s.onDurable("runtime.outdated.*", fn)
-}
-
-func (s *runtimeRepository) OnRuntimeOutdatedCleared(fn func(
-	ctx context.Context,
-	rt domainRuntime.ArrowRuntime,
-),
-) error {
-	return s.onDurable("runtime.outdated_cleared.*", fn)
-}
-
-func (s *runtimeRepository) OnRuntimeStepAdvanced(fn func(
-	ctx context.Context,
-	rt domainRuntime.ArrowRuntime,
-),
-) error {
-	return s.onDurable("runtime.step_advanced.*", fn)
-}
-
-func (s *runtimeRepository) OnRuntimePreinstalled(fn func(
-	ctx context.Context,
-	rt domainRuntime.ArrowRuntime,
-),
-) error {
-	return s.onDurable("runtime.preinstalled.*", fn)
 }
 
 func (s *runtimeRepository) GetState(
@@ -769,20 +487,4 @@ func (s *runtimeRepository) Forget(ctx context.Context, ns domain.Namespace) err
 		return nil
 	}
 	return apperrors.FromForget(s.axRuntime.Forget(ctx, ns.String()))
-}
-
-func (s *runtimeRepository) onDurable(
-	topic string,
-	fn func(
-		ctx context.Context,
-		rt domainRuntime.ArrowRuntime,
-	),
-) error {
-	return bind.OnEvent(s.axRuntime, asynx.Topic(topic), func(
-		ctx context.Context,
-		evt asynxModels.Event[domainRuntime.ArrowRuntime],
-	) error {
-		fn(ctx, evt.Aggregate)
-		return nil
-	})
 }
