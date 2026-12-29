@@ -138,6 +138,7 @@ func mergeTargets(parent, child models.PrecompiledTarget) models.PrecompiledTarg
 		Exports:      mergeExports(parent.Exports, child.Exports),
 		Lifecycle:    mergeLifecycle(parent.Lifecycle, child.Lifecycle),
 		Methods:      mergeMethods(parent.Methods, child.Methods),
+		MethodOrder:  mergeMethodOrder(parent.MethodOrder, child.MethodOrder),
 		Expose:       mergeExpose(parent.Expose, child.Expose),
 	}
 }
@@ -261,6 +262,7 @@ func buildResolvedTarget(t models.PrecompiledTarget, os domain.OS) (domain.Targe
 		Exports:      exports,
 		Lifecycle:    lifecycle,
 		Methods:      methods,
+		MethodOrder:  t.MethodOrder,
 		Expose:       t.Expose,
 	}, nil
 }

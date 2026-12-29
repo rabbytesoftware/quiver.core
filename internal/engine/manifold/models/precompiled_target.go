@@ -16,5 +16,6 @@ type PrecompiledTarget struct {
 	Exports      map[string]step.Overrideable[string] `yaml:"exports"      json:"exports"`
 	Lifecycle    domain.TargetLifecycle               `yaml:"lifecycle"    json:"lifecycle"`
 	Methods      map[string]domain.Method             `yaml:"methods"      json:"methods"`
+	MethodOrder  []string                             `yaml:"method_order" json:"method_order"`
 	Expose       domain.Expose                        `yaml:"expose"       json:"expose"`
 }
