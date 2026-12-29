@@ -5,6 +5,8 @@ package wizard
 import (
 	"context"
 	"os"
+	"path/filepath"
+	"strconv"
 	"syscall"
 	"testing"
 
@@ -72,4 +74,78 @@ func TestWizard_Stop_OfAStrangerWithThePID_SignalsNothing(
 
 	assert.Equal(t, domainRuntime.ExecutionOutcomeFailed, rec.Outcome)
 	assert.NoError(t, syscall.Kill(-stranger.PID, 0))
+}
+
+func TestWizard_Stop_WhenTheProgramEnds_Succeeds(
+	t *testing.T,
+) {
+	w := newWizard(t)
+	run, program := startProgram(t, w, "sleep 300 & wait")
+
+	rec := collectEvents(w.Start(context.Background(), stopRequest(program, domainstep.SignalKindGraceful, "")))
+
+	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, rec.Outcome)
+	<-run.Done()
+}
+
+func TestWizard_Stop_AMemberOfTheGroupGoesOn_FailsAndCanBeRepeated(
+	t *testing.T,
+) {
+	w := newWizard(t)
+	begun := filepath.Join(t.TempDir(), "begun")
+	require.NoError(t, syscall.Mkfifo(begun, 0o600))
+	run, program := startProgram(t, w, "(trap '' TERM; echo ready > "+begun+"; exec sleep 300) & wait")
+	_, err := os.ReadFile(begun)
+	require.NoError(t, err)
+
+	stop := w.Start(context.Background(), stopRequest(program, domainstep.SignalKindGraceful, "1ms"))
+	still, reason := failedStop(t, stop)
+	assert.Contains(t, reason.Error(), strconv.Itoa(program.PID))
+	assert.Equal(t, domainRuntime.ExecutionOutcomeFailed, still.Outcome)
+
+	again := collectEvents(w.Start(context.Background(), stopRequest(program, domainstep.SignalKindKill, "")))
+	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, again.Outcome)
+	<-run.Done()
+	<-stop.Done()
+	assert.Equal(t, domainRuntime.ExecutionOutcomeUnknown, stop.Outcome())
+}
+
+func failedStop(
+	t *testing.T,
+	stop Execution,
+) (still Event, reason error) {
+	t.Helper()
+	for ev := range stop.Events() {
+		if ev.Kind == EventKindStepFailed {
+			reason = ev.Err
+		}
+		if ev.Kind == EventKindStillRunning {
+			return ev, reason
+		}
+	}
+	require.FailNow(t, "the stop never said that the program is still running")
+	return Event{}, nil
+}
+
+func TestWizard_Shutdown_DuringAStop_LeavesTheProgramRunning(
+	t *testing.T,
+) {
+	w := newWizard(t)
+	_, program := startProgram(t, w, "sleep 300")
+	req := stopRequest(program, domainstep.SignalKindGraceful, "")
+	req.Steps = []domainstep.Step{domainstep.NewRunStep("wait", "sleep 300", false, "", true)}
+	req.WorkDir = os.TempDir()
+	stop := w.Start(context.Background(), req)
+	for ev := range stop.Events() {
+		if ev.Kind == EventKindPID {
+			break
+		}
+	}
+
+	require.NoError(t, w.Shutdown(context.Background()))
+
+	still, _ := failedStop(t, stop)
+	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, still.Outcome)
+	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, stop.Outcome())
+	assert.NoError(t, syscall.Kill(-program.PID, 0))
 }

@@ -5,6 +5,7 @@ package process
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -49,4 +50,16 @@ func TestTake_NotOurProgram_IsRefused(
 			assert.ErrorIs(t, err, tc.want)
 		})
 	}
+}
+
+func TestTake_WithoutAnotherLimit_AStopHasThirtySeconds(
+	t *testing.T,
+) {
+	proc := startTestProcess(t, "sleep 300")
+	t.Cleanup(func() { _ = proc.Kill(context.Background()) })
+
+	program, err := Take(context.Background(), proc.PID(), proc.StartedAt())
+
+	require.NoError(t, err)
+	assert.Equal(t, 30*time.Second, program.(*trackedProgram).stopLimit)
 }

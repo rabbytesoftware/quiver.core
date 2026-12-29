@@ -27,6 +27,9 @@ func (h *handler) Execute(
 	req wizstep.Request,
 	s domainstep.SignalStep,
 ) error {
+	if req.Program == nil {
+		return ErrNoProcess
+	}
 	sig := s.Signal.Resolve(req.OSArch.String())
 
 	stepCtx := ctx
@@ -36,12 +39,9 @@ func (h *handler) Execute(
 		if err != nil {
 			return fmt.Errorf("invalid timeout %q: %w", ts, err)
 		}
+		req.Program.StopWithin(d)
 		stepCtx, cancel = context.WithTimeout(ctx, d)
 		defer cancel()
-	}
-
-	if req.Program == nil {
-		return ErrNoProcess
 	}
 
 	if err := req.Program.Signal(stepCtx, sig); err != nil {

@@ -10,6 +10,7 @@ const (
 	EventKindStepFailed    EventKind = "step.failed"
 	EventKindPID           EventKind = "pid"
 	EventKindEnded         EventKind = "ended"
+	EventKindStillRunning  EventKind = "still_running"
 	EventKindSurface       EventKind = "surface"
 	// EventKindSurfaceClosed says the run that opened the surface has ended.
 	EventKindSurfaceClosed EventKind = "surface.closed"

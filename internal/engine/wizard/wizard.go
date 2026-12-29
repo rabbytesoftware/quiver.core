@@ -52,6 +52,7 @@ const (
 	EventKindStepFailed    = models.EventKindStepFailed
 	EventKindPID           = models.EventKindPID
 	EventKindEnded         = models.EventKindEnded
+	EventKindStillRunning  = models.EventKindStillRunning
 	EventKindSurface       = models.EventKindSurface
 	EventKindSurfaceClosed = models.EventKindSurfaceClosed
 )
@@ -240,6 +241,18 @@ func (w *wizard) Start(
 	return exec
 }
 
+func followToEnd(
+	ctx context.Context,
+	ns domain.Namespace,
+	program wizrt.Program,
+) domainRuntime.ExecutionOutcome {
+	if err := program.AwaitEnd(ctx); err != nil {
+		slog.InfoContext(ctx, "wizard: program no longer followed", "ns", ns, "err", err)
+		return domainRuntime.ExecutionOutcomeCancelled
+	}
+	return domainRuntime.ExecutionOutcomeUnknown
+}
+
 // Probe runs req's steps as a yes/no question. A probe that has no workdir
 // yet (a preinstalled check, before anything exists for its namespace) runs
 // in a scratch directory of its own, never the daemon's working directory.
@@ -415,6 +428,19 @@ func (w *wizard) runSteps(
 	stepReq := stepRequest(req, exec.Emit)
 	stepReq.Program = w.programToStop(ctx, req)
 
+	outcome := w.runEachStep(ctx, req, stepReq, exec)
+	if stepReq.Program == nil {
+		return outcome
+	}
+	return w.settleStop(ctx, req, stepReq.Program, outcome, exec)
+}
+
+func (w *wizard) runEachStep(
+	ctx context.Context,
+	req RunRequest,
+	stepReq wizstep.Request,
+	exec *models.ExecutionImpl,
+) domainRuntime.ExecutionOutcome {
 	for i := 0; i < len(req.Steps); i++ {
 		if ctx.Err() != nil {
 			return domainRuntime.ExecutionOutcomeCancelled
@@ -451,6 +477,47 @@ func (w *wizard) runSteps(
 	}
 
 	return domainRuntime.ExecutionOutcomeSuccess
+}
+
+func (w *wizard) settleStop(
+	ctx context.Context,
+	req RunRequest,
+	program wizrt.Program,
+	outcome domainRuntime.ExecutionOutcome,
+	exec *models.ExecutionImpl,
+) domainRuntime.ExecutionOutcome {
+	if outcome == domainRuntime.ExecutionOutcomeSuccess {
+		outcome = w.awaitStop(ctx, req, program, exec)
+	}
+	alive, err := program.IsAlive(context.WithoutCancel(ctx))
+	hasEnded := err == nil && !alive
+	if outcome == domainRuntime.ExecutionOutcomeSuccess || hasEnded {
+		return outcome
+	}
+
+	exec.Deliver(Event{Kind: EventKindStillRunning, Outcome: outcome})
+	return followToEnd(ctx, req.Namespace, program)
+}
+
+func (w *wizard) awaitStop(
+	ctx context.Context,
+	req RunRequest,
+	program wizrt.Program,
+	exec *models.ExecutionImpl,
+) domainRuntime.ExecutionOutcome {
+	err := program.AwaitStop(ctx)
+	if err == nil {
+		return domainRuntime.ExecutionOutcomeSuccess
+	}
+	if ctx.Err() != nil {
+		return domainRuntime.ExecutionOutcomeCancelled
+	}
+
+	slog.WarnContext(ctx, "wizard: stop failed", "ns", req.Namespace, "err", err)
+	if len(req.Steps) > 0 {
+		exec.Emit(Event{Kind: EventKindStepFailed, StepIndex: len(req.Steps) - 1, Err: err})
+	}
+	return domainRuntime.ExecutionOutcomeFailed
 }
 
 func (w *wizard) programToStop(

@@ -5,15 +5,28 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 )
 
 type Program interface {
+	IsAlive(
+		ctx context.Context,
+	) (bool, error)
 	Signal(
 		ctx context.Context,
 		kind domainstep.SignalKind,
+	) error
+	StopWithin(
+		limit time.Duration,
+	)
+	AwaitStop(
+		ctx context.Context,
+	) error
+	AwaitEnd(
+		ctx context.Context,
 	) error
 }
 
@@ -27,8 +40,9 @@ func Take(
 	}
 
 	program := &trackedProgram{
-		pid:    pid,
-		starts: map[int]string{pid: startedAt},
+		pid:       pid,
+		starts:    map[int]string{pid: startedAt},
+		stopLimit: defaultStopLimit,
 	}
 	err := program.requireAlive(ctx)
 	if errors.Is(err, models.ErrProgramGone) {
