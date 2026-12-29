@@ -261,7 +261,7 @@ func (g *Guard) sweep(
 		return
 	}
 	g.swept[dir] = true
-	workfs.SweepAsides(dir, g.list, g.root.RemoveAll)
+	workfs.SweepAsides(dir, g.list, g.root.Remove)
 }
 
 func (g *Guard) list(

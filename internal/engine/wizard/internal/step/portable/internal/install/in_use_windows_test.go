@@ -3,6 +3,7 @@
 package install_test
 
 import (
+	"bufio"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,11 +30,15 @@ func startWaiting(
 	dir string,
 ) (stop func()) {
 	t.Helper()
-	command := exec.Command(program, "/C", "set /p line=")
+	command := exec.Command(program, "/C", "echo ready& set /p line=")
 	command.Dir = dir
 	input, err := command.StdinPipe()
 	require.NoError(t, err)
+	output, err := command.StdoutPipe()
+	require.NoError(t, err)
 	require.NoError(t, command.Start())
+	_, err = bufio.NewReader(output).ReadString('\n')
+	require.NoError(t, err)
 	stop = func() {
 		_ = input.Close()
 		_ = command.Wait()

@@ -25,14 +25,24 @@ type renameFn func(oldPath, newPath string) error
 // which a download never replaces.
 var ErrDestinationIsDirectory = errors.New("download: destination is a directory")
 
-// stagingPath names a file beside dst that no other fetch uses, so a
-// download is written, and verified, before it ever replaces dst.
-func stagingPath(dst string) (string, error) {
-	if info, err := os.Stat(dst); err == nil && info.IsDir() {
-		return "", fmt.Errorf("download: %s: %w", dst, ErrDestinationIsDirectory)
+func stagingPath(
+	dst string,
+) (string, error) {
+	if err := refuseDirectory(dst); err != nil {
+		return "", err
 	}
 	dir, base := filepath.Split(dst)
 	return filepath.Join(dir, "."+base+stagingMarker+randomSuffix()), nil
+}
+
+func refuseDirectory(
+	dst string,
+) error {
+	info, err := os.Stat(dst)
+	if err == nil && info.IsDir() {
+		return fmt.Errorf("download: %s: %w", dst, ErrDestinationIsDirectory)
+	}
+	return nil
 }
 
 func replaceFile(
@@ -42,6 +52,9 @@ func replaceFile(
 ) error {
 	if err := rename(staged, dst); err == nil {
 		return nil
+	}
+	if err := refuseDirectory(dst); err != nil {
+		return err
 	}
 	if err := workfs.Swap(staged, dst, workfs.AsideOf(dst), rename); err != nil {
 		return fmt.Errorf("download: replace %s: %w", dst, err)
@@ -70,7 +83,7 @@ const staleAge = 24 * time.Hour
 func sweepStale(
 	dst string,
 ) {
-	workfs.SweepAsides(filepath.Dir(dst), os.ReadDir, os.RemoveAll)
+	workfs.SweepAsides(filepath.Dir(dst), os.ReadDir, os.Remove)
 	sweepStaleWith(dst, os.Remove)
 }
 

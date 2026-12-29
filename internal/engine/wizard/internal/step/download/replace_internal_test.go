@@ -122,6 +122,21 @@ func TestSweepStale_RemovesOldLeftoversOfThisDestinationOnly(t *testing.T) {
 	}, left, "a concurrent fetch's fresh staging file is never swept")
 }
 
+func TestReplaceFile_ADirectoryThatAppearedMeanwhile_IsKept(
+	t *testing.T,
+) {
+	dir := t.TempDir()
+	dst, staged := filepath.Join(dir, "tool"), filepath.Join(dir, "staged")
+	require.NoError(t, os.WriteFile(staged, nil, 0o600))
+	own := filepath.Join(dst, "own")
+	require.NoError(t, os.MkdirAll(own, 0o750))
+
+	err := replaceFile(staged, dst, os.Rename)
+
+	require.ErrorIs(t, err, ErrDestinationIsDirectory)
+	assert.DirExists(t, own)
+}
+
 func TestSweepStale_RemovesWhatWasPutAside(
 	t *testing.T,
 ) {

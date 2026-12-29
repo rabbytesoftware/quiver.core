@@ -40,9 +40,6 @@ func Relocate(
 	return filepath.Join(to, rel)
 }
 
-// Swap moves staged into dest. A previous dest is only renamed to aside, never
-// deleted, so a failed move into place can put it back; the caller removes
-// aside once the swap succeeded.
 func Swap(
 	staged string,
 	dest string,
@@ -94,7 +91,7 @@ func Vacate(
 func SweepAsides(
 	dir string,
 	list func(dir string) ([]fs.DirEntry, error),
-	removeAll func(path string) error,
+	remove func(path string) error,
 ) {
 	entries, err := list(dir)
 	if err != nil {
@@ -102,7 +99,7 @@ func SweepAsides(
 	}
 	for _, entry := range entries {
 		if strings.HasPrefix(entry.Name(), ".") && strings.Contains(entry.Name(), asideMarker) {
-			_ = removeAll(filepath.Join(dir, entry.Name()))
+			_ = remove(filepath.Join(dir, entry.Name()))
 		}
 	}
 }

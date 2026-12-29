@@ -74,7 +74,7 @@ func (b *binary) Unpack(
 		return models.Result{Output: from}, chmodExecutable(out)
 	}
 
-	workfs.SweepAsides(target.Dir, os.ReadDir, os.RemoveAll)
+	workfs.SweepAsides(target.Dir, os.ReadDir, os.Remove)
 	if err := workfs.Vacate(out, b.remove, os.Rename); err != nil {
 		return models.Result{}, fmt.Errorf("unpack: %w", err)
 	}
