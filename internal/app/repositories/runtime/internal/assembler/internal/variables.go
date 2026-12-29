@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -14,6 +15,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainNetbridge "github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
@@ -46,10 +48,6 @@ func provisionSocket(ns domain.Namespace, surfaces SocketProvider) (string, erro
 	return socket, nil
 }
 
-// ResolveVariables builds the variable map for an execution using 6 priority
-// layers: built-ins -> dep built-ins + named exports -> version defaults ->
-// netbridge ports -> stored vars -> user vars. steps decides which declared
-// variables are required, by name, for this execution; see requireReferenced.
 func ResolveVariables( //nolint:gocyclo
 	ctx context.Context,
 	ns domain.Namespace,
@@ -64,7 +62,6 @@ func ResolveVariables( //nolint:gocyclo
 	userVars map[string]string,
 	steps []domainStep.Step,
 ) (map[string]string, error) {
-	// Layer 1: built-ins
 	vars, err := builtIns(ctx, ns, arrow, os, v)
 	if err != nil {
 		return nil, err
@@ -76,8 +73,6 @@ func ResolveVariables( //nolint:gocyclo
 		}
 		vars[domain.VarArrowUIListen] = socket
 	}
-
-	// Layer 2: dep built-ins and named exports
 	for _, edge := range append(target.Tools, target.Services...) {
 		depNs := edge.Namespace.BareNamespace()
 
@@ -100,15 +95,11 @@ func ResolveVariables( //nolint:gocyclo
 		if !ok {
 			continue
 		}
-
-		// INSTALL_PATH from vault
 		if v != nil {
 			if workdir, err := v.WorkDir(ctx, depArrow.Namespace); err == nil {
 				vars[depNs.String()+".INSTALL_PATH"] = workdir
 			}
 		}
-
-		// Named exports — anchor relative paths to dep's INSTALL_PATH
 		installPath := vars[depNs.String()+".INSTALL_PATH"]
 		for exportName, exportValue := range depTarget.Exports {
 			resolved := exportValue
@@ -118,67 +109,96 @@ func ResolveVariables( //nolint:gocyclo
 			vars[depNs.String()+"."+exportName] = resolved
 		}
 	}
-
-	// Layer 3: arrow defaults
 	for _, v := range arrow.Variables {
 		if v.Default != "" {
 			vars[v.Name] = v.Default
 		}
 	}
 
-	// A port the previous execution already ran with is the arrow's own for as
-	// long as its runtime lives: allocating another would leak the first and
-	// hand a method run beside a live server a port that server is not on.
-	var stored map[string]string
-	if runtime, err := axRuntime.Get(ctx, ns.String()); err == nil && runtime.LastReturn != nil {
-		stored = carryForward(arrow, runtime.LastReturn.Variables)
-	}
-
-	// Layer 4: netbridge ports
-	if err := allocatePorts(ctx, ns, arrow, nb, stored, vars); err != nil {
+	stored := rememberedVariables(ctx, ns, arrow, axRuntime)
+	applyAnswers(vars, stored, userVars)
+	unasked := portsToAsk(arrow, nb, stored, steps)
+	if err := requireReferenced(arrow, steps, vars, unasked); err != nil {
 		return nil, err
 	}
-
-	// Layer 5: stored vars from last return
-	maps.Copy(vars, stored)
-
-	// Layer 6: user vars (highest priority, built-ins excepted)
-	applyUserVars(vars, userVars)
-
-	if err := requireReferenced(arrow, steps, vars); err != nil {
+	if err := allocatePorts(ctx, ns, nb, unasked, vars); err != nil {
 		return nil, err
 	}
-
+	applyAnswers(vars, stored, userVars)
+	if err := requireReferenced(arrow, steps, vars, nil); err != nil {
+		return nil, err
+	}
 	return vars, nil
 }
 
-// allocatePorts asks Netbridge for every declared port the arrow does not hold
-// yet and binds each name to its number in vars.
-func allocatePorts(
+func rememberedVariables(
 	ctx context.Context,
 	ns domain.Namespace,
 	arrow *domain.Arrow,
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
+) map[string]string {
+	stored := make(map[string]string)
+	row, err := axRuntime.Get(ctx, ns.String())
+	if err != nil {
+		return stored
+	}
+	if row.LastReturn != nil {
+		stored = carryForward(arrow, row.LastReturn.Variables)
+	}
+	if row.Execution == nil {
+		return stored
+	}
+	running := carryForward(arrow, row.Execution.Variables)
+	for _, port := range arrow.Netbridge {
+		if stored[port.Name] == "" && running[port.Name] != "" {
+			stored[port.Name] = running[port.Name]
+		}
+	}
+	return stored
+}
+
+func applyAnswers(
+	vars map[string]string,
+	stored map[string]string,
+	userVars map[string]string,
+) {
+	maps.Copy(vars, stored)
+	applyUserVars(vars, userVars)
+}
+
+func portsToAsk(
+	arrow *domain.Arrow,
 	nb netbridge.Netbridge,
 	held map[string]string,
-	vars map[string]string,
-) error {
+	steps []domainStep.Step,
+) []domainNetbridge.PortDef {
 	if nb == nil {
 		return nil
 	}
-	for _, port := range arrow.Netbridge {
-		if held[port.Name] != "" {
-			continue
-		}
+	referenced := ReferencedVariables(steps)
+	return slices.DeleteFunc(slices.Clone(arrow.Netbridge), func(port domainNetbridge.PortDef) bool {
+		_, used := referenced[port.Name]
+		return !used || held[port.Name] != ""
+	})
+}
+
+func allocatePorts(
+	ctx context.Context,
+	ns domain.Namespace,
+	nb netbridge.Netbridge,
+	ports []domainNetbridge.PortDef,
+	vars map[string]string,
+) error {
+	for _, port := range ports {
 		allocated, err := nb.Allocate(ctx, ns.String(), port.Protocol, port.Default)
+		if err != nil && port.Required {
+			return fmt.Errorf("allocate port %s: %w", port.Name, err)
+		}
 		if err != nil {
-			if port.Required {
-				return fmt.Errorf("allocate port %s: %w", port.Name, err)
-			}
 			continue
 		}
 		vars[port.Name] = strconv.Itoa(allocated)
 	}
-
 	return nil
 }
 
@@ -257,19 +277,15 @@ func isComputed(
 	return domain.IsReservedVariable(name) || strings.Contains(name, "/")
 }
 
-// requireReferenced refuses an execution missing a variable its own steps
-// are about to expand. The scope is the method being run, not the arrow:
-// demanding every declared no-default variable on every execution once made
-// quiver.desktop's uninstall and update buttons unreachable, since neither
-// sends the release asset URL the arrow declares but that method never reads.
 func requireReferenced(
 	arrow *domain.Arrow,
 	steps []domainStep.Step,
 	vars map[string]string,
+	unasked []domainNetbridge.PortDef,
 ) error {
 	referenced := ReferencedVariables(steps)
 	for _, declared := range arrow.Variables {
-		if declared.Default != "" {
+		if declared.Default != "" || isPort(unasked, declared.Name) {
 			continue
 		}
 		if _, used := referenced[declared.Name]; !used {
@@ -280,6 +296,15 @@ func requireReferenced(
 		}
 	}
 	return nil
+}
+
+func isPort(
+	ports []domainNetbridge.PortDef,
+	name string,
+) bool {
+	return slices.ContainsFunc(ports, func(port domainNetbridge.PortDef) bool {
+		return port.Name == name
+	})
 }
 
 // applyUserVars copies the caller's variables over the resolved ones, skipping

@@ -43,6 +43,6 @@ func (c RecordDetached) EmitEvent(current *domainRuntime.ArrowRuntime) domainRun
 		Ref:        current.Ref,
 		State:      domain.ArrowStateDetached,
 		Execution:  nil,
-		LastReturn: current.LastReturn,
+		LastReturn: returnKeepingRun(current),
 	}
 }

@@ -47,6 +47,20 @@ type AssembleOption func(*assembleOptions)
 
 type assembleOptions struct {
 	targetRef string
+	refuse    RefuseFn
+}
+
+type RefuseFn func(
+	current *domainRuntime.ArrowRuntime,
+	availableIn []domain.ArrowState,
+) error
+
+func WithRefusal(
+	refuse RefuseFn,
+) AssembleOption {
+	return func(o *assembleOptions) {
+		o.refuse = refuse
+	}
 }
 
 // WithTargetRef sets ${REF} to the ref an update is moving to, overriding the installed one.
@@ -122,6 +136,12 @@ func (a *assemblerService) Assemble(
 		return ResolvedExecution{}, err
 	}
 
+	refused := a.refusal(ctx, ns, o.refuse, availableIn)
+	ports := a.netbridge
+	if refused != nil {
+		ports = nil
+	}
+
 	vars, err := assemblerinternal.ResolveVariables(
 		ctx,
 		ns,
@@ -131,15 +151,16 @@ func (a *assemblerService) Assemble(
 		a.getDepArrow,
 		a.axRuntime,
 		a.vault,
-		a.netbridge,
+		ports,
 		a.surfaces,
 		userVars,
-		// The steps this method is about to run: only the variables THEY
-		// expand are required of the caller.
 		steps,
 	)
 	if err != nil {
 		return ResolvedExecution{}, err
+	}
+	if refused != nil {
+		return ResolvedExecution{}, refused
 	}
 	if o.targetRef != "" {
 		vars[domain.VarRef] = o.targetRef
@@ -159,4 +180,23 @@ func (a *assemblerService) Assemble(
 		AvailableIn: availableIn,
 		WorkDir:     workDir,
 	}, nil
+}
+
+func (a *assemblerService) refusal(
+	ctx context.Context,
+	ns domain.Namespace,
+	refuse RefuseFn,
+	availableIn []domain.ArrowState,
+) error {
+	if refuse == nil {
+		return nil
+	}
+	row, err := a.axRuntime.Get(ctx, ns.String())
+	if errors.Is(err, asynxModels.ErrNotFound) {
+		return refuse(nil, availableIn)
+	}
+	if err != nil {
+		return nil
+	}
+	return refuse(&row, availableIn)
 }

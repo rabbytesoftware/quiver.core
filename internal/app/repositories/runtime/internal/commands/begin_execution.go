@@ -2,6 +2,7 @@ package commands
 
 import (
 	"fmt"
+	"maps"
 
 	asynxModels "github.com/char2cs/asynx/models"
 
@@ -101,4 +102,17 @@ func preserveLastReturn(current *domainRuntime.ArrowRuntime) *domainRuntime.Retu
 		return nil
 	}
 	return current.LastReturn
+}
+
+func returnKeepingRun(
+	current *domainRuntime.ArrowRuntime,
+) *domainRuntime.Return {
+	if current.LastReturn == nil || current.Execution == nil {
+		return current.LastReturn
+	}
+	kept := *current.LastReturn
+	kept.Variables = make(map[string]string, len(current.Execution.Variables))
+	maps.Copy(kept.Variables, current.Execution.Variables)
+	maps.Copy(kept.Variables, current.LastReturn.Variables)
+	return &kept
 }
