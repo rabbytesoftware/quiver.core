@@ -277,7 +277,7 @@ When the update can't begin or fails, the arrow keeps the new name with the old 
 | 400 | `invalid_namespace` | `selector` names nothing the repository has. A body that isn't JSON or has no `selector`, and a reserved variable, are 400 too |
 | 404 | `not_found` | The arrow isn't in the library, or the version can't be found |
 | 409 | `already_exists` | The new version is installed already, or both versions have a folder with files. A new name that is only in the library is no reason to refuse, and neither is the selector the arrow has, as long as another release is installed |
-| 422 | `state_violation` | The arrow isn't at rest, or an update of it settles. With `detail.namespaces`: these extensions of it aren't at rest |
+| 422 | `state_violation` | The arrow isn't at rest, or an update of it settles for more than a second. With `detail.namespaces`: these extensions of it aren't at rest |
 | 422 | `dependents_exist` | Another arrow depends on it. `detail.namespaces` says who. Its extensions are no reason to refuse |
 | 422 | `extension_not_accepted` | It is an extension, and no version of the arrow it extends accepts the new release |
 | 422 | `platform_not_supported` | The new version has no target for this computer |

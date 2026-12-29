@@ -36,6 +36,10 @@ type Updater interface {
 		target domain.Available,
 		vars map[string]string,
 	) error
+	AwaitSettled(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (isSettled bool)
 	// Reset forgets the runtime aggregate, clearing a runtime stuck in a
 	// transient state, and the target an update of it remembered. The
 	// catalog entry is left intact so the arrow can be re-installed.
@@ -128,15 +132,6 @@ func (u *updater) Reset(
 	return nil
 }
 
-// executeUpdate opens the update bracket: it re-resolves what is ahead of
-// the row, stops it if it runs, stages the target's manifest so the target's
-// own update steps run, installs any dependency the target gained, and
-// begins the update, reporting whether it started one. The update's end
-// closes the bracket. Brackets of one row are serialized up to BeginUpdate,
-// so a second one finds the first running instead of staging its own target
-// under it, and one that arrives while the first is still settling (its
-// commit or restore not landed yet) is refused rather than running the steps
-// again.
 func (u *updater) executeUpdate(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -147,7 +142,7 @@ func (u *updater) executeUpdate(
 		return false, fmt.Errorf("update: %w", err)
 	}
 	defer closeBracket()
-	if !u.awaitSettled(ctx, ns) {
+	if !u.AwaitSettled(ctx, ns) {
 		return false, fmt.Errorf("update: previous update of %s not settled: %w", ns, apperrors.ErrStateViolation)
 	}
 
@@ -256,10 +251,10 @@ const (
 	settlePoll  = 10 * time.Millisecond
 )
 
-func (u *updater) awaitSettled(
+func (u *updater) AwaitSettled(
 	ctx context.Context,
 	ns domain.Namespace,
-) bool {
+) (isSettled bool) {
 	if !u.settler.Settling(ns) {
 		return true
 	}

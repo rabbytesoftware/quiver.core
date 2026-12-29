@@ -75,7 +75,8 @@ and the switch goes on. A row without an install time (a program that was found 
 can't be told apart, and the switch is refused until one of the two is removed.
 
 **What refuses it.** Only an arrow at rest switches (`ready`, `outdated`, or not installed), and not
-while an update of it settles. An arrow others depend on is refused as its removal is; its
+while an update or another switch of it settles: a switch waits for that as an update does (§8.2)
+and is refused only when it takes longer. An arrow others depend on is refused as its removal is; its
 own extensions don't count for that, but each of them must be at rest too, because their steps use
 the folder that is renamed. So is a new version that is installed. One that is only in the library is used, unless its folder and the old
 one both have files. The new version must have a target for this computer. A folder that can't be
@@ -624,7 +625,7 @@ sequenceDiagram
     participant R as runtime repo
 
     User->>U: POST /runtime/{ns}/update
-    U->>U: open per-row bracket; refuse if a previous one is unsettled
+    U->>U: open per-row bracket; wait for a previous one to settle, else refuse
     U->>A: CheckAvailable(ns)
     A->>M: FreshSnapshot + Drift
     A-->>U: Available (nil -> nothing to do, HTTP 200 no-op)
@@ -648,8 +649,9 @@ sequenceDiagram
 1. **Serialize.** Brackets of one row are serialized up to `BeginUpdate`, and with the
    installs and catalog advances of that row (§8.1); a bracket whose
    predecessor began but has not settled yet — its steps still running, or ended with its
-   commit or restore not landed (the row reads `settling`) — is refused with a state
-   violation (422), so the update steps never run twice toward one target.
+   commit or restore not landed (the row reads `settling`) — waits up to a second for it
+   (`Updater.AwaitSettled`) and is then refused with a state violation (422), so the update
+   steps never run twice toward one target.
 2. **Re-resolve.** The last check may be an hour old, so the target is resolved again
    against a fresh snapshot and recorded as `Available`. Nothing ahead: nothing to do, and
    the request is answered **200** as an idempotent no-op (no runtime event follows)
