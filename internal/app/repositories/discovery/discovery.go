@@ -30,14 +30,6 @@ type Discovery interface {
 		emit func(Result),
 	) (Outcome, error)
 
-	// Browse streams the best repositories of req's sources without any query
-	// text, reusing the verification, indexing and concurrency of Discover.
-	// Candidates the vault already holds are emitted without a host request and
-	// candidates it knows to hold nothing installable are dropped; at most
-	// req.Budget others are resolved, and none is dispatched once req.Want
-	// results are in hand. Outcome.Order lists the surviving
-	// candidates in search order, which is the ranking and which the emitted
-	// results, arriving as they verify, do not preserve.
 	Browse(
 		ctx context.Context,
 		req BrowseRequest,
