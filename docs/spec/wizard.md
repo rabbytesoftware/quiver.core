@@ -40,7 +40,7 @@ The Wizard holds no per-namespace state. Concretely, the `wizard` struct contain
 
 | Field | Purpose |
 |-------|---------|
-| `dispatch` | Read-only `StepType → DispatchFn` table populated in `New` |
+| `sequence` | Runs the steps. Its table from a step type to its handler is filled in `sequence.New` and only read after that |
 | `runtime` | The shared process sub-engine |
 | `shutdownCtx` / `cancel` | A single root context cancelled by `Shutdown` to abort every active run |
 | `wg` | Tracks active `Start` goroutines so `Shutdown` can wait for them |
@@ -210,7 +210,7 @@ Every handler receives a `step.Request` derived from the `RunRequest` plus per-e
 
 ```mermaid
 flowchart LR
-  A["Start(ctx, req)"] --> B["runSteps loop"]
+  A["Start(ctx, req)"] --> B["sequence.Run loop"]
   B --> C{ctx cancelled?}
   C -->|yes| Z[ExecutionOutcomeCancelled]
   C -->|no| D[emit step.started]
@@ -334,7 +334,7 @@ sequenceDiagram
   Note over Wiz,Exec: no step.failed emitted when ctx already cancelled
 ```
 
-The `runSteps` loop checks `ctx.Err()` both before each iteration (skipping unstarted steps) and after each handler returns (suppressing a stale `step.failed` event in favor of the cancel outcome). The final `runSteps` return also re-checks `ctx.Err()` to convert a "success" path into `Cancelled` if the cancel landed mid-final-step.
+The loop of `sequence.Run` checks `ctx.Err()` both before each iteration (skipping unstarted steps) and after each handler returns (suppressing a stale `step.failed` event in favor of the cancel outcome). Its last return also re-checks `ctx.Err()` to convert a "success" path into `Cancelled` if the cancel landed mid-final-step.
 
 ### Graceful stop of a running arrow
 
