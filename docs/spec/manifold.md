@@ -336,12 +336,18 @@ concurrently, all bound to the caller's context, and a failed repo page comes be
 README. Icon probes are an ordered table of
 raw-file paths (`src-tauri/icons/…`, then `icon|logo|app-icon` as `png|svg` under the root,
 `assets`, `.github`, `docs`, `images`, `icons`, `resources`, `build` and `public`), pinned to the
-tag first and then to each default branch, all candidates ranked ref-major and path-minor and
-fetched 24 at a time; the highest-ranked accepted candidate wins regardless of which answered
+tag first and then to the repository's default branch (to every branch name the host uses as one
+when the refs can't be read), all candidates ranked ref-major and path-minor and
+fetched 6 at a time; the highest-ranked accepted candidate wins regardless of which answered
 first, and a hit stops every lower-ranked candidate from being fetched. A raster icon must be square within 2% and
 at least 128 px; an SVG is judged by its root `<svg>` start tag alone (`width`/`height`, else
 `viewBox` when those are missing, non-numeric or percentages) and must be square within 2%; an
 unparsable file is never an icon.
+
+The 6 are also what keeps a person from waiting. A pass drafts `search.fetch_concurrency` (8)
+repositories at once, so a refresh of the home has 48 icon probes open at most. A host serves about 100
+requests of one connection at a time; with more open than that, the README of an arrow somebody is
+adding waits behind them and runs out of time.
 
 **Fetch bounds.** Fletcher fetches through `core/fns` and refuses anything but an `http(s)` URL
 before calling it. Every fetch is bounded by manifold's `fetch_timeout` through its context;

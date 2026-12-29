@@ -36,11 +36,26 @@ func (d *drafter) gather(
 	var asked sync.WaitGroup
 	asked.Go(func() { src.page, src.pageErr = d.repoPage(ctx, host, ns) })
 	asked.Go(func() { src.readme, src.readmeErr = fetchReadme(ctx, d.fetch.document, host, ns, tag) })
-	asked.Go(func() { src.icon = media.ProbeIcon(ctx, d.fetch.prefixOf(maxProbeBytes), host, ns, tag) })
+	asked.Go(func() {
+		src.icon = media.ProbeIcon(ctx, d.fetch.prefixOf(maxProbeBytes), host, ns, d.iconRefs(ctx, host, ns, tag))
+	})
 	asked.Go(func() { src.avatar = media.ProbeAvatar(ctx, d.fetch.prefixOf(maxProbeBytes), host, ns) })
 	asked.Wait()
 
 	return src, src.firstError(ns)
+}
+
+func (d *drafter) iconRefs(
+	ctx context.Context,
+	host hosts.Host,
+	ns domain.Namespace,
+	tag string,
+) []string {
+	branch, _, err := d.releases.DefaultBranch(ctx, ns.BareNamespace())
+	if err != nil {
+		return append([]string{tag}, host.DefaultBranches()...)
+	}
+	return []string{tag, branch}
 }
 
 func (s sources) firstError(

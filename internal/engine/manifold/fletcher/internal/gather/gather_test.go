@@ -3,6 +3,7 @@ package gather_test
 import (
 	"context"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/fletcher/internal/gather"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/fletcher/internal/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/fletcher/internal/picker"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
@@ -117,4 +119,51 @@ func TestDrafter_Draft_AssetFailureWinsOverPageAndReadme(t *testing.T) {
 
 	require.ErrorIs(t, err, models.ErrNotFletchable)
 	assert.NotErrorIs(t, err, resolver.ErrFetchFailed)
+}
+
+func TestDrafter_Draft_LooksForAnIconOnTheReleaseAndOnTheBranchTheRepositoryHas(
+	t *testing.T,
+) {
+	const table = 56
+	unknown := models.Releases{DefaultBranch: func(
+		context.Context,
+		domain.Namespace,
+	) (string, string, error) {
+		return "", "", errBoom
+	}}
+	testCases := []struct {
+		name     string
+		releases models.Releases
+		want     map[string]int
+	}{
+		{name: "a branch the host knows", releases: branchedAt("trunk"), want: map[string]int{testTag: table, "trunk": table}},
+		{name: "no branch is known", releases: unknown, want: map[string]int{testTag: table, "main": table}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			host := &stubHost{assets: realAssets(), page: pageWith("og:description", "d")}
+			host.start(t)
+			var mu sync.Mutex
+			asked := map[string]int{}
+			host.onRequest = func(
+				r *http.Request,
+			) bool {
+				ref, path, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/raw/"), "/")
+				if !isIconProbe(path) {
+					return true
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				asked[ref]++
+				return true
+			}
+
+			_, err := gather.New(lookupOf(host), picker.New(), tc.releases, testTimeout).Draft(context.Background(), testNS, testTag)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, asked)
+		})
+	}
 }

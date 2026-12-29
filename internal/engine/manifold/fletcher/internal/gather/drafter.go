@@ -30,20 +30,23 @@ const (
 )
 
 type drafter struct {
-	lookup hosts.Lookup
-	picker picker.Picker
-	fetch  fetcher
+	lookup   hosts.Lookup
+	picker   picker.Picker
+	releases models.Releases
+	fetch    fetcher
 }
 
 func New(
 	lookup hosts.Lookup,
 	pk picker.Picker,
+	releases models.Releases,
 	timeout time.Duration,
 ) Drafter {
 	return &drafter{
-		lookup: lookup,
-		picker: pk,
-		fetch:  fetcher{timeout: timeout},
+		lookup:   lookup,
+		picker:   pk,
+		releases: releases,
+		fetch:    fetcher{timeout: timeout},
 	}
 }
 

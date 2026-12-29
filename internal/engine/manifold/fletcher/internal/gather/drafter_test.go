@@ -216,6 +216,17 @@ func isIconProbe(
 	return false
 }
 
+func branchedAt(
+	branch string,
+) models.Releases {
+	return models.Releases{DefaultBranch: func(
+		context.Context,
+		domain.Namespace,
+	) (string, string, error) {
+		return branch, "", nil
+	}}
+}
+
 func newDrafter(
 	t *testing.T,
 	host *stubHost,
@@ -223,7 +234,7 @@ func newDrafter(
 ) gather.Drafter {
 	t.Helper()
 	host.start(t)
-	return gather.New(lookupOf(host), pk, testTimeout)
+	return gather.New(lookupOf(host), pk, branchedAt("main"), testTimeout)
 }
 
 func pageWith(
@@ -457,7 +468,7 @@ func TestDrafter_Draft_PassesRepoNameToPicker(t *testing.T) {
 }
 
 func TestDrafter_NotFletchable_UnknownHost(t *testing.T) {
-	f := gather.New(hosts.None, picker.New(), testTimeout)
+	f := gather.New(hosts.None, picker.New(), branchedAt("main"), testTimeout)
 
 	_, err := f.Draft(context.Background(), testNS, testTag)
 
@@ -605,7 +616,7 @@ func TestDrafter_Draft_UnnamableReadmeFails(t *testing.T) {
 	host := &unnamableHost{stubHost: &stubHost{assets: realAssets()}}
 	host.start(t)
 
-	_, err := gather.New(lookupOf(host), picker.New(), testTimeout).Draft(context.Background(), testNS, testTag)
+	_, err := gather.New(lookupOf(host), picker.New(), branchedAt("main"), testTimeout).Draft(context.Background(), testNS, testTag)
 
 	require.ErrorIs(t, err, errBoom)
 }
