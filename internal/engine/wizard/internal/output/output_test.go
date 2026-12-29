@@ -217,11 +217,79 @@ func TestMove_TheOutputIsFoundUnderTheOtherNameOnly(
 	assert.Len(t, filesIn(t, logs, ""), 4)
 }
 
+func TestMove_ThereAndBackNoOffsetComesTwice(
+	t *testing.T,
+) {
+	o := output.New(inFolder(t.TempDir()))
+	say(t, o.Begin(t.Context(), execute(), over()), "a first run\n")
+	seen := read(t, o, since(0)).Next
+	say(t, o.Begin(t.Context(), execute(), over()), "the second run is longer\n")
+
+	o.Move(t.Context(), game, other)
+	o.Move(t.Context(), other, game)
+
+	assert.Equal(t, domainRuntime.Output{Text: "the second run is longer\n", Next: 38, Reset: true}, read(t, o, since(seen)))
+}
+
+func TestMove_GoesOnWhereItWasCutOff(
+	t *testing.T,
+) {
+	const text = "printed\n"
+	testCases := []struct {
+		name  string
+		cutIn func(t *testing.T, note, newNote string)
+	}{
+		{name: "before the new note", cutIn: func(*testing.T, string, string) {}},
+		{name: "before the file", cutIn: func(t *testing.T, note, newNote string) {
+			require.NoError(t, os.WriteFile(newNote, []byte(`{"file":"gone","start":0}`), 0o600))
+		}},
+		{name: "before the old note", cutIn: func(t *testing.T, note, newNote string) {
+			raw, err := os.ReadFile(note)
+			require.NoError(t, err)
+			file, newFile := strings.TrimSuffix(note, ".json")+".0.log", strings.TrimSuffix(newNote, ".json")+".0.log"
+			require.NoError(t, os.Rename(file, newFile))
+			require.NoError(t, os.WriteFile(newNote, bytes.ReplaceAll(raw, []byte(filepath.Base(file)), []byte(filepath.Base(newFile))), 0o600))
+		}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := t.TempDir()
+			o := output.New(inFolder(logs))
+			newNote := strings.TrimSuffix(o.Begin(t.Context(), runOf(other, domain.MethodExecute), over()), ".0.log") + ".json"
+			o.Drop(t.Context(), other)
+			path := o.Begin(t.Context(), execute(), over())
+			say(t, path, text)
+			tc.cutIn(t, strings.TrimSuffix(path, ".0.log")+".json", newNote)
+
+			o.Move(t.Context(), game, other)
+
+			assert.Equal(t, text, read(t, o, models.OutputQuery{Namespace: other, Method: domain.MethodExecute}).Text)
+			_, err := o.Read(t.Context(), since(0))
+			require.ErrorIs(t, err, models.ErrNoOutput)
+			assert.Len(t, filesIn(t, logs, ""), 2)
+		})
+	}
+}
+
+func TestMove_WhatCannotBeNotedStaysWhereItIs(
+	t *testing.T,
+) {
+	o := output.New(inFolder(t.TempDir()))
+	blocked := strings.TrimSuffix(o.Begin(t.Context(), runOf(other, domain.MethodExecute), over()), ".0.log") + ".json.new"
+	o.Drop(t.Context(), other)
+	require.NoError(t, os.MkdirAll(blocked, 0o700))
+	say(t, o.Begin(t.Context(), execute(), over()), "printed\n")
+
+	o.Move(t.Context(), game, other)
+
+	assert.Equal(t, "printed\n", read(t, o, since(0)).Text)
+}
+
 func TestMove_WhatCannotBeMovedStaysOut(
 	t *testing.T,
 ) {
 	for name, spoil := range map[string]func(path string) error{
-		"an unreadable note": func(path string) error {
+		"a note that can't be read": func(path string) error {
 			return os.WriteFile(strings.TrimSuffix(path, ".0.log")+".json", []byte("{"), 0o600)
 		},
 		"a file that is gone": os.Remove,

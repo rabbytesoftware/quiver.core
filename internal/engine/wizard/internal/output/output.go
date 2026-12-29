@@ -160,7 +160,7 @@ func (o *output) begin(
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	notePath := notePathIn(folder, req.Namespace, req.Method)
-	file, start := following(notePath)
+	file, start := following(notePath, 0)
 	if err := os.WriteFile(file, nil, fileMode); err != nil {
 		return "", fmt.Errorf("new output: %w", err)
 	}
@@ -295,9 +295,11 @@ func short(
 
 func following(
 	notePath string,
+	atLeast int64,
 ) (file string, start int64) {
+	start = atLeast
 	if before, err := note.Load(notePath); err == nil {
-		start = before.Start + keptOf(before) + 1
+		start = max(start, before.Start+keptOf(before)+1)
 	}
 	return strings.TrimSuffix(notePath, noteSuffix) + "." + strconv.FormatInt(start, 10) + ".log", start
 }
@@ -330,13 +332,16 @@ func move(
 	if err != nil {
 		return err
 	}
-	file, start := following(to)
-	if err := os.Rename(moved.File, file); err != nil {
-		return fmt.Errorf("move output: %w", err)
+	source := moved.File
+	if _, err := os.Stat(source); errors.Is(err, os.ErrNotExist) {
+		return os.Remove(from)
 	}
-	moved.File, moved.Start = file, start
+	moved.File, moved.Start = following(to, moved.Start)
 	if err := note.Save(to, moved); err != nil {
 		return err
+	}
+	if err := os.Rename(source, moved.File); err != nil {
+		return errors.Join(fmt.Errorf("move output: %w", err), os.Remove(to))
 	}
 	return os.Remove(from)
 }
