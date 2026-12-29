@@ -4,6 +4,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 )
 
@@ -33,6 +34,7 @@ type Arrow struct {
 	Available      *Available          `json:"available,omitempty" yaml:"available,omitempty"`
 	Stars          *int                `json:"stars,omitempty" yaml:"-"`
 	StarsCheckedAt time.Time           `json:"stars_checked_at" yaml:"-"`
+	Usage          *diskusage.Usage    `json:"usage,omitempty" yaml:"-"`
 }
 
 // ArrowMeta carries gorm tags so read models can embed it instead of restating

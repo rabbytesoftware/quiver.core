@@ -9,6 +9,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/recommendation"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/auth"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
@@ -305,6 +306,13 @@ func (m *MockArrow) MarkLastUsed(
 		return m.MarkLastUsedFn(ctx, ns, at)
 	}
 	return nil
+}
+
+func (m *MockArrow) MeasureUsage(
+	_ context.Context,
+	_ domain.Namespace,
+) (diskusage.Usage, error) {
+	return diskusage.Usage{}, nil
 }
 
 func (m *MockArrow) MarkUserInstalled(

@@ -5,16 +5,20 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/cli/client"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/selfupdate"
 )
 
@@ -23,10 +27,28 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+var errNoAnswer = errors.New("no answer")
+
+type fakeDaemon struct {
+	pid   int
+	world *world
+}
+
+func (d fakeDaemon) PID() int {
+	return d.pid
+}
+
+func (d fakeDaemon) End(
+	_ time.Duration,
+) {
+	d.world.killed = append(d.world.killed, d.pid)
+}
+
 type start struct {
-	exe     string
-	content string
-	args    []string
+	exe       string
+	content   string
+	args      []string
+	startedBy string
 }
 
 // world is a self directory with an old daemon binary and a new one beside it,
@@ -44,33 +66,43 @@ type world struct {
 	updater *selfupdate.Updater
 }
 
-func newWorld(t *testing.T) *world {
+func newWorld(
+	t *testing.T,
+) *world {
 	t.Helper()
 	dir := t.TempDir()
 	w := &world{t: t, dir: dir, self: filepath.Join(dir, "quiver"), newBin: filepath.Join(dir, "download")}
-	require.NoError(t, os.WriteFile(w.self, []byte("old"), 0o755)) // #nosec G306 -- a fake executable in a temp dir
+	require.NoError(t, os.WriteFile(w.self, []byte("old"), 0o755))
 	require.NoError(t, os.WriteFile(w.newBin, []byte("new"), 0o644))
 	w.healthy = func(int) bool { return true }
 	w.updater = &selfupdate.Updater{
 		Self: w.self,
 		Shutdown: func(context.Context) (dto.ShutdownDTO, error) {
 			w.stopped = true
-			return dto.ShutdownDTO{PID: 100, Exe: w.self, Args: []string{"daemon", "--host", "unix://"}}, nil
+			return dto.ShutdownDTO{PID: 100, Exe: w.self, Args: []string{"daemon", "--host", "unix://"}, StartedBy: "0f8b"}, nil
 		},
 		Alive:     func(pid int) bool { return pid == 100 && !w.stopped },
 		Listening: func(context.Context) bool { return false },
-		Healthy:   func(context.Context) bool { return w.healthy(len(w.starts)) },
-		Start: func(exe string, args []string) (int, error) {
-			content, _ := os.ReadFile(exe) // #nosec G304 -- a temp file this test owns
-			w.starts = append(w.starts, start{exe: exe, content: string(content), args: args})
+		Health: func(context.Context) error {
+			if !w.healthy(len(w.starts)) {
+				return errNoAnswer
+			}
+			return nil
+		},
+		Start: func(
+			exe string,
+			args []string,
+			startedBy string,
+		) (selfupdate.Daemon, error) {
+			content, _ := os.ReadFile(exe)
+			w.starts = append(w.starts, start{exe: exe, content: string(content), args: args, startedBy: startedBy})
 			if w.startFn != nil {
 				if err := w.startFn(len(w.starts)); err != nil {
-					return 0, err
+					return nil, err
 				}
 			}
-			return 200 + len(w.starts), nil
+			return fakeDaemon{pid: 200 + len(w.starts), world: w}, nil
 		},
-		Kill:          func(pid int) { w.killed = append(w.killed, pid) },
 		StopTimeout:   200 * time.Millisecond,
 		HealthTimeout: 200 * time.Millisecond,
 		Poll:          time.Millisecond,
@@ -96,16 +128,18 @@ func (w *world) entries() []string {
 	return names
 }
 
-func TestUpdater_Run_SwapsAndStartsTheNewDaemon(t *testing.T) {
+func TestUpdater_Run_SwapsAndStartsTheNewDaemon(
+	t *testing.T,
+) {
 	w := newWorld(t)
-	require.NoError(t, os.WriteFile(filepath.Join(w.dir, "quiver.old-1"), []byte("stale"), 0o755)) // #nosec G306 -- a fake leftover
-	require.NoError(t, os.WriteFile(filepath.Join(w.dir, "quiver.old-9"), []byte("stale"), 0o755)) // #nosec G306 -- a fake leftover
+	require.NoError(t, os.WriteFile(filepath.Join(w.dir, "quiver.old-1"), []byte("stale"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(w.dir, "quiver.old-9"), []byte("stale"), 0o755))
 
 	require.NoError(t, w.updater.Run(context.Background(), w.newBin))
 
 	assert.Equal(t, "new", w.content())
 	require.Len(t, w.starts, 1)
-	assert.Equal(t, start{exe: w.self, content: "new", args: []string{"daemon", "--host", "unix://"}}, w.starts[0])
+	assert.Equal(t, start{exe: w.self, content: "new", args: []string{"daemon", "--host", "unix://"}, startedBy: "0f8b"}, w.starts[0])
 	assert.ElementsMatch(t, []string{"quiver", "download"}, w.entries(), "stale asides and the aside of this swap are gone")
 	if runtime.GOOS != "windows" {
 		info, err := os.Stat(w.self)
@@ -139,7 +173,9 @@ func TestUpdater_Run_KeepsReadingTheNewBinaryAfterItIsRemoved(t *testing.T) {
 	assert.Equal(t, "new", w.content())
 }
 
-func TestUpdater_Run_UnhealthyNewDaemonRollsBack(t *testing.T) {
+func TestUpdater_Run_UnhealthyNewDaemonRollsBack(
+	t *testing.T,
+) {
 	w := newWorld(t)
 	w.healthy = func(int) bool { return false }
 
@@ -150,7 +186,7 @@ func TestUpdater_Run_UnhealthyNewDaemonRollsBack(t *testing.T) {
 	assert.Equal(t, "old", w.content())
 	assert.Equal(t, []int{201}, w.killed, "only the daemon this updater started is killed")
 	require.Len(t, w.starts, 2)
-	assert.Equal(t, start{exe: w.self, content: "old", args: []string{"daemon", "--host", "unix://"}}, w.starts[1])
+	assert.Equal(t, start{exe: w.self, content: "old", args: []string{"daemon", "--host", "unix://"}, startedBy: "0f8b"}, w.starts[1])
 	assert.ElementsMatch(t, []string{"quiver", "download"}, w.entries())
 }
 
@@ -292,13 +328,15 @@ func TestUpdater_Run_UnreadableNewBinaryRestartsTheOldDaemon(t *testing.T) {
 	assert.Equal(t, w.self, w.starts[0].exe)
 }
 
-func TestUpdater_Run_AsideStaysUntilTheNewDaemonIsHealthy(t *testing.T) {
+func TestUpdater_Run_AsideStaysUntilTheNewDaemonIsHealthy(
+	t *testing.T,
+) {
 	w := newWorld(t)
 	var asideDuringHealth bool
-	w.updater.Healthy = func(context.Context) bool {
+	w.updater.Health = func(context.Context) error {
 		matches, _ := filepath.Glob(filepath.Join(w.dir, "quiver.old-*"))
 		asideDuringHealth = len(matches) == 1
-		return false
+		return errNoAnswer
 	}
 
 	err := w.updater.Run(context.Background(), w.newBin)
@@ -323,19 +361,107 @@ func TestUpdater_Run_NoDaemonOnTheSocketNamesTheLimit(t *testing.T) {
 	assert.Contains(t, err.Error(), "--host")
 }
 
-func TestUpdater_Run_ReportsEveryDaemonItStarts(t *testing.T) {
+func TestUpdater_Run_ReportsEveryDaemonItStarts(
+	t *testing.T,
+) {
 	w := newWorld(t)
 	var recorded []int
-	w.updater.Started = func(pid int) { recorded = append(recorded, pid) }
+	w.updater.Started = func(
+		replaced int,
+		started int,
+	) {
+		recorded = append(recorded, replaced, started)
+	}
 
 	require.NoError(t, w.updater.Run(context.Background(), w.newBin))
-	assert.Equal(t, []int{201}, recorded)
+	assert.Equal(t, []int{100, 201}, recorded)
 
 	w = newWorld(t)
 	recorded = nil
-	w.updater.Started = func(pid int) { recorded = append(recorded, pid) }
+	w.updater.Started = func(
+		replaced int,
+		started int,
+	) {
+		recorded = append(recorded, replaced, started)
+	}
 	w.healthy = func(int) bool { return false }
 
 	require.Error(t, w.updater.Run(context.Background(), w.newBin))
-	assert.Equal(t, []int{202}, recorded, "the killed daemon is not recorded; the restored one is")
+	assert.Equal(t, []int{100, 202}, recorded, "the killed daemon is not recorded; the restored one is")
+}
+
+func startingError(
+	t *testing.T,
+) error {
+	t.Helper()
+	core := httptest.NewServer(http.HandlerFunc(func(
+		w http.ResponseWriter,
+		_ *http.Request,
+	) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"status":"starting","reason":"its data is being prepared"}`))
+	}))
+	defer core.Close()
+	c, err := client.New(core.URL)
+	require.NoError(t, err)
+	err = c.Health(t.Context())
+	require.True(t, client.IsStarting(err))
+	return err
+}
+
+func newStartingWorld(
+	t *testing.T,
+	isStarting error,
+	saysStarting time.Duration,
+	then error,
+) *world {
+	t.Helper()
+	w := newWorld(t)
+	w.updater.HealthTimeout = 30 * time.Second
+	w.updater.Poll = time.Second
+	begin := time.Now()
+	w.updater.Health = func(
+		context.Context,
+	) error {
+		if time.Since(begin) < saysStarting {
+			return isStarting
+		}
+		return then
+	}
+	return w
+}
+
+func TestUpdater_Run_WaitsForADaemonAsLongAsItSaysItIsStarting(
+	t *testing.T,
+) {
+	isStarting := startingError(t)
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		w := newStartingWorld(t, isStarting, time.Hour, nil)
+
+		require.NoError(t, w.updater.Run(t.Context(), w.newBin))
+
+		assert.Equal(t, "new", w.content())
+		assert.Empty(t, w.killed)
+	})
+}
+
+func TestUpdater_Run_ADaemonThatFallsSilentAfterStartingIsRolledBack(
+	t *testing.T,
+) {
+	isStarting := startingError(t)
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		w := newStartingWorld(t, isStarting, time.Hour, errNoAnswer)
+
+		err := w.updater.Run(t.Context(), w.newBin)
+
+		require.ErrorIs(t, err, errNoAnswer)
+		assert.Equal(t, "old", w.content())
+		assert.Equal(t, []int{201}, w.killed)
+		require.Len(t, w.starts, 2)
+		assert.Equal(t, "0f8b", w.starts[1].startedBy)
+	})
 }

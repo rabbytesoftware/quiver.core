@@ -76,7 +76,7 @@ Promotes an existing arrow to user-installed status without mutating any other f
 
 ### `MarkInstalled` / `MarkUninstalled` (`arrow.installed` / `arrow.uninstalled`)
 
-Stamp and clear `InstalledAt`. Neither names a version: which version is on disk is `Resolved`. Fired from the post-execution hook after a successful `_install` or `_uninstall` run. Validation only requires the aggregate to exist; the lifecycle layer is responsible for ordering.
+Stamp and clear `InstalledAt`. (An adoption stamps it itself, with the `InstalledAt` of its `AddArrow` or `AdvanceArrow`.) Neither names a version: which version is on disk is `Resolved`. Fired from the post-execution hook after a successful `_install` or `_uninstall` run. Validation only requires the aggregate to exist; the lifecycle layer is responsible for ordering. `MarkInstalled` carries what the arrow's folder takes (`Usage`), as `AdvanceArrow` does after an update and either of an adoption's commands: the repository asks `vault.Usage` once, right before it sends the command. A count that fails is logged, and the command is sent without a number and leaves the one the row has. A row nothing is installed from is advanced without counting. An uninstall forgets `Usage`, since there is nothing left to measure, and leaves `UserInstalled`, which records the wish to keep the arrow in the catalog.
 
 ### `MarkLastUsed` (`arrow.last_used`)
 
@@ -96,7 +96,7 @@ Replaces meta, variables, netbridge port definitions, per-OS targets and readme 
 
 ### `AdvanceArrow` (`arrow.advanced`)
 
-Moves the row to a new version in place: replaces the manifest fields with the manifest at the target commit, sets `Resolved` to the target, and clears `Available`. Identity, runtime aggregate and workdir are untouched. Sent when an update's steps succeeded and the target is confirmed unmoved, when `PATCH /v0/arrow/{ns}` advances a row nothing is installed from, and when an adoption records a different `Resolved`. The vault manifest cache for the identity is replaced before the command is sent.
+Moves the row to a new version in place: replaces the manifest fields with the manifest at the target commit, sets `Resolved` to the target, and clears `Available`. Identity, runtime aggregate and workdir are untouched. Sent when an update's steps succeeded and the target is confirmed unmoved, when `PATCH /v0/arrow/{ns}` advances a row nothing is installed from, and when an adoption records a different `Resolved`. The vault manifest cache for the identity is replaced before the command is sent. Whoever sends it waits for the projections, because an advance can change the dependency edges and they are read right after.
 
 ---
 

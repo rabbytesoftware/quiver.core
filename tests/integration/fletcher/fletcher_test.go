@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/disk"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/platform"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
@@ -94,6 +95,49 @@ func (s *FletcherSuite) TestFletcher_InferredArrowLifecycle() {
 	env.WaitForState(s.T(), ns, domain.ArrowStateAbsent, waitTimeout)
 	_, err := os.Lstat(s.binLink(env, "tool"))
 	s.ErrorIs(err, fs.ErrNotExist)
+}
+
+func (s *FletcherSuite) TestFletcher_AnInstalledArrowSaysHowMuchSpaceItTakes() {
+	env := s.NewEnv(kit.WithFletcher(s.newHost().Lookup))
+	tc := env.TypedClient(s.T())
+	ns := kit.NSFor(toolFixture, "v1.0.0")
+	s.Require().Equal(http.StatusCreated, tc.Add(ns))
+	refused, _ := tc.GetSub(ns, "usage")
+	s.Equal(http.StatusUnprocessableEntity, refused, "nothing is installed yet")
+
+	s.Require().Equal(http.StatusAccepted, tc.Install(ns, nil))
+	stored := kit.WaitForDetail(s.T(), tc, ns, "the usage after an install", waitTimeout,
+		func(d dto.ArrowDetailDTO, _ int) bool { return d.Usage != nil }).Usage
+	measured := s.measuredUsage(tc, ns)
+	s.Positive(stored.Bytes)
+	s.Positive(stored.Files)
+	s.Equal(disk.UsageDTO{Bytes: stored.Bytes, Files: stored.Files, MeasuredAt: measured.MeasuredAt}, measured)
+
+	save := filepath.Join(s.exposedDir(env, "tool", "tool v1.0.0"), "save.dat")
+	s.Require().NoError(os.WriteFile(save, make([]byte, 1000), 0o600))
+	grown := s.measuredUsage(tc, ns)
+	s.Equal(disk.UsageDTO{Bytes: stored.Bytes + 1000, Files: stored.Files + 1, MeasuredAt: grown.MeasuredAt}, grown)
+	detail, _ := tc.GetDetail(ns)
+	s.Equal(stored, detail.Usage, "asking stores nothing")
+
+	s.Require().Equal(http.StatusAccepted, tc.Uninstall(ns, nil))
+	kit.WaitForDetail(s.T(), tc, ns, "no usage after an uninstall", waitTimeout,
+		func(d dto.ArrowDetailDTO, _ int) bool { return d.Usage == nil })
+	refused, _ = tc.GetSub(ns, "usage")
+	s.Equal(http.StatusUnprocessableEntity, refused)
+}
+
+func (s *FletcherSuite) measuredUsage(
+	tc *kit.TypedClient,
+	ns string,
+) disk.UsageDTO {
+	status, body := tc.GetSub(ns, "usage")
+	s.Require().Equal(http.StatusOK, status)
+	var answer struct {
+		Data disk.UsageDTO `json:"data"`
+	}
+	s.Require().NoError(json.Unmarshal(body, &answer))
+	return answer.Data
 }
 
 // Every release of the fixture shares one commit, so only the ref the pin

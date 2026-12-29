@@ -194,17 +194,36 @@ func TestRunSelfUpdate_NoDaemonIsReportedAndLogged(t *testing.T) {
 	assert.Contains(t, string(logged), "self-update failed")
 }
 
-func TestFollowPID_OnlyFollowsADaemonTheCLIBooted(t *testing.T) {
-	pidFile := filepath.Join(t.TempDir(), "quiver.pid")
-	m := &daemon.Manager{PIDFile: pidFile}
+func TestFollowPID_OnlyFollowsADaemonTheCLIBooted(
+	t *testing.T,
+) {
+	m := &daemon.Manager{PIDFile: filepath.Join(t.TempDir(), "quiver.pid")}
 
 	assert.Nil(t, followPID(context.Background(), m), "no pid file: someone else started the daemon, so nothing may name it")
+}
 
-	require.NoError(t, m.RecordPID(100))
-	follow := followPID(context.Background(), m)
-	require.NotNil(t, follow)
-	follow(200)
-	pid, err := m.ReadPID()
-	require.NoError(t, err)
-	assert.Equal(t, 200, pid)
+func TestFollowPID_OnlyTheNumberOfTheReplacedCoreMovesOn(
+	t *testing.T,
+) {
+	tests := map[string]struct {
+		recorded int
+		want     int
+	}{
+		"the CLI booted it":  {100, 200},
+		"a left-over number": {77, 77},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			m := &daemon.Manager{PIDFile: filepath.Join(t.TempDir(), "quiver.pid")}
+			require.NoError(t, m.RecordPID(tc.recorded))
+
+			followPID(t.Context(), m)(100, 200)
+
+			got, err := m.ReadPID()
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
 }

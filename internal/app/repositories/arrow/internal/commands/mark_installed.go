@@ -7,16 +7,13 @@ import (
 	asynxModels "github.com/char2cs/asynx/models"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 )
 
-// MarkInstalled stamps InstalledAt on an existing Arrow aggregate. Called from
-// the post-execution hook after the _install lifecycle succeeds.
-//
-// The stamp names no ref because it cannot name a different one: the aggregate
-// is keyed by namespace@ref and an _install can only have put that ref on disk.
 type MarkInstalled struct {
 	Namespace   domain.Namespace
 	InstalledAt time.Time
+	Usage       *diskusage.Usage
 }
 
 func (c MarkInstalled) AggregateID() string {
@@ -45,5 +42,8 @@ func (c MarkInstalled) EmitEvent(
 ) domain.Arrow {
 	updated := *current
 	updated.InstalledAt = c.InstalledAt
+	if c.Usage != nil {
+		updated.Usage = c.Usage
+	}
 	return updated
 }
