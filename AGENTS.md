@@ -27,7 +27,7 @@ internal/api/        ← HTTP + WebSocket delivery (Gin)
 internal/app/        ← Orchestration: usecases, repositories, hub
 internal/engine/     ← Stateless business engines
 internal/adapter/    ← Storage backends (SQLite via Asynx + GORM)
-internal/core/       ← Process singletons: config, paths, logger, logring, fns
+internal/core/       ← Process singletons: config, paths, logger, logring, fns, shutdown, tick
 internal/domain/     ← Pure types and state machines (no I/O, no internal imports)
 ```
 
@@ -36,7 +36,7 @@ internal/domain/     ← Pure types and state machines (no I/O, no internal impo
 | Layer | Key rule |
 |-------|----------|
 | `domain/` | No I/O. No imports from other internal packages. Pure types + state machines. |
-| `core/` | Config, embedded metadata, path resolution, logger, `logring` (the log ring the logger tees into), FetchNShare I/O. |
+| `core/` | Config, embedded metadata, path resolution, logger, `logring` (the log ring the logger tees into), FetchNShare I/O, `shutdown` (background work that is ended with Core), `tick` (waiting for the next tick or the end of a context). |
 | `adapter/` | Asynx event store (SQLite) + generic `Store[T,K]` (sqlite/memory). |
 | `engine/` | Manifold, Vault, Wizard, DepTree, Netbridge, Surface. Each is independent — no engine imports another; manifold (and its Fletcher subengine) reaches `engine/provider` only through the `hosts.Host` interface wired in `engine/container.go`. |
 | `app/` | Owns Asynx aggregates, composes engines + adapters into usecases, owns `WebSocketHub`. |
@@ -98,7 +98,7 @@ The canonical catalog aggregate, keyed by `namespace@selector`. Holds the compil
 | `absent` | `ready` |
 | `ready` | `running`, `installing`, `uninstalling`, `updating`, `outdated` |
 | `running` | `stopping`, `detached` |
-| `stopping` | `ready`, `draining` |
+| `stopping` | `ready`, `draining`, `detached` |
 | `draining` | `ready` |
 | `detached` | `ready`, `stopping`, `running` |
 | `installing` | `ready`, `absent` |
@@ -217,7 +217,7 @@ Read `internal/app/` for current code.
 
 ### 5.1 Sentinel errors
 
-All app-layer sentinel errors live in `internal/app/errors/errors.go`. The available sentinels are: `ErrNotFound`, `ErrAlreadyExists`, `ErrStateViolation`, `ErrMethodNotFound`, `ErrFetchFailed`, `ErrInvalidNamespace`, `ErrDependentsExist`, `ErrInvalidManifest`, `ErrPlatformNotSupported`, `ErrMissingVariable`.
+All app-layer sentinel errors live in `internal/app/errors/errors.go`. The available sentinels are: `ErrNotFound`, `ErrAlreadyExists`, `ErrStateViolation`, `ErrMethodNotFound`, `ErrFetchFailed`, `ErrInvalidNamespace`, `ErrDependentsExist`, `ErrInvalidManifest`, `ErrPlatformNotSupported`, `ErrMissingVariable`; for running arrows `ErrMethodRunning`, `ErrProgramLeft`.
 
 Always wrap with context: `fmt.Errorf("operation name: %w", apperrors.ErrXxx)`. Never create new sentinel errors in usecases or handlers — add to `errors.go` if a new one is truly needed.
 
@@ -308,6 +308,10 @@ repositories/<name>/
 ```
 
 `repositories/lifecycle/` owns no aggregate: it orchestrates the runtime verbs over the arrow, runtime and graph repositories. `lifecycle.go` holds the interface, the consumer-side `Arrow`/`Runtime`/`Graph` interfaces it is handed and the constructor; `internal/bracket/` the per-row bracket (remembered targets, the update bracket, the catalog advance), `internal/commits/` the detached update commits a shutdown drains, `internal/settle/` the settling of an ended update (commit or restore, badge holds), `internal/deps/` installs with their dependencies, dependency sync and the stop/uninstall cascades. In the arrow repository, `internal/advance/` holds advancing, adoption and `Available` records, and `internal/watch/` the periodic version check.
+
+In the runtime repository, `internal/launch/` holds the Begin* commands and the errors they answer with, `internal/siderun/` the method that runs beside a running arrow, `internal/appwatch/` finds installed apps that were opened outside Quiver and has them followed, `internal/remnant/` whether a program that couldn't be ended still runs, which refuses every order but a stop (`launch.Guarded`), and `internal/later/` holds what recovery does only once every row was looked at; `drain.go` turns a run's events into commands.
+
+In `engine/wizard`, `wizard.go` runs the steps of an execution and of a probe and `internal/stopping/` those of a stop; `admission.go` says which runs end with Core, and `Attach` in `programs.go` follows a program this wizard didn't start. In `internal/runtime/internal/`, `process/` is what a step started, `program/` everybody who belongs to it (`Look` reads anew, `Left`, `Rest` and `Present` answer from the last look), `proclist/` and `job/` what the system says about processes.
 
 ---
 
@@ -523,7 +527,7 @@ Injected via DI. Use vault to: store resolved manifests, retrieve cached manifes
 
 ### 15.8 Running steps — `engine/wizard`
 
-Injected via DI. Call `Start` from inside the `runtime` repository's reaction goroutine ONLY — never from usecases or handlers; the one usecase that holds the wizard is `PathUsecase`, and only for `PathStatus`/`SetupPath`. `wizard.Start(ctx, RunRequest)` returns a channel of WizardEvents. Drain the channel: step progress → AdvanceStep command, PID → RecordPID command, outcome → EndExecution command. Read `internal/engine/wizard/` for current types.
+Injected via DI. Call `Start` from inside the `runtime` repository's reaction goroutine ONLY — never from usecases or handlers; the one usecase that holds the wizard is `PathUsecase`, and only for `PathStatus`/`SetupPath`. `wizard.Start(ctx, RunRequest)` returns a channel of WizardEvents. Drain the channel: step progress → AdvanceStep command, PID → RecordPID command, `unended` (a program that outlived its kill) → RecordUnended command, outcome → EndExecution command. Read `internal/engine/wizard/` for current types.
 
 **Do NOT:** call wizard lifecycle methods from usecases, check process state via `os.FindProcess`.
 

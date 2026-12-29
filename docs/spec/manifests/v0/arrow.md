@@ -921,6 +921,38 @@ When `elevated: true`, the command runs with platform-specific privilege escalat
 Linux/macOS, UAC on Windows). `elevated` is Overrideable — different platforms can opt in or
 out independently.
 
+Whether the step succeeded is told by the exit code of the command itself. How long it lasts
+depends on the method.
+
+- **In `execute`** the step lasts until the command has ended and nothing it started still runs, or
+  until its `timeout`. So a command that leaves its program in the background (`./server &`,
+  `start /b`, a launcher that ends once the program is up) keeps the arrow running, and a stop ends
+  that program too.
+- **In every other method** the step waits for what the command left behind for 30 seconds at most,
+  and never longer than its `timeout`. After that those programs are left alone, neither ended nor
+  counted, and the method goes on. An uninstaller that hands over to a copy of itself is waited for
+  this way. An app that the arrow placed doesn't hold the step: it is shown as running afterwards.
+
+An earlier step of `execute` that leaves a program behind therefore holds the next one. This never
+reaches its second step while the server runs:
+
+```yaml
+execute:
+  - type: run
+    command: ./server &
+  - type: run
+    command: ./open-window
+```
+
+Start both in one step (`./server & ./open-window`), and the arrow runs until both have ended.
+
+On macOS and Linux a program that detaches itself with `setsid`, as daemons do, isn't seen any
+more: the step can end while it runs, and a stop doesn't reach it. Start such a program in the
+foreground (most have a flag for it, `--foreground` or `--no-daemon`), or end it with a step of your
+own in `stop`. On Windows the same is true of a program that leaves its job
+(`CREATE_BREAKAWAY_FROM_JOB`), and of one that a service, the task scheduler or Explorer starts for
+the command.
+
 ##### `ui`: an interface for as long as the run lives
 
 ```yaml
@@ -1119,9 +1151,32 @@ The `signal` value is an enum (`step.SignalKind`):
 
 | Value | Linux / macOS | Windows |
 |-------|---------------|---------|
-| `graceful` | `SIGTERM` | `Stop-Process` |
-| `kill` | `SIGKILL` | `taskkill /F` |
-| `interrupt` | `SIGINT` | `GenerateConsoleCtrlEvent` |
+| `graceful` | `SIGTERM` | The program is ended |
+| `kill` | `SIGKILL` | The program is ended |
+| `interrupt` | `SIGINT` | The program is ended |
+
+Windows can't ask a program to quit from outside. If it has to save something first, use a `run`
+step that tells it so before the `signal` step.
+
+The signal goes to the arrow's program: the process of its `execute` step and what that process
+started.
+
+In `stop:` the step waits for the program to end, and `timeout` is how long: 30 seconds when it
+isn't given. If the program still runs after that, the step has failed. With
+`exit_on_failure: false` the next step runs, so a manifest that wants to insist says so itself:
+
+```yaml
+stop:
+  - type: signal
+    signal: graceful
+    timeout: 10s
+    exit_on_failure: false
+  - type: signal
+    signal: kill
+```
+
+Quiver never ends a program by force on its own. If it still runs after the last step, the stop
+has failed, and the arrow stays `running`.
 
 #### `dependencies` — synthetic, never written by hand
 
@@ -1226,6 +1281,11 @@ other value is `invalid_state`.
 
 The runtime enforces `available_in` at invocation time — invoking a method from a state not
 in its list returns an error to the caller.
+
+A method invoked while the arrow is `running` runs beside it. The arrow's own run goes
+on untouched, and `signal` steps reach the arrow's process. One method runs beside an arrow at a
+time, and it can't have a step with a `ui` node. When Core stops, such a method is ended and
+recorded as cancelled.
 
 ---
 
