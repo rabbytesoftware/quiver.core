@@ -626,7 +626,7 @@ The ruleset is a set of independent business rules composed concurrently. Each r
 | `BaseIntegrityRule` | Each target's `base` chain resolves, has no cycle, and all referenced keys exist. |
 | `OverrideableKeysRule` | Every key in `Overrideable.OSArch` is either `*` or contains `/` (`linux/amd64`, `linux/*`, etc.). Applies to exports, every step's overrideable fields, and method steps. |
 | `OverrideableCoverageRule` | For non-abstract targets, every overrideable string field with no `Default` must cover all `domain.AllOS()` values via `OSArch` keys (using the same `path.Match` rules as the selector). |
-| `extensionshape.ExtensionShape` | `extends` names one namespace without a version and a type; every type in `extensions` has a name, a label and a plural, and no text of it is empty or has two `*` in a row. |
+| `extensionshape.ExtensionShape` | `extends` names one namespace without a version and a type; every type in `extensions` has a name, a label and a plural, and no text of it is empty, has two `*` in a row or names a value of another arrow. |
 
 ### 7.2 Arrow compiled rules
 
@@ -644,6 +644,8 @@ The ruleset is a set of independent business rules composed concurrently. Each r
 | `extensionlimits.ExtensionLimits` | A manifest with `extends` has nothing that no extension may have, on any system it serves. |
 
 After all compiled rules run, the manifold ruleset adds one more check: `len(manifest.Targets) == 0` becomes a `no_supported_platform` rule failure, so a manifest that compiles cleanly but yields zero usable targets fails fast.
+
+Whether an extension fits the arrow it extends needs both manifests, so it isn't one of these rules. `manifold.ExtensionFit(versions, parent, extension, platform)` answers it with the same `RuleErrors`; it is a pure function in `ruleset/internal/extensionfit`, with the reading of a text in its `internal/wildcard`. `versions` may hold other arrows too, only those of `parent` are asked. The rules are in [arrow.md §3.4](manifests/v0/arrow.md). The arrow repository asks it in one place (`advancer.requireAccepted`) and turns the problems into `extension_not_accepted`.
 
 ### 7.3 Collection rules
 

@@ -78,17 +78,21 @@ func (a *advancer) RefreshToTarget(
 		return nil, fmt.Errorf("refresh to target %s: target has no commit: %w", ns, apperrors.ErrInvalidNamespace)
 	}
 
-	exists, err := a.axArrow.Exists(ctx, ns.String())
+	current, err := a.axArrow.Get(ctx, ns.String())
 	if err != nil {
-		return nil, fmt.Errorf("refresh to target %s: %w", ns, err)
-	}
-	if !exists {
-		return nil, fmt.Errorf("refresh to target %s: %w", ns, apperrors.ErrNotFound)
+		return nil, fmt.Errorf("refresh to target %s: %w", ns, apperrors.FromRead(err))
 	}
 
 	m, raw, filename, err := a.manifestAt(ctx, ns, target, false)
 	if err != nil {
 		return nil, fmt.Errorf("refresh to target %s: %w", ns, apperrors.FromResolve(err))
+	}
+	isInstalled := target == domain.Available{Ref: current.Resolved.Ref, Commit: current.Resolved.Commit}
+	if !isInstalled {
+		err = a.requireAccepted(ctx, ns, &current, m, target.Ref)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("refresh to target %s: %w", ns, err)
 	}
 	if err := a.replaceCachedManifest(ctx, ns, cacheableAt(m, raw, filename, target)); err != nil {
 		return nil, fmt.Errorf("refresh to target %s: %w", ns, err)

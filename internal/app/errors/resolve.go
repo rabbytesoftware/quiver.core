@@ -24,6 +24,7 @@ var appSentinels = []error{
 	ErrMissingVariable,
 	ErrReservedVariable,
 	ErrInvalidConfig,
+	ErrExtensionNotAccepted,
 }
 
 func FromResolve(

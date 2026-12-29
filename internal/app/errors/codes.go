@@ -19,6 +19,7 @@ const (
 	CodeUnauthorized         = "unauthorized"
 	CodeNoSurface            = "no_surface"
 	CodeExecutionSuperseded  = "execution_superseded"
+	CodeExtensionNotAccepted = "extension_not_accepted"
 	CodeExtensionUnsupported = "extension_unsupported"
 	CodeStateUnreadable      = "state_unreadable"
 	CodeInternal             = "internal"

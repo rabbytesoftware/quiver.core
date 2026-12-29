@@ -144,3 +144,19 @@ func TestParseArrow_ParentPath_NotInPreinstalled(
 	}
 	assert.ElementsMatch(t, []string{"method_not_allowed", "unresolved_variable"}, rules)
 }
+
+func TestExtensionFit_ParsedManifests(
+	t *testing.T,
+) {
+	parent, err := parse(acceptsOneType + plainTarget)
+	require.NoError(t, err)
+	parent.Namespace = "github.com/char2cs/crowbar@stable"
+	extension, err := parse(extendsCrowbar + plainTarget)
+	require.NoError(t, err)
+	extension.Namespace, extension.Resolved.Ref = "github.com/a/b@stable", "v1"
+
+	problems := manifold.ExtensionFit([]domain.Arrow{*parent}, "github.com/char2cs/crowbar", *extension, domain.OSLinuxAMD64)
+
+	require.Len(t, problems, 2)
+	assert.Equal(t, "step_not_allowed", problems[0].Rule)
+}

@@ -415,11 +415,38 @@ declares. It starts with a letter, a digit, `_` or such a name, and never has tw
 row. So it can't take in a space, a slash, a character the shell reads, an option or `..`. The
 whole text has to fit, not a part of it. It is compared with what the author of the extension
 wrote, before names are filled in. A value of another arrow (`${namespace.NAME}`) is never part
-of a `*`, because that arrow decides what it holds.
+of a `*`, because that arrow decides what it holds. A text can't name one either
+(`foreign_value`).
 
-**What is checked today.** Core reads both keys, refuses a manifest that breaks the rules of
-these two sections and keeps the keys on the arrow's row. It doesn't yet compare an extension
-with the arrow it extends, and it can't put one into that arrow yet: an extension can be added to
+**When an extension is compared.** Core compares an extension with the versions of the extended
+arrow in the library, for the platform it runs on: when the extension is added, also as a
+dependency or as already installed, and when an update or a new read brings its row another
+manifest. One version that accepts it is enough, and without any version nothing is compared.
+A refusal is `extension_not_accepted`: the row isn't written, or keeps the manifest it has. For a
+row that is there, the arrow the row extends counts, so a new manifest can't get out of the
+comparison by extending nothing. The manifest a row has already isn't compared again, and the one
+of the installed release is put back after a failed update without being asked about.
+
+Every problem is named at once, with its place in the manifest (`field`), a `rule` and a
+`message`. The version that has the fewest problems counts.
+
+| Rule | Problem |
+|------|---------|
+| `other_parent` | `extends.arrow` is another arrow than the one the row extends, or the arrow extends nothing any more |
+| `unknown_extension_type` | The extended arrow has no such type |
+| `ports_not_allowed`, `dependencies_not_allowed` | `netbridge`, or `tools` or `services`, which this type doesn't allow |
+| `method_not_allowed` | A method the type doesn't list |
+| `step_not_allowed` | A `fetch` or `run` step that fits no text |
+| `release_not_plain` | See below |
+
+**A release an extension may have.** The texts say what a command may be, but `${REF}` and
+`${ARROW_NAMESPACE}` are filled in later, and a git tag may hold `;` or `$(`. So the release of an
+extension and the name it is followed by hold only letters, digits and `.` `_` `-` `+` `/` `@` `:` `=`,
+the release doesn't start with a hyphen, and only the name may hold the `*` of a constraint.
+Any other is refused with `release_not_plain` before it is on a row, whether the extended arrow is
+in the library or not. No run of an extension, its uninstall included, ever meets one.
+
+**What isn't there yet.** Core can't put an extension into the arrow it extends: it can be added to
 the library, stopped, uninstalled and removed, while its install, update, start and custom methods
 are refused with `extension_unsupported`.
 
@@ -1465,7 +1492,7 @@ is a separate `*.go` file under `internal/engine/manifold/ruleset/arrow/`, or a 
 | `base_integrity` | `base_integrity.go` | No cycles in `base:`; parent must exist |
 | `overrideable_keys` | `overrideable_keys.go` | Every key is `*` or contains `/`; bare OS names rejected |
 | `overrideable_coverage` | `overrideable_coverage.go` | Every concrete OS the target matches is reachable; abstract targets skipped |
-| `extension_shape` | `internal/extensionshape/extensionshape.go` | `extends.arrow` is one namespace without a version and `extends.type` isn't empty (`invalid_extends`); every type in `extensions` has a name, a `label` and a `plural` (`invalid_extension_type`); none of its texts is empty or has two `*` in a row (`invalid_wildcard`). The schema already requires `install` and refuses anything but `ports` and `dependencies` in `allow` |
+| `extension_shape` | `internal/extensionshape/extensionshape.go` | `extends.arrow` is one namespace without a version and `extends.type` isn't empty (`invalid_extends`); every type in `extensions` has a name, a `label` and a `plural` (`invalid_extension_type`); none of its texts is empty or has two `*` in a row (`invalid_wildcard`), or names a value of another arrow (`foreign_value`). The schema already requires `install` and refuses anything but `ports` and `dependencies` in `allow` |
 
 ### Compiled rules (run on the per-OS resolved `domain.Target` map)
 

@@ -63,18 +63,9 @@ func checkTarget(
 	if len(target.Lifecycle.Preinstalled) > 0 {
 		errs = append(errs, forbidden(field+".lifecycle.preinstalled", "method_not_allowed"))
 	}
-	methods := map[string]step.StepList{
-		".lifecycle.install":   target.Lifecycle.Install,
-		".lifecycle.update":    target.Lifecycle.Update,
-		".lifecycle.execute":   target.Lifecycle.Execute,
-		".lifecycle.stop":      target.Lifecycle.Stop,
-		".lifecycle.uninstall": target.Lifecycle.Uninstall,
-	}
-	for name, method := range target.Methods {
-		methods[".methods."+name] = method.Steps
-	}
+	methods := target.StepsByField()
 	for _, name := range slices.Sorted(maps.Keys(methods)) {
-		errs = append(errs, checkSteps(field+name, methods[name], filledIn)...)
+		errs = append(errs, checkSteps(field+"."+name, methods[name], filledIn)...)
 	}
 	return errs
 }

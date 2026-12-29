@@ -2,6 +2,7 @@ package extensionshape
 
 import (
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -13,7 +14,10 @@ const (
 	invalidExtends  = "invalid_extends"
 	invalidType     = "invalid_extension_type"
 	invalidWildcard = "invalid_wildcard"
+	foreignValue    = "foreign_value"
 )
+
+var valueOfAnotherArrow = regexp.MustCompile(`\$\{[^}]*/[^}]*\}`)
 
 func ExtensionShape(
 	manifest *domain.Arrow,
@@ -90,14 +94,20 @@ func checkTexts(
 ) aerrors.RuleErrors {
 	var errs aerrors.RuleErrors
 	for _, text := range texts {
-		if text != "" && !strings.Contains(text, "**") {
-			continue
-		}
-		errs = append(errs, aerrors.RuleError{
-			Field:   field,
-			Rule:    invalidWildcard,
-			Message: "a text must not be empty or hold two * in a row",
-		})
+		errs = append(errs, checkText(field, text)...)
 	}
 	return errs
+}
+
+func checkText(
+	field string,
+	text string,
+) aerrors.RuleErrors {
+	if text == "" || strings.Contains(text, "**") {
+		return aerrors.RuleErrors{{Field: field, Rule: invalidWildcard, Message: "a text must not be empty or hold two * in a row"}}
+	}
+	if valueOfAnotherArrow.MatchString(text) {
+		return aerrors.RuleErrors{{Field: field, Rule: foreignValue, Message: "a text must not name a value of another arrow"}}
+	}
+	return nil
 }

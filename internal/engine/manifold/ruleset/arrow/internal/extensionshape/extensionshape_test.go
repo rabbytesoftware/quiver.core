@@ -60,6 +60,13 @@ func TestExtensionShape(
 				{Field: "extensions.theme.stop.run", Rule: "invalid_wildcard", Message: badText},
 			},
 		},
+		{
+			name: "a value of another arrow",
+			in:   accepting(map[string]domain.StepRule{"install": {Run: []string{"${PARENT_PATH}/a *", "a ${github.com/a/b.PATH}"}}}),
+			want: aerrors.RuleErrors{{
+				Field: "extensions.theme.install.run", Rule: "foreign_value", Message: "a text must not name a value of another arrow",
+			}},
+		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

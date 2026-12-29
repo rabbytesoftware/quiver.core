@@ -84,6 +84,9 @@ func (a *advancer) create(
 	ns domain.Namespace,
 	arrow *domain.Arrow,
 ) error {
+	if err := a.requireAccepted(ctx, ns, &domain.Arrow{}, arrow, arrow.Resolved.Ref); err != nil {
+		return err
+	}
 	stars, checkedAt := a.store.KnownStars(ctx, ns)
 	_, err := a.axArrow.SendWait(ctx, arrowcmds.AddArrow{
 		Namespace:      ns,

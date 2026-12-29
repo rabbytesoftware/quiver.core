@@ -62,6 +62,9 @@ func TestDescribe_NamedErrors(
 		"ErrInvalidPairingCode":   {apperrors.ErrInvalidPairingCode, "invalid_pairing_code", "invalid or expired pairing code"},
 		"ErrUnauthorized":         {apperrors.ErrUnauthorized, "unauthorized", "unauthorized"},
 		"ErrNoSurface":            {apperrors.ErrNoSurface, "no_surface", "arrow has no open surface"},
+		"ErrExtensionNotAccepted": {
+			apperrors.ErrExtensionNotAccepted, "extension_not_accepted", "the extended arrow doesn't accept this extension",
+		},
 		"ErrExtensionUnsupported": {
 			apperrors.ErrExtensionUnsupported, "extension_unsupported", "this version of quiver can't install or run extensions of another arrow yet",
 		},

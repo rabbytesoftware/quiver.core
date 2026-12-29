@@ -7,6 +7,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/patience"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver/resolvers"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/versioning"
 )
 
@@ -118,4 +119,13 @@ func NotARelease(
 	arrow *domain.Arrow,
 ) error {
 	return fletcher.NotARelease(arrow)
+}
+
+func ExtensionFit(
+	versions []domain.Arrow,
+	parent domain.Namespace,
+	extension domain.Arrow,
+	platform domain.OS,
+) ruleset.RuleErrors {
+	return ruleset.ExtensionFit(versions, parent, extension, platform)
 }
