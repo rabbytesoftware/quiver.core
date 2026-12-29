@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
@@ -16,6 +17,8 @@ import (
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
 	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
+	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
 func TestMarkUserInstalled(
@@ -102,5 +105,35 @@ func asynxRefusing(
 		) (asynxModels.Event[domain.Arrow], error) {
 			return asynxModels.Event[domain.Arrow]{}, err
 		},
+	}
+}
+
+func TestMarkInstalled_SavesWhatTheFolderTakes(
+	t *testing.T,
+) {
+	now := time.Date(2026, 12, 23, 14, 5, 0, 0, time.UTC)
+	counted := diskusage.Usage{Bytes: 10, Files: 1, MeasuredAt: now}
+	testCases := []struct {
+		name string
+		err  error
+		want *diskusage.Usage
+	}{
+		{name: "counted", want: &counted},
+		{name: "a count that fails", err: errors.New("no disk")},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			axArrow := asynxHolding(t, []arrowcmds.AddArrow{{Namespace: absentNs}})
+			folders := &mocks.Vault{UsageResult: counted, UsageErr: tc.err}
+			cat := arrowRepo.NewTestable(&arrowStoreMocks.MockCQRS{}, axArrow, folders, nil)
+
+			require.NoError(t, cat.MarkInstalled(t.Context(), absentNs, now))
+
+			row, err := axArrow.Get(t.Context(), absentNs.String())
+			require.NoError(t, err)
+			assert.Equal(t, now, row.InstalledAt)
+			assert.Equal(t, tc.want, row.Usage)
+			assert.Equal(t, 1, folders.UsageCalls)
+		})
 	}
 }

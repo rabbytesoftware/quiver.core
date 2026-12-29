@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/char2cs/asynx"
@@ -15,6 +16,7 @@ import (
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	manifoldresolver "github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
@@ -83,6 +85,10 @@ type Advancer interface {
 		ns domain.Namespace,
 		judge Judge,
 	) (*domain.Available, bool, error)
+	CountUsage(
+		ctx context.Context,
+		ns domain.Namespace,
+	) *diskusage.Usage
 }
 
 type advancer struct {
@@ -150,7 +156,7 @@ func (a *advancer) Advance(
 	command := advanceTo(ns, m, domain.Resolved{Ref: target.Ref, Commit: target.Commit, Fingerprint: target.Commit})
 	command.KeepNewerAvailable = true
 	if !current.InstalledAt.IsZero() {
-		command.Usage = UsageOf(ctx, a.vault, ns)
+		command.Usage = a.CountUsage(ctx, ns)
 	}
 	return mapSendErr("advance", ns, a.sendRetryingConflicts(ctx, command))
 }
@@ -230,7 +236,7 @@ func (a *advancer) adoptNew(
 		return fmt.Errorf("adopt %s: %w", ns, err)
 	}
 	if arrow.Resolved.Commit != "" {
-		arrow.InstalledAt, arrow.Usage = time.Now().UTC(), UsageOf(ctx, a.vault, ns)
+		arrow.InstalledAt, arrow.Usage = time.Now().UTC(), a.CountUsage(ctx, ns)
 	}
 	return mapCreateErr("adopt", ns, a.create(ctx, ns, arrow))
 }
@@ -255,7 +261,7 @@ func (a *advancer) adoptOnto(
 	}
 	if advance {
 		command := advanceTo(ns, m, resolved)
-		command.InstalledAt, command.Usage = time.Now().UTC(), UsageOf(ctx, a.vault, ns)
+		command.InstalledAt, command.Usage = time.Now().UTC(), a.CountUsage(ctx, ns)
 		return mapSendErr("advance", ns, a.sendRetryingConflicts(ctx, command))
 	}
 	err := a.sendRetryingConflicts(ctx, arrowcmds.RefreshManifest{
@@ -308,6 +314,18 @@ func (a *advancer) replaceCachedManifest(
 		return arrowstore.CacheError(err)
 	}
 	return nil
+}
+
+func (a *advancer) CountUsage(
+	ctx context.Context,
+	ns domain.Namespace,
+) *diskusage.Usage {
+	usage, err := a.vault.Usage(ctx, ns)
+	if err != nil {
+		slog.WarnContext(ctx, "arrow: disk usage not counted", "ns", ns, "err", err)
+		return nil
+	}
+	return &usage
 }
 
 func advanceTo(
