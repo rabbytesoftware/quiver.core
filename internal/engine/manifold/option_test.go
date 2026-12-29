@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -358,4 +360,16 @@ func TestResolveArrow_FletcherEnabled_WithoutARefLeavesTheNamespaceUnset(t *test
 
 	require.NoError(t, err)
 	assert.Empty(t, arrow.Namespace)
+}
+
+func TestWithCloneFolder_WhatGoesThroughGitGoesThere(
+	t *testing.T,
+) {
+	gone := filepath.Join(t.TempDir(), "gone")
+	m := New(time.Minute, nil, time.Hour, WithCloneFolder(gone))
+
+	_, _, _, err := m.ResolveArrow(context.Background(), "127.0.0.1:1/user/repo")
+
+	assert.ErrorIs(t, err, os.ErrNotExist)
+	assert.ErrorContains(t, err, gone)
 }

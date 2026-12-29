@@ -330,3 +330,35 @@ func TestRefresher_Refresh_OutcomeWithNoProviders_IsNotTreatedAsAnOutage(t *test
 
 	assert.True(t, fixedNow.Equal(snapshotOf(t, f, "popular").RefreshedAt))
 }
+
+func TestRefresher_Refresh_HostThatAsksToWait(
+	t *testing.T,
+) {
+	const github = "github.com"
+	kept := answer([]string{"github.com/a/kept"}, mocks.Result("github.com/a/kept", 1, github))
+	partly := answer([]string{"github.com/a/partly"}, mocks.Result("github.com/a/partly", 1, github))
+	partly.Outcome.IsBusy = true
+	testCases := []struct {
+		name    string
+		answers []mocks.BrowseAnswer
+		want    []string
+	}{
+		{name: "keeps what it had", answers: []mocks.BrowseAnswer{kept, partly}, want: []string{"github.com/a/kept"}},
+		{name: "shows what it has where there was nothing", answers: []mocks.BrowseAnswer{partly}, want: []string{"github.com/a/partly"}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			f := newFixture(t, tc.answers...)
+			r := f.refresher(popular(24), 1)
+
+			for range tc.answers {
+				require.NoError(t, r.Refresh(context.Background()))
+			}
+
+			assert.Equal(t, tc.want, namespaces(snapshotOf(t, f, "popular").Entries))
+			assert.Equal(t, 1, f.refreshed)
+		})
+	}
+}

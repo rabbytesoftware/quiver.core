@@ -11,6 +11,7 @@
 package bind
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/char2cs/asynx"
@@ -20,16 +21,14 @@ import (
 	eventstore "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	"github.com/rabbytesoftware/quiver.core/internal/app/bind/internal/binder"
 	"github.com/rabbytesoftware/quiver.core/internal/app/bind/internal/bound"
+	"github.com/rabbytesoftware/quiver.core/internal/app/bind/internal/eraser"
 	"github.com/rabbytesoftware/quiver.core/internal/app/bind/internal/logged"
 )
 
-// Build finishes the builder with the two catch-all registrations that forward
-// to a new router, and pairs the resulting instance with it. The events store
-// must be the one the builder was given; when it can host read models
-// (eventstore.Hosted) the returned Bound exposes its database through Host.
 func Build[T any](
 	builder *asynx.Builder[T],
 	events asynxModels.Store,
+	snapshots asynxModels.SnapshotStore,
 ) (Bound[T], error) {
 	router := binder.New[T]()
 	ax, err := builder.
@@ -45,7 +44,7 @@ func Build[T any](
 	if ok {
 		db = hosted.DB()
 	}
-	return bound.New(ax, router, db), nil
+	return bound.New(ax, router, db, eraser.New(events, snapshots)), nil
 }
 
 // Host returns the events database of ax, where its read model can live and
@@ -101,4 +100,16 @@ func Projection[T any](
 		return false, err
 	}
 	return true, nil
+}
+
+func Erase[T any](
+	ctx context.Context,
+	ax asynx.Asynx[T],
+	aggregateID string,
+) error {
+	b, ok := ax.(Bound[T])
+	if !ok {
+		return fmt.Errorf("bind: erase %s: %w", aggregateID, ErrNotBound)
+	}
+	return b.Erase(ctx, aggregateID)
 }

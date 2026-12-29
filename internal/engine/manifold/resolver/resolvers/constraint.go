@@ -30,6 +30,7 @@ const peeledSuffix = "^{}"
 
 type constraintResolver struct {
 	timeout time.Duration
+	waits   waits
 }
 
 func NewConstraintResolver(timeout time.Duration) ConstraintResolver {
@@ -47,14 +48,28 @@ func (c *constraintResolver) refsWithCloneURL(
 	ctx context.Context,
 	cloneURL string,
 ) (domain.RefSnapshot, error) {
+	if err := c.waits.stillAsked(cloneURL, time.Now()); err != nil {
+		return domain.RefSnapshot{}, fmt.Errorf("refs: list refs: %w", err)
+	}
 	refs, err := c.listRefsPeeling(ctx, cloneURL, gogit.AppendPeeled)
 	if errors.Is(err, transport.ErrEmptyRemoteRepository) {
 		return snapshotOf(nil), nil
 	}
+	if isNoRepository(err) {
+		return domain.RefSnapshot{}, fmt.Errorf("refs: %w: %s: %w", ErrNotFound, cloneURL, err)
+	}
 	if err != nil {
-		return domain.RefSnapshot{}, fmt.Errorf("refs: list refs for %s: %w", cloneURL, err)
+		refusal := gitRefusal(err)
+		c.waits.note(cloneURL, refusal, time.Now())
+		return domain.RefSnapshot{}, fmt.Errorf("refs: list refs for %s: %w", cloneURL, refusal)
 	}
 	return snapshotOf(refs), nil
+}
+
+func isNoRepository(
+	err error,
+) bool {
+	return errors.Is(err, transport.ErrRepositoryNotFound) || errors.Is(err, transport.ErrAuthenticationRequired)
 }
 
 // snapshotOf folds a ref advertisement into a RefSnapshot. An annotated tag

@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/platform"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -45,8 +46,6 @@ func TestFletcherIntegration(t *testing.T) {
 	suite.Run(t, new(FletcherSuite))
 }
 
-// A stable-channel row of a repository with no ARROW.md installs the drafted
-// manifest, follows a new release in place, and uninstalls cleanly.
 func (s *FletcherSuite) TestFletcher_InferredArrowLifecycle() {
 	storer := s.releasedFixture(releasingFixture, "v1.0.0")
 	host := s.newHost()
@@ -63,12 +62,14 @@ func (s *FletcherSuite) TestFletcher_InferredArrowLifecycle() {
 	s.Require().Equal(string(domain.ArrowOriginInferred), detail.Origin)
 	s.Require().NotNil(detail.Inference)
 	s.Require().Equal("high", detail.Inference.Confidence)
+	s.Equal(platform.InferenceDTO{Confidence: "high", Warnings: []string{}}, detail.Inference.Platforms[string(domain.CurrentOS())])
 	s.Equal("v1.0.0", detail.ResolvedRef)
 	arrows, listStatus := tc.List()
 	s.Require().Equal(http.StatusOK, listStatus)
 	s.Require().Len(arrows, 1)
 	s.Require().Equal(string(domain.ArrowOriginInferred), arrows[0].Origin)
 	s.Require().Equal("high", arrows[0].Confidence)
+	s.Equal("high", arrows[0].HostConfidence)
 	workdir := s.exposedDir(env, "tool", "tool v1.0.0")
 
 	var released string
