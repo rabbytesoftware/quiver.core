@@ -21,6 +21,7 @@ func (s *arrowService) MarkInstalled(
 	_, err := s.axArrow.Send(ctx, arrowcmds.MarkInstalled{
 		Namespace:   ns,
 		InstalledAt: at,
+		Usage:       s.CountUsage(ctx, ns),
 	})
 	return err
 }

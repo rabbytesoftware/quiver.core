@@ -195,7 +195,7 @@ Everything that changes as versions move lives inside the row:
 | `Resolved` | `Resolved{Ref, Commit, Fingerprint}` | What is installed: the ref name, its full commit, and a fingerprint |
 | `Available` | `*Available{Ref, Commit}` | What the last check found ahead of `Resolved`; `nil` when current |
 | `UserInstalled` | `bool` | Whether a user asked for this row directly (`true`) or it was pulled in as a dependency (`false`) |
-| `InstalledAt` | `time.Time` | When `_install` last succeeded; zero until then and again after `_uninstall` |
+| `InstalledAt` | `time.Time` | When what is on disk was put there: `_install` succeeded, or an adoption recorded another commit or version (§10); zero until then and again after `_uninstall` |
 
 - `Resolved` is set when the row is created (from the target the selector pointed at) and
   moved only by an advance (§8) or an adoption (§10). `Fingerprint` is the commit today:
@@ -703,6 +703,10 @@ network. It requires a namespace with a selector and a manifest filename.
 
 An existing row that is not user-installed is promoted (`SetUserInstalled`): whoever adopts
 a row installed it.
+
+An adoption that moves a row to another commit or version stamps `InstalledAt`, also when only the
+ref is known, and so does one with a commit that creates the row: what is on disk was put there now.
+The arrow's size is counted for the same record, as for an install. The same version announced again changes nothing.
 
 Two callers use it besides core registration:
 

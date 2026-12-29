@@ -6,16 +6,20 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	arrowMocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
+	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
 	arrowStoreMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/mocks"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/diskusage"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
@@ -104,15 +108,15 @@ func TestAdvance_AsynxFailures_AreMapped(t *testing.T) {
 		wantErrIs error
 	}{
 		{
-			name: "existence check fails",
+			name: "the row cannot be read",
 			ax: &arrowMocks.AsynxArrow{
-				ExistsFn: func(_ context.Context, _ string) (bool, error) { return false, errors.New("db down") },
+				GetFn: func(_ context.Context, _ string) (domain.Arrow, error) { return domain.Arrow{}, errors.New("db down") },
 			},
 		},
 		{
 			name: "the advance is rejected",
 			ax: &arrowMocks.AsynxArrow{
-				ExistsFn: func(_ context.Context, _ string) (bool, error) { return true, nil },
+				GetFn: func(_ context.Context, _ string) (domain.Arrow, error) { return domain.Arrow{}, nil },
 				SendWaitFn: func(_ context.Context, _ asynxModels.Command[domain.Arrow]) (asynxModels.Event[domain.Arrow], error) {
 					return asynxModels.Event[domain.Arrow]{}, fmt.Errorf("pipeline: %w", asynxModels.ErrValidation)
 				},
@@ -122,7 +126,7 @@ func TestAdvance_AsynxFailures_AreMapped(t *testing.T) {
 		{
 			name: "the advance fails to send",
 			ax: &arrowMocks.AsynxArrow{
-				ExistsFn: func(_ context.Context, _ string) (bool, error) { return true, nil },
+				GetFn: func(_ context.Context, _ string) (domain.Arrow, error) { return domain.Arrow{}, nil },
 				SendWaitFn: func(_ context.Context, _ asynxModels.Command[domain.Arrow]) (asynxModels.Event[domain.Arrow], error) {
 					return asynxModels.Event[domain.Arrow]{}, errors.New("closed")
 				},
@@ -561,4 +565,99 @@ func TestAdoptInstalled_ManifestThatDoesNotParse_IsAnInvalidManifest(t *testing.
 	err := cat.AdoptInstalled(context.Background(), adoptBare.WithRef("stable"), "v1.2.0")
 
 	require.ErrorIs(t, err, apperrors.ErrInvalidManifest)
+}
+
+func TestAdopt_StampsWhatWasPutThere(
+	t *testing.T,
+) {
+	before := domain.Resolved{Ref: "v1", Commit: "c1", Fingerprint: "c1"}
+	testCases := []struct {
+		name    string
+		kind    domain.SelectorKind
+		known   []domain.Resolved
+		adopted domain.Resolved
+		stamped bool
+	}{
+		{"another version", domain.SelectorChannel, []domain.Resolved{before}, domain.Resolved{Ref: "v2", Commit: "c2"}, true},
+		{"another commit of the same version", domain.SelectorChannel, []domain.Resolved{before}, domain.Resolved{Ref: "v1", Commit: "c2"}, true},
+		{"another version without a commit", domain.SelectorChannel, []domain.Resolved{before}, domain.Resolved{Ref: "v2"}, true},
+		{"the same version without a commit", domain.SelectorChannel, []domain.Resolved{before}, domain.Resolved{Ref: "v1"}, false},
+		{"the same version again", domain.SelectorChannel, []domain.Resolved{before}, before, false},
+		{"a new row", domain.SelectorChannel, nil, before, true},
+		{"a manifest without a release", domain.SelectorPin, nil, domain.Resolved{Ref: "v1"}, false},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ax, start := newTestAsynxArrow(t), time.Now()
+			ns := adoptBare.WithRef("stable")
+			seedEach(t, ax, ns, tc.known)
+			folders := &mocks.Vault{UsageResult: diskusage.Usage{Bytes: 10, Files: 1}}
+			cat := newTestable(&arrowStoreMocks.MockCQRS{}, ax, folders, &mocks.Manifold{ParseArrowResult: adoptedManifest("Old")})
+
+			require.NoError(t, cat.Adopt(t.Context(), ns, tc.kind, tc.adopted, []byte("raw"), "ARROW.md"))
+
+			row, err := ax.Get(t.Context(), ns.String())
+			require.NoError(t, err)
+			assert.Equal(t, tc.stamped, !row.InstalledAt.Before(start))
+			assert.Equal(t, tc.stamped, !row.InstalledAt.IsZero())
+			assert.Equal(t, tc.stamped, row.Usage != nil)
+			assert.Equal(t, tc.stamped, folders.UsageCalls == 1)
+		})
+	}
+}
+
+func seedEach(
+	t *testing.T,
+	ax asynx.Asynx[domain.Arrow],
+	ns domain.Namespace,
+	known []domain.Resolved,
+) {
+	t.Helper()
+	for _, installed := range known {
+		seedSelectorRow(t, ax, ns, domain.SelectorChannel, installed)
+	}
+}
+
+func TestAdvance_AnUpdateSavesWhatTheFolderTakes(
+	t *testing.T,
+) {
+	before := diskusage.Usage{Bytes: 1, Files: 1}
+	after := diskusage.Usage{Bytes: 10, Files: 2}
+	testCases := []struct {
+		name  string
+		err   error
+		saved diskusage.Usage
+	}{
+		{name: "counted", saved: after},
+		{name: "a count that fails", err: errors.New("no disk"), saved: before},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ax, ns := newTestAsynxArrow(t), stableNs()
+			_, err := ax.SendWait(t.Context(), arrowcmds.AddArrow{Namespace: ns, InstalledAt: time.Unix(1, 0), Usage: &before})
+			require.NoError(t, err)
+			folders := &mocks.Vault{UsageResult: after, UsageErr: tc.err}
+			cat := newTestable(&arrowStoreMocks.MockCQRS{}, ax, folders, targetManifold())
+
+			require.NoError(t, cat.Advance(t.Context(), ns, domain.Available{Ref: "v2", Commit: "c2"}))
+
+			row, err := ax.Get(t.Context(), ns.String())
+			require.NoError(t, err)
+			assert.Equal(t, "v2", row.Resolved.Ref)
+			assert.Equal(t, &tc.saved, row.Usage)
+			assert.Equal(t, 1, folders.UsageCalls)
+		})
+	}
+}
+
+func TestAdvance_ARowNothingIsInstalledFromIsNotCounted(
+	t *testing.T,
+) {
+	ax, ns, folders := newTestAsynxArrow(t), stableNs(), &mocks.Vault{}
+	seedSelectorRow(t, ax, ns, domain.SelectorChannel, domain.Resolved{Ref: "v1", Commit: "c1"})
+	cat := newTestable(&arrowStoreMocks.MockCQRS{}, ax, folders, targetManifold())
+
+	require.NoError(t, cat.Advance(t.Context(), ns, domain.Available{Ref: "v2", Commit: "c2"}))
+
+	assert.Zero(t, folders.UsageCalls)
 }
