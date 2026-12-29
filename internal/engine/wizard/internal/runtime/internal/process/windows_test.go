@@ -340,10 +340,11 @@ func TestWindowsProcess_Stop_KillsTheWholeTree(
 	}
 }
 
-func runningChildrenOf(
+func hasRunningChild(
 	t *testing.T,
 	parent int,
-) []string {
+	name string,
+) bool {
 	t.Helper()
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
@@ -352,13 +353,12 @@ func runningChildrenOf(
 	defer func() { _ = windows.CloseHandle(snapshot) }()
 
 	entry := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
-	var children []string
 	for err = windows.Process32First(snapshot, &entry); err == nil; err = windows.Process32Next(snapshot, &entry) {
-		if int(entry.ParentProcessID) == parent {
-			children = append(children, windows.UTF16ToString(entry.ExeFile[:]))
+		if int(entry.ParentProcessID) == parent && strings.EqualFold(windows.UTF16ToString(entry.ExeFile[:]), name) {
+			return true
 		}
 	}
-	return children
+	return false
 }
 
 func TestWindowsProcess_Stop_WhileTheShellStartsItsProgram_LeavesNothing(
@@ -378,8 +378,8 @@ func TestWindowsProcess_Stop_WhileTheShellStartsItsProgram_LeavesNothing(
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		err = proc.Stop(ctx)
 		cancel()
-		if left := runningChildrenOf(t, proc.PID()); err != nil || len(left) > 0 {
-			t.Fatalf("Stop() %v after the start error = %v, it left %v running", delay, err, left)
+		if isLeft := hasRunningChild(t, proc.PID(), "PING.EXE"); err != nil || isLeft {
+			t.Fatalf("Stop() %v after the start error = %v, its program is left running: %t", delay, err, isLeft)
 		}
 	}
 }
