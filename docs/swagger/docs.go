@@ -3342,6 +3342,9 @@ const docTemplate = `{
                 "active_run": {
                     "$ref": "#/definitions/dto.RunRecordDTO"
                 },
+                "beside_run": {
+                    "$ref": "#/definitions/dto.RunRecordDTO"
+                },
                 "last_return": {
                     "$ref": "#/definitions/dto.ReturnDTO"
                 },

@@ -193,12 +193,11 @@ func signalPID(
 		return fmt.Errorf("unsupported signal: %s: %w", sig, models.ErrInvalidSignal)
 	}
 
-	// Every PID that reaches here was emitted by run's own step handler from a
-	// process newProcess spawned, so it is always a group leader and the
-	// group-wide delivery signalGroup performs is the one a lifecycle `stop`
-	// step means: reach the step's shell and whatever it forked, not the
-	// wrapper alone.
-	if err := signalGroup(pid, osSig); err != nil {
+	err := signalGroup(pid, osSig)
+	if errors.Is(err, syscall.ESRCH) {
+		return fmt.Errorf("signalPID %d: %w: %w", pid, models.ErrProgramGone, err)
+	}
+	if err != nil {
 		return fmt.Errorf("signalPID %d: %w", pid, err)
 	}
 	return nil

@@ -484,6 +484,11 @@ components:
             - type: "null"
             - $ref: '#/components/schemas/Execution'
           description: Present when an execution is active, null otherwise
+        beside_run:
+          anyOf:
+            - type: "null"
+            - $ref: '#/components/schemas/Execution'
+          description: A method that runs beside the running arrow
         last_return:
           anyOf:
             - type: "null"

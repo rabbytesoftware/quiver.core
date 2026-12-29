@@ -124,7 +124,7 @@ func (o *output) Move(
 	defer o.mu.Unlock()
 	folder, err := o.folder()
 	if err == nil {
-		err = moveAll(folder, short(from.String())+".", short(to.String())+".")
+		err = o.moveAll(folder, short(from.String())+".", short(to.String())+".")
 	}
 	if err != nil {
 		slog.WarnContext(ctx, "wizard: output not moved", "from", from, "to", to, "err", err)
@@ -167,7 +167,7 @@ func (o *output) begin(
 	if err := note.Save(notePath, note.Note{File: file, Start: start, Secrets: req.Secrets}); err != nil {
 		return "", errors.Join(err, os.Remove(file))
 	}
-	sweepUnnoted(folder)
+	o.sweepUnnoted(folder)
 	return file, nil
 }
 
@@ -210,8 +210,11 @@ func (o *output) trim(
 	defer o.mu.Unlock()
 
 	notePath, known, err := o.newest(req.Namespace, req.Method)
-	if err != nil || known.File != file {
+	if err != nil {
 		return err
+	}
+	if known.File != file {
+		return trim.ToNothing(file, limit)
 	}
 	from, err := trim.TailFrom(file, known.Freed, limit, tail, known.Secrets)
 	if err != nil || from == known.Freed {
@@ -304,7 +307,7 @@ func following(
 	return strings.TrimSuffix(notePath, noteSuffix) + "." + strconv.FormatInt(start, 10) + ".log", start
 }
 
-func moveAll(
+func (o *output) moveAll(
 	folder string,
 	from string,
 	to string,
@@ -320,7 +323,7 @@ func moveAll(
 			refused = errors.Join(refused, move(filepath.Join(folder, file.Name()), filepath.Join(folder, to+method)))
 		}
 	}
-	sweepUnnoted(folder)
+	o.sweepUnnoted(folder)
 	return refused
 }
 
@@ -363,7 +366,7 @@ func sweep(
 	return refused
 }
 
-func sweepUnnoted(
+func (o *output) sweepUnnoted(
 	folder string,
 ) {
 	files, _ := os.ReadDir(folder)
@@ -373,7 +376,8 @@ func sweepUnnoted(
 			continue
 		}
 		known, err := note.Load(strings.TrimSuffix(numbered, filepath.Ext(numbered)) + noteSuffix)
-		if err != nil || known.File != numbered+".log" {
+		isWanted := err == nil && known.File == numbered+".log"
+		if !isWanted && !isOpen(o.running[numbered+".log"]) {
 			_ = os.Remove(numbered + ".log")
 		}
 	}

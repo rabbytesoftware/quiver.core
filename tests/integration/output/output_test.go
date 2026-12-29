@@ -12,15 +12,28 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
+	dto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/output"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/tests/kit"
 )
 
+const beside = `    methods:
+      reload:
+        available_in: [running]
+        steps:
+          - type: run
+            command: "echo beside ${KEY}"
+            title: Reload
+            timeout: 60s
+            exit_on_failure: true
+`
+
 const (
 	wait     = 60 * time.Second
 	printing = "github.com/quiver-test/printing@v1"
 	lasting  = "github.com/quiver-test/lasting@v1"
+	both     = "github.com/quiver-test/both@v1"
 	manifest = `schema: "arrow@v0"
 metadata:
   name: quiver-test.printing
@@ -142,4 +155,28 @@ func (s *OutputSuite) TestOutput_OfAProgramThatGoesOnUntilItIsStopped() {
 	env.WaitForState(s.T(), lasting, domain.ArrowStateReady, wait)
 	_, stopped := s.read(client, lasting, "")
 	s.Equal(output.DTO{Method: "execute", Text: printed.Text, Next: printed.Next}, stopped, "the secret is known after the stop too")
+}
+
+func (s *OutputSuite) TestOutput_OfAMethodBesideTheArrowDoesNotMixWithItsOwn() {
+	env := s.NewEnv()
+	client, tc := env.Client(s.T()), env.TypedClient(s.T())
+	client.Seed(both, fmt.Appendf(nil, manifest+beside, "echo own ${KEY}&& sleep 300")).Body.Close()
+	s.Require().Equal(http.StatusAccepted, tc.Install(both, nil))
+	env.WaitForState(s.T(), both, domain.ArrowStateReady, wait)
+	s.Require().Equal(http.StatusAccepted, tc.Execute(both, "execute", map[string]string{"KEY": "hunter22"}))
+	env.WaitForActivePID(s.T(), both, wait)
+
+	s.Require().Equal(http.StatusAccepted, tc.Execute(both, "reload", map[string]string{"KEY": "another9"}))
+	kit.WaitForDetail(s.T(), tc, both, "the method beside it has ended", wait, func(d dto.ArrowDetailDTO, _ int) bool {
+		return d.LastReturn != nil && d.LastReturn.Method == "reload"
+	})
+
+	_, own := s.read(client, both, "")
+	_, reloaded := s.read(client, both, "?method=reload")
+	s.Equal("own [redacted]", strings.TrimSpace(own.Text))
+	s.True(own.Running)
+	s.Equal("beside [redacted]", strings.TrimSpace(reloaded.Text))
+	s.False(reloaded.Running)
+	client.Stop(both).Body.Close()
+	env.WaitForState(s.T(), both, domain.ArrowStateReady, wait)
 }

@@ -15,12 +15,13 @@ func TestArrowRuntime_ValuesOf(
 		Execution: &domainRuntime.Execution{
 			Variables: map[string]string{"KEY": "stopping", "PORT": "8080"},
 			Stopping:  &domainRuntime.Execution{Variables: map[string]string{"KEY": "running"}},
+			Beside:    &domainRuntime.Execution{Variables: map[string]string{"KEY": "beside"}},
 		},
 		LastReturn: &domainRuntime.Return{Variables: map[string]string{"KEY": "before"}},
 	}
 
 	isKey := func(variable string) bool { return variable == "KEY" }
 
-	assert.Equal(t, []string{"stopping", "running", "before"}, row.ValuesOf(isKey))
+	assert.Equal(t, []string{"stopping", "beside", "running", "before"}, row.ValuesOf(isKey))
 	assert.Empty(t, (&domainRuntime.ArrowRuntime{}).ValuesOf(isKey))
 }

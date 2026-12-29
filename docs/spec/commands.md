@@ -111,6 +111,7 @@ Lifecycle methods are constants in the `domain` package: `MethodInstall`, `Metho
 | `BeginInstall` | `runtime.begun.<ns>` | yes | `current == nil` OR `Execution == nil` AND state is `absent`/`removed` |
 | `BeginUninstall` | `runtime.begun.<ns>` | yes | state is `ready`, `Execution == nil` |
 | `BeginExecution` | `runtime.begun.<ns>` | yes | `Execution == nil`; state matches `AvailableIn` (default `ready` when empty) |
+| `BeginBeside` | `runtime.begun_beside.<ns>` | yes | state is `running` with an `Execution` that has no run beside it; `AvailableIn` contains `running`; no step has an interface |
 | `BeginStop` | `runtime.begun.<ns>` | yes | state is `running` or `detached`; not already stopping |
 | `BeginUpdate` | `runtime.begun.<ns>` | yes | state is `outdated` or `ready` |
 | `EndExecution` | `runtime.ended.<ns>` | yes | `Execution != nil` |
@@ -132,6 +133,10 @@ Starts the uninstall lifecycle. Validation requires `State == ready` and no in-f
 ### `BeginExecution` (`runtime.begun`)
 
 Starts a custom or built-in `_execute`-style method from `ready` (or another whitelist supplied via the `AvailableIn` field). Validation rejects nil aggregates and any in-flight execution. When `AvailableIn` is empty the only allowed source state is `ready`; otherwise the current state must appear in the list — the use case layer populates `AvailableIn` from `method.AvailableIn` in the manifest. The emitted aggregate sets `State = running` and seeds `Execution` with the requested method.
+
+### `BeginBeside` (`runtime.begun_beside`)
+
+Starts a method beside the running arrow. The state and the arrow's own run stay, and the new run is kept in `Execution.Beside`. `AdvanceStep`, `RecordPID` and `EndExecution` find it by its execution id. The own run takes over the variables it lacks, so a port that only this method uses keeps its number when the arrow ends. Its end empties `Execution.Beside` and is the last return. There is one at a time.
 
 ### `BeginStop` (`runtime.begun`)
 
@@ -159,11 +164,11 @@ Captures the OS process ID that the wizard launched and the start time it report
 
 ### `RecordDetached` (`runtime.detached`)
 
-Transitions an arrow whose process survived a Quiver restart but can't be followed (no saved start time, or an interface) into the `detached` state. Validation defers to the domain state machine's `CanTransitionTo(detached)`; the emitted aggregate clears `Execution` (Quiver no longer monitors the process) but keeps `LastReturn` for diagnostics. The user must explicitly stop and restart the arrow to bring it back under Quiver's supervision.
+Transitions an arrow whose process survived a Quiver restart but can't be followed (no saved start time, or an interface) into the `detached` state. Validation defers to the domain state machine's `CanTransitionTo(detached)`; the emitted aggregate keeps `Execution` without its surface, so a stop still finds the program, and `LastReturn`. Quiver doesn't follow the program. The user must stop and restart the arrow to bring it back under Quiver's supervision.
 
 ### `RecoverInterrupted` (`runtime.recovered`)
 
-Resets an arrow caught in a transient state at startup back to a stable state. Mapping: `installing`/`uninstalling`/`updating` → `absent` (partial work cannot be trusted); `stopping` with a saved program → `running`, with the run that was being stopped; `stopping` without one, `running` without an execution and `draining` → `ready`. Validation rejects stable states (`absent`, `ready`, `detached`, `removed`, `outdated`) so recovery is idempotent.
+Resets an arrow caught in a transient state at startup back to a stable state. Mapping: `installing`/`uninstalling`/`updating` → `absent` (partial work cannot be trusted), after the program of that run was ended; `stopping` with a saved program → `running`, with the run that was being stopped; `stopping` without one, `running` without an execution and `draining` → `ready`. Validation rejects stable states (`absent`, `ready`, `detached`, `removed`, `outdated`) so recovery is idempotent.
 
 ### `MarkOutdated` (`runtime.outdated`)
 

@@ -21,6 +21,9 @@ func (r *ArrowRuntime) ValuesOf(
 	var values []string
 	for run := r.Execution; run != nil; run = run.Stopping {
 		values = append(values, valuesIn(run.Variables, isWanted)...)
+		if run.Beside != nil {
+			values = append(values, valuesIn(run.Beside.Variables, isWanted)...)
+		}
 	}
 	if r.LastReturn != nil {
 		values = append(values, valuesIn(r.LastReturn.Variables, isWanted)...)

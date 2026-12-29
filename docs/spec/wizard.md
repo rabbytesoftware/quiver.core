@@ -73,6 +73,7 @@ To stop a running `_execute`, the app layer cancels the per-execution context (o
 | `Start(ctx, req) Execution` | Launches a goroutine to execute `req.Steps` sequentially; returns the `Execution` handle immediately |
 | `Shutdown(ctx) error` | Cancels every active execution's root context, waits (bounded by `ctx`) for goroutines to drain, returns `nil` on success or `ctx.Err()` on timeout |
 | `Resume(ctx, req) Execution` | Takes back the program saved in `req.PID` and `req.StartedAt` and follows it; the `Execution` ends with `unknown` when the program ends, and at once when it is gone. A program saved without a start time, or whose steps open an interface, is reported as `detached` and not followed. Works also during `Shutdown`, which neither cancels nor waits for it |
+| `EndProgram(ctx, ns, pid, startedAt) error` | Ends a program without the steps of a stop, for a row whose run nobody follows any more (recovery). The program is killed with what it started ([runtime.md](runtime.md)) and waited for, 30 seconds in all. One that is gone is no error. One without a start time isn't signalled, and the error says so |
 | `PathStatus(ctx) (PathStatus, error)` | Reports whether `~/.quiver/bin` is on `PATH` and which shell files configure it; backs `GET /v0/system/path` |
 | `PlaceEntries(ctx, arrow, workDir)` | Places the arrow's `expose` entries again, the way the end of an install does, for a folder that was renamed: a switch calls it through `Runtime.TakeOver`. An app that was moved to Applications before is found there and kept. An entry that can't be placed is logged |
 | `SetupPath(ctx) (PathStatus, error)` | Appends `~/.quiver/bin` to the user's `PATH` (shell rc files, or the user `Path` on Windows, then broadcasts `WM_SETTINGCHANGE` so Explorer and new terminals see it); runs only on explicit user action (`POST /v0/system/path`), never on its own |
@@ -91,6 +92,7 @@ The first argument is the dependency-step executor function. Passing `nil` makes
 |-------|---------|
 | `ID` | The id of the execution, under which a `_stop` finds it while it runs |
 | `Stops` | For a `_stop`: the id of the execution it stops |
+| `Beside` | For a method beside a running arrow: the id of the arrow's own execution. `PID` and `StartedAt` are its program, for signal steps |
 | `Namespace` | Arrow namespace (used as the `NSKey` in step requests) |
 | `Method` | Lifecycle method name (carried through but not interpreted) |
 | `Variables` | Fully resolved environment variables; passed verbatim to handlers |
@@ -366,11 +368,15 @@ A saved pid can be missing, because a stop came before it was recorded, or be th
 
 A run this Core didn't start isn't known here. Its program is the one of `req.PID` and `req.StartedAt`. A stop that `Shutdown` cancels while it waits emits `still_running`.
 
+### A run beside a running arrow
+
+A request with `Beside` runs only while the arrow's own run does (`internal/supervision/internal/beside`). When that one ends, by a stop, by itself, or after this Core took it back, the run beside is cancelled, which ends its program, and waited for. A stop does this before its own first step. It is cancelled at `Shutdown` like a one-shot method.
+
 ### Waiting for the program
 
 After the steps of `_stop` the wizard waits until the program has ended (on macOS and Linux its whole process group), up to the `timeout` of the last signal step that has one, else 30 seconds. If the program goes on, the last step fails with a message that names the pid. Nothing is ended by force that the manifest didn't ask for.
 
-A stop that fails or is cancelled while the program goes on emits `still_running` and follows the program until it ends, so its end is reported by the execution the row now holds. When `Shutdown` cancels that, the execution ends with `cancelled` and the row stays `running` for the next start. The run being stopped has its own execution, whose progress the row no longer takes; neither waits for the other.
+A stop that fails or is cancelled while the program goes on emits `still_running` and follows the program until it ends, so its end is reported by the execution the row now holds. A program that was saved without a start time is never signalled and the steps of the stop don't run: it emits `still_running` and `detached`. When `Shutdown` cancels that, the execution ends with `cancelled` and the row stays `running` for the next start. The run being stopped has its own execution, whose progress the row no longer takes; neither waits for the other.
 
 ### Process registry — none
 
@@ -411,7 +417,7 @@ flowchart TD
 The wizard itself starts empty; `RecoverTransients` (in `internal/app/repositories/runtime/internal/recovery.go`) walks the persisted aggregates and either:
 
 - **Resumes** — for a `Running` aggregate, and a `Stopping` one with a saved program, `Wizard.Resume` takes the program back and the same drain as after a start writes what it reports.
-- **Recovers interrupted** — for any namespace stuck in another transient state (`Installing`/`Uninstalling`/`Updating`/`Draining`, or `Stopping` without a saved program), a `RecoverInterrupted` command resets the aggregate back to a stable state.
+- **Recovers interrupted** — for any namespace stuck in another transient state (`Installing`/`Uninstalling`/`Updating`/`Draining`, or `Stopping` without a saved program), a `RecoverInterrupted` command resets the aggregate back to a stable state, after the program of an install, uninstall or update was ended.
 
 The PID and start time are persisted through the `RecordPID` asynx command (sent by `drainExecution` when the wizard emits `EventKindPID`). On the next boot, those fields are the only bridge from the previous wizard generation to the new one.
 
@@ -458,7 +464,7 @@ sequenceDiagram
 
 After the first `Shutdown`, the `shutting` flag short-circuits new `Start` calls — they receive an `Execution` already finished with `Cancelled`, no goroutine is spawned, and no handler runs.
 
-Only `_install`, `_uninstall`, `_update` and `_stop` are cancelled and waited for. `_execute` and every custom method outlive the daemon: a program that still runs when it comes back is what `Resume` is for. An execution whose steps open an interface is the exception and ends with the daemon, because the interface is reached only through this daemon's proxy and can't be handed to the next one.
+Only `_install`, `_uninstall`, `_update`, `_stop` and a method beside a running arrow are cancelled and waited for. `_execute` and every other custom method outlive the daemon: a program that still runs when it comes back is what `Resume` is for. An execution whose steps open an interface is the exception and ends with the daemon, because the interface is reached only through this daemon's proxy and can't be handed to the next one.
 
 ---
 

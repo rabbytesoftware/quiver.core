@@ -117,11 +117,6 @@ func (p *baseProcess) Wait(
 	}
 }
 
-// awaitKilled gives a process whose context was cancelled the time its kill
-// needs. exec.CommandContext starts the kill when the context ends, but only
-// in its own goroutine: returning at once lets the caller go on, and a daemon
-// shutting down exit, before a tree kill that is still running (taskkill on
-// Windows) has reached the arrow's children, which are then left orphaned.
 func (p *baseProcess) awaitKilled() {
 	timer := time.NewTimer(cancelGrace)
 	defer timer.Stop()

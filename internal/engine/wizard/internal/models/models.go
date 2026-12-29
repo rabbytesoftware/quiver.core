@@ -8,6 +8,7 @@ import (
 type RunRequest struct {
 	ID        string
 	Stops     string
+	Beside    string
 	Namespace domain.Namespace
 	Method    string
 	Variables map[string]string

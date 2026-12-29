@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -25,6 +24,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/cli/client"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/tests/kit"
+	"github.com/rabbytesoftware/quiver.core/tests/liveness"
 )
 
 const killedNS = "github.com/quiver-test/self-update-fixture@v1"
@@ -195,8 +195,7 @@ func TestKilledCore_ItsArrowRunsOnAndCanBeStopped(
 	require.NotNil(t, stopped.LastReturn)
 	assert.Equal(t, domain.MethodStop, stopped.LastReturn.Method)
 	assert.Equal(t, "success", stopped.LastReturn.Outcome)
-	status, _ := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
-	assert.Empty(t, strings.Trim(string(status), "Zs+<N \n"))
+	assert.False(t, liveness.IsAlive(t, pid))
 
 	_, err = core.Shutdown(ctx)
 	require.NoError(t, err)
@@ -236,4 +235,31 @@ func TestKilledCore_AProgramThatPrintsRunsOn(
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&answer))
 	assert.Equal(t, output.DTO{Method: "execute", Text: "begun\none\ntwo\nthree\n", Next: 20, Running: true}, answer.Data)
+}
+
+func TestKilledCore_DuringAnInstall_TheNextOneEndsItsProgram(
+	t *testing.T,
+) {
+	ctx := context.Background()
+	held := kit.NewHeldStep(t)
+	core := newKillableCore(t)
+	core.boot(t)
+	require.NoError(t, core.SeedArrowManifest(ctx, killedNS, held.In(kit.ReadFixture(t, "tool-a-slow/arrow.yaml"))))
+	core.begin(t, "install")
+	installing := core.waitFor(t, func(rt dto.ArrowRuntimeDTO) bool { return rt.ActiveRun != nil && rt.ActiveRun.PID > 0 })
+	pid := installing.ActiveRun.PID
+	t.Cleanup(func() { _ = syscall.Kill(-pid, syscall.SIGKILL) })
+	held.WaitBegun(t)
+
+	core.kill(t)
+	require.True(t, liveness.IsAlive(t, pid), "the installer outlives a killed Core")
+	core.boot(t)
+
+	assert.False(t, liveness.IsAlive(t, pid))
+	recovered, err := core.GetRuntime(ctx, killedNS)
+	require.NoError(t, err)
+	assert.Equal(t, string(domain.ArrowStateAbsent), recovered.State)
+	_, err = core.Shutdown(ctx)
+	require.NoError(t, err)
+	require.NoError(t, core.daemon.Wait())
 }

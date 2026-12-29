@@ -636,7 +636,8 @@ tools:
 Declaring an Arrow in `services:` implies install-time installation as well, but installing
 or updating starts none of them. They are started in dependency order before this Arrow's
 `execute:` begins, each time it runs, and stopped when its run is over and no other running
-Arrow needs them. Custom methods start no services, but their end stops unneeded ones too.
+Arrow needs them. Custom methods start no services, but their end stops unneeded ones too,
+unless the Arrow still runs.
 Nothing waits for a service to be ready to serve. If a service can't be started, this Arrow
 isn't either. The same
 namespace must not appear in both `tools:` and `services:` within the same target —
@@ -1139,11 +1140,13 @@ workdir still installs, but nothing is recorded, so no desktop entry is derived 
 
 The `signal` value is an enum (`step.SignalKind`):
 
-| Value | Linux / macOS | Windows |
-|-------|---------------|---------|
-| `graceful` | `SIGTERM` | `Stop-Process` |
-| `kill` | `SIGKILL` | `taskkill /F` |
-| `interrupt` | `SIGINT` | `GenerateConsoleCtrlEvent` |
+| Value | Linux / macOS |
+|-------|---------------|
+| `graceful` | `SIGTERM` |
+| `kill` | `SIGKILL` |
+| `interrupt` | `SIGINT` |
+
+On Windows all three end the program and everything it started, at once.
 
 #### `dependencies` — synthetic, never written by hand
 
@@ -1238,7 +1241,7 @@ Each target declares only the methods that are meaningful for it. There is no cr
 method contract — a method that exists on `linux/*` does not need to exist on `windows/*` and
 vice versa.
 
-`available_in` is also per-target; a `restart` method may gate on `[running]` on Linux and
+`available_in` is also per-target; a `reload` method may gate on `[running]` on Linux and
 `[ready, running]` on Windows.
 
 ### 9.3 `available_in` gating
@@ -1248,6 +1251,17 @@ other value is `invalid_state`.
 
 The runtime enforces `available_in` at invocation time — invoking a method from a state not
 in its list returns an error to the caller.
+
+In `ready` a method is the arrow's own run: the state is `running` until it ends. In `running` it
+runs beside the arrow:
+
+- One at a time. A second one is refused.
+- It gets the variables of the arrow's own run, with the same ports. A port that only it
+  uses is asked for, and the arrow keeps that number.
+- A `signal` step reaches the program of the arrow and doesn't wait for its end.
+- It can't have a step with a `ui`.
+- It ends with the arrow, whether that is stopped, updated or ends by itself, and it ends with Core.
+  So it can't restart the arrow: a program it starts goes with it.
 
 ---
 

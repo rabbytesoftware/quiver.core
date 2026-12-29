@@ -301,7 +301,8 @@ func BuildEnv(
 
 	// Wraps engines.Wizard before app.New sees it; see pidCapturingWizard.
 	pids := newPIDRegistry()
-	engines.Wizard = newPIDCapturingWizard(engines.Wizard, pids)
+	crashed := make(chan struct{})
+	engines.Wizard = newPIDCapturingWizard(&crashingWizard{Wizard: engines.Wizard, crashed: crashed}, pids)
 
 	adapters, err := adapter.New(adapter.WithHomeDir(home))
 	require.NoError(t, err)
@@ -399,6 +400,7 @@ func BuildEnv(
 		// Simulate dead-PID crash: kill OS processes but skip graceful Shutdown,
 		// leaving the event store in a mid-flight transient state for recovery tests.
 		closeCrashingFn: func() {
+			close(crashed)
 			closeHTTP()
 			cancel()
 		},

@@ -108,3 +108,21 @@ func TestTailFrom_WhatCannotBeRead(
 
 	require.Error(t, err)
 }
+
+func TestToNothing(
+	t *testing.T,
+) {
+	path := filepath.Join(t.TempDir(), "output.log")
+	require.NoError(t, os.WriteFile(path, []byte("0123456789"), 0o600))
+
+	require.NoError(t, trim.ToNothing(path, 10))
+	kept, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.NoError(t, trim.ToNothing(path, 9))
+	left, err := os.ReadFile(path)
+	require.NoError(t, err)
+
+	assert.Equal(t, "0123456789", string(kept))
+	assert.Empty(t, strings.Trim(string(left), "\x00"))
+	assert.ErrorIs(t, trim.ToNothing(path+".gone", 9), os.ErrNotExist)
+}

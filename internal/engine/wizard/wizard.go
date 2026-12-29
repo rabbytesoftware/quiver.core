@@ -94,6 +94,13 @@ type Wizard interface {
 		req RunRequest,
 	) Execution
 
+	EndProgram(
+		ctx context.Context,
+		ns domain.Namespace,
+		pid int,
+		startedAt string,
+	) error
+
 	// Probe runs req.Steps on the calling goroutine and returns nil only when
 	// every one of them succeeded. It is the ask-a-question counterpart to
 	// Start: no goroutine, no Execution, no events, no PID reporting and no
@@ -244,7 +251,7 @@ func (w *wizard) Start(
 		return exec
 	}
 	exec := w.supervision.Begin(req)
-	oneShot := IsOneShotMethod(req.Method) || opensSurface(req.Steps)
+	oneShot := IsOneShotMethod(req.Method) || opensSurface(req.Steps) || req.Beside != ""
 	if oneShot {
 		w.wg.Add(1)
 	}
@@ -466,6 +473,15 @@ func (w *wizard) DropOutput(
 	ns domain.Namespace,
 ) {
 	w.output.Drop(ctx, ns)
+}
+
+func (w *wizard) EndProgram(
+	ctx context.Context,
+	ns domain.Namespace,
+	pid int,
+	startedAt string,
+) error {
+	return w.supervision.EndProgram(ctx, RunRequest{Namespace: ns, PID: pid, StartedAt: startedAt})
 }
 
 func (w *wizard) runSteps(

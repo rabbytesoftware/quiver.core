@@ -24,3 +24,18 @@ func (s *runtimeRepository) shutdownWizard(
 	}
 	return s.wizard.Shutdown(ctx)
 }
+
+func (s *runtimeRepository) tryAddDrain(
+	endsWithCore bool,
+) (func(), bool) {
+	s.drainMu.Lock()
+	defer s.drainMu.Unlock()
+	if s.drainClosed {
+		return nil, false
+	}
+	if !endsWithCore {
+		return func() {}, true
+	}
+	s.drainWg.Add(1)
+	return s.drainWg.Done, true
+}

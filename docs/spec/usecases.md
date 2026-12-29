@@ -101,6 +101,7 @@ Commands (one file each in `internal/commands/`):
 |---------|-------|-------------|----------------|
 | `BeginInstall` | `runtime.begun.<ns>` | `installing` | Only from `absent`/`removed` (or no aggregate) when `Execution == nil`. |
 | `BeginExecution` | `runtime.begun.<ns>` | `running` | Honours `AvailableIn` from manifest; defaults to requiring `ready`. Rejects if execution already active. |
+| `BeginBeside` | `runtime.begun_beside.<ns>` | unchanged | Sent by `BeginExecution` for a running arrow, when the method is available in `running` and none runs beside it yet. |
 | `BeginStop` | `runtime.begun.<ns>` | `stopping` | Allowed from `running` or `detached`. Retried up to 5× on `ErrPipelineFailed` (drain goroutine OCC contention). |
 | `BeginUninstall` | `runtime.begun.<ns>` | `uninstalling` | Only from `ready` with no active execution. |
 | `BeginUpdate` | `runtime.begun.<ns>` | `updating` | Allowed from `ready` or `outdated`; clears `PendingDepSync`. |
@@ -148,7 +149,8 @@ Invoked from `Start(ctx)` (called by the container's `Start` hook). Walks every 
 | `running` | lives | `Wizard.Resume` follows it; the arrow stays `running`. |
 | `running` | lives, no start time or an interface | `RecordDetached{ns}`. |
 | `running` | gone | `EndExecution` with `unknown` (→ `ready`). |
-| `installing`, `uninstalling`, `updating` | n/a | `RecoverInterrupted{ns}` (reset to `absent` — partial work is unsafe). |
+| `installing`, `uninstalling`, `updating` | saved | The program is ended, then `RecoverInterrupted{ns}` (reset to `absent` — partial work is unsafe). |
+| `installing`, `uninstalling`, `updating` | none | `RecoverInterrupted{ns}` (reset to `absent`). |
 | `stopping` | saved | `RecoverInterrupted{ns}` (back to `running`), then as `running`. |
 | `stopping` without a program, `draining` | n/a | `RecoverInterrupted{ns}` (reset to `ready`). |
 | `absent`, `ready`, `detached`, `removed`, `outdated` | n/a | No-op (already stable). |
@@ -303,7 +305,7 @@ The assembler builds the variable map in six priority layers (later layers win):
 | 2 | Dep built-ins + named exports | For each `Tool` and `Service` edge in the OS target: `<dep>.INSTALL_PATH` from `vault.WorkDir(depNs)`, plus every entry in the dep target's `Exports` map (relative paths anchored to the dep's `INSTALL_PATH`). |
 | 3 | Manifest defaults | `arrow.Variables[].Default`. |
 | 4 | Netbridge ports | `netbridge.Allocate(ns, protocol, default)` per `arrow.Netbridge` entry that the steps of the method use and the arrow does not hold yet; the allocated port number is stored as a string under the port name. A held port (present in the variables of the previous execution or of the running one) is not allocated again. It is asked for last, after everything else that can refuse the run, but keeps this place in the order of values. Required ports abort the assembly on failure; optional ports are skipped. `runtime.Forget` releases them with `DeallocateByOwner`. |
-| 5 | Stored vars | `runtime.LastReturn.Variables` from the previous execution — never a built-in or a dependency's `<namespace>.<name>` value, which are computed for each run, and never a declared variable without a default. |
+| 5 | Stored vars | `runtime.LastReturn.Variables` from the previous execution, or the variables of the run while the arrow is `running` (for its stop and for a method beside it) — never a built-in or a dependency's `<namespace>.<name>` value, which are computed for each run, and never a declared variable without a default. |
 | 6 | User overrides | `userVars` passed by the API caller. |
 
 `variables.go` enforces that every manifest variable without a `Default` that the steps of the method use has been resolved by some later layer; otherwise it returns `ErrMissingVariable`. The scope is the method and not the arrow: an uninstall is not asked for the asset URL only an install reads.
