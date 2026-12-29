@@ -10,14 +10,13 @@ import (
 )
 
 type RefreshManifest struct {
-	Namespace  domain.Namespace
-	ArrowMeta  domain.ArrowMeta
-	Variables  []domain.Variable
-	Netbridge  []netbridge.PortDef
-	Targets    map[domain.OS]domain.Target
-	Extends    *domain.Extends
-	Extensions []domain.ExtensionType
-	Readme     string
+	Namespace domain.Namespace
+	ArrowMeta domain.ArrowMeta
+	Variables []domain.Variable
+	Netbridge []netbridge.PortDef
+	Targets   map[domain.OS]domain.Target
+	Extending domain.Extending
+	Readme    string
 }
 
 func (c RefreshManifest) AggregateID() string {
@@ -49,8 +48,7 @@ func (c RefreshManifest) EmitEvent(
 	next.Variables = c.Variables
 	next.Netbridge = c.Netbridge
 	next.Targets = c.Targets
-	next.Extends = c.Extends
-	next.Extensions = c.Extensions
+	next.Extending = c.Extending
 	next.Readme = c.Readme
 	return next
 }

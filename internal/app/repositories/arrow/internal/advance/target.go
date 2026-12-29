@@ -99,14 +99,13 @@ func (a *advancer) RefreshToTarget(
 	}
 
 	err = a.sendRetryingConflicts(ctx, arrowcmds.RefreshManifest{
-		Namespace:  ns,
-		ArrowMeta:  m.ArrowMeta,
-		Variables:  m.Variables,
-		Netbridge:  m.Netbridge,
-		Targets:    m.Targets,
-		Extends:    m.Extends,
-		Extensions: m.Extensions,
-		Readme:     m.Readme,
+		Namespace: ns,
+		ArrowMeta: m.ArrowMeta,
+		Variables: m.Variables,
+		Netbridge: m.Netbridge,
+		Targets:   m.Targets,
+		Extending: m.Extending,
+		Readme:    m.Readme,
 	})
 	if err != nil {
 		return nil, mapSendErr("refresh to target", ns, err)

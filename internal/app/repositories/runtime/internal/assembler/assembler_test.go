@@ -318,7 +318,7 @@ func TestAssemble_Extension(
 	const parentNs = domain.Namespace("github.com/user/parent@stable")
 	step := domainStep.StepList{domainStep.NewRunStep("", "add x", false, "", true)}
 	extension := &domain.Arrow{
-		Extends: &domain.Extends{Arrow: parentNs.BareNamespace(), Type: "theme"},
+		Extending: domain.Extending{Extends: &domain.Extends{Arrow: parentNs.BareNamespace(), Type: "theme"}},
 		Targets: map[domain.OS]domain.Target{testOs(): {
 			Lifecycle: domain.TargetLifecycle{Install: step, Update: step, Execute: step, Stop: step, Uninstall: step},
 			Methods:   map[string]domain.Method{"sync": {Steps: step}},
@@ -357,7 +357,7 @@ func TestAssemble_Extension(
 			t.Run(tc.name+"/"+method, func(t *testing.T) {
 				getArrow := func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
 					if ns == parentNs {
-						return &domain.Arrow{Namespace: ns, Extensions: tc.accepts}, nil
+						return &domain.Arrow{Namespace: ns, Extending: domain.Extending{Extensions: tc.accepts}}, nil
 					}
 					return extension, nil
 				}

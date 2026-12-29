@@ -30,13 +30,13 @@ func version(
 	kind string,
 	usedAt int64,
 ) domain.Arrow {
-	return domain.Arrow{Namespace: ns, Extensions: []domain.ExtensionType{{Key: kind}}, LastUsedAt: time.Unix(usedAt, 0)}
+	return domain.Arrow{Namespace: ns, Extending: domain.Extending{Extensions: []domain.ExtensionType{{Key: kind}}}, LastUsedAt: time.Unix(usedAt, 0)}
 }
 
 func extension() *domain.Arrow {
 	return &domain.Arrow{
 		Namespace: extensionNs,
-		Extends:   &domain.Extends{Arrow: app, Type: "theme"},
+		Extending: domain.Extending{Extends: &domain.Extends{Arrow: app, Type: "theme"}},
 		Resolved:  domain.Resolved{Ref: "v1"},
 	}
 }

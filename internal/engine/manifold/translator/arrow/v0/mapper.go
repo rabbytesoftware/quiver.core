@@ -53,10 +53,9 @@ func toAggregate(
 			Media:       toMedia(raw.Metadata.Media),
 			Generator:   toGenerator(raw.Metadata.Generator),
 		},
-		Variables:  toVariables(raw.Variables),
-		Netbridge:  toPorts(raw.Netbridge),
-		Extends:    raw.Extends,
-		Extensions: toExtensions(raw.Extensions),
+		Variables: toVariables(raw.Variables),
+		Netbridge: toPorts(raw.Netbridge),
+		Extending: raw.Extending.Domain(),
 	}
 
 	return manifest, precompiled, nil

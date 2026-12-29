@@ -722,7 +722,7 @@ func TestPlacements_HoldTheParent(
 	)
 	ctx := context.Background()
 	arrow := &domain.Arrow{
-		Extends: &domain.Extends{Arrow: parent.BareNamespace(), Type: "theme"},
+		Extending: domain.Extending{Extends: &domain.Extends{Arrow: parent.BareNamespace(), Type: "theme"}},
 		Targets: map[domain.OS]domain.Target{testOS: {Tools: []domain.DependencyEdge{
 			{Namespace: parent.BareNamespace(), Type: domain.ToolDep},
 			{Namespace: "github.com/user/tool", Type: domain.ToolDep},

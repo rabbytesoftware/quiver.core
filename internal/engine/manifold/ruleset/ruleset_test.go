@@ -618,7 +618,7 @@ func TestExtensionFit_AsksTheParent(
 	parent := domain.Arrow{Namespace: "github.com/char2cs/crowbar@stable"}
 	extension := domain.Arrow{
 		Namespace: "github.com/a/b@stable",
-		Extends:   &domain.Extends{Arrow: "github.com/char2cs/crowbar", Type: "theme"},
+		Extending: domain.Extending{Extends: &domain.Extends{Arrow: "github.com/char2cs/crowbar", Type: "theme"}},
 		Resolved:  domain.Resolved{Ref: "v1"},
 	}
 

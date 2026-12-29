@@ -25,7 +25,7 @@ func extensionThat(
 	install := step.StepList{step.NewRunStep("", command, false, "", true)}
 	return &domain.Arrow{
 		ArrowMeta: domain.ArrowMeta{Name: command},
-		Extends:   &domain.Extends{Arrow: extendedNs, Type: "theme"},
+		Extending: domain.Extending{Extends: &domain.Extends{Arrow: extendedNs, Type: "theme"}},
 		Targets:   map[domain.OS]domain.Target{domain.CurrentOS(): {Lifecycle: domain.TargetLifecycle{Install: install}}},
 	}
 }
@@ -33,9 +33,9 @@ func extensionThat(
 func libraryWithParent() *arrowStoreMocks.MockCQRS {
 	parent := domain.Arrow{
 		Namespace: extendedNs + "@stable",
-		Extensions: []domain.ExtensionType{{
+		Extending: domain.Extending{Extensions: []domain.ExtensionType{{
 			Key: "theme", Rules: map[string]domain.StepRule{"install": {Run: []string{"paint *"}}},
-		}},
+		}}},
 	}
 	return &arrowStoreMocks.MockCQRS{
 		ListRepositoryFn: func(context.Context, domain.Namespace) ([]domain.Arrow, error) {
@@ -145,7 +145,7 @@ func TestMoves_KeepTheRowWhenTheNewManifestIsNotAccepted(
 				axArrow := newTestAsynxArrow(t)
 				before := extensionThat(tc.row)
 				_, err := axArrow.SendWait(ctx, arrowcmds.AddArrow{
-					Namespace: stableNs(), ArrowMeta: before.ArrowMeta, Targets: before.Targets, Extends: before.Extends,
+					Namespace: stableNs(), ArrowMeta: before.ArrowMeta, Targets: before.Targets, Extending: domain.Extending{Extends: before.Extends},
 					DirectInstall: true, Resolved: domain.Resolved{Ref: "v1", Commit: "c1"},
 				})
 				require.NoError(t, err)

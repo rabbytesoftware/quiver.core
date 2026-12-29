@@ -102,6 +102,7 @@ manifold contexts) — in those uses the installation fields stay zero.
 | `Variables`            | `[]Variable`                        | User-configurable parameters declared by the manifest.                |
 | `Netbridge`            | `[]netbridge.PortDef`               | Required network ports.                                               |
 | `Targets`              | `map[OS]Target`                     | Per-OS execution recipes — already compiled from manifest globs.      |
+| `Extending`            | embedded                            | The next two: what the manifest says about extensions.                |
 | `Extends`              | `*Extends{Arrow, Type}`             | The arrow this one is an extension of, and as which type; `nil` for every other arrow. |
 | `Extensions`           | `[]ExtensionType`                   | The types of extension this arrow accepts, in the manifest's order. Each has `Key`, `Label`, `Plural`, `Rules` (a `StepRule{Fetch, Run}` for each method it lists, under the manifest's name of it) and `Allow`. |
 | `Readme`               | `string`                            | The prose around the manifest block of an `ARROW.md`; empty for `arrow.yaml`. It is here and not in `ArrowMeta`, because every catalog and search row embeds `ArrowMeta`. |

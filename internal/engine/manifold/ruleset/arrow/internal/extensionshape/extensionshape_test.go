@@ -19,10 +19,10 @@ func TestExtensionShape(
 		parent       = domain.Namespace("github.com/char2cs/crowbar")
 	)
 	extending := func(arrow domain.Namespace) domain.Arrow {
-		return domain.Arrow{Extends: &domain.Extends{Arrow: arrow, Type: "theme"}}
+		return domain.Arrow{Extending: domain.Extending{Extends: &domain.Extends{Arrow: arrow, Type: "theme"}}}
 	}
 	accepting := func(rules map[string]domain.StepRule) domain.Arrow {
-		return domain.Arrow{Extensions: []domain.ExtensionType{{Key: "theme", Label: "Theme", Plural: "Themes", Rules: rules}}}
+		return domain.Arrow{Extending: domain.Extending{Extensions: []domain.ExtensionType{{Key: "theme", Label: "Theme", Plural: "Themes", Rules: rules}}}}
 	}
 	badParent := aerrors.RuleErrors{{Field: "extends.arrow", Rule: "invalid_extends", Message: oneNamespace}}
 	testCases := []struct {
@@ -37,7 +37,7 @@ func TestExtensionShape(
 		{name: "half a namespace", in: extending("char2cs/crowbar"), want: badParent},
 		{
 			name: "an extension of nothing",
-			in:   domain.Arrow{Extends: &domain.Extends{}},
+			in:   domain.Arrow{Extending: domain.Extending{Extends: &domain.Extends{}}},
 			want: append(badParent, aerrors.RuleError{
 				Field: "extends.type", Rule: "invalid_extends", Message: "type must name a type of the arrow it extends",
 			}),
@@ -45,7 +45,7 @@ func TestExtensionShape(
 		{name: "a parent", in: accepting(map[string]domain.StepRule{"install": {Fetch: []string{"https://a/*"}, Run: []string{"add *"}}})},
 		{
 			name: "a type without names",
-			in:   domain.Arrow{Extensions: []domain.ExtensionType{{}}},
+			in:   domain.Arrow{Extending: domain.Extending{Extensions: []domain.ExtensionType{{}}}},
 			want: aerrors.RuleErrors{
 				{Field: "extensions.", Rule: "invalid_extension_type", Message: "a type needs a name"},
 				{Field: "extensions..label", Rule: "invalid_extension_type", Message: "label must not be empty"},

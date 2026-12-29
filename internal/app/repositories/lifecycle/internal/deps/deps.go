@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parent"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
@@ -52,7 +53,7 @@ type deps struct {
 	runtime     Runtime
 	graph       Graph
 	brackets    Brackets
-	parents     Parents
+	parents     parent.Parents
 	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime)
 }
 
@@ -61,7 +62,7 @@ func New(
 	runtime Runtime,
 	graph Graph,
 	brackets Brackets,
-	parents Parents,
+	parents parent.Parents,
 	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime),
 ) Deps {
 	return &deps{

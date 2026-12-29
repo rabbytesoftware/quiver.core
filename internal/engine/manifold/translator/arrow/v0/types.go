@@ -7,6 +7,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/assessment"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/translator/arrow/v0/internal/extending"
 )
 
 // overrideableV0 is the v0 manifest representation of a value that can be
@@ -46,13 +47,12 @@ func (o *overrideableV0[T]) UnmarshalYAML(value *yaml.Node) error {
 }
 
 type arrowV0 struct {
-	Schema     string              `yaml:"schema"`
-	Metadata   metadataV0          `yaml:"metadata"`
-	Variables  []variableV0        `yaml:"variables"`
-	Netbridge  []portV0            `yaml:"netbridge"`
-	Extends    *domain.Extends     `yaml:"extends"`
-	Extensions extensionsV0        `yaml:"extensions"`
-	Targets    map[string]targetV0 `yaml:"targets"`
+	Schema    string              `yaml:"schema"`
+	Metadata  metadataV0          `yaml:"metadata"`
+	Variables []variableV0        `yaml:"variables"`
+	Netbridge []portV0            `yaml:"netbridge"`
+	Extending extending.Extending `yaml:",inline"`
+	Targets   map[string]targetV0 `yaml:"targets"`
 }
 
 type metadataV0 struct {

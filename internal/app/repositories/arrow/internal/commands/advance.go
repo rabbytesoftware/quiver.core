@@ -17,8 +17,7 @@ type AdvanceArrow struct {
 	Variables          []domain.Variable
 	Netbridge          []netbridge.PortDef
 	Targets            map[domain.OS]domain.Target
-	Extends            *domain.Extends
-	Extensions         []domain.ExtensionType
+	Extending          domain.Extending
 	Readme             string
 	Resolved           domain.Resolved
 	KeepNewerAvailable bool
@@ -55,8 +54,7 @@ func (c AdvanceArrow) EmitEvent(
 	next.Variables = c.Variables
 	next.Netbridge = c.Netbridge
 	next.Targets = c.Targets
-	next.Extends = c.Extends
-	next.Extensions = c.Extensions
+	next.Extending = c.Extending
 	next.Readme = c.Readme
 	next.Resolved = c.Resolved
 	if !c.InstalledAt.IsZero() {

@@ -22,7 +22,7 @@ func TestParentFolder_Of_PassesOnWhatItCannotRead(
 	boom := errors.New("disk")
 	extension := domain.Arrow{
 		Namespace: "github.com/user/theme@v1",
-		Extends:   &domain.Extends{Arrow: parent.BareNamespace(), Type: "theme"},
+		Extending: domain.Extending{Extends: &domain.Extends{Arrow: parent.BareNamespace(), Type: "theme"}},
 		Resolved:  domain.Resolved{Ref: "v1"},
 	}
 	testCases := []struct {
@@ -41,7 +41,7 @@ func TestParentFolder_Of_PassesOnWhatItCannotRead(
 				return parent, true, nil
 			}
 			getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) {
-				return &domain.Arrow{Namespace: parent, Extensions: []domain.ExtensionType{{Key: "theme"}}}, tc.arrowErr
+				return &domain.Arrow{Namespace: parent, Extending: domain.Extending{Extensions: []domain.ExtensionType{{Key: "theme"}}}}, tc.arrowErr
 			}
 			axRuntime := &appmocks.AsynxRuntime{GetFn: func(context.Context, string) (domainRuntime.ArrowRuntime, error) {
 				return domainRuntime.ArrowRuntime{State: domain.ArrowStateReady}, tc.stateErr
@@ -79,14 +79,14 @@ func TestParentFolder_Of(
 				return parent, tc.isPlaced, nil
 			}
 			getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) {
-				return &domain.Arrow{Namespace: parent, Extensions: []domain.ExtensionType{{Key: "theme"}}}, nil
+				return &domain.Arrow{Namespace: parent, Extending: domain.Extending{Extensions: []domain.ExtensionType{{Key: "theme"}}}}, nil
 			}
 			axRuntime := &appmocks.AsynxRuntime{GetFn: func(context.Context, string) (domainRuntime.ArrowRuntime, error) {
 				return domainRuntime.ArrowRuntime{State: tc.state}, nil
 			}}
 			extension := domain.Arrow{
 				Namespace: "github.com/user/theme@v1",
-				Extends:   &domain.Extends{Arrow: parent.BareNamespace(), Type: "theme"},
+				Extending: domain.Extending{Extends: &domain.Extends{Arrow: parent.BareNamespace(), Type: "theme"}},
 				Resolved:  domain.Resolved{Ref: "v1"},
 			}
 			folder := parentfolder.New(parentOf, getArrow, axRuntime, &mocks.Vault{WorkDirValue: "/parent"}, domain.OSLinuxAMD64)

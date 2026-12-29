@@ -831,9 +831,9 @@ func TestManifestCommands_KeepWhatTheManifestSaysAboutExtensions(
 		kind    string
 		command asynxModels.Command[domain.Arrow]
 	}{
-		{kind: "added", command: commands.AddArrow{Namespace: ns, Extends: extends("added"), Extensions: accepts("added")}},
-		{kind: "refreshed", command: commands.RefreshManifest{Namespace: ns, Extends: extends("refreshed"), Extensions: accepts("refreshed")}},
-		{kind: "advanced", command: commands.AdvanceArrow{Namespace: ns, Extends: extends("advanced"), Extensions: accepts("advanced")}},
+		{kind: "added", command: commands.AddArrow{Namespace: ns, Extending: domain.Extending{Extends: extends("added"), Extensions: accepts("added")}}},
+		{kind: "refreshed", command: commands.RefreshManifest{Namespace: ns, Extending: domain.Extending{Extends: extends("refreshed"), Extensions: accepts("refreshed")}}},
+		{kind: "advanced", command: commands.AdvanceArrow{Namespace: ns, Extending: domain.Extending{Extends: extends("advanced"), Extensions: accepts("advanced")}}},
 	}
 	for _, s := range sent {
 		_, err := ax.Send(context.Background(), s.command)

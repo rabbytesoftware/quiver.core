@@ -1,15 +1,15 @@
-package v0
+package extending
 
 import "gopkg.in/yaml.v3"
 
-type textsV0 []string
+type texts []string
 
-func (t *textsV0) UnmarshalYAML(
+func (t *texts) UnmarshalYAML(
 	value *yaml.Node,
 ) error {
 	if value.Kind != yaml.ScalarNode {
 		return value.Decode((*[]string)(t))
 	}
-	*t = textsV0{value.Value}
+	*t = texts{value.Value}
 	return nil
 }

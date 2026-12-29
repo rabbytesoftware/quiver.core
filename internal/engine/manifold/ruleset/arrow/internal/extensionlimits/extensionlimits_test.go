@@ -15,9 +15,9 @@ import (
 func everythingForbidden() domain.Arrow {
 	elevated := step.NewRunStep("", "id", true, "", true).WithUI(step.UIOptions{Static: "web"})
 	return domain.Arrow{
-		Variables:  []domain.Variable{{Name: "TOKEN"}},
-		Extensions: []domain.ExtensionType{{Key: "theme"}},
-		Netbridge:  []netbridge.PortDef{{Name: "WEB"}, {Name: "x}; id"}, {Name: "PARENT_PATH"}},
+		Variables: []domain.Variable{{Name: "TOKEN"}},
+		Extending: domain.Extending{Extensions: []domain.ExtensionType{{Key: "theme"}}},
+		Netbridge: []netbridge.PortDef{{Name: "WEB"}, {Name: "x}; id"}, {Name: "PARENT_PATH"}},
 		Targets: map[domain.OS]domain.Target{
 			domain.OSWindowsARM64: {Lifecycle: domain.TargetLifecycle{Install: step.StepList{elevated}}},
 			domain.OSLinuxAMD64: {
@@ -84,7 +84,7 @@ func TestExtensionLimits_PathsStayInTheOwnFolder(
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			extension := domain.Arrow{
-				Extends:   &domain.Extends{Arrow: "github.com/char2cs/crowbar", Type: "theme"},
+				Extending: domain.Extending{Extends: &domain.Extends{Arrow: "github.com/char2cs/crowbar", Type: "theme"}},
 				Netbridge: []netbridge.PortDef{{Name: "WEB"}},
 				Targets: map[domain.OS]domain.Target{
 					domain.OSLinuxAMD64: {Lifecycle: domain.TargetLifecycle{Install: step.StepList{tc.step}}},
