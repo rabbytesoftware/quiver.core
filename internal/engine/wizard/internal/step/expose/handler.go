@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -22,6 +23,11 @@ type Handler interface {
 		req wizstep.Request,
 		s domainstep.UnexposeStep,
 	) error
+	Place(
+		ctx context.Context,
+		arrow *domain.Arrow,
+		workDir string,
+	)
 }
 
 type handler struct {
@@ -78,6 +84,24 @@ func (h *handler) Execute(
 	_ domainstep.UnexposeStep,
 ) error {
 	return h.shelf.Remove(ctx, req.WorkDir)
+}
+
+func (h *handler) Place(
+	ctx context.Context,
+	arrow *domain.Arrow,
+	workDir string,
+) {
+	os := domain.CurrentOS()
+	batch := Leading(Plan(domain.MethodInstall, arrow.Targets[os].Expose, arrow.Media.Icon, nil))
+	if len(batch) == 0 {
+		return
+	}
+	req := wizstep.Request{NSKey: arrow.Namespace.String(), WorkDir: workDir, OSArch: os}
+	for _, placed := range h.Expose(ctx, req, batch) {
+		if placed.Err != nil {
+			slog.WarnContext(ctx, "wizard: entry not placed", "ns", arrow.Namespace, "err", placed.Err)
+		}
+	}
 }
 
 func collect(
