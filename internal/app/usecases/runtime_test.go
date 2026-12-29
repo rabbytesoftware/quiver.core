@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -429,6 +430,220 @@ func TestRuntimeGetRuntime_Failures(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantState, got.State)
+		})
+	}
+}
+
+const (
+	heldRow    = domain.Namespace("github.com/user/app@stable")
+	dependency = domain.Namespace("github.com/user/dep@v1")
+)
+
+type heldInstall struct {
+	states  map[domain.Namespace]domain.ArrowState
+	ended   chan domainRuntime.ArrowRuntime
+	begun   []string
+	pending *domainRuntime.DepSyncInfo
+}
+
+func newHeldInstall() *heldInstall {
+	return &heldInstall{
+		states: map[domain.Namespace]domain.ArrowState{},
+		ended:  make(chan domainRuntime.ArrowRuntime, 1),
+	}
+}
+
+func (h *heldInstall) end() {
+	h.states[dependency] = domain.ArrowStateReady
+	h.ended <- domainRuntime.ArrowRuntime{
+		Ref:        dependency,
+		LastReturn: &domainRuntime.Return{Method: domain.MethodInstall, Outcome: domainRuntime.ExecutionOutcomeSuccess},
+	}
+}
+
+func (h *heldInstall) usecase() RuntimeUsecase {
+	current := &domain.Arrow{Namespace: heldRow}
+	target := &domain.Arrow{Namespace: heldRow}
+	arrow := &ucmocks.MockArrow{
+		ExistsFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+		) (bool, error) {
+			return true, nil
+		},
+		GetFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+		) (*domain.Arrow, error) {
+			return current, nil
+		},
+		CheckAvailableFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+		) (*domain.Available, error) {
+			return &domain.Available{Ref: "v2", Commit: "c2"}, nil
+		},
+		RefreshToTargetFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+			_ domain.Available,
+		) (*domain.Arrow, error) {
+			return target, nil
+		},
+	}
+	runtime := &ucmocks.MockRuntime{
+		GetStateFn: func(
+			_ context.Context,
+			ns domain.Namespace,
+		) (domain.ArrowState, error) {
+			return h.states[ns], nil
+		},
+		GetRuntimeFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+		) (*domainRuntime.ArrowRuntime, error) {
+			return &domainRuntime.ArrowRuntime{Ref: heldRow, State: h.states[heldRow], PendingDepSync: h.pending}, nil
+		},
+		MarkOutdatedFn: func(
+			_ context.Context,
+			ns domain.Namespace,
+			added []domain.Namespace,
+			_ []domain.Namespace,
+		) error {
+			h.states[ns] = domain.ArrowStateOutdated
+			h.pending = &domainRuntime.DepSyncInfo{AddedDeps: added}
+			return nil
+		},
+		ListenEndedFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+		) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+			return h.ended, func() {}, nil
+		},
+		BeginInstallFn: func(
+			_ context.Context,
+			ns domain.Namespace,
+			_ map[string]string,
+		) error {
+			h.begun = append(h.begun, "install "+ns.String())
+			return nil
+		},
+		BeginUpdateFn: func(
+			_ context.Context,
+			ns domain.Namespace,
+			_ map[string]string,
+			_ string,
+		) error {
+			h.begun = append(h.begun, "update "+ns.String())
+			return nil
+		},
+	}
+	graph := &ucmocks.MockGraph{
+		ResolveFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+		) (models.Plan, error) {
+			return models.Plan{{Namespace: dependency, Type: domain.ToolDep}}, nil
+		},
+		DiffDepsFn: func(
+			_ *domain.Arrow,
+			_ *domain.Arrow,
+		) models.DepDiff {
+			return models.DepDiff{Added: []domain.DependencyEdge{{Namespace: dependency}}}
+		},
+	}
+	return newUC(arrow, runtime, graph)
+}
+
+type verb struct {
+	name  string
+	state domain.ArrowState
+	run   func(
+		ctx context.Context,
+		uc RuntimeUsecase,
+	) (bool, error)
+	wantBegun []string
+}
+
+func verbsWithDependencies() []verb {
+	return []verb{
+		{
+			name:  "install",
+			state: domain.ArrowStateAbsent,
+			run: func(
+				ctx context.Context,
+				uc RuntimeUsecase,
+			) (bool, error) {
+				return uc.Install(ctx, heldRow, nil)
+			},
+			wantBegun: []string{"install " + dependency.String(), "install " + heldRow.String()},
+		},
+		{
+			name:  "update",
+			state: domain.ArrowStateReady,
+			run: func(
+				ctx context.Context,
+				uc RuntimeUsecase,
+			) (bool, error) {
+				return uc.Update(ctx, heldRow, nil)
+			},
+			wantBegun: []string{"install " + dependency.String(), "update " + heldRow.String()},
+		},
+	}
+}
+
+func TestRuntime_TheClientLeavesWhileADependencyInstalls_TheArrowFollows(
+	t *testing.T,
+) {
+	for _, tc := range verbsWithDependencies() {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				held := newHeldInstall()
+				held.states[heldRow] = tc.state
+				uc := held.usecase()
+				client, leave := context.WithCancel(context.Background())
+				answered := make(chan error, 1)
+				go func() {
+					_, err := tc.run(client, uc)
+					answered <- err
+				}()
+				synctest.Wait()
+
+				leave()
+				synctest.Wait()
+				held.end()
+
+				require.NoError(t, <-answered)
+				assert.Equal(t, tc.wantBegun, held.begun)
+			})
+		})
+	}
+}
+
+func TestRuntime_CoreEndsWhileADependencyInstalls_TheVerbEnds(
+	t *testing.T,
+) {
+	for _, tc := range verbsWithDependencies() {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				held := newHeldInstall()
+				held.states[heldRow] = tc.state
+				uc := held.usecase()
+				running, stop := context.WithCancel(context.Background())
+				defer stop()
+				uc.Start(running)
+				answered := make(chan error, 1)
+				go func() {
+					_, err := tc.run(context.Background(), uc)
+					answered <- err
+				}()
+				synctest.Wait()
+
+				stop()
+
+				require.ErrorIs(t, <-answered, context.Canceled)
+				assert.Equal(t, tc.wantBegun[:1], held.begun)
+			})
 		})
 	}
 }

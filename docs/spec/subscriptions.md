@@ -120,12 +120,12 @@ The lifecycle repository (`app/repositories/lifecycle`) registers one further ca
 
 | Source callback | Reaction |
 |---|---|
-| `Runtime.OnRuntimeEnded` | lifecycle `deps.OnRuntimeEnded` — cascades stops/uninstalls of orphaned dependencies (see [usecases.md § Stop Cascade](usecases.md)) and hands an update's end to the settling |
+| `Runtime.OnRuntimeEnded` | lifecycle `services.StopUnneeded`, then `deps.OnRuntimeEnded` — stops the services an ended run no longer needs, uninstalls orphaned dependencies (see [usecases.md §8.2 and §9](usecases.md)) and hands an update's end to the settling |
 
-`OnRuntimeEnded` is the linchpin of the stop and uninstall cascades. It dispatches on `rt.LastReturn.Method`:
+First `services.StopUnneeded`: after an `_execute` or a custom method that ended (not one beside an arrow that still runs), or a `_stop` that left the arrow stopped, each service of the arrow that no other running arrow needs is stopped. Then `deps.OnRuntimeEnded` dispatches on `rt.LastReturn.Method`:
 
-- **`MethodStop`** → `onStopEnded` cascades stops to non-shared service deps and may auto-uninstall the just-stopped arrow if it was a non-user-installed dep with no remaining live parents.
-- **`MethodUninstall`** → `onUninstallEnded` walks the dep plan and stops/uninstalls each non-user-installed dep with no other live parents.
+- **`MethodStop`** → `onStopEnded` may auto-uninstall the just-stopped arrow if it was a non-user-installed dep with no remaining installed parents.
+- **`MethodUninstall`** → `onUninstallEnded` walks the dep plan and stops/uninstalls each non-user-installed dep with no other installed parents.
 - **`MethodUpdate`** → the settling (`lifecycle/internal/settle`, `OnUpdateEnded`) closes the update bracket: it releases the row's remembered target and, on success, re-resolves the target and advances the row only if the target ref still stands at the target commit (`arrow.Advance`, then `runtime.ReconcileVersionBadge`), detached from the handler. quiver.core's own row settles the same way (its update steps end by handing over to `quiver self-update`, and a rolled-back swap is corrected by the old build adopting itself at boot). See [manifests/v0/versioning.md §8](manifests/v0/versioning.md).
 - All other methods fall through with no side effect.
 
@@ -243,7 +243,7 @@ sequenceDiagram
   Wiz-)Reac: events drain via drainExecution
   Reac->>AX: EndExecution(Success)
   AX->>AX: emit runtime.ended.<ns>
-  AX-)UC: OnRuntimeEnded → onStopEnded (cascade dep stops)
+  AX-)UC: OnRuntimeEnded → StopUnneeded (services)
 ```
 
 Two concurrent goroutines run during stop:
@@ -251,7 +251,7 @@ Two concurrent goroutines run during stop:
 1. The original `_execute` drain goroutine continues to drain wizard events for the long-lived `_execute` execution. Its `RunRequest.Method == MethodExecute`. The aggregate now holds the `_stop` execution, so nothing this drain reports is written any more (`ErrExecutionSuperseded`).
 2. The new `_stop` execution starts in parallel via the `runtime.begun.*` reaction firing for the `BeginStop` event. It runs the manifest's stop steps (typically a `SignalStep` with `SIGTERM`/`SIGKILL`), waits until the program has ended, and then emits `EndExecution`.
 
-Neither goroutine waits for the other, but the stop waits until the run has a program or has ended, and the run starts no further step ([wizard.md](wizard.md#which-program-a-stop-takes)). If the program goes on, the stop reports `still_running`: `EndExecution{StillRuns: true}` makes the failed `_stop` the last return and puts the run back, state `Running`. The same drain goroutine then stays with the program and ends the run when it ends. `onStopEnded` cascades dep stops only for a stop that left the arrow stopped, and an update that was waiting for the stop is refused.
+Neither goroutine waits for the other, but the stop waits until the run has a program or has ended, and the run starts no further step ([wizard.md](wizard.md#which-program-a-stop-takes)). If the program goes on, the stop reports `still_running`: `EndExecution{StillRuns: true}` makes the failed `_stop` the last return and puts the run back, state `Running`. The same drain goroutine then stays with the program and ends the run when it ends. Services are stopped only by a stop that left the arrow stopped, and an update that was waiting for the stop is refused.
 
 The retry loop in `runtime/internal/launch/launch.go::sendAgain`, which `BeginStop` sends with, (5 attempts on `ErrPipelineFailed`) covers a conflict and every other pipeline failure. The only conflict comes from a second process that writes to the same store between the `Validate` and the append; `ErrPipelineFailed` also wraps store, projection and enqueue failures, and those are retried too. Inside one process Asynx runs the commands of an aggregate strictly one at a time, so the drain goroutine's `AdvanceStep` and `RecordPID` wait for the stop, or the stop for them, and never conflict with it. `ErrValidation` is never retried — it means the arrow is not in a stoppable state.
 
