@@ -117,6 +117,7 @@ func TestParseArrow_ExtensionKeys_RefusedByRules(
 		{name: "an app outside", written: extendsCrowbar + onLinux(`{type: portable, from: ./a, to: ../b}`), field: "targets[linux/amd64].lifecycle.install[0].to", rule: "outside_folder"},
 		{name: "the parent's folder in an address", written: extendsCrowbar + onLinux(`{type: fetch, url: "https://a/${PARENT_PATH}", to: ./b}`), field: "targets[linux/amd64].url", rule: "unresolved_variable"},
 		{name: "the parent's folder in a checksum", written: extendsCrowbar + onLinux(`{type: fetch, url: "https://a/b", to: ./b, checksum: "${PARENT_PATH}"}`), field: "targets[linux/amd64].checksum", rule: "unresolved_variable"},
+		{name: "a port of its parent", written: extendsCrowbar + onLinux(`{type: run, command: "${PARENT_PATH}/crowbar ext serve ${APP_PORT}"}`), field: "targets[linux/amd64].command", rule: "unresolved_variable"},
 		{name: "the parent's folder without a parent", written: onLinux(`{type: run, command: "${PARENT_PATH}/a"}`), field: "targets[linux/amd64].command", rule: "unresolved_variable"},
 		{name: "a variable named like it", written: "variables: [{name: PARENT_PATH, default: a}]\n" + onLinux(`{type: run, command: "${PARENT_PATH}/a"}`), field: "targets[linux/amd64].command", rule: "unresolved_variable"},
 		{name: "expose", written: extendsCrowbar + `targets: {linux/amd64: {expose: {cli: [{name: jira, path: auto}]}, lifecycle: {install: [{type: run, command: id}], uninstall: [{type: run, command: id}]}}}`, field: "targets[linux/amd64].expose", rule: "expose_not_allowed"},

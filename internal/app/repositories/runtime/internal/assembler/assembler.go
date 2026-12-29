@@ -1,6 +1,7 @@
 package assembler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -53,6 +54,20 @@ type AssembleOption func(*assembleOptions)
 
 type assembleOptions struct {
 	targetRef string
+	refuse    RefuseFn
+}
+
+type RefuseFn func(
+	current *domainRuntime.ArrowRuntime,
+	availableIn []domain.ArrowState,
+) error
+
+func WithRefusal(
+	refuse RefuseFn,
+) AssembleOption {
+	return func(o *assembleOptions) {
+		o.refuse = refuse
+	}
 }
 
 // WithTargetRef sets ${REF} to the ref an update is moving to, overriding the installed one.
@@ -131,6 +146,20 @@ func (a *assemblerService) Assemble(
 		return ResolvedExecution{}, err
 	}
 
+	refused := a.refusal(ctx, ns, o.refuse, availableIn)
+	ports := a.netbridge
+	if refused != nil {
+		ports = nil
+	}
+	ref := cmp.Or(o.targetRef, arrow.Resolved.RefOr(ns.Ref()))
+	parentFolder := ""
+	if arrow.Extends != nil && refused == nil {
+		parentFolder, err = a.parentFolder(ctx, ns, method, ref, *arrow)
+	}
+	if err != nil {
+		return ResolvedExecution{}, fmt.Errorf("assemble %s: %w", ns, err)
+	}
+
 	vars, err := assemblerinternal.ResolveVariables(
 		ctx,
 		ns,
@@ -140,7 +169,7 @@ func (a *assemblerService) Assemble(
 		a.getDepArrow,
 		a.axRuntime,
 		a.vault,
-		a.netbridge,
+		ports,
 		a.surfaces,
 		userVars,
 		steps,
@@ -148,11 +177,12 @@ func (a *assemblerService) Assemble(
 	if err != nil {
 		return ResolvedExecution{}, err
 	}
-	if o.targetRef != "" {
-		vars[domain.VarRef] = o.targetRef
+	if refused != nil {
+		return ResolvedExecution{}, refused
 	}
-	if err := a.addParentFolder(ctx, ns, method, arrow, vars); err != nil {
-		return ResolvedExecution{}, fmt.Errorf("assemble %s: %w", ns, err)
+	vars[domain.VarRef] = ref
+	if parentFolder != "" {
+		vars[domain.VarParentPath] = parentFolder
 	}
 
 	var workDir string
@@ -171,34 +201,30 @@ func (a *assemblerService) Assemble(
 	}, nil
 }
 
-func (a *assemblerService) addParentFolder(
+func (a *assemblerService) parentFolder(
 	ctx context.Context,
 	ns domain.Namespace,
 	method string,
-	arrow *domain.Arrow,
-	vars map[string]string,
-) error {
-	if arrow.Extends == nil {
-		return nil
-	}
+	ref string,
+	extension domain.Arrow,
+) (string, error) {
 	parent, isPlaced, err := a.parentOf(ctx, ns)
 	if err != nil {
-		return fmt.Errorf("parent: %w", err)
+		return "", fmt.Errorf("parent: %w", err)
 	}
 	leaves := method == domain.MethodStop || method == domain.MethodUninstall
 	if !leaves {
-		extension := *arrow
-		extension.Namespace, extension.Resolved.Ref = ns, vars[domain.VarRef]
+		extension.Namespace, extension.Resolved.Ref = ns, ref
 		err = a.requireAccepted(ctx, extension, parent)
 	}
 	if err != nil || !isPlaced {
-		return err
+		return "", err
 	}
-	vars[domain.VarParentPath], err = a.vault.WorkDir(ctx, parent)
+	folder, err := a.vault.WorkDir(ctx, parent)
 	if err != nil {
-		return assemblerinternal.WorkDirError(parent, err)
+		return "", assemblerinternal.WorkDirError(parent, err)
 	}
-	return nil
+	return folder, nil
 }
 
 func (a *assemblerService) requireAccepted(
@@ -225,4 +251,23 @@ func (a *assemblerService) requireAccepted(
 		extension.Namespace,
 		manifold.ExtensionFit([]domain.Arrow{*version}, extension.Extends.Arrow, extension, a.os),
 	)
+}
+
+func (a *assemblerService) refusal(
+	ctx context.Context,
+	ns domain.Namespace,
+	refuse RefuseFn,
+	availableIn []domain.ArrowState,
+) error {
+	if refuse == nil {
+		return nil
+	}
+	row, err := a.axRuntime.Get(ctx, ns.String())
+	if errors.Is(err, asynxModels.ErrNotFound) {
+		return refuse(nil, availableIn)
+	}
+	if err != nil {
+		return nil
+	}
+	return refuse(&row, availableIn)
 }

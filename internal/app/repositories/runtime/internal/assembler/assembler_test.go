@@ -12,9 +12,10 @@ import (
 
 	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	appmocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
+	appMocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
@@ -374,7 +375,7 @@ func TestAssemble_Extension(
 					}
 					return parentNs, true, tc.placeErr
 				}
-				axRuntime := &appmocks.AsynxRuntime{GetFn: func(_ context.Context, id string) (domainRuntime.ArrowRuntime, error) {
+				axRuntime := &appMocks.AsynxRuntime{GetFn: func(_ context.Context, id string) (domainRuntime.ArrowRuntime, error) {
 					if id == parentNs.String() && tc.stateErr != nil {
 						return domainRuntime.ArrowRuntime{}, tc.stateErr
 					}
@@ -392,5 +393,99 @@ func TestAssemble_Extension(
 				assert.Equal(t, tc.wantFolder, resolved.Variables[domain.VarParentPath])
 			})
 		}
+	}
+}
+
+func TestAssemble_WithRefusal(
+	t *testing.T,
+) {
+	arrow := testArrowWithInstall()
+	getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return arrow, nil }
+	refuseWhatIsAbsent := func(current *domainRuntime.ArrowRuntime, _ []domain.ArrowState) error {
+		if current == nil {
+			return asynxModels.ErrValidation
+		}
+		return nil
+	}
+	testCases := []struct {
+		name    string
+		readErr error
+		want    error
+	}{
+		{name: "a row that allows it"},
+		{name: "no row", readErr: asynxModels.ErrNotFound, want: asynxModels.ErrValidation},
+		{name: "a row that can't be read is judged when the run is saved", readErr: assert.AnError},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			rows := &appMocks.AsynxRuntime{GetFn: func(context.Context, string) (domainRuntime.ArrowRuntime, error) {
+				return domainRuntime.ArrowRuntime{Ref: testNs()}, tc.readErr
+			}}
+			asm := assembler.New(getArrow, getArrow, rows, nil, nil, nil, testOs(), nil)
+
+			_, err := asm.Assemble(context.Background(), testNs(), domain.MethodInstall, nil, assembler.WithRefusal(refuseWhatIsAbsent))
+
+			require.ErrorIs(t, err, tc.want)
+		})
+	}
+}
+
+func TestAssemble_ExtensionAsksForItsOwnPortOnce(
+	t *testing.T,
+) {
+	const parentNs = domain.Namespace("github.com/user/parent@stable")
+	run := func(command string) domainStep.StepList {
+		return domainStep.StepList{domainStep.NewRunStep("", command, false, "", true)}
+	}
+	extension := &domain.Arrow{
+		Extending: domain.Extending{Extends: &domain.Extends{Arrow: parentNs.BareNamespace(), Type: "theme"}},
+		Netbridge: []netbridge.PortDef{{Name: "PORT", Protocol: netbridge.ProtocolTCP}},
+		Targets: map[domain.OS]domain.Target{testOs(): {
+			Lifecycle: domain.TargetLifecycle{Install: run("add x"), Uninstall: run("add ${PORT}")},
+			Methods:   map[string]domain.Method{"serve": {Steps: append(run("add ${PORT}"), run("add ${PORT}")...)}},
+		}},
+	}
+	rule := domain.StepRule{Run: []string{"add *"}}
+	accepting := []domain.ExtensionType{{
+		Key: "theme", Allow: []string{"ports"}, Rules: map[string]domain.StepRule{"install": rule, "methods": rule, "uninstall": rule},
+	}}
+	testCases := []struct {
+		name    string
+		method  string
+		accepts []domain.ExtensionType
+		parent  domain.ArrowState
+		held    string
+		asked   int
+		want    error
+	}{
+		{name: "a method that names it twice", method: "serve", accepts: accepting, parent: domain.ArrowStateRunning, asked: 1},
+		{name: "a method that names it and has it", method: "serve", accepts: accepting, parent: domain.ArrowStateRunning, held: "4100"},
+		{name: "a method that doesn't name it", method: domain.MethodInstall, accepts: accepting, parent: domain.ArrowStateRunning},
+		{name: "one its parent refuses", method: "serve", parent: domain.ArrowStateRunning, want: apperrors.ErrExtensionNotAccepted},
+		{name: "one without its parent", method: "serve", accepts: accepting, parent: domain.ArrowStateAbsent, want: apperrors.ErrExtensionParentMissing},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			getArrow := func(_ context.Context, ns domain.Namespace) (*domain.Arrow, error) {
+				if ns == parentNs {
+					return &domain.Arrow{Namespace: ns, Extending: domain.Extending{Extensions: tc.accepts}}, nil
+				}
+				return extension, nil
+			}
+			parentOf := func(context.Context, domain.Namespace) (domain.Namespace, bool, error) { return parentNs, true, nil }
+			rows := &appMocks.AsynxRuntime{GetFn: func(_ context.Context, id string) (domainRuntime.ArrowRuntime, error) {
+				if id == parentNs.String() {
+					return domainRuntime.ArrowRuntime{State: tc.parent}, nil
+				}
+				return domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{Variables: map[string]string{"PORT": tc.held}}}, nil
+			}}
+			ports := &mocks.Netbridge{AllocatePort: 4200}
+			asm := assembler.New(getArrow, getArrow, rows, &mocks.Vault{WorkDirValue: "/parent"}, ports, nil, testOs(), parentOf)
+
+			_, err := asm.Assemble(context.Background(), testNs(), tc.method, nil)
+
+			require.ErrorIs(t, err, tc.want)
+			assert.Equal(t, tc.asked, ports.AllocateCalls)
+		})
 	}
 }

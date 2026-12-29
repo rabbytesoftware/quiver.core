@@ -76,6 +76,21 @@ func New(
 	return &launch{axRuntime: axRuntime, assembler: asm, runtimeOf: runtimeOf}
 }
 
+func refusedBy(
+	validate func(current *domainRuntime.ArrowRuntime) error,
+) assembler.AssembleOption {
+	return assembler.WithRefusal(func(current *domainRuntime.ArrowRuntime, _ []domain.ArrowState) error {
+		return validate(current)
+	})
+}
+
+func refusesExecution(
+	current *domainRuntime.ArrowRuntime,
+	availableIn []domain.ArrowState,
+) error {
+	return runtimecmds.BeginExecution{AvailableIn: availableIn}.Validate(current)
+}
+
 func stateOf(
 	rt *domainRuntime.ArrowRuntime,
 ) domain.ArrowState {
@@ -90,9 +105,9 @@ func (l *launch) BeginInstall(
 	ns domain.Namespace,
 	vars map[string]string,
 ) error {
-	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodInstall, vars)
+	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodInstall, vars, refusedBy(runtimecmds.BeginInstall{}.Validate))
 	if err != nil {
-		return fmt.Errorf("begin install: %w", err)
+		return l.answerSendError(ctx, ns, "begin install", "install", err)
 	}
 	_, err = l.axRuntime.Send(ctx, runtimecmds.BeginInstall{
 		Namespace:   ns,
@@ -110,9 +125,9 @@ func (l *launch) BeginExecution(
 	method string,
 	vars map[string]string,
 ) error {
-	resolved, err := l.assembler.Assemble(ctx, ns, method, vars)
+	resolved, err := l.assembler.Assemble(ctx, ns, method, vars, assembler.WithRefusal(refusesExecution))
 	if err != nil {
-		return fmt.Errorf("begin execution: %w", err)
+		return l.answerSendError(ctx, ns, "begin execution", methodOp(method), err)
 	}
 	_, err = l.axRuntime.Send(ctx, runtimecmds.BeginExecution{
 		Namespace:   ns,
@@ -151,9 +166,9 @@ func (l *launch) BeginUninstall(
 	ns domain.Namespace,
 	vars map[string]string,
 ) error {
-	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodUninstall, vars)
+	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodUninstall, vars, refusedBy(runtimecmds.BeginUninstall{}.Validate))
 	if err != nil {
-		return fmt.Errorf("begin uninstall: %w", err)
+		return l.answerSendError(ctx, ns, "begin uninstall", "uninstall", err)
 	}
 	_, err = l.axRuntime.Send(ctx, runtimecmds.BeginUninstall{
 		Namespace:   ns,
@@ -171,9 +186,16 @@ func (l *launch) BeginUpdate(
 	vars map[string]string,
 	targetRef string,
 ) error {
-	resolved, err := l.assembler.Assemble(ctx, ns, domain.MethodUpdate, vars, assembler.WithTargetRef(targetRef))
+	resolved, err := l.assembler.Assemble(
+		ctx,
+		ns,
+		domain.MethodUpdate,
+		vars,
+		assembler.WithTargetRef(targetRef),
+		refusedBy(runtimecmds.BeginUpdate{}.Validate),
+	)
 	if err != nil {
-		return fmt.Errorf("begin update: %w", err)
+		return l.answerSendError(ctx, ns, "begin update", "update", err)
 	}
 	_, err = l.axRuntime.Send(ctx, runtimecmds.BeginUpdate{
 		Namespace:   ns,
