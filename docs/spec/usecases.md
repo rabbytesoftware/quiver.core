@@ -445,6 +445,10 @@ sequenceDiagram
     AxR-->>API: runtime.ended.<ns> (via WS hub)
 ```
 
+`Install` and `Update` answer once the dependencies are installed and the arrow's own run has begun, which can take minutes. They don't end with their request: the use case runs both on a context that ends only with the one `Start` was given, that is, when Core goes. A client may leave; the work goes on to the arrow itself.
+
+Nothing limits how long a dependency's install may take but the `timeout` of its steps. While it runs, the dependency can't be stopped, uninstalled or removed (state violation), and the arrow's bracket stays held. If its program ends, or is ended from outside, the dependency's install fails and the waiting one with it.
+
 If any dep install fails, `Install` returns the error immediately. There is no automatic rollback in the use case — already-installed deps stay installed and become orphan-eligible only after a future `_uninstall` of the requesting arrow (via `onUninstallEnded` cascading cleanup).
 
 ### 8.1 Update flow
