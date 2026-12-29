@@ -50,6 +50,7 @@ func checkExposeEntries(
 		names = append(names, e.Name)
 		errs = append(errs, checkExposeName(at, e.Name)...)
 		errs = append(errs, checkExposePath(at, e.Path)...)
+		errs = append(errs, checkExposeProcess(at, e.Process)...)
 		errs = append(errs, checkExposeIcon(at, e.Icon)...)
 	}
 	field := fmt.Sprintf("targets[%s].expose.%s", os, kind)
@@ -109,6 +110,30 @@ func checkExposePath(
 		errs = append(errs, at.err("path", "invalid_desktop_path", "darwin desktop path %q must end in .app", path)...)
 	}
 	return errs
+}
+
+func checkExposeProcess(
+	at exposeAt,
+	process string,
+) aerrors.RuleErrors {
+	if process == "" {
+		return nil
+	}
+	if at.kind != domain.ExposeKindDesktop {
+		return at.err("process", "invalid_process", "process %q can only be named by a desktop entry", process)
+	}
+	if containsPathTraversal(process) {
+		return at.err("process", "path_traversal", "process %q must not contain \"..\"", process)
+	}
+
+	external := false
+	if at.os.IsWindows() {
+		_, _, external = domain.SplitExposeRoot(process)
+	}
+	if !external && !workdirAnchored(process) {
+		return at.err("process", "invalid_process", "process %q must start with ${INSTALL_PATH} or ${WORKDIR} (on windows also with ${LOCALAPPDATA}, ${PROGRAMFILES}, ${PROGRAMFILES(X86)} or ${APPDATA})", process)
+	}
+	return nil
 }
 
 func checkExposeIcon(

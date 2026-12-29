@@ -23,6 +23,7 @@ func (e Expose) IsEmpty() bool {
 type ExposeEntry struct {
 	Name       string   `yaml:"name"       json:"name"`
 	Path       string   `yaml:"path"       json:"path"`
+	Process    string   `yaml:"process"    json:"process,omitempty"`
 	Icon       string   `yaml:"icon"       json:"icon,omitempty"`
 	Categories []string `yaml:"categories" json:"categories,omitempty"`
 }

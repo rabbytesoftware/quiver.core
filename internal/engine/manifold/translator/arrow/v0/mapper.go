@@ -116,6 +116,7 @@ func toExposeEntries(
 		result[i] = domain.ExposeEntry{
 			Name:       e.Name,
 			Path:       e.Path,
+			Process:    e.Process,
 			Icon:       e.Icon,
 			Categories: e.Categories,
 		}

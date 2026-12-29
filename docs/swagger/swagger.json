@@ -2543,6 +2543,9 @@
                 },
                 "path": {
                     "type": "string"
+                },
+                "process": {
+                    "type": "string"
                 }
             }
         },
