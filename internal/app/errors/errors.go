@@ -23,6 +23,7 @@ var (
 	ErrUnauthorized         = errors.New("unauthorized")
 	ErrChannelNotFound      = errors.New("channel not found")
 	ErrNoSurface            = errors.New("arrow has no open surface")
+	ErrExtensionUnsupported = errors.New("this version of quiver can't install or run extensions of another arrow yet")
 
 	ErrStateUnreadable = errors.New("the state of this arrow can't be read; remove the arrow and add it again")
 )

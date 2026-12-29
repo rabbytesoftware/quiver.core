@@ -109,6 +109,10 @@ func (a *assemblerService) Assemble(
 		return ResolvedExecution{}, fmt.Errorf("assemble: %w", err)
 	}
 
+	if err := refuseExtension(arrow, method); err != nil {
+		return ResolvedExecution{}, fmt.Errorf("assemble %s: %w", ns, err)
+	}
+
 	target, err := assemblerinternal.ResolveTarget(arrow, a.os)
 	if err != nil {
 		return ResolvedExecution{}, err
@@ -134,8 +138,6 @@ func (a *assemblerService) Assemble(
 		a.netbridge,
 		a.surfaces,
 		userVars,
-		// The steps this method is about to run: only the variables THEY
-		// expand are required of the caller.
 		steps,
 	)
 	if err != nil {
@@ -159,4 +161,15 @@ func (a *assemblerService) Assemble(
 		AvailableIn: availableIn,
 		WorkDir:     workDir,
 	}, nil
+}
+
+func refuseExtension(
+	arrow *domain.Arrow,
+	method string,
+) error {
+	leaves := method == domain.MethodStop || method == domain.MethodUninstall
+	if arrow.Extends == nil || leaves {
+		return nil
+	}
+	return apperrors.ErrExtensionUnsupported
 }

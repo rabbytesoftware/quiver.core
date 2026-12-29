@@ -25,6 +25,8 @@ type Arrow struct {
 	Variables      []Variable          `yaml:"variables"  json:"variables"`
 	Netbridge      []netbridge.PortDef `yaml:"netbridge"  json:"netbridge"`
 	Targets        map[OS]Target       `json:"targets"`
+	Extends        *Extends            `yaml:"extends,omitempty" json:"extends,omitempty"`
+	Extensions     []ExtensionType     `yaml:"extensions,omitempty" json:"extensions,omitempty"`
 	Readme         string              `yaml:"readme,omitempty" json:"readme,omitempty"`
 	InstalledAt    time.Time           `json:"installed_at"`
 	UserInstalled  bool                `json:"user_installed"`

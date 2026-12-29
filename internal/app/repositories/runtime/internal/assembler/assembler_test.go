@@ -296,3 +296,39 @@ func TestAssemble_RefVariable(t *testing.T) {
 		})
 	}
 }
+
+func TestAssemble_Extension_MayOnlyLeave(
+	t *testing.T,
+) {
+	step := domainStep.StepList{domainStep.NewRunStep("", "id", false, "", true)}
+	extension := &domain.Arrow{
+		Namespace: testNs(),
+		Extends:   &domain.Extends{Arrow: "github.com/user/parent", Type: "theme"},
+		Targets: map[domain.OS]domain.Target{testOs(): {
+			Lifecycle: domain.TargetLifecycle{Install: step, Update: step, Execute: step, Stop: step, Uninstall: step},
+			Methods:   map[string]domain.Method{"sync": {Steps: step}},
+		}},
+	}
+	getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) {
+		return extension, nil
+	}
+	asm := assembler.New(getArrow, getArrow, newTestAsynxRuntime(t), nil, nil, nil, testOs())
+	testCases := []struct {
+		method string
+		want   error
+	}{
+		{method: domain.MethodInstall, want: apperrors.ErrExtensionUnsupported},
+		{method: domain.MethodUpdate, want: apperrors.ErrExtensionUnsupported},
+		{method: domain.MethodExecute, want: apperrors.ErrExtensionUnsupported},
+		{method: "sync", want: apperrors.ErrExtensionUnsupported},
+		{method: domain.MethodStop},
+		{method: domain.MethodUninstall},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.method, func(t *testing.T) {
+			_, err := asm.Assemble(context.Background(), testNs(), tc.method, nil)
+
+			assert.ErrorIs(t, err, tc.want)
+		})
+	}
+}

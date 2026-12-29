@@ -265,12 +265,14 @@ func (a *advancer) adoptOnto(
 		return mapSendErr("advance", ns, a.sendRetryingConflicts(ctx, command))
 	}
 	err := a.sendRetryingConflicts(ctx, arrowcmds.RefreshManifest{
-		Namespace: ns,
-		ArrowMeta: m.ArrowMeta,
-		Variables: m.Variables,
-		Netbridge: m.Netbridge,
-		Targets:   m.Targets,
-		Readme:    m.Readme,
+		Namespace:  ns,
+		ArrowMeta:  m.ArrowMeta,
+		Variables:  m.Variables,
+		Netbridge:  m.Netbridge,
+		Targets:    m.Targets,
+		Extends:    m.Extends,
+		Extensions: m.Extensions,
+		Readme:     m.Readme,
 	})
 	return mapSendErr("adopt", ns, err)
 }
@@ -291,11 +293,13 @@ func manifestOf(
 	a *domain.Arrow,
 ) domain.Arrow {
 	return domain.Arrow{
-		ArrowMeta: a.ArrowMeta,
-		Variables: a.Variables,
-		Netbridge: a.Netbridge,
-		Targets:   a.Targets,
-		Readme:    a.Readme,
+		ArrowMeta:  a.ArrowMeta,
+		Variables:  a.Variables,
+		Netbridge:  a.Netbridge,
+		Targets:    a.Targets,
+		Extends:    a.Extends,
+		Extensions: a.Extensions,
+		Readme:     a.Readme,
 	}
 }
 
@@ -334,13 +338,15 @@ func advanceTo(
 	resolved domain.Resolved,
 ) arrowcmds.AdvanceArrow {
 	return arrowcmds.AdvanceArrow{
-		Namespace: ns,
-		ArrowMeta: m.ArrowMeta,
-		Variables: m.Variables,
-		Netbridge: m.Netbridge,
-		Targets:   m.Targets,
-		Readme:    m.Readme,
-		Resolved:  resolved,
+		Namespace:  ns,
+		ArrowMeta:  m.ArrowMeta,
+		Variables:  m.Variables,
+		Netbridge:  m.Netbridge,
+		Targets:    m.Targets,
+		Extends:    m.Extends,
+		Extensions: m.Extensions,
+		Readme:     m.Readme,
+		Resolved:   resolved,
 	}
 }
 

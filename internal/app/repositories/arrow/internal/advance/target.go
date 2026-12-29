@@ -69,9 +69,6 @@ func (a *advancer) TargetUnmoved(
 	return ok && commit == target.Commit, nil
 }
 
-// RefreshToTarget stages target's manifest on ns's row, so an update runs the
-// target's own update steps. Resolved and Available are left for the advance
-// that commits the update.
 func (a *advancer) RefreshToTarget(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -98,12 +95,14 @@ func (a *advancer) RefreshToTarget(
 	}
 
 	err = a.sendRetryingConflicts(ctx, arrowcmds.RefreshManifest{
-		Namespace: ns,
-		ArrowMeta: m.ArrowMeta,
-		Variables: m.Variables,
-		Netbridge: m.Netbridge,
-		Targets:   m.Targets,
-		Readme:    m.Readme,
+		Namespace:  ns,
+		ArrowMeta:  m.ArrowMeta,
+		Variables:  m.Variables,
+		Netbridge:  m.Netbridge,
+		Targets:    m.Targets,
+		Extends:    m.Extends,
+		Extensions: m.Extensions,
+		Readme:     m.Readme,
 	})
 	if err != nil {
 		return nil, mapSendErr("refresh to target", ns, err)

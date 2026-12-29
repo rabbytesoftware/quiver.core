@@ -91,6 +91,8 @@ func (a *advancer) create(
 		Variables:      arrow.Variables,
 		Netbridge:      arrow.Netbridge,
 		Targets:        arrow.Targets,
+		Extends:        arrow.Extends,
+		Extensions:     arrow.Extensions,
 		Readme:         arrow.Readme,
 		DirectInstall:  arrow.UserInstalled,
 		SelectorKind:   arrow.SelectorKind,

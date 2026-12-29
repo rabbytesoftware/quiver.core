@@ -2,7 +2,9 @@ package arrow
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -20,7 +22,8 @@ func (VariableRefsRule) Validate(
 	m *domain.Arrow,
 ) aerrors.RuleErrors {
 	known := buildKnownVars(m)
-	preinstalledKnown := buildPreinstalledKnownVars(m)
+	known[domain.VarParentPath] = m.Extends != nil
+	preinstalledKnown := withoutParentPath(buildPreinstalledKnownVars(m))
 	var errs aerrors.RuleErrors
 	for os, t := range m.Targets {
 		errs = append(errs, checkCompiledTargetVariableRefs(string(os), t, known, preinstalledKnown)...)
@@ -79,6 +82,14 @@ func buildPreinstalledKnownVars(
 	return known
 }
 
+func withoutParentPath(
+	known map[string]bool,
+) map[string]bool {
+	names := maps.Clone(known)
+	delete(names, domain.VarParentPath)
+	return names
+}
+
 func checkCompiledTargetVariableRefs(
 	key string,
 	t domain.Target,
@@ -135,20 +146,36 @@ func checkCompiledStepVars(
 	known map[string]bool,
 ) aerrors.RuleErrors {
 	var errs aerrors.RuleErrors
+	elsewhere := withoutParentPath(known)
 	switch rs := s.(type) {
 	case step.RunStep:
 		errs = append(errs, checkVarTokens(prefix, "command", overrideableValues(rs.Command), known)...)
 	case step.FetchStep:
-		errs = append(errs, checkVarTokens(prefix, "url", overrideableValues(rs.URL), known)...)
-		errs = append(errs, checkVarTokens(prefix, "to", overrideableValues(rs.To), known)...)
+		errs = append(errs, checkVarTokens(prefix, "url", overrideableValues(rs.URL), elsewhere)...)
+		errs = append(errs, checkVarTokens(prefix, "to", overrideableValues(rs.To), elsewhere)...)
+		errs = append(errs, checkNoParentPath(prefix, "checksum", overrideableValues(rs.Checksum))...)
 	case step.ExtractStep:
-		errs = append(errs, checkVarTokens(prefix, "from", overrideableValues(rs.From), known)...)
-		errs = append(errs, checkVarTokens(prefix, "to", overrideableValues(rs.To), known)...)
+		errs = append(errs, checkVarTokens(prefix, "from", overrideableValues(rs.From), elsewhere)...)
+		errs = append(errs, checkVarTokens(prefix, "to", overrideableValues(rs.To), elsewhere)...)
 	case step.PortableStep:
-		errs = append(errs, checkVarTokens(prefix, "from", overrideableValues(rs.From), known)...)
-		errs = append(errs, checkVarTokens(prefix, "to", overrideableValues(rs.To), known)...)
+		errs = append(errs, checkVarTokens(prefix, "from", overrideableValues(rs.From), elsewhere)...)
+		errs = append(errs, checkVarTokens(prefix, "to", overrideableValues(rs.To), elsewhere)...)
 	}
 	return errs
+}
+
+func checkNoParentPath(
+	prefix string,
+	field string,
+	values []string,
+) aerrors.RuleErrors {
+	for _, value := range values {
+		if !slices.Contains(extractVarTokens(value), domain.VarParentPath) {
+			continue
+		}
+		return checkSingleValueTokens(prefix, field, "${"+domain.VarParentPath+"}", nil)
+	}
+	return nil
 }
 
 func checkVarTokens(

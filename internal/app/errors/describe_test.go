@@ -62,7 +62,10 @@ func TestDescribe_NamedErrors(
 		"ErrInvalidPairingCode":   {apperrors.ErrInvalidPairingCode, "invalid_pairing_code", "invalid or expired pairing code"},
 		"ErrUnauthorized":         {apperrors.ErrUnauthorized, "unauthorized", "unauthorized"},
 		"ErrNoSurface":            {apperrors.ErrNoSurface, "no_surface", "arrow has no open surface"},
-		"ErrExecutionSuperseded":  {apperrors.ErrExecutionSuperseded, "execution_superseded", "internal error"},
+		"ErrExtensionUnsupported": {
+			apperrors.ErrExtensionUnsupported, "extension_unsupported", "this version of quiver can't install or run extensions of another arrow yet",
+		},
+		"ErrExecutionSuperseded": {apperrors.ErrExecutionSuperseded, "execution_superseded", "internal error"},
 	}
 	named := map[string]string{}
 	for name, tc := range testCases {

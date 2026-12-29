@@ -101,6 +101,7 @@ Clients read `code`. It never changes once released. `error` is for people and m
 | `ErrInvalidPairingCode` | 400 | `invalid_pairing_code` | `"invalid or expired pairing code"` |
 | `ErrUnauthorized` | 401 | `unauthorized` | `"unauthorized"` |
 | `ErrNoSurface` | 503 | `no_surface` | `"arrow has no open surface"` |
+| `ErrExtensionUnsupported` | 422 | `extension_unsupported` | `"this version of quiver can't install or run extensions of another arrow yet"` |
 | `ErrExecutionSuperseded` | 500 | `execution_superseded` | `"internal error"` |
 | `ErrStateUnreadable` | 500 | `state_unreadable` | `"the state of this arrow can't be read; remove the arrow and add it again"`; `detail.namespaces` names it |
 | anything else | 500 | `internal` | `"internal error"` |

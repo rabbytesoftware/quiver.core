@@ -815,3 +815,34 @@ func TestUsage_OnlyAnUninstallForgetsIt(
 		})
 	}
 }
+
+func TestManifestCommands_KeepWhatTheManifestSaysAboutExtensions(
+	t *testing.T,
+) {
+	const ns = domain.Namespace("github.com/user/repo@v1")
+	extends := func(kind string) *domain.Extends {
+		return &domain.Extends{Arrow: "github.com/user/parent", Type: kind}
+	}
+	accepts := func(kind string) []domain.ExtensionType {
+		return []domain.ExtensionType{{Key: kind, Rules: map[string]domain.StepRule{"install": {Run: []string{"add *"}}}}}
+	}
+	ax := buildAsynx(t)
+	sent := []struct {
+		kind    string
+		command asynxModels.Command[domain.Arrow]
+	}{
+		{kind: "added", command: commands.AddArrow{Namespace: ns, Extends: extends("added"), Extensions: accepts("added")}},
+		{kind: "refreshed", command: commands.RefreshManifest{Namespace: ns, Extends: extends("refreshed"), Extensions: accepts("refreshed")}},
+		{kind: "advanced", command: commands.AdvanceArrow{Namespace: ns, Extends: extends("advanced"), Extensions: accepts("advanced")}},
+	}
+	for _, s := range sent {
+		_, err := ax.Send(context.Background(), s.command)
+		require.NoError(t, err)
+
+		got, err := ax.Get(context.Background(), ns.String())
+
+		require.NoError(t, err)
+		assert.Equal(t, extends(s.kind), got.Extends)
+		assert.Equal(t, accepts(s.kind), got.Extensions)
+	}
+}

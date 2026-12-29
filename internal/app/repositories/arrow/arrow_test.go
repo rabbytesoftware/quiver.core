@@ -1344,10 +1344,12 @@ func TestAdvance_MovesTheSameRowToTheTarget(
 // carries set, so a comparison that skipped one would show.
 func adoptedManifest(name string) *domain.Arrow {
 	return &domain.Arrow{
-		ArrowMeta: domain.ArrowMeta{Name: name, Description: name + " description"},
-		Variables: []domain.Variable{{Name: name + "_VAR", Default: "1"}},
-		Targets:   map[domain.OS]domain.Target{domain.OSLinuxAMD64: {}},
-		Readme:    name + " readme",
+		ArrowMeta:  domain.ArrowMeta{Name: name, Description: name + " description"},
+		Variables:  []domain.Variable{{Name: name + "_VAR", Default: "1"}},
+		Targets:    map[domain.OS]domain.Target{domain.OSLinuxAMD64: {}},
+		Extends:    &domain.Extends{Arrow: "github.com/user/parent", Type: name},
+		Extensions: []domain.ExtensionType{{Key: name}},
+		Readme:     name + " readme",
 	}
 }
 
@@ -1381,6 +1383,8 @@ func TestAdopt_UnchangedResolved_NewManifest_RefreshesTheRow(t *testing.T) {
 	assert.Equal(t, want.ArrowMeta, got.ArrowMeta)
 	assert.Equal(t, want.Variables, got.Variables)
 	assert.Equal(t, want.Targets, got.Targets)
+	assert.Equal(t, want.Extends, got.Extends)
+	assert.Equal(t, want.Extensions, got.Extensions)
 	assert.Equal(t, want.Readme, got.Readme)
 	assert.Equal(t, resolved, got.Resolved)
 	assert.Equal(t, available, got.Available)
