@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"sync"
 
 	"github.com/char2cs/asynx"
@@ -16,11 +15,11 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/progress"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/readfault"
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/surface"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
@@ -456,41 +455,9 @@ func (s *runtimeRepository) showDownload(
 	if s.wizard == nil || rt.Execution == nil {
 		return
 	}
-	turn, isInLine := s.wizard.Downloads().TurnOf(rt.Ref.String())
-	if !isInLine {
-		return
+	if turn, isInLine := s.wizard.Downloads().TurnOf(rt.Ref.String()); isInLine {
+		rt.Execution = progress.WithDownload(rt.Execution, turn)
 	}
-	rt.Execution = withDownload(rt.Execution, &domainRuntime.Download{
-		State:    string(turn.State),
-		Place:    turn.Place,
-		Received: turn.Received,
-		Total:    turn.Total,
-	})
-}
-
-func withDownload(
-	run *domainRuntime.Execution,
-	download *domainRuntime.Download,
-) *domainRuntime.Execution {
-	if run == nil {
-		return nil
-	}
-	shown := *run
-	fetching := slices.IndexFunc(run.Steps, isFetching)
-	if fetching < 0 {
-		shown.Beside = withDownload(run.Beside, download)
-		return &shown
-	}
-	shown.Steps = slices.Clone(run.Steps)
-	shown.Steps[fetching].Download = download
-	return &shown
-}
-
-func isFetching(
-	step domainRuntime.StepProgress,
-) bool {
-	_, isFetch := step.Step.(domainStep.FetchStep)
-	return isFetch && step.Status == domainRuntime.StepStatusRunning
 }
 
 func (s *runtimeRepository) ChangeDownload(
