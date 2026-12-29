@@ -70,11 +70,14 @@ var (
 )
 
 const (
+	endPatience  = 30 * time.Second
 	stepPatience = 30 * time.Second
+	attachPoll   = time.Second
 )
 
 type Wizard interface {
 	Processes
+	Programs
 
 	// Start executes req.Steps in a background goroutine and returns immediately.
 	// Events are delivered on the returned Execution; the goroutine exits when all

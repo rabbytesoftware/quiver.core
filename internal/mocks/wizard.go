@@ -20,6 +20,14 @@ type Wizard struct {
 	LivingFn     func(
 		process domainRuntime.Process,
 	) *domainRuntime.Process
+	AttachFn func(
+		ctx context.Context,
+		process domainRuntime.Process,
+	) wizard.Execution
+	EndProcessFn func(
+		ctx context.Context,
+		process domainRuntime.Process,
+	) error
 	// BlockStart, when non-nil, blocks Start until the channel is closed.
 	BlockStart chan struct{}
 }
@@ -70,6 +78,26 @@ func (m *Wizard) Living(
 ) *domainRuntime.Process {
 	if m.LivingFn != nil {
 		return m.LivingFn(process)
+	}
+	return nil
+}
+
+func (m *Wizard) Attach(
+	ctx context.Context,
+	process domainRuntime.Process,
+) wizard.Execution {
+	if m.AttachFn != nil {
+		return m.AttachFn(ctx, process)
+	}
+	return NewDoneExecution(domainRuntime.ExecutionOutcomeUnknown)
+}
+
+func (m *Wizard) EndProcess(
+	ctx context.Context,
+	process domainRuntime.Process,
+) error {
+	if m.EndProcessFn != nil {
+		return m.EndProcessFn(ctx, process)
 	}
 	return nil
 }

@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -114,17 +116,21 @@ func (l leftover) named() string {
 	return "& echo $! > '" + l.path + "'; exit 0"
 }
 
-func readerAt(
+func (l leftover) isOver(
 	t *testing.T,
-	path string,
-) string {
+) <-chan struct{} {
 	t.Helper()
-	t.Setenv(readerEnv, "1")
-	raw, err := os.ReadFile(os.Args[0])
+	number, err := os.ReadFile(l.path)
 	require.NoError(t, err)
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	require.NoError(t, os.WriteFile(path, raw, 0o700))
-	return path
+	pid, err := strconv.Atoi(strings.TrimSpace(string(number)))
+	require.NoError(t, err)
+	rt, err := wizrt.New(wizrt.NewTicker)
+	require.NoError(t, err)
+	process, err := rt.Identify(pid)
+	require.NoError(t, err)
+	followed := newTestWizard(t).Attach(t.Context(), domainRuntime.Process{Family: domainRuntime.Family{ProcessID: process}})
+	go collectEvents(followed)
+	return followed.Done()
 }
 
 func greetingIn(
@@ -152,6 +158,28 @@ func runStep(
 	return domainstep.NewRunStep("run", command, false, "", true)
 }
 
+func TestInstall_LeavesAServiceBehind_GoesOnWithoutEndingIt(
+	t *testing.T,
+) {
+	for _, method := range []string{domain.MethodInstall, domain.MethodUpdate, domain.MethodUninstall, "backup"} {
+		t.Run(method, func(
+			t *testing.T,
+		) {
+			w, err := New(nil, testExtractMaxBytes, patienceIs(true))
+			require.NoError(t, err)
+			asked, answered, left := newPipe(t), newPipe(t), newLeftover(t)
+
+			rec := runSync(t.Context(), w, methodRequest(t, method,
+				runStep("(read line < '"+asked.path+"'; echo here > '"+answered.path+"') "+left.named()), runStep("exit 0")))
+
+			assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, rec.Outcome)
+			isOver := left.isOver(t)
+			asked.say(t)
+			answered.hear(t, isOver)
+		})
+	}
+}
+
 func TestUninstall_HandsOverToACopyOfItself_IsWaitedFor(
 	t *testing.T,
 ) {
@@ -175,4 +203,25 @@ func TestUninstall_HandsOverToACopyOfItself_IsWaitedFor(
 	}
 
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, run.Outcome())
+}
+
+func TestShutdown_WhileAStepWaitsForWhatItLeft_TheStepIsCompletedAndNoneFollows(
+	t *testing.T,
+) {
+	w, err := New(nil, testExtractMaxBytes, patienceIs(false))
+	require.NoError(t, err)
+	asked, answered, left := newPipe(t), newPipe(t), newLeftover(t)
+	run := w.Start(t.Context(), methodRequest(t, domain.MethodInstall,
+		runStep("(read line < '"+asked.path+"'; echo here > '"+answered.path+"') "+left.named()), runStep("exit 0")))
+	awaitProgram(run, 2)
+
+	require.NoError(t, w.Shutdown(t.Context()))
+
+	rest := collectEvents(run)
+	assert.Equal(t, []int{0}, rest.Completed)
+	assert.Empty(t, rest.Started)
+	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, rest.Outcome)
+	isOver := left.isOver(t)
+	asked.say(t)
+	answered.hear(t, isOver)
 }
