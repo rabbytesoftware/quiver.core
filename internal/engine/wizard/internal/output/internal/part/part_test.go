@@ -3,6 +3,7 @@ package part_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -105,14 +106,22 @@ func TestRead_AProgramEmptiedItMeanwhile(
 	assert.Empty(t, got.Text)
 }
 
+func TestRead_AFileThatIsGone(
+	t *testing.T,
+) {
+	_, err := part.Read(filepath.Join(t.TempDir(), "gone"), 0, 0, 10, false, nil)
+
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
 func TestRead_WhatCannotBeRead(
 	t *testing.T,
 ) {
-	folder := t.TempDir()
+	if runtime.GOOS == "windows" {
+		t.Skip("a folder reads as empty on Windows")
+	}
 
-	_, gone := part.Read(filepath.Join(folder, "gone"), 0, 0, 10, false, nil)
-	_, unreadable := part.Read(folder, 0, 0, 10, false, nil)
+	_, err := part.Read(t.TempDir(), 0, 0, 10, false, nil)
 
-	require.ErrorIs(t, gone, os.ErrNotExist)
-	require.Error(t, unreadable)
+	require.Error(t, err)
 }

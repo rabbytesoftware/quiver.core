@@ -3,6 +3,7 @@ package trim_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -89,11 +90,21 @@ func TestTrim_WhatCannotBeCut(
 	gone := filepath.Join(folder, "gone")
 
 	_, goneErr := trim.TailFrom(gone, 0, 1, 1, nil)
-	_, folderErr := trim.TailFrom(folder, 0, -1, 1, nil)
 
 	require.ErrorIs(t, goneErr, os.ErrNotExist)
-	require.Error(t, folderErr)
 	require.ErrorIs(t, trim.DropBefore(gone, 1), os.ErrNotExist)
 	require.Error(t, trim.DropBefore(folder, 1))
 	require.Error(t, trim.DropBefore(filepath.Join(folder, "file"), -1))
+}
+
+func TestTailFrom_WhatCannotBeRead(
+	t *testing.T,
+) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a folder reads as empty on Windows")
+	}
+
+	_, err := trim.TailFrom(t.TempDir(), 0, -1, 1, nil)
+
+	require.Error(t, err)
 }
