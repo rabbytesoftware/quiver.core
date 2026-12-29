@@ -310,7 +310,7 @@ func TestDiscover_NotFletchableOutcome_IsRecordedAsConfirmedAbsent(t *testing.T)
 	p := &stubProvider{host: "github.com", candidates: []provider.Candidate{candidate("github.com/acme/a", "main")}}
 	d := newDiscovery(t, []provider.Provider{p}, &stubManifold{resolve: notFound}, v, neverKnown, nil)
 
-	_, err := d.Discover(context.Background(), "a", func(discovery.Result) {})
+	_, err := d.Discover(context.Background(), discovery.Query{Text: "a"}, func(discovery.Result) {})
 	require.NoError(t, err)
 
 	_, getErr := v.GetArrow(context.Background(), "github.com/acme/a@main")

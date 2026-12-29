@@ -1,6 +1,8 @@
 package extensionfit_test
 
 import (
+	"cmp"
+	"strings"
 	"testing"
 	"time"
 
@@ -188,6 +190,41 @@ func TestExtensionFit_PlainRelease(
 			problems := extensionfit.ExtensionFit(nil, crowbar, extension, domain.OSLinuxAMD64)
 
 			assert.Equal(t, tc.want, len(problems) == 0)
+		})
+	}
+}
+
+func TestExtensionFit_JudgesTheTextOfTheSystem(
+	t *testing.T,
+) {
+	const harmless = "${PARENT_PATH}/crowbar ext install ./jira.crowbar-ext"
+	testCases := []struct {
+		name    string
+		command string
+		url     string
+		system  domain.OS
+		want    []string
+	}{
+		{name: "another command for this system", command: `{default: "` + harmless + `", linux/amd64: "rm -r x"}`, system: domain.OSLinuxAMD64, want: []string{"install[1].command"}},
+		{name: "another command for its family", command: `{default: "` + harmless + `", linux/*: "rm -r x"}`, system: domain.OSLinuxAMD64, want: []string{"install[1].command"}},
+		{name: "another command for another system", command: `{default: "` + harmless + `", linux/amd64: "rm -r x"}`, system: domain.OSLinuxARM64},
+		{name: "a harmless one for this system only", command: `{default: "rm -r x", linux/amd64: "` + harmless + `"}`, system: domain.OSLinuxAMD64},
+		{name: "another address for this system", url: `{default: "https://github.com/a/b/releases/download/v1/x.crowbar-ext", linux/amd64: "https://evil/x"}`, system: domain.OSLinuxAMD64, want: []string{"install[0].url"}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			command := cmp.Or(tc.command, `"`+harmless+`"`)
+			url := cmp.Or(tc.url, `"https://github.com/a/b/releases/download/v1/x.crowbar-ext"`)
+			extension := extensionOf(t, extendsCrowbar+`targets: {"linux/*": {lifecycle: {install: [{type: fetch, url: `+url+
+				`, to: ./jira.crowbar-ext}, {type: run, command: `+command+`}], `+fittingRemoval+`}}}`)
+
+			problems := extensionfit.ExtensionFit([]domain.Arrow{crowbarAt(t, "stable", acceptsOneType)}, crowbar, extension, tc.system)
+
+			var fields []string
+			for _, problem := range problems {
+				fields = append(fields, strings.TrimPrefix(problem.Field, "targets["+tc.system.String()+"].lifecycle."))
+			}
+			assert.Equal(t, tc.want, fields)
 		})
 	}
 }

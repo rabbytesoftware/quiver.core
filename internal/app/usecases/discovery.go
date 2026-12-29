@@ -64,12 +64,7 @@ type StreamItem struct {
 type DiscoveryUsecase interface {
 	Start(
 		ctx context.Context,
-		text string,
-	) (Job, error)
-
-	StartExtensions(
-		ctx context.Context,
-		q discovery.ExtensionQuery,
+		q discovery.Query,
 	) (Job, error)
 
 	Get(
@@ -122,7 +117,7 @@ type DiscoveryUsecase interface {
 // lock.
 type session struct {
 	id        string
-	query     string
+	query     discovery.Query
 	cancel    context.CancelFunc
 	status    JobStatus
 	outcome   discovery.Outcome
@@ -190,37 +185,17 @@ func NewDiscoveryUsecase(
 
 func (d *discoveryUsecase) Start(
 	ctx context.Context,
-	text string,
-) (Job, error) {
-	query := strings.TrimSpace(text)
-	return d.begin(ctx, query, func(ctx context.Context, emit func(discovery.Result)) (discovery.Outcome, error) {
-		return d.pipeline.Discover(ctx, query, emit)
-	})
-}
-
-func (d *discoveryUsecase) StartExtensions(
-	ctx context.Context,
-	q discovery.ExtensionQuery,
-) (Job, error) {
-	if q.Parent.Validate() != nil || strings.ContainsAny(q.Parent.String(), "*@") {
-		return Job{}, fmt.Errorf("discover: extensions of %q: %w", q.Parent, apperrors.ErrInvalidNamespace)
-	}
-	q.Text = strings.TrimSpace(q.Text)
-	return d.begin(ctx, q.Text, func(ctx context.Context, emit func(discovery.Result)) (discovery.Outcome, error) {
-		return d.pipeline.DiscoverExtensions(ctx, q, emit)
-	})
-}
-
-func (d *discoveryUsecase) begin(
-	ctx context.Context,
-	query string,
-	pass func(ctx context.Context, emit func(discovery.Result)) (discovery.Outcome, error),
+	q discovery.Query,
 ) (Job, error) {
 	if d.pipeline == nil {
 		return Job{}, fmt.Errorf("discover: discovery is not configured")
 	}
-	if query == "" {
+	q.Text = strings.TrimSpace(q.Text)
+	if q.Text == "" {
 		return Job{}, fmt.Errorf("discover: query text is empty")
+	}
+	if q.Extends != "" && (q.Extends.Validate() != nil || strings.ContainsAny(q.Extends.String(), "*@")) {
+		return Job{}, fmt.Errorf("discover: extensions of %q: %w", q.Extends, apperrors.ErrInvalidNamespace)
 	}
 
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
@@ -228,7 +203,7 @@ func (d *discoveryUsecase) begin(
 	now := d.now()
 	s := &session{
 		id:        uuid.NewString(),
-		query:     query,
+		query:     q,
 		cancel:    cancel,
 		status:    JobRunning,
 		expiresAt: now.Add(jobGrace),
@@ -241,7 +216,7 @@ func (d *discoveryUsecase) begin(
 	job := jobOfLocked(s)
 	d.mu.Unlock()
 
-	go d.run(runCtx, s, pass)
+	go d.run(runCtx, s)
 
 	return job, nil
 }
@@ -366,11 +341,10 @@ func (d *discoveryUsecase) OnResult(
 func (d *discoveryUsecase) run(
 	ctx context.Context,
 	s *session,
-	pass func(ctx context.Context, emit func(discovery.Result)) (discovery.Outcome, error),
 ) {
 	defer s.cancel()
 
-	outcome, err := pass(ctx, d.emitter(s))
+	outcome, err := d.pipeline.Discover(ctx, s.query, d.emitter(s))
 	if err != nil {
 		slog.WarnContext(ctx, "discovery: pass failed", "job", s.id, "err", err)
 	}
@@ -425,7 +399,7 @@ func jobOfLocked(
 ) Job {
 	return Job{
 		ID:        s.id,
-		Query:     s.query,
+		Query:     s.query.Text,
 		Status:    s.status,
 		Outcome:   s.outcome,
 		ExpiresAt: s.expiresAt,

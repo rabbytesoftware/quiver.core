@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/mocks"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/discovery"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 )
 
@@ -16,12 +17,12 @@ func TestDiscoveryService_Start(t *testing.T) {
 		StartErr:    errTest,
 	}
 
-	job, err := m.Start(ctx, "chrom")
+	job, err := m.Start(ctx, discovery.Query{Text: "chrom"})
 
 	assert.Equal(t, errTest, err)
 	assert.Equal(t, "job-1", job.ID)
 	assert.Equal(t, 1, m.StartCalls())
-	assert.Equal(t, "chrom", m.StartQuery())
+	assert.Equal(t, "chrom", m.StartQuery().Text)
 }
 
 func TestDiscoveryService_Get(t *testing.T) {

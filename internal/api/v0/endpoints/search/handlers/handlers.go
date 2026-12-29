@@ -1,7 +1,6 @@
 package search
 
 import (
-	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -127,24 +126,17 @@ func (h *Handlers) Discover(
 		return
 	}
 
-	job, err := h.start(c.Request.Context(), text, req)
+	job, err := h.disc.Start(c.Request.Context(), discovery.Query{
+		Text:          text,
+		Extends:       domain.Namespace(req.Extends),
+		ExtensionType: req.Type,
+	})
 	if err != nil {
 		libs.WriteFailure(c, err, "")
 		return
 	}
 
 	libs.WriteQueryWithStatus(c, http.StatusAccepted, apidto.DiscoveryJobStartedDTOFrom(job))
-}
-
-func (h *Handlers) start(
-	ctx context.Context,
-	text string,
-	req apidto.DiscoverRequestDTO,
-) (usecases.Job, error) {
-	if req.Extends == "" {
-		return h.disc.Start(ctx, text)
-	}
-	return h.disc.StartExtensions(ctx, discovery.ExtensionQuery{Text: text, Parent: domain.Namespace(req.Extends), Type: req.Type})
 }
 
 // @Summary      Read a discovery job

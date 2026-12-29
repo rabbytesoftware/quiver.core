@@ -20,33 +20,23 @@ import (
 // supply one as a closure.
 type discoverFn func(
 	ctx context.Context,
-	text string,
+	q discovery.Query,
 	emit func(discovery.Result),
 ) (discovery.Outcome, error)
 
 type stubPipeline struct {
-	fn         discoverFn
-	extensions chan discovery.ExtensionQuery
-}
-
-func (s *stubPipeline) DiscoverExtensions(
-	_ context.Context,
-	q discovery.ExtensionQuery,
-	_ func(discovery.Result),
-) (discovery.Outcome, error) {
-	s.extensions <- q
-	return discovery.Outcome{}, nil
+	fn discoverFn
 }
 
 func (s *stubPipeline) Discover(
 	ctx context.Context,
-	text string,
+	q discovery.Query,
 	emit func(discovery.Result),
 ) (discovery.Outcome, error) {
 	if s.fn == nil {
 		return discovery.Outcome{}, nil
 	}
-	return s.fn(ctx, text, emit)
+	return s.fn(ctx, q, emit)
 }
 
 func (s *stubPipeline) Browse(
@@ -106,7 +96,7 @@ func TestDiscovery_Start_ReturnsRunningJobImmediately(t *testing.T) {
 	release := make(chan struct{})
 	uc := NewDiscoveryUsecase(&stubPipeline{fn: func(
 		_ context.Context,
-		_ string,
+		_ discovery.Query,
 		_ func(discovery.Result),
 	) (discovery.Outcome, error) {
 		close(entered)
@@ -114,7 +104,7 @@ func TestDiscovery_Start_ReturnsRunningJobImmediately(t *testing.T) {
 		return discovery.Outcome{}, nil
 	}})
 
-	job, err := uc.Start(context.Background(), "  chrom  ")
+	job, err := uc.Start(context.Background(), discovery.Query{Text: "  chrom  "})
 	require.NoError(t, err)
 	assert.Equal(t, JobRunning, job.Status)
 	assert.Equal(t, "chrom", job.Query)
@@ -136,14 +126,14 @@ func TestDiscovery_Start_BlankQueryReturnsError(t *testing.T) {
 	called := false
 	uc := NewDiscoveryUsecase(&stubPipeline{fn: func(
 		_ context.Context,
-		_ string,
+		_ discovery.Query,
 		_ func(discovery.Result),
 	) (discovery.Outcome, error) {
 		called = true
 		return discovery.Outcome{}, nil
 	}})
 
-	job, err := uc.Start(context.Background(), "   ")
+	job, err := uc.Start(context.Background(), discovery.Query{Text: "   "})
 	require.Error(t, err)
 	assert.Equal(t, Job{}, job)
 	assert.False(t, called)
@@ -152,7 +142,7 @@ func TestDiscovery_Start_BlankQueryReturnsError(t *testing.T) {
 func TestDiscovery_Start_NilPipelineReturnsError(t *testing.T) {
 	uc := NewDiscoveryUsecase(nil)
 
-	job, err := uc.Start(context.Background(), "chrom")
+	job, err := uc.Start(context.Background(), discovery.Query{Text: "chrom"})
 	require.Error(t, err)
 	assert.Equal(t, Job{}, job)
 }
@@ -160,9 +150,9 @@ func TestDiscovery_Start_NilPipelineReturnsError(t *testing.T) {
 func TestDiscovery_TwoStartsGetDistinctIDs(t *testing.T) {
 	uc := NewDiscoveryUsecase(&stubPipeline{})
 
-	first, err := uc.Start(context.Background(), "chrom")
+	first, err := uc.Start(context.Background(), discovery.Query{Text: "chrom"})
 	require.NoError(t, err)
-	second, err := uc.Start(context.Background(), "chrom")
+	second, err := uc.Start(context.Background(), discovery.Query{Text: "chrom"})
 	require.NoError(t, err)
 
 	assert.NotEqual(t, first.ID, second.ID)
@@ -177,7 +167,7 @@ func TestDiscovery_Start_OutlivesTheRequestContext(t *testing.T) {
 	observed := make(chan error, 1)
 	uc := NewDiscoveryUsecase(&stubPipeline{fn: func(
 		ctx context.Context,
-		_ string,
+		_ discovery.Query,
 		_ func(discovery.Result),
 	) (discovery.Outcome, error) {
 		observed <- ctx.Err()
@@ -185,7 +175,7 @@ func TestDiscovery_Start_OutlivesTheRequestContext(t *testing.T) {
 	}})
 
 	reqCtx, cancel := context.WithCancel(context.Background())
-	job, err := uc.Start(reqCtx, "chrom")
+	job, err := uc.Start(reqCtx, discovery.Query{Text: "chrom"})
 	require.NoError(t, err)
 	cancel()
 
@@ -213,13 +203,13 @@ func TestDiscovery_CompletedJobCarriesOutcome(t *testing.T) {
 	}
 	uc := NewDiscoveryUsecase(&stubPipeline{fn: func(
 		_ context.Context,
-		_ string,
+		_ discovery.Query,
 		_ func(discovery.Result),
 	) (discovery.Outcome, error) {
 		return want, nil
 	}})
 
-	started, err := uc.Start(context.Background(), "chrom")
+	started, err := uc.Start(context.Background(), discovery.Query{Text: "chrom"})
 	require.NoError(t, err)
 
 	job := waitCompleted(t, uc, started.ID)
@@ -231,13 +221,13 @@ func TestDiscovery_CompletedJobCarriesOutcome(t *testing.T) {
 func TestDiscovery_FailedPassStillCompletes(t *testing.T) {
 	uc := NewDiscoveryUsecase(&stubPipeline{fn: func(
 		_ context.Context,
-		_ string,
+		_ discovery.Query,
 		_ func(discovery.Result),
 	) (discovery.Outcome, error) {
 		return discovery.Outcome{}, assert.AnError
 	}})
 
-	started, err := uc.Start(context.Background(), "chrom")
+	started, err := uc.Start(context.Background(), discovery.Query{Text: "chrom"})
 	require.NoError(t, err)
 
 	job := waitCompleted(t, uc, started.ID)
@@ -248,7 +238,7 @@ func TestDiscovery_CompletedJobReadableDuringGrace(t *testing.T) {
 	clock := newTestClock()
 	uc := NewDiscoveryUsecase(&stubPipeline{}, WithDiscoveryClock(clock.Now))
 
-	started, err := uc.Start(context.Background(), "chrom")
+	started, err := uc.Start(context.Background(), discovery.Query{Text: "chrom"})
 	require.NoError(t, err)
 	waitCompleted(t, uc, started.ID)
 
@@ -263,7 +253,7 @@ func TestDiscovery_JobEvictedAfterGrace(t *testing.T) {
 	clock := newTestClock()
 	uc := NewDiscoveryUsecase(&stubPipeline{}, WithDiscoveryClock(clock.Now))
 
-	started, err := uc.Start(context.Background(), "chrom")
+	started, err := uc.Start(context.Background(), discovery.Query{Text: "chrom"})
 	require.NoError(t, err)
 	waitCompleted(t, uc, started.ID)
 
@@ -283,7 +273,7 @@ func TestDiscovery_RunningJobSurvivesTheGrace(t *testing.T) {
 	release := make(chan struct{})
 	uc := NewDiscoveryUsecase(&stubPipeline{fn: func(
 		_ context.Context,
-		_ string,
+		_ discovery.Query,
 		_ func(discovery.Result),
 	) (discovery.Outcome, error) {
 		close(entered)
@@ -291,7 +281,7 @@ func TestDiscovery_RunningJobSurvivesTheGrace(t *testing.T) {
 		return discovery.Outcome{}, nil
 	}}, WithDiscoveryClock(clock.Now))
 
-	started, err := uc.Start(context.Background(), "chrom")
+	started, err := uc.Start(context.Background(), discovery.Query{Text: "chrom"})
 	require.NoError(t, err)
 	<-entered
 
@@ -311,13 +301,13 @@ func TestDiscovery_StartSweepsExpiredJobs(t *testing.T) {
 	clock := newTestClock()
 	uc := NewDiscoveryUsecase(&stubPipeline{}, WithDiscoveryClock(clock.Now))
 
-	first, err := uc.Start(context.Background(), "chrom")
+	first, err := uc.Start(context.Background(), discovery.Query{Text: "chrom"})
 	require.NoError(t, err)
 	waitCompleted(t, uc, first.ID)
 
 	clock.advance(jobGrace + time.Second)
 
-	second, err := uc.Start(context.Background(), "firef")
+	second, err := uc.Start(context.Background(), discovery.Query{Text: "firef"})
 	require.NoError(t, err)
 	waitCompleted(t, uc, second.ID)
 
@@ -334,7 +324,7 @@ func TestDiscovery_CancelStopsThePipeline(t *testing.T) {
 	observed := make(chan error, 1)
 	uc := NewDiscoveryUsecase(&stubPipeline{fn: func(
 		ctx context.Context,
-		_ string,
+		_ discovery.Query,
 		_ func(discovery.Result),
 	) (discovery.Outcome, error) {
 		close(entered)
@@ -343,7 +333,7 @@ func TestDiscovery_CancelStopsThePipeline(t *testing.T) {
 		return discovery.Outcome{Verified: 1}, nil
 	}})
 
-	started, err := uc.Start(context.Background(), "chrom")
+	started, err := uc.Start(context.Background(), discovery.Query{Text: "chrom"})
 	require.NoError(t, err)
 	<-entered
 
@@ -365,7 +355,7 @@ func TestDiscovery_CancelUnknownIDIsNoOp(t *testing.T) {
 func TestDiscovery_ResultsEmittedThroughCallback(t *testing.T) {
 	uc := NewDiscoveryUsecase(&stubPipeline{fn: func(
 		_ context.Context,
-		_ string,
+		_ discovery.Query,
 		emit func(discovery.Result),
 	) (discovery.Outcome, error) {
 		emit(discovery.Result{Namespace: domain.Namespace("github.com/user/one"), Stars: 7})
@@ -376,7 +366,7 @@ func TestDiscovery_ResultsEmittedThroughCallback(t *testing.T) {
 	items := make(chan StreamItem, 4)
 	uc.OnResult(func(item StreamItem) { items <- item })
 
-	started, err := uc.Start(context.Background(), "chrom")
+	started, err := uc.Start(context.Background(), discovery.Query{Text: "chrom"})
 	require.NoError(t, err)
 	waitCompleted(t, uc, started.ID)
 	close(items)
@@ -397,7 +387,7 @@ func TestDiscovery_ResultsEmittedThroughCallback(t *testing.T) {
 func TestDiscovery_OnResult_EveryListenerSees(t *testing.T) {
 	uc := NewDiscoveryUsecase(&stubPipeline{fn: func(
 		_ context.Context,
-		_ string,
+		_ discovery.Query,
 		emit func(discovery.Result),
 	) (discovery.Outcome, error) {
 		emit(discovery.Result{Namespace: domain.Namespace("github.com/user/one")})
@@ -409,7 +399,7 @@ func TestDiscovery_OnResult_EveryListenerSees(t *testing.T) {
 	uc.OnResult(func(item StreamItem) { first <- item })
 	uc.OnResult(func(item StreamItem) { second <- item })
 
-	started, err := uc.Start(context.Background(), "chrom")
+	started, err := uc.Start(context.Background(), discovery.Query{Text: "chrom"})
 	require.NoError(t, err)
 	waitCompleted(t, uc, started.ID)
 
@@ -420,7 +410,7 @@ func TestDiscovery_OnResult_EveryListenerSees(t *testing.T) {
 func TestDiscovery_OnResult_NilListenerIgnored(t *testing.T) {
 	uc := NewDiscoveryUsecase(&stubPipeline{fn: func(
 		_ context.Context,
-		_ string,
+		_ discovery.Query,
 		emit func(discovery.Result),
 	) (discovery.Outcome, error) {
 		emit(discovery.Result{Namespace: domain.Namespace("github.com/user/one")})
@@ -428,7 +418,7 @@ func TestDiscovery_OnResult_NilListenerIgnored(t *testing.T) {
 	}})
 	uc.OnResult(nil)
 
-	started, err := uc.Start(context.Background(), "chrom")
+	started, err := uc.Start(context.Background(), discovery.Query{Text: "chrom"})
 	require.NoError(t, err)
 	waitCompleted(t, uc, started.ID)
 }
@@ -459,7 +449,7 @@ func TestContainerNew_WithDiscovery_BuildsUsecase(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, c.Discovery)
 
-	job, err := c.Discovery.Start(context.Background(), "chrom")
+	job, err := c.Discovery.Start(context.Background(), discovery.Query{Text: "chrom"})
 	require.NoError(t, err)
 	waitCompleted(t, c.Discovery, job.ID)
 }
@@ -468,7 +458,7 @@ func TestDiscovery_ClientNeverConnects_PipelineStillCompletes(t *testing.T) {
 	emitted := make(chan struct{})
 	uc := NewDiscoveryUsecase(&stubPipeline{fn: func(
 		_ context.Context,
-		_ string,
+		_ discovery.Query,
 		emit func(discovery.Result),
 	) (discovery.Outcome, error) {
 		defer close(emitted)
@@ -476,7 +466,7 @@ func TestDiscovery_ClientNeverConnects_PipelineStillCompletes(t *testing.T) {
 		return discovery.Outcome{Found: 1, Verified: 1}, nil
 	}})
 
-	started, err := uc.Start(context.Background(), "chrom")
+	started, err := uc.Start(context.Background(), discovery.Query{Text: "chrom"})
 	require.NoError(t, err)
 	<-emitted
 
@@ -487,7 +477,7 @@ func TestDiscovery_ClientNeverConnects_PipelineStillCompletes(t *testing.T) {
 func TestDiscovery_ConcurrentStartsAreRaceFree(t *testing.T) {
 	uc := NewDiscoveryUsecase(&stubPipeline{fn: func(
 		_ context.Context,
-		_ string,
+		_ discovery.Query,
 		emit func(discovery.Result),
 	) (discovery.Outcome, error) {
 		emit(discovery.Result{Namespace: domain.Namespace("github.com/user/one")})
@@ -503,7 +493,7 @@ func TestDiscovery_ConcurrentStartsAreRaceFree(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			job, err := uc.Start(context.Background(), "chrom")
+			job, err := uc.Start(context.Background(), discovery.Query{Text: "chrom"})
 			assert.NoError(t, err)
 			ids[i] = job.ID
 		}()
@@ -518,25 +508,29 @@ func TestDiscovery_ConcurrentStartsAreRaceFree(t *testing.T) {
 	assert.Len(t, unique, starts)
 }
 
-func TestDiscoveryUsecase_StartExtensions(
+func TestDiscoveryUsecase_Start_Extensions(
 	t *testing.T,
 ) {
-	pipeline := &stubPipeline{extensions: make(chan discovery.ExtensionQuery, 1)}
-	uc := NewDiscoveryUsecase(pipeline)
+	asked := make(chan discovery.Query, 1)
+	uc := NewDiscoveryUsecase(&stubPipeline{fn: func(_ context.Context, q discovery.Query, _ func(discovery.Result)) (discovery.Outcome, error) {
+		asked <- q
+		return discovery.Outcome{}, nil
+	}})
+	want := discovery.Query{Text: "dark", Extends: "github.com/char2cs/crowbar", ExtensionType: "theme"}
 
-	job, err := uc.StartExtensions(context.Background(), discovery.ExtensionQuery{Text: " dark ", Parent: "github.com/char2cs/crowbar", Type: "theme"})
+	job, err := uc.Start(context.Background(), discovery.Query{Text: " dark ", Extends: want.Extends, ExtensionType: want.ExtensionType})
 
 	require.NoError(t, err)
 	assert.Equal(t, "dark", job.Query)
-	assert.Equal(t, discovery.ExtensionQuery{Text: "dark", Parent: "github.com/char2cs/crowbar", Type: "theme"}, <-pipeline.extensions)
+	assert.Equal(t, want, <-asked)
 }
 
-func TestDiscoveryUsecase_StartExtensions_NotOneArrow(
+func TestDiscoveryUsecase_Start_ExtensionsOfNotOneArrow(
 	t *testing.T,
 ) {
 	uc := NewDiscoveryUsecase(&stubPipeline{})
 	for _, parent := range []domain.Namespace{"crowbar", "github.com/char2cs/crowbar@stable", "github.com/char2cs/*"} {
-		_, err := uc.StartExtensions(context.Background(), discovery.ExtensionQuery{Text: "dark", Parent: parent})
+		_, err := uc.Start(context.Background(), discovery.Query{Text: "dark", Extends: parent})
 
 		assert.ErrorIs(t, err, apperrors.ErrInvalidNamespace, parent)
 	}

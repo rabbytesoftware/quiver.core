@@ -35,7 +35,7 @@ func (a *advancer) addOwned(
 ) error {
 	existing, err := a.axArrow.Get(ctx, ns.String())
 	if errors.Is(err, asynxModels.ErrNotFound) {
-		return mapCreateErr("add", ns, a.create(ctx, ns, arrow))
+		return a.addNew(ctx, ns, arrow)
 	}
 	if err != nil {
 		return fmt.Errorf("add %s: %w", ns, err)
@@ -45,6 +45,17 @@ func (a *advancer) addOwned(
 	}
 	_, err = a.axArrow.SendWait(ctx, arrowcmds.SetUserInstalled{Namespace: ns})
 	return mapSendErr("add", ns, err)
+}
+
+func (a *advancer) addNew(
+	ctx context.Context,
+	ns domain.Namespace,
+	arrow *domain.Arrow,
+) error {
+	if err := a.requireAccepted(ctx, ns, &domain.Arrow{}, arrow, arrow.Resolved.Ref); err != nil {
+		return fmt.Errorf("add %s: %w", ns, err)
+	}
+	return mapCreateErr("add", ns, a.create(ctx, ns, arrow))
 }
 
 func (a *advancer) AddDependency(
@@ -64,6 +75,9 @@ func (a *advancer) AddDependency(
 		return identity, nil
 	}
 
+	if err := a.requireAccepted(ctx, identity, &domain.Arrow{}, arrow, arrow.Resolved.Ref); err != nil {
+		return "", fmt.Errorf("add dependency %s: %w", identity, err)
+	}
 	arrow.UserInstalled = false
 	err = a.create(ctx, identity, arrow)
 	if err != nil && !errors.Is(err, asynxModels.ErrValidation) {
@@ -84,9 +98,6 @@ func (a *advancer) create(
 	ns domain.Namespace,
 	arrow *domain.Arrow,
 ) error {
-	if err := a.requireAccepted(ctx, ns, &domain.Arrow{}, arrow, arrow.Resolved.Ref); err != nil {
-		return err
-	}
 	stars, checkedAt := a.store.KnownStars(ctx, ns)
 	_, err := a.axArrow.SendWait(ctx, arrowcmds.AddArrow{
 		Namespace:      ns,

@@ -9,6 +9,12 @@ type DTO struct {
 	Parent        string    `json:"parent,omitempty" yaml:"parent,omitempty"`
 }
 
+type TypeDTO struct {
+	Key    string `json:"key" yaml:"key"`
+	Label  string `json:"label" yaml:"label"`
+	Plural string `json:"plural" yaml:"plural"`
+}
+
 func DTOFrom(
 	extending domain.Extending,
 	parent domain.Namespace,

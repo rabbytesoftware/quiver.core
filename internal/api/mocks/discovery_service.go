@@ -19,8 +19,7 @@ type DiscoveryService struct {
 
 	mu         sync.Mutex
 	startCalls int
-	startQuery string
-	extensions discovery.ExtensionQuery
+	startQuery discovery.Query
 	getID      string
 	cancelled  []string
 	attached   []string
@@ -32,12 +31,12 @@ type DiscoveryService struct {
 
 func (m *DiscoveryService) Start(
 	_ context.Context,
-	text string,
+	q discovery.Query,
 ) (usecases.Job, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.startCalls++
-	m.startQuery = text
+	m.startQuery = q
 	return m.StartResult, m.StartErr
 }
 
@@ -156,7 +155,7 @@ func (m *DiscoveryService) StartCalls() int {
 	return m.startCalls
 }
 
-func (m *DiscoveryService) StartQuery() string {
+func (m *DiscoveryService) StartQuery() discovery.Query {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.startQuery
@@ -178,20 +177,4 @@ func (m *DiscoveryService) Listeners() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.listeners)
-}
-
-func (m *DiscoveryService) StartExtensions(
-	_ context.Context,
-	q discovery.ExtensionQuery,
-) (usecases.Job, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.extensions = q
-	return m.StartResult, m.StartErr
-}
-
-func (m *DiscoveryService) Extensions() discovery.ExtensionQuery {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.extensions
 }

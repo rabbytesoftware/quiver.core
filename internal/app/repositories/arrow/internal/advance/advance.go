@@ -236,6 +236,9 @@ func (a *advancer) adoptNew(
 	arrow *domain.Arrow,
 	cache vault.ManifestFile,
 ) error {
+	if err := a.requireAccepted(ctx, ns, &domain.Arrow{}, arrow, arrow.Resolved.Ref); err != nil {
+		return fmt.Errorf("adopt %s: %w", ns, err)
+	}
 	if err := a.replaceCachedManifest(ctx, ns, cache); err != nil {
 		return fmt.Errorf("adopt %s: %w", ns, err)
 	}

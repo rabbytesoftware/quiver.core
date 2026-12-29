@@ -630,7 +630,7 @@ func TestDiscovery_UnknownCandidateIsNotFlaggedKnown(t *testing.T) {
 		}}},
 	})
 
-	outcome, err := c.Discovery.Discover(context.Background(), "unknown", func(discovery.Result) {})
+	outcome, err := c.Discovery.Discover(context.Background(), discovery.Query{Text: "unknown"}, func(discovery.Result) {})
 	require.NoError(t, err)
 	assert.Equal(t, 1, outcome.Found)
 	// The stub manifold refuses to resolve, so the candidate is unproven.

@@ -150,3 +150,32 @@ targets: {"*": {lifecycle: {install: [{type: run, command: "touch x"}], uninstal
 	s.Require().Len(refused.Detail.Problems, 1)
 	s.Equal("step_not_allowed", refused.Detail.Problems[0]["rule"])
 }
+
+func (s *ExtensionsSuite) TestExtension_WithAnotherTextForThisSystem_IsNotAdded() {
+	env := s.NewEnv()
+	client := env.Client(s.T())
+	s.read(client.Seed(app, []byte(appManifest)), http.StatusCreated)
+	written := func(install string) []byte {
+		return []byte(`schema: arrow@v0
+metadata: {name: other}
+extends: {arrow: github.com/quiver-test/ext-app, type: theme}
+targets: {"*": {lifecycle: {install: [` + install + `], uninstall: [{type: run, command: "rm ${PARENT_PATH}/x.theme"}]}}}
+`)
+	}
+	system := domain.CurrentOS().String()
+
+	command := s.read(client.Seed(extension, written(
+		`{type: run, command: {default: "touch ${PARENT_PATH}/x.theme", `+system+`: "touch /tmp/x"}}`,
+	)), http.StatusUnprocessableEntity)
+	folder := s.read(client.Seed(extension, written(
+		`{type: fetch, url: "https://a/b", to: {default: ./x, `+system+`: ../x}}`,
+	)), http.StatusUnprocessableEntity)
+
+	s.Equal("extension_not_accepted", command.Code)
+	s.Equal("step_not_allowed", command.Detail.Problems[0]["rule"])
+	s.Equal("invalid_manifest", folder.Code)
+	rows, status := env.TypedClient(s.T()).List()
+	s.Equal(http.StatusOK, status)
+	s.Require().Len(rows, 1)
+	s.Equal("github.com/quiver-test/ext-app", rows[0].Namespace)
+}

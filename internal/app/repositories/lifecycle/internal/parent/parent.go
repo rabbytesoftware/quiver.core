@@ -10,6 +10,29 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 )
 
+type Arrow interface {
+	Get(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error)
+	ListRepository(
+		ctx context.Context,
+		ns domain.Namespace,
+	) ([]domain.Arrow, error)
+}
+
+type Graph interface {
+	PlaceExtension(
+		ctx context.Context,
+		extension domain.Namespace,
+		parent domain.Namespace,
+	) error
+	ReleaseExtension(
+		ctx context.Context,
+		extension domain.Namespace,
+	) error
+}
+
 type Parents interface {
 	Place(
 		ctx context.Context,

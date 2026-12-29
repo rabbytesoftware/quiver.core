@@ -168,3 +168,15 @@ func TestMoves_KeepTheRowWhenTheNewManifestIsNotAccepted(
 		}
 	}
 }
+
+func TestAdopt_ANewRowThatIsNotAccepted_LeavesNoManifest(
+	t *testing.T,
+) {
+	vault := &mocks.Vault{}
+	cat := newTestable(libraryWithParent(), newTestAsynxArrow(t), vault, &mocks.Manifold{ParseArrowResult: extensionThat("rm -r x")})
+
+	err := cat.Adopt(context.Background(), stableNs(), domain.SelectorPin, domain.Resolved{Ref: "v1", Commit: "c1"}, nil, "ARROW.md")
+
+	require.ErrorIs(t, err, apperrors.ErrExtensionNotAccepted)
+	assert.Empty(t, vault.PutArrowFiles)
+}

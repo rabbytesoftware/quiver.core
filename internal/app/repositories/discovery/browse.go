@@ -28,11 +28,11 @@ func (d *discovery) Browse(
 	unique := dedupe(candidates)
 	plan := d.plan(ctx, unique, req.Budget)
 
-	stream := newStream(emit)
+	stream := newStream(emit, everyArrow)
 	for _, hit := range plan.cached {
 		stream.send(d.cachedResult(ctx, hit))
 	}
-	counted := d.resolvePending(ctx, plan, req.Want, emit)
+	counted := d.resolvePending(ctx, plan, req.Want, stream)
 
 	return Outcome{
 		Found:     len(unique),
@@ -44,24 +44,21 @@ func (d *discovery) Browse(
 	}, nil
 }
 
-// resolvePending resolves the new candidates in search order, stopping early
-// once the vault's hits plus the newly proven ones reach want. A want of zero
-// resolves every pending candidate.
 func (d *discovery) resolvePending(
 	ctx context.Context,
 	plan browsePlan,
 	want int,
-	emit func(Result),
+	stream *stream,
 ) tally {
 	if want <= 0 {
-		return d.verify(ctx, plan.pending, emit)
+		return d.verify(ctx, plan.pending, stream)
 	}
 
 	remaining := want - len(plan.cached)
 	if remaining <= 0 {
 		return tally{}
 	}
-	return d.verifyUntil(ctx, plan.pending, emit, remaining)
+	return d.verifyUntil(ctx, plan.pending, stream, remaining)
 }
 
 func (d *discovery) isAnyBusy(

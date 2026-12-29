@@ -292,6 +292,12 @@ Composes the `recommendation` repository. Present only when discovery is (`useca
 | `Shutdown(ctx)` | Asks the daemon to stop and returns the process to wait for. | `ErrStateViolation` when the daemon was built without a way to stop itself. |
 | `Platform(ctx)` | Returns `domain.CurrentOS()`, the machine the daemon runs on. | — |
 
+### 3.6 A discovery pass
+
+`discovery.Discover` takes a `Query`: the words, and for extensions the arrow they extend and one of its types. It asks every host that can search at once, for the topics of the query, and proves each repository once by its manifest. A host that refuses is named in the outcome and doesn't fail the pass. A query without `Extends` then searches a second time without a topic; one for extensions doesn't.
+
+`verifyOne` reads the ref snapshot before the manifest, so the commit it files is never newer than what was built. A discovered arrow lives at the branch the search named, except one that manifold drafted from a release tag: that one names the tag itself, where details, add and install look for it. The catalog and the vault are asked before the arrow is indexed, or every candidate would find itself there. The pass knows which arrows it wants (`stream.accepts`), and any other is neither indexed nor sent and counts as skipped. For extensions `discovery/internal/extensionsearch` says so, and which topic they carry: the arrow must extend exactly that one, have the type that was asked for, and be accepted by a version of it in the library. With a goal, no new candidate is started once enough are proven; those that run finish.
+
 ---
 
 ## 4. Variable resolution

@@ -342,7 +342,7 @@ func TestDiscover_ValidManifestWritesVaultAndEmits(t *testing.T) {
 
 	var got collector
 	outcome, err := newDiscovery(t, []provider.Provider{p}, m, v, neverKnown, nil).
-		Discover(context.Background(), "browser", got.emit)
+		Discover(context.Background(), discovery.Query{Text: "browser"}, got.emit)
 	require.NoError(t, err)
 
 	assert.Equal(t, 1, outcome.Found)
@@ -392,7 +392,7 @@ func TestDiscover_ManifestDraftedFromAReleaseTag_LivesAtThatTag(t *testing.T) {
 
 	var got collector
 	_, err := newDiscovery(t, []provider.Provider{p}, m, v, neverKnown, nil).
-		Discover(context.Background(), "browser", got.emit)
+		Discover(context.Background(), discovery.Query{Text: "browser"}, got.emit)
 	require.NoError(t, err)
 
 	results := got.all()
@@ -435,7 +435,7 @@ func TestDiscover_BuildRecordsTheReleaseItWasReadAt(t *testing.T) {
 
 			var got collector
 			_, err := newDiscovery(t, []provider.Provider{p}, m, v, neverKnown, nil).
-				Discover(context.Background(), "browser", got.emit)
+				Discover(context.Background(), discovery.Query{Text: "browser"}, got.emit)
 			require.NoError(t, err)
 
 			file, err := v.GetArrow(context.Background(), domain.Namespace("github.com/acme/chromium").WithRef(tc.draftedAt))
@@ -459,7 +459,7 @@ func TestDiscover_UnparseableManifestIsSkippedNotEmitted(t *testing.T) {
 
 	var got collector
 	outcome, err := newDiscovery(t, []provider.Provider{p}, m, v, neverKnown, nil).
-		Discover(context.Background(), "junk", got.emit)
+		Discover(context.Background(), discovery.Query{Text: "junk"}, got.emit)
 	require.NoError(t, err)
 
 	assert.Equal(t, 1, outcome.Found)
@@ -480,7 +480,7 @@ func TestDiscover_DuplicateAcrossProvidersEmitsOnce(t *testing.T) {
 
 	var got collector
 	outcome, err := newDiscovery(t, []provider.Provider{first, second}, m, newVault(t), neverKnown, nil).
-		Discover(context.Background(), "browser", got.emit)
+		Discover(context.Background(), discovery.Query{Text: "browser"}, got.emit)
 	require.NoError(t, err)
 
 	assert.Equal(t, 1, outcome.Found)
@@ -499,7 +499,7 @@ func TestDiscover_DedupesOnTheBareNamespace(t *testing.T) {
 
 	var got collector
 	outcome, err := newDiscovery(t, []provider.Provider{p}, m, newVault(t), neverKnown, nil).
-		Discover(context.Background(), "browser", got.emit)
+		Discover(context.Background(), discovery.Query{Text: "browser"}, got.emit)
 	require.NoError(t, err)
 
 	assert.Equal(t, 1, outcome.Found)
@@ -520,7 +520,7 @@ func TestDiscover_KnownCandidateIsFlaggedNotDropped(t *testing.T) {
 
 	var got collector
 	outcome, err := newDiscovery(t, []provider.Provider{p}, m, newVault(t), known, nil).
-		Discover(context.Background(), "browser", got.emit)
+		Discover(context.Background(), discovery.Query{Text: "browser"}, got.emit)
 	require.NoError(t, err)
 
 	assert.Equal(t, 1, outcome.Verified)
@@ -550,7 +550,7 @@ func TestDiscover_CandidateAlreadyInTheVaultIsFlaggedKnown(t *testing.T) {
 
 	var got collector
 	_, err := newDiscovery(t, []provider.Provider{p}, m, v, neverKnown, nil).
-		Discover(context.Background(), "browser", got.emit)
+		Discover(context.Background(), discovery.Query{Text: "browser"}, got.emit)
 	require.NoError(t, err)
 
 	results := got.all()
@@ -573,13 +573,13 @@ func TestDiscover_SecondPassOverTheSameVault_IsKnownButNotInstalled(t *testing.T
 	d := newDiscovery(t, []provider.Provider{p}, m, v, neverKnown, nil)
 
 	var first collector
-	_, err := d.Discover(context.Background(), "browser", first.emit)
+	_, err := d.Discover(context.Background(), discovery.Query{Text: "browser"}, first.emit)
 	require.NoError(t, err)
 	require.Len(t, first.all(), 1)
 	require.False(t, first.all()[0].Known(), "nothing held this arrow before the first pass")
 
 	var second collector
-	_, err = d.Discover(context.Background(), "browser", second.emit)
+	_, err = d.Discover(context.Background(), discovery.Query{Text: "browser"}, second.emit)
 	require.NoError(t, err)
 
 	results := second.all()
@@ -602,7 +602,7 @@ func TestDiscover_KnownLookupError_StillEmitsUnflagged(t *testing.T) {
 
 	var got collector
 	outcome, err := newDiscovery(t, []provider.Provider{p}, m, newVault(t), known, nil).
-		Discover(context.Background(), "browser", got.emit)
+		Discover(context.Background(), discovery.Query{Text: "browser"}, got.emit)
 	require.NoError(t, err)
 
 	assert.Equal(t, 1, outcome.Verified)
@@ -619,7 +619,7 @@ func TestDiscover_NilKnownFn_TreatsEverythingAsNew(t *testing.T) {
 
 	var got collector
 	_, err := newDiscovery(t, []provider.Provider{p}, m, newVault(t), nil, nil).
-		Discover(context.Background(), "browser", got.emit)
+		Discover(context.Background(), discovery.Query{Text: "browser"}, got.emit)
 	require.NoError(t, err)
 
 	results := got.all()
@@ -641,7 +641,7 @@ func TestDiscover_OneProviderRateLimitedOtherSucceeds(t *testing.T) {
 
 	var got collector
 	outcome, err := newDiscovery(t, []provider.Provider{limited, working}, m, newVault(t), neverKnown, nil).
-		Discover(context.Background(), "browser", got.emit)
+		Discover(context.Background(), discovery.Query{Text: "browser"}, got.emit)
 	require.NoError(t, err)
 
 	assert.Len(t, got.all(), 1, "a rate-limited host must not stop the others")
@@ -675,7 +675,7 @@ func TestDiscover_ProviderThatCannotSearchIsSkipped(t *testing.T) {
 
 	var got collector
 	outcome, err := newDiscovery(t, []provider.Provider{fetchOnly, searchable}, m, newVault(t), neverKnown, nil).
-		Discover(context.Background(), "browser", got.emit)
+		Discover(context.Background(), discovery.Query{Text: "browser"}, got.emit)
 	require.NoError(t, err)
 
 	tagged := taggedProviders(outcome)
@@ -691,7 +691,7 @@ func TestDiscover_NoSearchableProviders_FindsNothing(t *testing.T) {
 	m := &stubManifold{resolve: resolvesTo("Chromium")}
 
 	outcome, err := newDiscovery(t, []provider.Provider{fetchOnly}, m, newVault(t), neverKnown, nil).
-		Discover(context.Background(), "browser", func(discovery.Result) {})
+		Discover(context.Background(), discovery.Query{Text: "browser"}, func(discovery.Result) {})
 	require.NoError(t, err)
 
 	assert.Zero(t, outcome.Found)
@@ -703,7 +703,7 @@ func TestDiscover_UnauthorizedProviderIsReportedAsSuch(t *testing.T) {
 	m := &stubManifold{resolve: resolvesTo("Chromium")}
 
 	outcome, err := newDiscovery(t, []provider.Provider{p}, m, newVault(t), neverKnown, nil).
-		Discover(context.Background(), "browser", func(discovery.Result) {})
+		Discover(context.Background(), discovery.Query{Text: "browser"}, func(discovery.Result) {})
 	require.NoError(t, err)
 
 	tagged := taggedProviders(outcome)
@@ -719,7 +719,7 @@ func TestDiscover_AllProvidersFailReturnsOutcomeNotError(t *testing.T) {
 
 	var got collector
 	outcome, err := newDiscovery(t, []provider.Provider{first, second}, m, newVault(t), neverKnown, nil).
-		Discover(context.Background(), "browser", got.emit)
+		Discover(context.Background(), discovery.Query{Text: "browser"}, got.emit)
 	require.NoError(t, err, "every provider failing is a reportable outcome, not a broken pipeline")
 
 	assert.Zero(t, outcome.Found)
@@ -738,7 +738,7 @@ func TestDiscover_NoProviders_ReturnsEmptyOutcome(t *testing.T) {
 	m := &stubManifold{resolve: resolvesTo("Chromium")}
 
 	outcome, err := newDiscovery(t, nil, m, newVault(t), neverKnown, nil).
-		Discover(context.Background(), "browser", func(discovery.Result) {})
+		Discover(context.Background(), discovery.Query{Text: "browser"}, func(discovery.Result) {})
 	require.NoError(t, err)
 	assert.Zero(t, outcome.Found)
 	assert.Empty(t, outcome.Providers)
@@ -748,7 +748,7 @@ func TestDiscover_EmptyText_ReturnsError(t *testing.T) {
 	m := &stubManifold{resolve: resolvesTo("Chromium")}
 
 	_, err := newDiscovery(t, nil, m, newVault(t), neverKnown, nil).
-		Discover(context.Background(), "   ", func(discovery.Result) {})
+		Discover(context.Background(), discovery.Query{Text: "   "}, func(discovery.Result) {})
 	require.Error(t, err)
 }
 
@@ -763,7 +763,7 @@ func TestDiscover_SendsTopicsAndLimitToEveryProvider(t *testing.T) {
 		c.Topics = []string{"quiver-arrow", "quiver-beta"}
 		c.PerProviderLimit = 3
 		c.Unmarked = discovery.UnmarkedConfig{MinStars: 7, ProbeLimit: 4}
-	}).Discover(context.Background(), "browser", func(discovery.Result) {})
+	}).Discover(context.Background(), discovery.Query{Text: "browser"}, func(discovery.Result) {})
 	require.NoError(t, err)
 
 	require.Len(t, queries, 2)
@@ -790,7 +790,7 @@ func TestDiscover_BranchFromCandidateIsUsedForFetch(t *testing.T) {
 	m := &stubManifold{resolve: resolvesTo("Chromium")}
 
 	_, err := newDiscovery(t, []provider.Provider{p}, m, newVault(t), neverKnown, nil).
-		Discover(context.Background(), "browser", func(discovery.Result) {})
+		Discover(context.Background(), discovery.Query{Text: "browser"}, func(discovery.Result) {})
 	require.NoError(t, err)
 
 	assert.Equal(
@@ -807,7 +807,7 @@ func TestDiscover_CandidateWithoutABranch_ResolvesReflessly(t *testing.T) {
 	m := &stubManifold{resolve: resolvesTo("Chromium")}
 
 	_, err := newDiscovery(t, []provider.Provider{p}, m, newVault(t), neverKnown, nil).
-		Discover(context.Background(), "browser", func(discovery.Result) {})
+		Discover(context.Background(), discovery.Query{Text: "browser"}, func(discovery.Result) {})
 	require.NoError(t, err)
 
 	assert.Equal(t, []domain.Namespace{"github.com/acme/chromium"}, m.requests())
@@ -829,7 +829,7 @@ func TestDiscover_CandidateWithoutDefaultBranch_IndexesTheBareNamespace(t *testi
 	}
 
 	_, err := newDiscovery(t, []provider.Provider{p}, m, v, neverKnown, nil).
-		Discover(context.Background(), "browser", func(discovery.Result) {})
+		Discover(context.Background(), discovery.Query{Text: "browser"}, func(discovery.Result) {})
 	require.NoError(t, err)
 
 	rows, err := v.SearchArrows(context.Background(), vault.IndexQuery{Text: "Chromium", Limit: 10})
@@ -848,7 +848,7 @@ func TestDiscover_VaultWriteFailure_CountsAsSkipped(t *testing.T) {
 
 	var got collector
 	outcome, err := newDiscovery(t, []provider.Provider{p}, m, &failingVault{}, neverKnown, nil).
-		Discover(context.Background(), "browser", got.emit)
+		Discover(context.Background(), discovery.Query{Text: "browser"}, got.emit)
 	require.NoError(t, err)
 
 	assert.Zero(t, outcome.Verified)
@@ -914,7 +914,7 @@ func TestDiscover_ConcurrencyBoundRespected(t *testing.T) {
 
 	done := make(chan discovery.Outcome, 1)
 	go func() {
-		outcome, err := d.Discover(context.Background(), "browser", func(discovery.Result) {})
+		outcome, err := d.Discover(context.Background(), discovery.Query{Text: "browser"}, func(discovery.Result) {})
 		assert.NoError(t, err)
 		done <- outcome
 	}()
@@ -945,7 +945,7 @@ func TestDiscover_ZeroConcurrency_StillMakesProgress(t *testing.T) {
 
 	outcome, err := newDiscovery(t, []provider.Provider{p}, m, newVault(t), neverKnown, func(c *discovery.Config) {
 		c.FetchConcurrency = 0
-	}).Discover(context.Background(), "browser", func(discovery.Result) {})
+	}).Discover(context.Background(), discovery.Query{Text: "browser"}, func(discovery.Result) {})
 	require.NoError(t, err)
 	assert.Equal(t, 1, outcome.Verified)
 }
@@ -983,7 +983,7 @@ func TestDiscover_EmitIsCalledAsEachVerifies(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		_, err := d.Discover(context.Background(), "browser", func(r discovery.Result) { emitted <- r })
+		_, err := d.Discover(context.Background(), discovery.Query{Text: "browser"}, func(r discovery.Result) { emitted <- r })
 		assert.NoError(t, err)
 		close(done)
 	}()
@@ -1007,7 +1007,7 @@ func TestDiscover_NilEmit_DoesNotPanic(t *testing.T) {
 	m := &stubManifold{resolve: resolvesTo("Chromium")}
 
 	outcome, err := newDiscovery(t, []provider.Provider{p}, m, newVault(t), neverKnown, nil).
-		Discover(context.Background(), "browser", nil)
+		Discover(context.Background(), discovery.Query{Text: "browser"}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 1, outcome.Verified)
 }
@@ -1044,7 +1044,7 @@ func TestDiscover_ContextCancellationStopsPromptly(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan discovery.Outcome, 1)
 	go func() {
-		outcome, err := d.Discover(ctx, "browser", func(discovery.Result) {})
+		outcome, err := d.Discover(ctx, discovery.Query{Text: "browser"}, func(discovery.Result) {})
 		assert.NoError(t, err)
 		done <- outcome
 	}()
@@ -1068,7 +1068,7 @@ func TestDiscover_CancelledBeforeStart_ReturnsWithoutFetching(t *testing.T) {
 	cancel()
 
 	outcome, err := newDiscovery(t, []provider.Provider{p}, m, newVault(t), neverKnown, nil).
-		Discover(ctx, "browser", func(discovery.Result) {})
+		Discover(ctx, discovery.Query{Text: "browser"}, func(discovery.Result) {})
 	require.NoError(t, err)
 	assert.Zero(t, outcome.Verified)
 	assert.Empty(t, m.requests())
@@ -1090,7 +1090,7 @@ func TestDiscover_Unmarked_RunsWithoutAnyFlag(t *testing.T) {
 	m := &stubManifold{resolve: resolvesTo("Chromium")}
 
 	_, err := newDiscovery(t, []provider.Provider{p}, m, newVault(t), neverKnown, nil).
-		Discover(context.Background(), "browser", func(discovery.Result) {})
+		Discover(context.Background(), discovery.Query{Text: "browser"}, func(discovery.Result) {})
 	require.NoError(t, err)
 
 	require.Len(t, queries, 2, "the unmarked pass always follows the tagged one")
@@ -1107,7 +1107,7 @@ func TestDiscover_Unmarked_SecondSearchIsUnmarkedWithMinStarsAndNoTopics(t *test
 
 	_, err := newDiscovery(t, []provider.Provider{p}, m, newVault(t), neverKnown,
 		withUnmarkedConfig(discovery.UnmarkedConfig{MinStars: 75, ProbeLimit: 5}),
-	).Discover(context.Background(), "browser", func(discovery.Result) {})
+	).Discover(context.Background(), discovery.Query{Text: "browser"}, func(discovery.Result) {})
 	require.NoError(t, err)
 
 	require.Len(t, queries, 2)
@@ -1133,7 +1133,7 @@ func TestDiscover_Unmarked_TaggedDuplicateIsNotResolvedTwice(t *testing.T) {
 	var got collector
 	outcome, err := newDiscovery(t, []provider.Provider{p}, m, newVault(t), neverKnown,
 		withUnmarkedConfig(discovery.UnmarkedConfig{MinStars: 10, ProbeLimit: 5}),
-	).Discover(context.Background(), "browser", got.emit)
+	).Discover(context.Background(), discovery.Query{Text: "browser"}, got.emit)
 	require.NoError(t, err)
 
 	assert.Equal(t, 1, outcome.Found)
@@ -1161,7 +1161,7 @@ func TestDiscover_Unmarked_UnmarkedResultsAreCappedAtProbeLimit(t *testing.T) {
 	m := &stubManifold{resolve: resolvesTo("Chromium")}
 
 	outcome, err := newDiscovery(t, []provider.Provider{p}, m, newVault(t), neverKnown, withUnmarked(2)).
-		Discover(context.Background(), "browser", func(discovery.Result) {})
+		Discover(context.Background(), discovery.Query{Text: "browser"}, func(discovery.Result) {})
 	require.NoError(t, err)
 
 	assert.Equal(t, 3, outcome.Found, "1 tagged + 2 capped from the untagged pass")
@@ -1177,7 +1177,7 @@ func TestDiscover_Unmarked_ProviderUnsupportedForUnmarkedIsNotAFailure(t *testin
 	m := &stubManifold{resolve: resolvesTo("Chromium")}
 
 	outcome, err := newDiscovery(t, []provider.Provider{tagged, gitlabLike}, m, newVault(t), neverKnown, withUnmarked(5)).
-		Discover(context.Background(), "browser", func(discovery.Result) {})
+		Discover(context.Background(), discovery.Query{Text: "browser"}, func(discovery.Result) {})
 	require.NoError(t, err)
 
 	var unmarkedOutcome *discovery.ProviderOutcome
@@ -1189,4 +1189,83 @@ func TestDiscover_Unmarked_ProviderUnsupportedForUnmarkedIsNotAFailure(t *testin
 	require.NotNil(t, unmarkedOutcome)
 	assert.True(t, unmarkedOutcome.OK, "an unsupported unmarked search is not a failure")
 	assert.Equal(t, discovery.ReasonUnsupported, unmarkedOutcome.Reason)
+}
+
+const crowbar = domain.Namespace("github.com/char2cs/crowbar")
+
+func manifests(
+	found map[domain.Namespace]*domain.Extends,
+) *stubManifold {
+	return &stubManifold{resolve: func(_ context.Context, ns domain.Namespace) (*domain.Arrow, []byte, string, error) {
+		return &domain.Arrow{
+			ArrowMeta: domain.ArrowMeta{Name: ns.String()},
+			Extending: domain.Extending{Extends: found[ns.BareNamespace()]},
+		}, []byte("schema: arrow@v0\n"), "ARROW.md", nil
+	}}
+}
+
+func TestDiscover_Extensions(
+	t *testing.T,
+) {
+	accepting := []domain.Arrow{{
+		Namespace: crowbar + "@stable",
+		Extending: domain.Extending{Extensions: []domain.ExtensionType{{Key: "extension"}, {Key: "theme"}}},
+	}}
+	found := map[domain.Namespace]*domain.Extends{
+		"github.com/a/jira":   {Arrow: crowbar, Type: "extension"},
+		"github.com/a/dark":   {Arrow: crowbar, Type: "theme"},
+		"github.com/a/other":  {Arrow: crowbar, Type: "plugin"},
+		"github.com/a/fork":   {Arrow: "github.com/fork/crowbar", Type: "extension"},
+		"github.com/a/normal": nil,
+	}
+	testCases := []struct {
+		name    string
+		kind    string
+		library []domain.Arrow
+		want    []domain.Namespace
+	}{
+		{name: "those it accepts", library: accepting, want: []domain.Namespace{"github.com/a/jira", "github.com/a/dark"}},
+		{name: "one type", kind: "theme", library: accepting, want: []domain.Namespace{"github.com/a/dark"}},
+		{name: "the parent isn't here", want: []domain.Namespace{"github.com/a/jira", "github.com/a/dark", "github.com/a/other"}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &stubProvider{host: "github.com", queries: make(chan provider.SearchRequest, 1)}
+			for ns := range found {
+				p.candidates = append(p.candidates, candidate(ns.String(), "main"))
+			}
+			d := newDiscovery(t, []provider.Provider{p}, manifests(found), newVault(t), neverKnown, func(cfg *discovery.Config) {
+				cfg.Library = func(context.Context, domain.Namespace) ([]domain.Arrow, error) { return tc.library, nil }
+			})
+			var got collector
+
+			outcome, err := d.Discover(context.Background(), discovery.Query{Text: "dark", Extends: crowbar, ExtensionType: tc.kind}, got.emit)
+
+			require.NoError(t, err)
+			var names []domain.Namespace
+			for _, result := range got.all() {
+				names = append(names, result.Namespace)
+			}
+			assert.ElementsMatch(t, tc.want, names)
+			assert.Equal(t, len(found), outcome.Found)
+			assert.Equal(t, len(tc.want), outcome.Verified)
+			assert.Equal(t, len(found)-len(tc.want), outcome.Skipped)
+			asked := <-p.queries
+			assert.Equal(t, []string{"quiver-ext-crowbar"}, asked.Topics)
+			assert.Equal(t, "dark", asked.Text)
+		})
+	}
+}
+
+func TestDiscover_Extensions_LibraryCannotBeRead(
+	t *testing.T,
+) {
+	boom := errors.New("disk")
+	d := newDiscovery(t, nil, manifests(nil), newVault(t), neverKnown, func(cfg *discovery.Config) {
+		cfg.Library = func(context.Context, domain.Namespace) ([]domain.Arrow, error) { return nil, boom }
+	})
+
+	_, err := d.Discover(context.Background(), discovery.Query{Text: "dark", Extends: crowbar}, func(discovery.Result) {})
+
+	assert.ErrorIs(t, err, boom)
 }
