@@ -1108,7 +1108,10 @@ directory next to it, `<parent of to>/.<base of to>.quiver-tmp`, then writes a
 that name is removed first, never followed). Only then is `to` swapped: the previous `to` is
 renamed to `<parent of to>/.<base of to>.quiver-old`, the staging directory is renamed to `to`,
 and the old copy is deleted. If the second rename fails, the old copy is renamed back. Leftover
-staging and old copies from an interrupted run are removed at the start of the next one. A later
+staging and old copies are removed at the start of the next run; an old copy that is still in
+use is only renamed to a free name (`…quiver-old-<random>`) and removed by a later run. Windows
+refuses to rename `to` while it is a program's current directory or a file in it is held open
+without delete sharing: the step then fails, names the folder, and leaves the previous `to` whole. A later
 run with the same `from` finds its marker and replaces `to` this way, whatever the format, so
 nothing of the previous release survives, and a failed install leaves the previous `to` in
 place. Any other `to` is never removed: the step installs into it as described above, merging
