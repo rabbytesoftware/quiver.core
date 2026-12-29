@@ -353,7 +353,7 @@ Forget-as-a-Service (asynx v0.4.0) supplies the `OnForget` event that the arrow 
 
 **Searching the index.** Every word of the query is tested as a substring of the arrow's identity and texts. The full-text table takes part only when a word is long enough for a trigram, and then only ranks: it never leaves a row out. Its subquery is `MATERIALIZED`, or SQLite would scan and score it again for every row.
 
-**Stars in the index.** Only a search learns stars, and its row expires with the index TTL. Caching the same `namespace@ref` again without a number (a manifest read, an install) keeps the newest number any ref of that namespace has, so a later write never forgets what a search found.
+**Stars in the index.** Only a search learns stars, and its row expires with the index TTL, which begins again with every write of the row. Caching the same `namespace@ref` again without a number (a manifest read, an install) keeps the newest number any ref of that namespace has, so a later write never forgets what a search found.
 
 ---
 
