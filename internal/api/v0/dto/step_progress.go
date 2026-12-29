@@ -3,6 +3,7 @@ package dto
 import (
 	"encoding/json"
 
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
@@ -14,6 +15,8 @@ type StepProgressDTO struct {
 	Type   string  `json:"type" yaml:"type"`
 	Error  *string `json:"error,omitempty" yaml:"error,omitempty"`
 	Note   *string `json:"note,omitempty" yaml:"note,omitempty"`
+
+	Download *download.DTO `json:"download,omitempty" yaml:"download,omitempty"`
 }
 
 func StepProgressDTOFrom(sp domainRuntime.StepProgress) StepProgressDTO {
@@ -25,6 +28,8 @@ func StepProgressDTOFrom(sp domainRuntime.StepProgress) StepProgressDTO {
 		Type:   stepType,
 		Error:  sp.Error,
 		Note:   sp.Note,
+
+		Download: download.From(sp.Download),
 	}
 }
 

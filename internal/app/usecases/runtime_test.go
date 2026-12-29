@@ -648,6 +648,44 @@ func TestRuntime_CoreEndsWhileADependencyInstalls_TheVerbEnds(
 	}
 }
 
+func TestRuntime_Download_GoesToTheCataloguedRow(
+	t *testing.T,
+) {
+	const asked, row = domain.Namespace("github.com/u/r"), domain.Namespace("github.com/u/r@stable")
+	unknown := errors.New("no such row")
+	for name, resolveErr := range map[string]error{"catalogued": nil, "unknown": unknown} {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			var reached []domain.Namespace
+			arrows := &ucmocks.MockArrow{ResolveCataloguedFn: func(context.Context, domain.Namespace) (domain.Namespace, error) {
+				return row, resolveErr
+			}}
+			runtimes := &ucmocks.MockRuntime{
+				ChangeDownloadFn: func(ns domain.Namespace, _ domainRuntime.DownloadChange) error {
+					reached = append(reached, ns)
+					return nil
+				},
+				CancelDownloadFn: func(ns domain.Namespace) error {
+					reached = append(reached, ns)
+					return nil
+				},
+			}
+			uc := newUC(arrows, runtimes, &ucmocks.MockGraph{})
+
+			changed := uc.ChangeDownload(context.Background(), asked, domainRuntime.DownloadChange{})
+			cancelled := uc.CancelDownload(context.Background(), asked)
+
+			require.ErrorIs(t, changed, resolveErr)
+			require.ErrorIs(t, cancelled, resolveErr)
+			assert.Equal(t, resolveErr == nil, len(reached) == 2)
+			for _, ns := range reached {
+				assert.Equal(t, row, ns)
+			}
+		})
+	}
+}
+
 type heldUninstall struct {
 	lifecycle.Lifecycle
 	extensionsGone chan struct{}

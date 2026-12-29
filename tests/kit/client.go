@@ -413,6 +413,39 @@ func (c *Client) DialRuntime(ns string) (*websocket.Conn, error) {
 	return conn, err
 }
 
+func (c *Client) ChangeDownload(
+	ns string,
+	change string,
+) int {
+	c.t.Helper()
+	return c.onDownload(http.MethodPatch, ns, change)
+}
+
+func (c *Client) CancelDownload(
+	ns string,
+) int {
+	c.t.Helper()
+	return c.onDownload(http.MethodDelete, ns, "")
+}
+
+func (c *Client) onDownload(
+	method string,
+	ns string,
+	body string,
+) int {
+	c.t.Helper()
+	req, err := http.NewRequest(method, c.url("/v0/runtime/"+url.PathEscape(ns)+"/download"), strings.NewReader(body))
+	if err != nil {
+		c.t.Fatalf("Client.onDownload: create request: %v", err)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		c.t.Fatalf("Client.onDownload: do request: %v", err)
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode
+}
+
 // ConsoleExec runs one console command line and returns the response, whose
 // body is the newline-delimited JSON frame stream.
 func (c *Client) ConsoleExec(

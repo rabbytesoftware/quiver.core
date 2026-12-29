@@ -245,7 +245,7 @@ For the full type catalog see [domain.md](domain.md). For namespaces and `namesp
 | `core/throttle` | How long a host asks to be left alone, read out of a 429 or a 403, and `Waits`, which remembers it per host for the engines. |
 | `core/tick` | Waiting for a length of time, until a context ends. |
 | `core/starter` | Who started this Core: reads the id out of `QUIVER_STARTED_BY`, takes the variable out of the environment at once, and makes the environment that hands it on to the Core an update starts. |
-| `core/fns` | FetchNShare — strategy-dispatched filesystem and HTTP I/O (`Read`, `Write`, `Download`, `Fetch`, `Copy`, etc.). Local strategy for paths, remote strategy for `http://` and `https://` URLs. |
+| `core/fns` | FetchNShare — strategy-dispatched filesystem and HTTP I/O (`Read`, `Write`, `Download`, `Fetch`, `Copy`, etc.). Local strategy for paths, remote strategy for `http://` and `https://` URLs. `Download` sends one request a file, ends when the server is silent for the client's timeout, and goes on with the half a cut off one left at the same path (its version is in `<path>.mark`). Downloads given the same `Line` (`InLine`) run one at a time, in the order they came; `Line.TurnOf` says where an owner's download stands and what has arrived; `Change` pauses, resumes and moves one, and `Cancel` ends it and throws its half away. The first one that isn't paused loads. Who loses the turn ends its request, keeps the half and goes on when it has the turn again. The line is in memory only. |
 
 `core.Core` (in `core.go`) is a thin façade combining metadata and config; it is not the DI container — `internal.Container` is.
 

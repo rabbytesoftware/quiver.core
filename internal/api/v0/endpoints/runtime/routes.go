@@ -16,6 +16,8 @@ func Register(
 ) {
 	h := runtimehandlers.New(svc)
 	rg.POST("/runtime/:ns/:method", h.Execute)
+	rg.PATCH("/runtime/:ns/download", h.ChangeDownload)
+	rg.DELETE("/runtime/:ns/download", h.CancelDownload)
 	rg.GET("/runtime", dispatch(h.List, runtimeWS))
 	rg.GET("/runtime/:ns", dispatch(h.Get, runtimeWS))
 }

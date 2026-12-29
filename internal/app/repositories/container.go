@@ -426,6 +426,10 @@ func (c *Container) RegisterHubProjections(hub apphub.WebSocketHub) error {
 		return fmt.Errorf("repositories: hub OnRuntimePreinstalled: %w", err)
 	}
 
+	c.Runtime.OnRuntimeProgressed(func(_ context.Context, rt domainRuntime.ArrowRuntime) {
+		hub.BroadcastArrowRuntime(rt)
+	})
+
 	if err := c.Collection.OnCollectionFollowed(func(_ context.Context, q domain.Collection) {
 		hub.BroadcastCollection(apphub.CollectionEvent{Kind: apphub.CatalogUpserted, Collection: q})
 	}); err != nil {

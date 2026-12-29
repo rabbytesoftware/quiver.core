@@ -207,3 +207,15 @@ func TestMultipleOptions(t *testing.T) {
 		t.Errorf("Expected BufferSize 128KB, got %d", cfg.BufferSize)
 	}
 }
+
+func TestWithTurnTimeout_LeavesTheClientWithoutOne(
+	t *testing.T,
+) {
+	cfg := Default()
+
+	WithTurnTimeout(time.Minute)(&cfg)
+
+	if cfg.TurnTimeout != time.Minute || cfg.HTTPClient.Timeout != 0 {
+		t.Fatalf("turn %s, client %s", cfg.TurnTimeout, cfg.HTTPClient.Timeout)
+	}
+}
