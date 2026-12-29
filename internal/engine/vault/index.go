@@ -99,6 +99,9 @@ func (i *index) upsert(
 			RowExpireAt: now.Add(ttl).Unix(),
 		}
 		row.setGenerator(meta.Arrow.Generator)
+		if err := keepLearnedStars(tx, &row, now); err != nil {
+			return err
+		}
 		if err := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "namespace"}, {Name: "ref"}},
 			UpdateAll: true,
@@ -353,4 +356,48 @@ func dedupeTags(
 		unique = append(unique, tag)
 	}
 	return unique
+}
+
+func keepLearnedStars(
+	tx *gorm.DB,
+	row *arrowIndexRow,
+	now time.Time,
+) error {
+	if row.Stars > 0 {
+		return nil
+	}
+	learned, err := latestStars(tx, row.Namespace, now)
+	if err != nil {
+		return err
+	}
+	row.Stars = learned
+	return nil
+}
+
+func latestStars(
+	db *gorm.DB,
+	bare string,
+	now time.Time,
+) (stars int, err error) {
+	err = db.Model(&arrowIndexRow{}).
+		Select("stars").
+		Where("namespace = ? AND stars > 0 AND row_expire_at > ?", bare, now.Unix()).
+		Order("seen_at DESC, ref").
+		Limit(1).
+		Scan(&stars).Error
+	if err != nil {
+		return 0, fmt.Errorf("vault index: latest stars: %w", err)
+	}
+	return stars, nil
+}
+
+func (i *index) findStars(
+	ns domain.Namespace,
+	now time.Time,
+) (*int, error) {
+	stars, err := latestStars(i.db, ns.GetQUID(), now)
+	if err != nil || stars == 0 {
+		return nil, err
+	}
+	return &stars, nil
 }

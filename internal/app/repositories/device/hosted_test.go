@@ -12,6 +12,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	adapterSQLite "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
 	"github.com/rabbytesoftware/quiver.core/internal/app/bind"
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/device"
 	"github.com/rabbytesoftware/quiver.core/internal/domain/auth"
 )
@@ -25,7 +26,7 @@ func hostedDeviceAsynx(t *testing.T) bind.Bound[auth.Device] {
 	require.NoError(t, err)
 	ax, err := bind.Build(asynx.New[auth.Device]().
 		WithEventStore(es).WithSnapshotStore(ss).
-		WithShardingOpts(asynx.ShardingOpts{Shards: 2, QueueDepth: 100}), es)
+		WithShardingOpts(asynx.ShardingOpts{Shards: 2, QueueDepth: 100}), es, ss)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		_ = ax.Shutdown(context.Background())
@@ -68,4 +69,29 @@ func TestHostedDevice_ImportsTheLegacyDatabase(t *testing.T) {
 	got, err := repo.Authenticate(context.Background(), "hash-old")
 	require.NoError(t, err)
 	assert.Equal(t, "dev-old", got.ID, "a device paired before the upgrade still authenticates")
+}
+
+func TestHostedDevice_ASecondStart_TakesNothingOverAgain(
+	t *testing.T,
+) {
+	legacy, err := adapterSQLite.OpenDB(filepath.Join(t.TempDir(), "device_store.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = adapterSQLite.CloseDB(legacy) })
+	ctx, ax := context.Background(), hostedDeviceAsynx(t)
+	old, err := device.New(legacy, newTestAsynx(t))
+	require.NoError(t, err)
+	require.NoError(t, old.Pair(ctx, "dev-old", "phone", "hash-old"))
+	repo, err := device.New(legacy, ax)
+	require.NoError(t, err)
+	ax.Ready()
+	require.NoError(t, repo.Pair(ctx, "dev-old", "phone", "hash-new"))
+
+	again, err := device.New(legacy, ax)
+
+	require.NoError(t, err)
+	_, oldErr := again.Authenticate(ctx, "hash-old")
+	got, err := again.Authenticate(ctx, "hash-new")
+	require.ErrorIs(t, oldErr, apperrors.ErrUnauthorized)
+	require.NoError(t, err)
+	assert.Equal(t, "dev-old", got.ID)
 }

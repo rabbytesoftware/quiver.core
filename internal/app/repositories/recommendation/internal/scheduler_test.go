@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -261,4 +262,59 @@ func TestScheduler_Start_UsesARealTickerWhenNoneIsInjected(t *testing.T) {
 
 	require.NoError(t, s.Shutdown(context.Background()))
 	assert.Positive(t, runs.Load())
+}
+
+func TestScheduler_ShelvesThatStayDue_AreAskedForAtTheStartAndThenOnlyAtTheInterval(
+	t *testing.T,
+) {
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		runs, ticks := atomic.Int64{}, make(chan time.Time)
+		s := recommendationinternal.NewScheduler(recommendationinternal.SchedulerConfig{
+			Run:    counting(&runs),
+			Due:    always,
+			Ticker: handing(ticks),
+		})
+
+		s.Start(t.Context())
+		synctest.Wait()
+		assert.EqualValues(t, 1, runs.Load())
+		ticks <- time.Time{}
+		synctest.Wait()
+
+		assert.EqualValues(t, 2, runs.Load())
+		require.NoError(t, s.Shutdown(t.Context()))
+	})
+}
+
+func counting(
+	runs *atomic.Int64,
+) func(
+	ctx context.Context,
+) error {
+	return func(
+		context.Context,
+	) error {
+		runs.Add(1)
+		return nil
+	}
+}
+
+func handing(
+	ticks <-chan time.Time,
+) func(
+	interval time.Duration,
+) (<-chan time.Time, func()) {
+	return func(
+		time.Duration,
+	) (<-chan time.Time, func()) {
+		return ticks, func() {}
+	}
+}
+
+func always(
+	_ context.Context,
+) bool {
+	return true
 }
