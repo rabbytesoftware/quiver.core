@@ -11,6 +11,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	fnsconfig "github.com/rabbytesoftware/quiver.core/internal/core/fns/config"
+	"github.com/rabbytesoftware/quiver.core/internal/core/throttle"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/fletcher/internal/media"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
 )
@@ -40,6 +41,9 @@ func (f fetcher) document(
 	}
 	if resp.Status == http.StatusNotFound {
 		return nil, fmt.Errorf("%w: %s", resolver.ErrNotFound, rawURL)
+	}
+	if wait, isAsked := throttle.Asked(resp.Status, resp.Headers, time.Now()); isAsked {
+		return nil, fmt.Errorf("%w: %s answered http %d", &resolver.HostBusyError{RetryAfter: wait}, rawURL, resp.Status)
 	}
 	if resp.Status < http.StatusOK || resp.Status >= http.StatusMultipleChoices {
 		return nil, fmt.Errorf("%w: %s answered http %d", resolver.ErrFetchFailed, rawURL, resp.Status)

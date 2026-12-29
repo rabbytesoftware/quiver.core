@@ -2,6 +2,7 @@ package manifold
 
 import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/fletcher"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
 )
 
 type Option func(*manifold)
@@ -18,5 +19,15 @@ func WithFletcher(
 				DefaultBranch: m.ResolveDefaultBranch,
 			}, m.timeout)
 		}
+	}
+}
+
+func WithCloneFolder(
+	folder string,
+) Option {
+	return func(
+		m *manifold,
+	) {
+		m.rsv = resolver.New(m.timeout, m.hosts, folder)
 	}
 }

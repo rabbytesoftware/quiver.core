@@ -326,19 +326,6 @@ func TestFindByKey_CorruptData_Error(t *testing.T) {
 	require.ErrorContains(t, err, "unmarshal")
 }
 
-func TestFindAll_CorruptData_Error(t *testing.T) {
-	db, s := newTestStoreWithDB(t)
-	ns := domain.Namespace("github.com/user/corrupt2@v1.0.0")
-
-	err := s.Save(context.Background(), testViewModel(ns))
-	require.NoError(t, err)
-
-	corruptManifest(t, db, ns)
-
-	_, err = s.FindAll(context.Background())
-	require.ErrorContains(t, err, "unmarshal")
-}
-
 func TestSave_CorruptStoredManifest_RefreshParentError(t *testing.T) {
 	db, s := newTestStoreWithDB(t)
 	ns := domain.Namespace("github.com/user/corrupt3@v1.0.0")

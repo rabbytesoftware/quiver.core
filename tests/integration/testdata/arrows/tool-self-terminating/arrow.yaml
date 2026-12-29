@@ -1,7 +1,16 @@
 schema: "arrow@v0"
 metadata:
   name: quiver-test.tool-self-terminating
-  description: Service whose execute step exits immediately
+  description: Service that ends by itself once a test lets it
+variables:
+  - name: BEGUN
+    description: Where the step that a test holds says that it has begun
+    type: string
+    default: /dev/null
+  - name: LET_GO
+    description: Where that step waits for a line before it goes on
+    type: string
+    default: /dev/null
 targets:
   "*":
     lifecycle:
@@ -13,9 +22,9 @@ targets:
           exit_on_failure: true
       execute:
         - type: run
-          command: "true"
-          title: Start (exits immediately)
-          timeout: 10s
+          command: echo begun > "${BEGUN}"; read line < "${LET_GO}"; echo done
+          title: Start (ends by itself)
+          timeout: 120s
           exit_on_failure: false
       uninstall:
         - type: run

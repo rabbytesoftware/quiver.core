@@ -1,7 +1,6 @@
 package logger
 
 import (
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -61,20 +60,15 @@ func initAt(
 	}
 }
 
-func buildHandler(homeDir string, cfg config.Logger) (*lumberjack.Logger, slog.Handler) {
+func buildHandler(
+	homeDir string,
+	cfg config.Logger,
+) (*lumberjack.Logger, slog.Handler) {
 	opts := &slog.HandlerOptions{Level: parseLevel(cfg.Level)}
-
 	if !cfg.Enabled {
 		return nil, slog.NewTextHandler(os.Stderr, opts)
 	}
-
-	var logsPath string
-	var err error
-	if homeDir != "" {
-		logsPath, err = paths.LogsAt(homeDir)
-	} else {
-		logsPath, err = paths.Logs()
-	}
+	logsPath, err := logsIn(homeDir)
 	if err != nil {
 		return nil, slog.NewTextHandler(os.Stderr, opts)
 	}
@@ -85,8 +79,16 @@ func buildHandler(homeDir string, cfg config.Logger) (*lumberjack.Logger, slog.H
 		Compress:  true,
 		LocalTime: true,
 	}
+	return roller, slog.NewMultiHandler(slog.NewJSONHandler(roller, opts), slog.NewJSONHandler(os.Stdout, opts))
+}
 
-	return roller, slog.NewJSONHandler(io.MultiWriter(os.Stdout, roller), opts)
+func logsIn(
+	homeDir string,
+) (string, error) {
+	if homeDir == "" {
+		return paths.Logs()
+	}
+	return paths.LogsAt(homeDir)
 }
 
 func parseLevel(level string) slog.Level {

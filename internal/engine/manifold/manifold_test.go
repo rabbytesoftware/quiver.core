@@ -46,6 +46,10 @@ func (s *stubResolver) ResolveArrow(
 	return s.arrowData, s.arrowFilename, s.arrowErr
 }
 
+func (s *stubResolver) RawFilesOnly() resolver.Resolver {
+	return s
+}
+
 func (s *stubResolver) ResolveArrowAt(
 	_ context.Context,
 	_ domain.Namespace,

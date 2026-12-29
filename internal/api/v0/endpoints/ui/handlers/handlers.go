@@ -2,13 +2,9 @@
 package handlers
 
 import (
-	"errors"
-	"net/http"
-
 	"github.com/gin-gonic/gin"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/libs"
-	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
@@ -23,8 +19,6 @@ func New(
 	return &Handlers{svc: svc}
 }
 
-// Serve proxies the request to the arrow's open surface.
-//
 // @Summary      Serve arrow interface
 // @Description  Reverse-proxies any method and path under the namespace to the arrow's open interface, with the /v0/ui/{ns} prefix stripped and the query string forwarded as net/http sanitises it (unparsable parameters are dropped). WebSocket upgrades ride the same route. Authorization and Cookie headers are never forwarded to the arrow.
 // @Tags         ui
@@ -42,15 +36,8 @@ func (h *Handlers) Serve(
 	ns := domain.Namespace(c.Param("ns"))
 
 	handler, err := h.svc.Handler(c.Request.Context(), ns)
-	switch {
-	case errors.Is(err, apperrors.ErrNoSurface):
-		libs.WriteErr(c, http.StatusServiceUnavailable, "arrow has no open surface", string(ns))
-		return
-	case errors.Is(err, apperrors.ErrNotFound):
-		libs.WriteErr(c, http.StatusNotFound, "arrow not found", string(ns))
-		return
-	case err != nil:
-		libs.WriteErr(c, http.StatusInternalServerError, "could not open the arrow surface", string(ns), err)
+	if err != nil {
+		libs.WriteFailure(c, err, string(ns))
 		return
 	}
 
