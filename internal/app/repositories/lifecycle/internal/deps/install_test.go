@@ -174,6 +174,7 @@ func TestRuntimeInstall_AbsentRowWithAvailable_InstallsTheTarget(t *testing.T) {
 		{name: "nothing recorded ahead", state: domain.ArrowStateAbsent},
 		{name: "target has no manifest", state: domain.ArrowStateAbsent, available: recorded, fresh: recorded, advanceErr: apperrors.ErrNotFound, wantAdvance: "v1.1.0"},
 		{name: "target unreachable", state: domain.ArrowStateAbsent, available: recorded, fresh: recorded, advanceErr: apperrors.ErrFetchFailed, wantAdvance: "v1.1.0"},
+		{name: "target the extended arrow refuses", state: domain.ArrowStateAbsent, available: recorded, fresh: recorded, advanceErr: apperrors.ErrExtensionNotAccepted, wantAdvance: "v1.1.0"},
 		{name: "advance refused", state: domain.ArrowStateAbsent, available: recorded, fresh: recorded, advanceErr: boom, wantAdvance: "v1.1.0", wantErr: boom},
 		{name: "row unreadable", state: domain.ArrowStateAbsent, getErr: boom, wantErr: boom},
 	}

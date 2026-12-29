@@ -64,3 +64,18 @@ func TestOpenedByHand_IsNeverStoppedForAnotherVerb(
 		})
 	}
 }
+
+func TestOpenedByHand_AParentAndItsExtensions_AreUninstalledWithoutAStop(
+	t *testing.T,
+) {
+	f := &family{placed: []domain.Namespace{themeNs}, states: map[domain.Namespace]domain.ArrowState{
+		parentNs: domain.ArrowStateRunning, themeNs: domain.ArrowStateRunning,
+	}}
+	h := f.harness()
+	h.deps.runtime.(*mocks.MockRuntime).GetRuntimeFn = openedByHand
+
+	require.NoError(t, h.Uninstall(t.Context(), parentNs, nil))
+
+	assert.Equal(t, []domain.Namespace{themeNs, parentNs}, f.uninstalled)
+	assert.Empty(t, f.stopped)
+}

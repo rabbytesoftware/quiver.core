@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/extension"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/tests/contractexample"
@@ -189,12 +190,14 @@ func TestArrowListItemDTO_Library_MatchesContract(
 ) {
 	contractexample.ContractExample(t, "testdata/contract/arrow_list.json", []dto.ArrowListItemDTO{
 		{
+			DTO:       extension.DTO{Accepts: []extension.TypeDTO{{Key: "extension", Label: "Extension", Plural: "Extensions"}}},
 			Namespace: "github.com/char2cs/crowbar", Name: "Crowbar", Description: "Many coding agents, one window",
 			Tags: []string{"developer-tools"}, Media: domain.ArrowMedia{Icon: "https://example.com/crowbar.png", Banner: ""},
 			Versions: []dto.InstalledVersionItemDTO{{Ref: "stable", ResolvedRef: "v1.4.0", State: "running", InstalledAt: "2026-12-20T10:00:00Z", LastUsedAt: "2026-12-23T08:00:00Z"}},
 			Origin:   "declared", CompatibleOS: []string{"darwin/arm64", "linux/amd64"}, Stars: new(1240),
 		},
 		{
+			DTO:       extension.DTO{Extends: "github.com/char2cs/crowbar", ExtensionType: "extension", Parent: "github.com/char2cs/crowbar@stable"},
 			Namespace: "github.com/acme/crowbar-jira", Name: "Jira", Description: "Jira issues beside every chat",
 			Tags: []string{"quiver-ext-crowbar"}, Media: domain.ArrowMedia{},
 			Versions: []dto.InstalledVersionItemDTO{{Ref: "stable", ResolvedRef: "v0.3.0", State: "ready", InstalledAt: "2026-12-21T09:30:00Z"}},

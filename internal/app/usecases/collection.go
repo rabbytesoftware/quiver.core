@@ -208,6 +208,7 @@ func (u *quiverUsecase) describeMember(
 		return unread
 	}
 	return models.CollectionArrowDTO{
+		Extending:   manifest.Extending,
 		Namespace:   member.Namespace,
 		Resolved:    true,
 		Name:        manifest.Name,

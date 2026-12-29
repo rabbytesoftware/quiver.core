@@ -48,6 +48,10 @@ func TestGet_Members_SayWhetherTheyAreAutoMade(
 	) bool {
 		return os == domain.CurrentOS()
 	})[0]
+	extending := domain.Extending{
+		Extends:    &domain.Extends{Arrow: "github.com/user/parent", Type: "theme"},
+		Extensions: []domain.ExtensionType{{Key: "addon", Label: "Addon", Plural: "Addons"}},
+	}
 	tests := []struct {
 		name     string
 		manifest *domain.Arrow
@@ -62,6 +66,10 @@ func TestGet_Members_SayWhetherTheyAreAutoMade(
 		{
 			"auto-made, without a build for this computer", autoMadeFor(elsewhere), nil,
 			models.CollectionArrowDTO{Namespace: member, Resolved: true, Origin: "inferred", Confidence: "medium"},
+		},
+		{
+			"an extension that takes extensions", &domain.Arrow{Extending: extending}, nil,
+			models.CollectionArrowDTO{Extending: extending, Namespace: member, Resolved: true, Origin: "declared"},
 		},
 		{"couldn't be read", nil, apperrors.ErrFetchFailed, models.CollectionArrowDTO{Namespace: member}},
 	}

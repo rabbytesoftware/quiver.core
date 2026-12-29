@@ -35,6 +35,8 @@ var errBroken = errors.New("broken")
 type states map[domain.Namespace]domain.ArrowState
 
 type fakeQuiver struct {
+	extensions map[domain.Namespace][]domain.Namespace
+	extendErr  error
 	states     states
 	plan       models.Plan
 	planErr    error
@@ -84,6 +86,13 @@ func (q *fakeQuiver) GetDependents(
 	ns domain.Namespace,
 ) ([]domain.Namespace, error) {
 	return q.dependents[ns], q.needErr
+}
+
+func (q *fakeQuiver) ExtensionsOf(
+	_ context.Context,
+	parent domain.Namespace,
+) ([]domain.Namespace, error) {
+	return q.extensions[parent], q.extendErr
 }
 
 func (q *fakeQuiver) GetState(
@@ -497,4 +506,35 @@ func TestStopUnneeded_ThePlanCannotBeTold_StopsNothing(
 
 	New(q, q, q).StopUnneeded(context.Background(), endOf(domain.MethodStop, ready))
 	assert.Empty(t, q.stopped)
+}
+
+func TestStopUnneeded_AnExtensionDoesNotNeedTheServicesOfItsParent(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name      string
+		own       []domain.Namespace
+		extendErr error
+		want      []domain.Namespace
+	}{
+		{name: "it only lives in its parent", want: []domain.Namespace{database, cache}},
+		{name: "it needs one itself", own: []domain.Namespace{app, other}, want: []domain.Namespace{cache}},
+		{name: "nobody can tell", extendErr: errBroken},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			q := newFakeQuiver(states{app: ready, other: running, database: running, cache: running})
+			q.dependents = map[domain.Namespace][]domain.Namespace{database: {app}, cache: {app}, app: {other}}
+			if tc.own != nil {
+				q.dependents[database] = tc.own
+			}
+			q.extensions = map[domain.Namespace][]domain.Namespace{app: {other}}
+			q.extendErr = tc.extendErr
+
+			New(q, q, q).StopUnneeded(context.Background(), endOf(domain.MethodExecute, ready))
+
+			assert.Equal(t, tc.want, q.stopped)
+			assert.Equal(t, []domain.Namespace{other}, q.dependents[app])
+		})
+	}
 }

@@ -64,7 +64,14 @@ func TestDescribe_NamedErrors(
 		"ErrFolderInUse":          {apperrors.ErrFolderInUse, "folder_in_use", "the folder of this arrow can't be moved; close every program that uses it and try again"},
 		"ErrNoSurface":            {apperrors.ErrNoSurface, "no_surface", "arrow has no open surface"},
 		"ErrOutputNotFound":       {apperrors.ErrOutputNotFound, "output_not_found", "method has no output"},
-		"ErrExecutionSuperseded":  {apperrors.ErrExecutionSuperseded, "execution_superseded", "internal error"},
+		"ErrExtensionNotAccepted": {
+			apperrors.ErrExtensionNotAccepted, "extension_not_accepted", "the extended arrow doesn't accept this extension",
+		},
+		"ErrExtensionRemovalFailed": {apperrors.ErrExtensionRemovalFailed, "extension_removal_failed", "an extension could not be removed"},
+		"ErrExtensionParentMissing": {
+			apperrors.ErrExtensionParentMissing, "extension_parent_missing", "the arrow this one extends isn't installed or is being changed right now",
+		},
+		"ErrExecutionSuperseded": {apperrors.ErrExecutionSuperseded, "execution_superseded", "internal error"},
 	}
 	named := map[string]string{}
 	for name, tc := range testCases {

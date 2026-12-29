@@ -24,6 +24,7 @@ type CollectionDetailDTO struct {
 }
 
 type CollectionArrowDTO struct {
+	domain.Extending
 	Namespace   domain.Namespace  `json:"namespace"`
 	Resolved    bool              `json:"resolved"`
 	Name        string            `json:"name"`

@@ -2205,7 +2205,7 @@ const docTemplate = `{
         },
         "/search/discover": {
             "post": {
-                "description": "Searches the configured git hosts for arrows nobody on this machine has seen yet, and returns immediately with a job id. It does not wait for providers.\n\nEvery candidate is proven before it is reported: its manifest is fetched, parsed and compiled, then written to the vault. That is what makes the results renderable without a second round trip, and what makes a later POST /v0/arrow/{ns} on a discovered namespace serve from cache.\n\nVerified results stream from GET /v0/search/discover/{job} with an Upgrade header; a late or reconnecting subscriber is replayed what it missed, and the socket closes with code 1000 when the pass finishes. Counts and per-provider failures never appear on that stream; read them once from the same path without the header, after the socket closes.",
+                "description": "Searches the configured git hosts for arrows nobody on this machine has seen yet, and returns immediately with a job id. It does not wait for providers.\n\nEvery candidate is proven before it is reported: its manifest is fetched, parsed and compiled, then written to the vault. That is what makes the results renderable without a second round trip, and what makes a later POST /v0/arrow/{ns} on a discovered namespace serve from cache.\n\nWith extends, the pass looks for extensions of that arrow by their topic and streams only those that extend exactly that arrow and that its versions in the library accept; type keeps one of its types.\n\nVerified results stream from GET /v0/search/discover/{job} with an Upgrade header; a late or reconnecting subscriber is replayed what it missed, and the socket closes with code 1000 when the pass finishes. Counts and per-provider failures never appear on that stream; read them once from the same path without the header, after the socket closes.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2247,7 +2247,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "Missing or blank q, or a body that is not JSON",
+                        "description": "Missing or blank q, a type without extends, an extends that is not one namespace without a version, or a body that is not JSON",
                         "schema": {
                             "$ref": "#/definitions/libs.ErrResponse"
                         }
@@ -2885,11 +2885,13 @@ const docTemplate = `{
             "type": "string",
             "enum": [
                 "tool",
-                "service"
+                "service",
+                "extends"
             ],
             "x-enum-varnames": [
                 "ToolDep",
-                "ServiceDep"
+                "ServiceDep",
+                "ExtendsDep"
             ]
         },
         "domain.DependencyEdge": {
@@ -3172,6 +3174,12 @@ const docTemplate = `{
         "dto.ArrowDetailDTO": {
             "type": "object",
             "properties": {
+                "accepts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/extension.TypeDTO"
+                    }
+                },
                 "active_run": {
                     "$ref": "#/definitions/dto.RunRecordDTO"
                 },
@@ -3179,6 +3187,12 @@ const docTemplate = `{
                     "$ref": "#/definitions/dto.AvailableDTO"
                 },
                 "description": {
+                    "type": "string"
+                },
+                "extends": {
+                    "type": "string"
+                },
+                "extension_type": {
                     "type": "string"
                 },
                 "inference": {
@@ -3210,6 +3224,9 @@ const docTemplate = `{
                 },
                 "outdated": {
                     "type": "boolean"
+                },
+                "parent": {
+                    "type": "string"
                 },
                 "resolved_ref": {
                     "type": "string"
@@ -3246,6 +3263,12 @@ const docTemplate = `{
         "dto.ArrowListItemDTO": {
             "type": "object",
             "properties": {
+                "accepts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/extension.TypeDTO"
+                    }
+                },
                 "compatible_os": {
                     "type": "array",
                     "items": {
@@ -3256,6 +3279,12 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "description": {
+                    "type": "string"
+                },
+                "extends": {
+                    "type": "string"
+                },
+                "extension_type": {
                     "type": "string"
                 },
                 "host_confidence": {
@@ -3271,6 +3300,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "origin": {
+                    "type": "string"
+                },
+                "parent": {
                     "type": "string"
                 },
                 "stars": {
@@ -3408,10 +3440,22 @@ const docTemplate = `{
         "dto.CollectionArrowDTO": {
             "type": "object",
             "properties": {
+                "accepts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/extension.TypeDTO"
+                    }
+                },
                 "confidence": {
                     "type": "string"
                 },
                 "description": {
+                    "type": "string"
+                },
+                "extends": {
+                    "type": "string"
+                },
+                "extension_type": {
                     "type": "string"
                 },
                 "host_confidence": {
@@ -3427,6 +3471,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "origin": {
+                    "type": "string"
+                },
+                "parent": {
                     "type": "string"
                 },
                 "resolved": {
@@ -3639,7 +3686,13 @@ const docTemplate = `{
         "dto.DiscoverRequestDTO": {
             "type": "object",
             "properties": {
+                "extends": {
+                    "type": "string"
+                },
                 "q": {
+                    "type": "string"
+                },
+                "type": {
                     "type": "string"
                 }
             }
@@ -3943,6 +3996,12 @@ const docTemplate = `{
         "dto.SearchResultDTO": {
             "type": "object",
             "properties": {
+                "accepts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/extension.TypeDTO"
+                    }
+                },
                 "compatible_os": {
                     "type": "array",
                     "items": {
@@ -3953,6 +4012,12 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "description": {
+                    "type": "string"
+                },
+                "extends": {
+                    "type": "string"
+                },
+                "extension_type": {
                     "type": "string"
                 },
                 "host_confidence": {
@@ -3974,6 +4039,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "origin": {
+                    "type": "string"
+                },
+                "parent": {
                     "type": "string"
                 },
                 "provenance": {
@@ -4171,6 +4239,20 @@ const docTemplate = `{
                 },
                 "vault": {
                     "$ref": "#/definitions/config.Vault"
+                }
+            }
+        },
+        "extension.TypeDTO": {
+            "type": "object",
+            "properties": {
+                "key": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "plural": {
+                    "type": "string"
                 }
             }
         },

@@ -6,7 +6,8 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/models"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset/aerrors"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset/arrow/internal/extensionlimits"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset/arrow/internal/extensionshape"
 )
 
 // AllPrecompile returns all rules that run before OS compilation.
@@ -39,16 +40,13 @@ func AllCompiled() []CompiledRule {
 	}
 }
 
-// RunPrecompile executes all precompile rules concurrently and collects all errors.
 func RunPrecompile(
 	ctx context.Context,
 	manifest *domain.Arrow,
 	precompiled map[string]models.PrecompiledTarget,
 ) error {
-	var (
-		mu      sync.Mutex
-		allErrs aerrors.RuleErrors
-	)
+	var mu sync.Mutex
+	allErrs := extensionshape.ExtensionShape(manifest)
 
 	var wg sync.WaitGroup
 	for _, r := range AllPrecompile() {
@@ -72,15 +70,12 @@ func RunPrecompile(
 	return allErrs
 }
 
-// RunCompiled executes all compiled rules concurrently and collects all errors.
 func RunCompiled(
 	ctx context.Context,
 	manifest *domain.Arrow,
 ) error {
-	var (
-		mu      sync.Mutex
-		allErrs aerrors.RuleErrors
-	)
+	var mu sync.Mutex
+	allErrs := extensionlimits.ExtensionLimits(manifest)
 
 	var wg sync.WaitGroup
 	for _, r := range AllCompiled() {

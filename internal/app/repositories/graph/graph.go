@@ -18,9 +18,20 @@ type (
 	PlanEntry      = models.PlanEntry
 	ConstrainedDep = models.ConstrainedDep
 	DepDiff        = models.DepDiff
+	Placements     = store.Placements
 )
 
+type Extensions interface {
+	ExtensionsOf(
+		ctx context.Context,
+		parent domain.Namespace,
+	) ([]domain.Namespace, error)
+}
+
 type Graph interface {
+	Placements
+	Extensions
+
 	Resolve(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -64,6 +75,8 @@ type Graph interface {
 }
 
 type graphService struct {
+	Placements
+
 	os              domain.OS
 	edgeStore       store.DepEdgeStore
 	resolveManifest func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error)
@@ -88,6 +101,7 @@ func New(
 	}
 
 	return &graphService{
+		Placements:      edgeStore,
 		os:              os,
 		edgeStore:       edgeStore,
 		resolveManifest: resolveManifest,
@@ -101,6 +115,7 @@ func NewTestable(
 	resolveManifest func(ctx context.Context, ns domain.Namespace) (*domain.Arrow, error),
 ) Graph {
 	return &graphService{
+		Placements:      edgeStore,
 		os:              os,
 		edgeStore:       edgeStore,
 		resolveManifest: resolveManifest,
@@ -193,6 +208,7 @@ func (g *graphService) HasDependents(
 	return g.edgeStore.HasAnyDependents(
 		ctx,
 		ns.BareNamespace().String(),
+		ns.Ref(),
 		excludeNs.BareNamespace().String(),
 	)
 }
@@ -225,7 +241,7 @@ func (g *graphService) GetDependents(
 	ctx context.Context,
 	ns domain.Namespace,
 ) ([]domain.Namespace, error) {
-	rows, err := g.edgeStore.EdgesToBare(ctx, ns.BareNamespace().String())
+	rows, err := g.edgeStore.EdgesTo(ctx, ns.BareNamespace().String(), ns.Ref())
 	if err != nil {
 		return nil, err
 	}
@@ -247,6 +263,9 @@ func (g *graphService) SyncDependencies(
 
 	rows := make([]store.DepEdgeRow, 0, len(edges))
 	for _, e := range edges {
+		if arrow.Extends != nil && e.Namespace.BareNamespace() == arrow.Extends.Arrow {
+			continue
+		}
 		rows = append(rows, store.DepEdgeRow{
 			FromNamespace: ns.BareNamespace().String(),
 			FromVersion:   ns.Ref(),
@@ -355,4 +374,22 @@ func declaredSelector(
 		return edge.Constraint
 	}
 	return edge.Namespace.Ref()
+}
+
+func (g *graphService) ExtensionsOf(
+	ctx context.Context,
+	parent domain.Namespace,
+) ([]domain.Namespace, error) {
+	rows, err := g.edgeStore.EdgesTo(ctx, parent.BareNamespace().String(), parent.Ref())
+	if err != nil {
+		return nil, fmt.Errorf("extensions of %s: %w", parent, err)
+	}
+	var extensions []domain.Namespace
+	for _, row := range rows {
+		if row.DepType != string(domain.ExtendsDep) {
+			continue
+		}
+		extensions = append(extensions, domain.Namespace(row.FromNamespace).WithRef(row.FromVersion))
+	}
+	return extensions, nil
 }

@@ -69,7 +69,7 @@ func startPortCore(
 	getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return arrow, nil }
 	runtimes := newTestAsynxRuntime(t)
 	bridge := &mocks.Netbridge{AllocatePort: 25565}
-	planner := assembler.New(getArrow, getArrow, runtimes, nil, bridge, nil, domain.OSLinuxAMD64)
+	planner := assembler.New(getArrow, getArrow, runtimes, nil, bridge, nil, domain.OSLinuxAMD64, nil)
 	runtimeOf := func(ctx context.Context, ns domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
 		row, err := runtimes.Get(ctx, ns.String())
 		return &row, err

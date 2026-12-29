@@ -8,6 +8,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/commits"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parent"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/services"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/settle"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/switching"
@@ -94,6 +95,7 @@ type Arrow interface {
 	bracket.Arrow
 	settle.Arrow
 	deps.Arrow
+	parent.Arrow
 	switching.Arrow
 }
 
@@ -116,6 +118,8 @@ type Runtime interface {
 type Graph interface {
 	bracket.Graph
 	deps.Graph
+	parent.Graph
+	switching.Graph
 }
 
 type lifecycle struct {
@@ -138,7 +142,7 @@ func New(
 	targets := bracket.NewTargets()
 	inFlight := commits.New()
 	settler := settle.New(arrow, runtime, targets, inFlight)
-	depsRunner := deps.New(arrow, runtime, graph, targets, settler.OnUpdateEnded)
+	depsRunner := deps.New(arrow, runtime, graph, targets, parent.New(arrow, graph, runtime.GetState, targets.Open), settler.OnUpdateEnded)
 	updater := bracket.NewUpdater(arrow, runtime, targets, settler, depsRunner)
 
 	return &lifecycle{

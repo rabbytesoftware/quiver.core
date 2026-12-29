@@ -14,6 +14,7 @@ import (
 )
 
 type MockArrow struct {
+	ListRepositoryFn func(ctx context.Context, ns domain.Namespace) ([]domain.Arrow, error)
 	ResolveReleaseFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -930,7 +931,11 @@ func (m *MockRuntime) Forget(ctx context.Context, ns domain.Namespace) error {
 }
 
 type MockGraph struct {
-	ResolveFn func(
+	ExtensionsOfFn     func(ctx context.Context, parent domain.Namespace) ([]domain.Namespace, error)
+	PlaceExtensionFn   func(ctx context.Context, extension, parent domain.Namespace) error
+	ReleaseExtensionFn func(ctx context.Context, extension domain.Namespace) error
+	ParentOfFn         func(ctx context.Context, extension domain.Namespace) (domain.Namespace, bool, error)
+	ResolveFn          func(
 		ctx context.Context,
 		ns domain.Namespace,
 	) (graph.Plan, error)
@@ -1510,6 +1515,17 @@ func (m *MockLifecycle) Start() error {
 	return nil
 }
 
+func (m *MockGraph) PlaceExtension(
+	ctx context.Context,
+	extension domain.Namespace,
+	parent domain.Namespace,
+) error {
+	if m.PlaceExtensionFn != nil {
+		return m.PlaceExtensionFn(ctx, extension, parent)
+	}
+	return nil
+}
+
 func (m *MockArrow) MoveWorkDir(
 	ctx context.Context,
 	from domain.Namespace,
@@ -1519,6 +1535,46 @@ func (m *MockArrow) MoveWorkDir(
 		return m.MoveWorkDirFn(ctx, from, to)
 	}
 	return nil
+}
+
+func (m *MockGraph) ReleaseExtension(
+	ctx context.Context,
+	extension domain.Namespace,
+) error {
+	if m.ReleaseExtensionFn != nil {
+		return m.ReleaseExtensionFn(ctx, extension)
+	}
+	return nil
+}
+
+func (m *MockArrow) ListRepository(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domain.Arrow, error) {
+	if m.ListRepositoryFn != nil {
+		return m.ListRepositoryFn(ctx, ns)
+	}
+	return nil, nil
+}
+
+func (m *MockGraph) ParentOf(
+	ctx context.Context,
+	extension domain.Namespace,
+) (parent domain.Namespace, isPlaced bool, err error) {
+	if m.ParentOfFn != nil {
+		return m.ParentOfFn(ctx, extension)
+	}
+	return "", false, nil
+}
+
+func (m *MockGraph) ExtensionsOf(
+	ctx context.Context,
+	parent domain.Namespace,
+) ([]domain.Namespace, error) {
+	if m.ExtensionsOfFn != nil {
+		return m.ExtensionsOfFn(ctx, parent)
+	}
+	return nil, nil
 }
 
 func (m *MockLifecycle) Switch(
