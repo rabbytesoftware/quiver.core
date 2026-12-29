@@ -58,6 +58,14 @@ func (d *drafter) iconRefs(
 	return []string{tag, branch}
 }
 
+func (s sources) products() []string {
+	products := make([]string, 0, len(s.picks))
+	for _, pick := range s.picks {
+		products = append(products, pick.Product)
+	}
+	return products
+}
+
 func (s sources) firstError(
 	ns domain.Namespace,
 ) error {

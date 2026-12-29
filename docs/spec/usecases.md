@@ -61,7 +61,7 @@ Commands sent (one file each in `internal/commands/`; see [commands.md](commands
 | `MarkInstalled` / `MarkUninstalled` | `arrow.installed.<ns>` / `arrow.uninstalled.<ns>` | Stamp / clear `InstalledAt`, sent from the runtime projection after `_install` / `_uninstall` succeeds. |
 | `MarkLastUsed` | `arrow.last_used.<ns>` | Stamps `LastUsedAt` after a successful `_execute`. |
 | `RecordAvailable` | `arrow.available_checked.<ns>` | Records what a version check found ahead (`Available`), guarded by the `Resolved` it was judged against. |
-| `RefreshManifest` | `arrow.manifest_refreshed.<ns>` | Replaces the manifest fields, leaving `Resolved` / `Available` alone. Stages the target manifest for an update. |
+| `RefreshManifest` | `arrow.manifest_refreshed.<ns>` | Replaces the manifest fields, leaving `Resolved` / `Available` alone. Stages the target manifest for an update. With `Installed` set it is refused unless the row still has that release and nothing is ahead of it, so a draft that is renewed never replaces the manifest an update staged. |
 | `AdvanceArrow` | `arrow.advanced.<ns>` | Moves `Resolved` to the target, replaces the manifest with the target's, clears `Available`. The only way a row changes version. |
 
 `Add` resolves the request through `ResolveInstall`: a refless namespace gets its repository's default channel as its selector; any other keeps its ref as the selector, classified once against a ref snapshot and stored as `SelectorKind`. The manifest is fetched at the target commit and cached under the identity, `UserInstalled` is set, and then either `AddArrow` or — if the row already exists — `SetUserInstalled` is sent. `AddDependency` resolves a dependency declaration the same way without setting `UserInstalled`, and leaves an existing row untouched.
@@ -448,6 +448,10 @@ sequenceDiagram
     AxR-->>Run: drain → MarkInstalled (on success) + EndExecution
     AxR-->>API: runtime.ended.<ns> (via WS hub)
 ```
+
+`Install` and `Update` answer once the dependencies are installed and the arrow's own run has begun, which can take minutes. They don't end with their request: the use case runs both on a context that ends only with the one `Start` was given, that is, when Core goes. A client may leave; the work goes on to the arrow itself.
+
+Nothing limits how long a dependency's install may take but the `timeout` of its steps. While it runs, the dependency can't be stopped, uninstalled or removed (state violation), and the arrow's bracket stays held. If its program ends, or is ended from outside, the dependency's install fails and the waiting one with it.
 
 If any dep install fails, `Install` returns the error immediately. There is no automatic rollback in the use case — already-installed deps stay installed and become orphan-eligible only after a future `_uninstall` of the requesting arrow (via `onUninstallEnded` cascading cleanup).
 

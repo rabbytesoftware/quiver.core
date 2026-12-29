@@ -352,7 +352,7 @@ func TestDrafter_Draft_RendersParseableManifest(t *testing.T) {
 	assert.Contains(t, arrow.Readme, "https://github.com/acme/tool/blob/v1.0.0/docs/guide.md")
 	assert.Contains(t, arrow.Readme, host.server.URL+"/raw/v1.0.0/shot.png")
 	assert.Equal(t, domain.ArrowOriginInferred, arrow.Origin())
-	assert.Equal(t, "fletcher/1", arrow.Generator.Name)
+	assert.Equal(t, "fletcher/2", arrow.Generator.Name)
 	assert.NotEmpty(t, arrow.Generator.Confidence)
 	assert.Contains(t, arrow.Targets, domain.OSLinuxAMD64)
 	assert.Contains(t, arrow.Targets, domain.OSDarwinARM64)
@@ -725,7 +725,7 @@ func TestDrafter_Draft_MediumConfidenceWarningsReachTheGenerator(
 
 	arrow := parse(t, manifest)
 	assert.Equal(t, &domain.ArrowGenerator{
-		Name:       "fletcher/1",
+		Name:       "fletcher/2",
 		Confidence: string(confidence.ConfidenceMedium),
 		Warnings:   []string{confidence.WarningAssumedArch, confidence.WarningEmulated},
 		Platforms: map[domain.OS]assessment.Assessment{
@@ -916,7 +916,7 @@ func TestDrafter_Draft_ARollingTagWarnsAboutTheWholeArrow(
 
 	require.NoError(t, err)
 	assert.Equal(t, &domain.ArrowGenerator{
-		Name:            "fletcher/1",
+		Name:            "fletcher/2",
 		Confidence:      string(confidence.ConfidenceMedium),
 		Warnings:        []string{confidence.WarningUnpinnedRollingTag},
 		Platforms:       map[domain.OS]assessment.Assessment{domain.OSLinuxAMD64: {Confidence: "medium"}},

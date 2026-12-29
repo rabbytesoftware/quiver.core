@@ -33,6 +33,12 @@ func New(
 	return fallback.New(lookup, releases, gather.New(lookup, picker.New(), releases, timeout))
 }
 
+func IsEarlierDraft(
+	arrow domain.Arrow,
+) bool {
+	return gather.IsEarlierDraft(arrow)
+}
+
 func DraftedElsewhere(
 	arrow *domain.Arrow,
 	ref string,
