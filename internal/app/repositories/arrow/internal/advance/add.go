@@ -58,6 +58,27 @@ func (a *advancer) addNew(
 	return mapCreateErr("add", ns, a.create(ctx, ns, arrow))
 }
 
+func (a *advancer) ResolveRelease(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	identity, arrow, err := a.store.ResolveInstall(ctx, ns)
+	if err != nil {
+		return nil, fmt.Errorf("resolve release: %w", apperrors.FromResolve(err))
+	}
+	arrow.Namespace = identity
+	return arrow, nil
+}
+
+func (a *advancer) Save(
+	ctx context.Context,
+	row domain.Arrow,
+) error {
+	command := a.addOf(ctx, row.Namespace, &row)
+	command.LastUsedAt, command.Available, command.Replaces = row.LastUsedAt, row.Available, true
+	return mapSendErr("save", row.Namespace, a.sendRetryingConflicts(ctx, command))
+}
+
 func (a *advancer) AddDependency(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -98,8 +119,17 @@ func (a *advancer) create(
 	ns domain.Namespace,
 	arrow *domain.Arrow,
 ) error {
+	_, err := a.axArrow.SendWait(ctx, a.addOf(ctx, ns, arrow))
+	return err
+}
+
+func (a *advancer) addOf(
+	ctx context.Context,
+	ns domain.Namespace,
+	arrow *domain.Arrow,
+) arrowcmds.AddArrow {
 	stars, checkedAt := a.store.KnownStars(ctx, ns)
-	_, err := a.axArrow.SendWait(ctx, arrowcmds.AddArrow{
+	return arrowcmds.AddArrow{
 		Namespace:      ns,
 		ArrowMeta:      arrow.ArrowMeta,
 		Variables:      arrow.Variables,
@@ -114,8 +144,7 @@ func (a *advancer) create(
 		StarsCheckedAt: checkedAt,
 		InstalledAt:    arrow.InstalledAt,
 		Usage:          arrow.Usage,
-	})
-	return err
+	}
 }
 
 func mapCreateErr(

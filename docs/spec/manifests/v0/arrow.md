@@ -1023,6 +1023,11 @@ which case the update only syncs its dependencies. A reinstall takes no variable
 already existing. Synthesized manifests never declare `update:`, since their `install:` pins
 the exact release asset of one ref.
 
+**A switch runs `update:` too.** When a person makes an installed arrow follow another selector,
+the steps of the version it goes to run on what is there, in either direction: from an older
+version to a newer one and from a newer one to an older one ([versioning.md §1.1](./versioning.md)).
+`uninstall:` doesn't run. Write the steps so that they replace what is there, whichever version it is.
+
 ### 8.4 Service vs. package (kind inference)
 
 Quiver infers the Arrow kind from the presence of `execute` (service) or absence (package)

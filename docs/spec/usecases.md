@@ -50,7 +50,7 @@ Each repository owns exactly one Asynx aggregate (or in `Graph`'s case, a derive
 
 ### 2.1 Arrow repository
 
-Public methods (selected): `Add`, `AddDependency`, `Adopt`, `AdoptInstalled`, `Remove`, `Forget`, `Get`, `Exists`, `List`, `GetDetail`, `GetManifest`, `ResolveManifest`, `ResolveFoundManifest`, `ResolveCatalogued`, `Search`, `CheckAvailable`, `CheckVersionNow`, `TargetUnmoved`, `RefreshToTarget`, `Advance`, `ValidateManifest`, `MarkInstalled`, `MarkUninstalled`, `MarkLastUsed`, `MeasureUsage`, `ListChannels`, `Shutdown`, plus the `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks.
+Public methods (selected): `Add`, `AddDependency`, `ResolveRelease` (what a selector would install, writing nothing), `Save` (a whole row, also over one that is there), `Adopt`, `AdoptInstalled`, `Remove`, `Forget`, `Get`, `Exists`, `List`, `GetDetail`, `GetManifest`, `ResolveManifest`, `ResolveFoundManifest`, `ResolveCatalogued`, `Search`, `CheckAvailable`, `CheckVersionNow`, `TargetUnmoved`, `RefreshToTarget`, `Advance`, `ValidateManifest`, `MarkInstalled`, `MarkUninstalled`, `MarkLastUsed`, `MeasureUsage`, `MoveWorkDir`, `ListChannels`, `Shutdown`, plus the `OnArrowAdded` / `OnArrowUpdated` / `OnArrowRemoved` callbacks.
 
 Commands sent (one file each in `internal/commands/`; see [commands.md](commands.md)):
 
@@ -229,6 +229,7 @@ Read/write surface over the catalog. Composes `arrow` + `graph` + `runtime` repo
 | `AdoptInstalled(ctx, ns, resolvedRef)` | `arrow.AdoptInstalled` | Settles `ns`'s identity as `Add` does, admits `resolvedRef` against a fresh snapshot as a ref the selector could resolve to, fetches the manifest at its commit and hands it to `arrow.Adopt`: a new user-installed row, an in-place advance, or nothing. The runtime is not touched. | `ErrInvalidNamespace`, `ErrNotFound`, `ErrInvalidManifest`, `ErrFetchFailed`, `ErrStateViolation`. |
 | `Remove(ctx, ns)` | `runtime.GetState` → `graph.HasDependents` → `arrow.Remove` | Refuses if state is active (`ArrowState.IsActive()`) or any other arrow depends on this one. | `ErrStateViolation`, `ErrDependentsExist`, `ErrNotFound`. |
 | `Update(ctx, ns)` | `lifecycle.Recheck` → `arrow.ResolveCatalogued`, `arrow.Get`, `arrow.CheckAvailable`, `runtime.GetState`, `arrow.Advance`, `graph.DiffDeps` | Re-resolves the selector and records `Available`. Nothing ahead: empty result. An installed row stays where it is and the result carries `Available` — only the runtime update runs update steps. A row nothing is installed from is advanced at once and the result is the dep diff `UpdateResult{AddedDeps, RemovedFromManifest, ConstrainedDeps}`. | `ErrNotFound`, `ErrFetchFailed`, `ErrStateViolation`. |
+| `Switch(ctx, ns, selector, vars)` | `lifecycle.Switch` | Rejects reserved variables, then gives the arrow the name of `selector` and updates it (§8.3). Answers with the new row and whether an update began. | `ErrNotFound`, `ErrInvalidNamespace`, `ErrAlreadyExists`, `ErrStateViolation`, `ErrDependentsExist`, `ErrPlatformNotSupported`, `ErrMissingVariable`, `ErrReservedVariable`, `ErrFolderInUse`, `ErrFetchFailed`. |
 | `List(ctx, userInstalled)` | `arrow.List` → `runtime.GetState` per version | Hydrates each version's `State` from the runtime aggregate. Each entry also says which platforms its targets cover, sorted, and the stars its row holds. | — |
 | `Get(ctx, ns)` | `arrow.Get` | Bare metadata fetch of the row `ns` names: exactly that identity when it carries a ref (another row of the same repository is never substituted), the preferred row when it has none. | `ErrNotFound`. |
 | `GetDetail(ctx, ns)` | `arrow.GetDetail` → `runtime.GetRuntime` | Merges runtime state, active execution, last return into the detail view, and the row an extension is installed in. Both are asked with the namespace of the row that was found: a bare one in the request has no runtime of its own and would read as absent. | `ErrNotFound`. |
@@ -484,6 +485,12 @@ An arrow can be run again while the end of its last run is still being handled. 
 An extension lives in the arrow it extends but doesn't need its services: a running extension keeps up only the services it declares itself.
 
 It makes no difference who started a service: one started by hand is stopped too when the last running arrow that needs it ends, and stays when no arrow needing it ran anything.
+
+### 8.3 Switch flow
+
+`POST /v0/arrow/{ns}/switch` (`ArrowUsecase.Switch` → `lifecycle.Switch`) renames the arrow and then updates it toward the release of its new selector (`Updater.UpdateTo`, the bracket of §8.1 with the release handed in). The steps, what a failure of each leaves and what goes along are in [manifests/v0/versioning.md §1.1](manifests/v0/versioning.md).
+
+The request counts as a commit in flight until the update began, so a graceful shutdown waits for it. It goes on when its client leaves and ends together with Core: the usecase gives it a context that Core's own ends (`whileRunning`). The renaming is written to its end even then.
 
 ---
 

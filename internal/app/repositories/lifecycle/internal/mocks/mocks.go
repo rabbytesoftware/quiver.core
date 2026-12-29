@@ -9,7 +9,28 @@ import (
 )
 
 type MockArrow struct {
-	ListRepositoryFn    func(ctx context.Context, ns domain.Namespace) ([]domain.Arrow, error)
+	ListRepositoryFn func(ctx context.Context, ns domain.Namespace) ([]domain.Arrow, error)
+	ResolveReleaseFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domain.Arrow, error)
+	SaveFn func(
+		ctx context.Context,
+		row domain.Arrow,
+	) error
+	AddFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
+	RemoveFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
+	MoveWorkDirFn func(
+		ctx context.Context,
+		from domain.Namespace,
+		to domain.Namespace,
+	) error
 	ResolveCataloguedFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -147,6 +168,11 @@ func (m *MockArrow) Advance(
 }
 
 type MockRuntime struct {
+	TakeOverFn func(
+		ctx context.Context,
+		row *domain.Arrow,
+		lastRun *domainRuntime.Return,
+	) error
 	BeginInstallFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -319,6 +345,7 @@ func (m *MockRuntime) Forget(ctx context.Context, ns domain.Namespace) error {
 
 type MockGraph struct {
 	ExtensionsOfFn     func(ctx context.Context, parent domain.Namespace) ([]domain.Namespace, error)
+	ParentOfFn         func(ctx context.Context, extension domain.Namespace) (domain.Namespace, bool, error)
 	PlaceExtensionFn   func(ctx context.Context, extension, parent domain.Namespace) error
 	ReleaseExtensionFn func(ctx context.Context, extension domain.Namespace) error
 	ResolveFn          func(
@@ -416,4 +443,76 @@ func (m *MockGraph) ExtensionsOf(
 		return m.ExtensionsOfFn(ctx, parent)
 	}
 	return nil, nil
+}
+
+func (m *MockArrow) Add(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if m.AddFn != nil {
+		return m.AddFn(ctx, ns)
+	}
+	return nil
+}
+
+func (m *MockArrow) Remove(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if m.RemoveFn != nil {
+		return m.RemoveFn(ctx, ns)
+	}
+	return nil
+}
+
+func (m *MockArrow) MoveWorkDir(
+	ctx context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+) error {
+	if m.MoveWorkDirFn != nil {
+		return m.MoveWorkDirFn(ctx, from, to)
+	}
+	return nil
+}
+
+func (m *MockArrow) ResolveRelease(
+	ctx context.Context,
+	ns domain.Namespace,
+) (*domain.Arrow, error) {
+	if m.ResolveReleaseFn != nil {
+		return m.ResolveReleaseFn(ctx, ns)
+	}
+	return &domain.Arrow{Namespace: ns}, nil
+}
+
+func (m *MockArrow) Save(
+	ctx context.Context,
+	row domain.Arrow,
+) error {
+	if m.SaveFn != nil {
+		return m.SaveFn(ctx, row)
+	}
+	return nil
+}
+
+func (m *MockRuntime) TakeOver(
+	ctx context.Context,
+	row *domain.Arrow,
+	lastRun *domainRuntime.Return,
+) error {
+	if m.TakeOverFn != nil {
+		return m.TakeOverFn(ctx, row, lastRun)
+	}
+	return nil
+}
+
+func (m *MockGraph) ParentOf(
+	ctx context.Context,
+	extension domain.Namespace,
+) (parent domain.Namespace, isPlaced bool, err error) {
+	if m.ParentOfFn != nil {
+		return m.ParentOfFn(ctx, extension)
+	}
+	return "", false, nil
 }

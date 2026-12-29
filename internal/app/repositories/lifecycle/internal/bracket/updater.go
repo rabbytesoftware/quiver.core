@@ -30,6 +30,12 @@ type Updater interface {
 		ns domain.Namespace,
 		vars map[string]string,
 	) (bool, error)
+	UpdateTo(
+		ctx context.Context,
+		ns domain.Namespace,
+		target domain.Available,
+		vars map[string]string,
+	) error
 	// Reset forgets the runtime aggregate, clearing a runtime stuck in a
 	// transient state, and the target an update of it remembered. The
 	// catalog entry is left intact so the arrow can be re-installed.
@@ -91,6 +97,24 @@ func (u *updater) Update(
 		return false, fmt.Errorf("update: %w", err)
 	}
 	return u.executeUpdate(ctx, ns, vars)
+}
+
+func (u *updater) UpdateTo(
+	ctx context.Context,
+	ns domain.Namespace,
+	target domain.Available,
+	vars map[string]string,
+) error {
+	closeBracket, err := u.targets.Open(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("update: %w", err)
+	}
+	defer closeBracket()
+	current, err := u.arrow.Get(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("update: get current: %w", err)
+	}
+	return u.stageAndBegin(ctx, ns, current, target, vars)
 }
 
 func (u *updater) Reset(

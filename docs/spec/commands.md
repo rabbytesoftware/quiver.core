@@ -56,7 +56,7 @@ Removal is performed via `axArrow.Forget(namespace)`, not a dedicated command. T
 
 | Command | Event Name | Snapshot | Validates | Aggregate Identity |
 |---|---|---|---|---|
-| `AddArrow` | `arrow.added.<ns>` | yes | `current == nil` (aggregate must not exist) | namespace |
+| `AddArrow` | `arrow.added.<ns>` | yes | `current == nil` (aggregate must not exist), unless `Replaces` is set: a switch writes the row of the new name | namespace |
 | `SetUserInstalled` | `arrow.user_installed.<ns>` | yes | `current != nil` | namespace |
 | `MarkInstalled` | `arrow.installed.<ns>` | yes | `current != nil` | namespace |
 | `MarkUninstalled` | `arrow.uninstalled.<ns>` | yes | `current != nil` | namespace |

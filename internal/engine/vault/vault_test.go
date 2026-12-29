@@ -2,8 +2,11 @@ package vault
 
 import (
 	"context"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -915,4 +918,198 @@ func TestUsage_IsRefused(
 			require.ErrorIs(t, err, tc.want)
 		})
 	}
+}
+
+const (
+	movedFrom = domain.Namespace("github.com/user/app@stable")
+	movedTo   = domain.Namespace("github.com/user/app@nightly")
+)
+
+func newMovingVault(
+	t *testing.T,
+) (v Vault, namespaces string) {
+	t.Helper()
+	namespaces = t.TempDir()
+	v, err := New(t.TempDir(), namespaces, time.Hour)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = v.Close() })
+	return v, namespaces
+}
+
+func keep(
+	t *testing.T,
+	v Vault,
+	ns domain.Namespace,
+	content string,
+) {
+	t.Helper()
+	dir, err := v.WorkDir(t.Context(), ns)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "saves"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "saves", "one"), []byte(content), 0o600))
+}
+
+func kept(
+	t *testing.T,
+	v Vault,
+	ns domain.Namespace,
+) string {
+	t.Helper()
+	dir, err := v.WorkDir(t.Context(), ns)
+	require.NoError(t, err)
+	content, err := os.ReadFile(filepath.Join(dir, "saves", "one"))
+	require.NoError(t, err)
+	return string(content)
+}
+
+func TestMoveWorkDir_TakesTheFilesAlong(
+	t *testing.T,
+) {
+	v, namespaces := newMovingVault(t)
+	keep(t, v, movedFrom, "mine")
+	_, err := v.WorkDir(t.Context(), movedTo)
+	require.NoError(t, err)
+
+	require.NoError(t, v.MoveWorkDir(t.Context(), movedFrom, movedTo))
+	require.NoError(t, v.MoveWorkDir(t.Context(), movedFrom, movedTo))
+	require.NoError(t, v.DeleteWorkDir(t.Context(), movedFrom))
+
+	assert.Equal(t, "mine", kept(t, v, movedTo))
+	assert.NoDirExists(t, filepath.Join(namespaces, "github.com", "user", "app@stable"))
+}
+
+func TestMoveWorkDir_ASelectorWithASlash_FromTheOldLayout(
+	t *testing.T,
+) {
+	v, namespaces := newMovingVault(t)
+	nested := filepath.Join(namespaces, "github.com", "user", "app@feature", "x", "saves")
+	require.NoError(t, os.MkdirAll(nested, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(nested, "one"), []byte("old"), 0o600))
+
+	require.NoError(t, v.MoveWorkDir(t.Context(), "github.com/user/app@feature/x", "github.com/user/app@Feature/Y"))
+
+	assert.Equal(t, "old", kept(t, v, "github.com/user/app@Feature/Y"))
+	assert.NoDirExists(t, filepath.Join(namespaces, "github.com", "user", "app@feature"))
+}
+
+func TestMoveWorkDir_BothHaveFiles_TouchesNeither(
+	t *testing.T,
+) {
+	v, _ := newMovingVault(t)
+	keep(t, v, movedFrom, "mine")
+	keep(t, v, movedTo, "other")
+
+	require.ErrorIs(t, v.MoveWorkDir(t.Context(), movedFrom, movedTo), ErrWorkDirCollision)
+
+	assert.Equal(t, "mine", kept(t, v, movedFrom))
+	assert.Equal(t, "other", kept(t, v, movedTo))
+}
+
+func TestMoveWorkDir_NothingToMove_LeavesTheOtherAlone(
+	t *testing.T,
+) {
+	v, _ := newMovingVault(t)
+	keep(t, v, movedTo, "other")
+
+	require.NoError(t, v.MoveWorkDir(t.Context(), movedFrom, movedTo))
+	require.NoError(t, v.MoveWorkDir(t.Context(), movedTo, movedTo))
+
+	assert.Equal(t, "other", kept(t, v, movedTo))
+}
+
+func TestMoveWorkDir_InvalidNamespace(
+	t *testing.T,
+) {
+	v, _ := newMovingVault(t)
+
+	require.ErrorIs(t, v.MoveWorkDir(t.Context(), "nonsense", movedTo), ErrInvalidNamespace)
+	require.ErrorIs(t, v.MoveWorkDir(t.Context(), movedFrom, "nonsense"), ErrInvalidNamespace)
+	require.ErrorIs(t, v.MoveWorkDir(t.Context(), "../../../x@v1", movedTo), ErrInvalidNamespace)
+	require.ErrorIs(t, v.MoveWorkDir(t.Context(), movedFrom, "../../../x@v1"), ErrInvalidNamespace)
+}
+
+func TestMoveWorkDir_StoppedWhileLooking_MovesNothing(
+	t *testing.T,
+) {
+	v, _ := newMovingVault(t)
+	keep(t, v, movedFrom, "mine")
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+
+	require.ErrorIs(t, v.MoveWorkDir(ctx, movedFrom, movedTo), context.Canceled)
+
+	assert.Equal(t, "mine", kept(t, v, movedFrom))
+}
+
+const testProgram = "QUIVER_TEST_PROGRAM"
+
+func TestMoveWorkDir_AProgramUsesTheFolder(
+	t *testing.T,
+) {
+	if os.Getenv(testProgram) != "" {
+		_, _ = os.Stdout.WriteString("started\n")
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		return
+	}
+	testCases := []struct {
+		name          string
+		isInTheFolder bool
+	}{
+		{name: "it was only started from there"},
+		{name: "the folder is its current directory", isInTheFolder: true},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			v, _ := newMovingVault(t)
+			keep(t, v, movedFrom, "mine")
+			folder, err := v.WorkDir(t.Context(), movedFrom)
+			require.NoError(t, err)
+			workingIn := t.TempDir()
+			if tc.isInTheFolder {
+				workingIn = folder
+			}
+			end := startedFrom(t, folder, workingIn)
+
+			moved := v.MoveWorkDir(t.Context(), movedFrom, movedTo)
+
+			if tc.isInTheFolder && runtime.GOOS == "windows" {
+				require.ErrorIs(t, moved, ErrWorkDirHeld)
+				require.Equal(t, "mine", kept(t, v, movedFrom))
+				end()
+				moved = v.MoveWorkDir(t.Context(), movedFrom, movedTo)
+			}
+			require.NoError(t, moved)
+			assert.Equal(t, "mine", kept(t, v, movedTo))
+			end()
+		})
+	}
+}
+
+func startedFrom(
+	t *testing.T,
+	folder string,
+	workingIn string,
+) (end func()) {
+	t.Helper()
+	itself, err := os.ReadFile(os.Args[0])
+	require.NoError(t, err)
+	path := filepath.Join(folder, "program.exe")
+	require.NoError(t, os.WriteFile(path, itself, 0o700))
+	program := exec.Command(path, "-test.run", "^TestMoveWorkDir_AProgramUsesTheFolder$")
+	program.Dir = workingIn
+	program.Env = append(os.Environ(), testProgram+"=1")
+	stdin, err := program.StdinPipe()
+	require.NoError(t, err)
+	stdout, err := program.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, program.Start())
+	end = sync.OnceFunc(func() {
+		_ = stdin.Close()
+		_, _ = io.Copy(io.Discard, stdout)
+		_ = program.Wait()
+	})
+	t.Cleanup(end)
+	_, err = io.ReadFull(stdout, make([]byte, len("started")))
+	require.NoError(t, err)
+	return end
 }

@@ -318,7 +318,7 @@ func (s *store) DeleteWorkDir(
 	}
 	dir, err := s.namespacePath(ns)
 	if errors.Is(err, ErrWorkDirCollision) {
-		return nil // ns owns no directory; the one at its path is another identity's
+		return nil
 	}
 	if err != nil {
 		return err
@@ -326,19 +326,58 @@ func (s *store) DeleteWorkDir(
 	if err := os.RemoveAll(dir); err != nil {
 		return fmt.Errorf("workdir delete %s: %w", ns, err)
 	}
-	// Prune empty parent directories up to (but not including) namespacesPath.
-	// macOS Finder metadata files (.DS_Store, ._*) are removed before the
-	// emptiness check so they don't block pruning on macOS.
+	s.pruneParents(dir)
+	return nil
+}
+
+func (s *store) pruneParents(
+	dir string,
+) {
 	for parent := filepath.Dir(dir); parent != s.namespacesPath; parent = filepath.Dir(parent) {
 		removeMacOSMetadata(parent)
 		entries, err := os.ReadDir(parent)
 		if err != nil || len(entries) > 0 {
-			break
+			return
 		}
 		if err := os.Remove(parent); err != nil {
-			break
+			return
 		}
 	}
+}
+
+func (s *store) MoveWorkDir(
+	ctx context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+) error {
+	if from.Validate() != nil || to.Validate() != nil {
+		return ErrInvalidNamespace
+	}
+	source, err := s.namespacePath(from)
+	if errors.Is(err, ErrWorkDirCollision) || from == to {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	target, err := s.namespacePath(to)
+	if err != nil {
+		return err
+	}
+	_, moving, err := footprint.Count(ctx, source)
+	if err != nil || moving == 0 {
+		return err
+	}
+	if _, taken, err := footprint.Count(ctx, target); err != nil || taken > 0 {
+		return errors.Join(ErrWorkDirCollision, err)
+	}
+	if err := os.RemoveAll(target); err != nil {
+		return fmt.Errorf("workdir move %s: %w", to, err)
+	}
+	if err := os.Rename(source, target); err != nil {
+		return fmt.Errorf("workdir move %s: %w: %w", from, ErrWorkDirHeld, err)
+	}
+	s.pruneParents(source)
 	return nil
 }
 
