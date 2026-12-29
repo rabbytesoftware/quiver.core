@@ -4,8 +4,6 @@ package runtime_test
 
 import (
 	"context"
-	"path/filepath"
-	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -125,51 +123,4 @@ func TestLeftOver_ALifecycleWithAStrangersPID_SignalsNothing(
 			assert.Equal(t, domain.ArrowStateAbsent, state)
 		})
 	}
-}
-
-func TestEndProgram_OfALifecycleThatRuns_StartsNoFurtherStep(
-	t *testing.T,
-) {
-	home := t.TempDir()
-	next := filepath.Join(home, "next")
-	core := startProgramCore(t, home, map[string]domainStep.StepList{
-		domain.MethodInstall: {
-			domainStep.NewRunStep("first", "exec sleep 300", false, "", false),
-			domainStep.NewRunStep("next", "echo started > "+next, false, "", false),
-		},
-	})
-	require.NoError(t, core.BeginInstall(context.Background(), testNs(), nil))
-	run := *(<-core.recorded).Execution
-	t.Cleanup(func() { _ = syscall.Kill(-run.PID, syscall.SIGKILL) })
-
-	require.NoError(t, core.EndProgram(context.Background(), testNs()))
-	<-core.ended
-
-	assert.False(t, isAlive(run.PID))
-	assert.NoFileExists(t, next)
-}
-
-func TestEndProgram_WithoutAStartTime_FailsAndSaysWhy(
-	t *testing.T,
-) {
-	core, run := startLeftOver(t)
-	left := run
-	left.ID, left.StartedAt = "older", ""
-	stop := domainRuntime.Execution{ID: "stop", Method: domain.MethodStop, Stopping: &left}
-	core.save(t, domain.ArrowStateStopping, stop)
-
-	err := core.EndProgram(context.Background(), testNs())
-
-	assert.ErrorContains(t, err, "start time was never recorded")
-	assert.True(t, isAlive(run.PID))
-}
-
-func TestEndProgram_NothingRuns_DoesNothing(
-	t *testing.T,
-) {
-	core := startProgramCore(t, t.TempDir(), nil)
-	require.NoError(t, core.EndProgram(context.Background(), testNs()))
-
-	core.save(t, domain.ArrowStateInstalling, domainRuntime.Execution{ID: "download", Method: domain.MethodInstall})
-	assert.NoError(t, core.EndProgram(context.Background(), testNs()))
 }

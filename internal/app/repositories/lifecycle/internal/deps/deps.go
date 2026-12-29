@@ -28,7 +28,7 @@ type Deps interface {
 	) error
 	// StopIfRunning stops ns and waits for the stop to finish before
 	// returning, so an update never races a still-running execution. A no-op
-	// for any state other than Running and Detached.
+	// for any state other than Running.
 	StopIfRunning(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -179,7 +179,7 @@ func (d *deps) StopIfRunning(
 	if err != nil {
 		return fmt.Errorf("get state: %w", err)
 	}
-	if state != domain.ArrowStateRunning && state != domain.ArrowStateDetached {
+	if state != domain.ArrowStateRunning {
 		return nil
 	}
 
