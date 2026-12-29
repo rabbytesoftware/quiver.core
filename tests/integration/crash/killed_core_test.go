@@ -75,7 +75,19 @@ func (c *killableCore) boot(
 	require.NoError(t, output.Err())
 	go func() { _, _ = io.Copy(io.Discard, said) }()
 
+	c.awaitReady(t)
 	c.events, err = c.SubscribeRuntime(context.Background(), killedNS)
+	require.NoError(t, err)
+}
+
+func (c *killableCore) awaitReady(
+	t *testing.T,
+) {
+	t.Helper()
+	err := c.Health(t.Context())
+	for client.IsStarting(err) {
+		err = c.Health(t.Context())
+	}
 	require.NoError(t, err)
 }
 
