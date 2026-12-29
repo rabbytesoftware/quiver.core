@@ -1119,7 +1119,7 @@ The `signal` value is an enum (`step.SignalKind`):
 | Value | Linux / macOS | Windows |
 |-------|---------------|---------|
 | `graceful` | `SIGTERM` | `Stop-Process` |
-| `kill` | `SIGKILL` | `taskkill /F` |
+| `kill` | `SIGKILL` | the program and everything it started is ended |
 | `interrupt` | `SIGINT` | `GenerateConsoleCtrlEvent` |
 
 #### `dependencies` — synthetic, never written by hand

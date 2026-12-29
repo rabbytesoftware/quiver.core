@@ -7,8 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -17,6 +15,7 @@ import (
 
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/process/internal/tree"
 )
 
 // noWindowAttrs is what every child process of a step is created with. A console
@@ -187,14 +186,6 @@ func (p *windowsProcess) Kill(
 	}
 }
 
-// terminate force-kills the process together with everything it started.
-//
-// A shell-wrapped step is cmd.exe /C <command>: cmd stays on as the parent of
-// the program it launched, so killing only the spawned PID orphans that
-// program, which then keeps running (and holding whatever it bound, such as
-// an arrow's ui socket) after its run has ended. Windows has no process
-// groups, so the tree is walked by taskkill /T. If the tree kill itself
-// fails, the spawned process alone is killed, as before.
 func (p *windowsProcess) terminate() error {
 	if err := killTree(p.cmd.Process.Pid); err == nil {
 		return nil
@@ -202,18 +193,13 @@ func (p *windowsProcess) terminate() error {
 	return p.cmd.Process.Kill()
 }
 
-// killTree force-kills pid and its descendants.
-func killTree(pid int) error {
+func killTree(
+	pid int,
+) error {
 	if pid <= 0 {
 		return fmt.Errorf("invalid PID: %d", pid)
 	}
-
-	cmd := exec.Command("taskkill", "/F", "/T", "/PID", strconv.Itoa(pid)) // #nosec -- pid is validated > 0 above, never caller-controlled string input
-	cmd.SysProcAttr = noWindowAttrs()
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("taskkill %d: %w: %s", pid, err, strings.TrimSpace(string(out)))
-	}
-	return nil
+	return tree.Kill(pid)
 }
 
 // Interrupt falls back to Kill since Windows has no SIGINT equivalent.
@@ -252,8 +238,6 @@ func signalPID(
 
 	switch sig {
 	case domainstep.SignalKindKill, domainstep.SignalKindGraceful, domainstep.SignalKindInterrupt:
-		// Windows has no SIGTERM equivalent; all signal kinds use force-kill (/F),
-		// over the whole tree (/T) like the group delivery on unix.
 		if err := killTree(pid); err != nil {
 			return fmt.Errorf("signalPID %d: %w", pid, err)
 		}

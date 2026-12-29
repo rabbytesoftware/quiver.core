@@ -515,7 +515,7 @@ All concrete steps embed `BasicStep` (private fields written by
 | `Timeout` | `Overrideable[string]`        | Duration string.                                       |
 
 `SignalKind` constants: `SignalKindGraceful` (SIGTERM / Stop-Process),
-`SignalKindKill` (SIGKILL / `taskkill /F`), `SignalKindInterrupt` (SIGINT /
+`SignalKindKill` (SIGKILL / the whole tree ended), `SignalKindInterrupt` (SIGINT /
 `GenerateConsoleCtrlEvent`). Cross-platform by design — never raw POSIX names.
 
 ### `DependenciesStep`
