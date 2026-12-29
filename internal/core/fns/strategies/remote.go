@@ -2,9 +2,12 @@ package strategies
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	goerrors "errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,6 +16,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns/config"
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/core/fns/strategies/internal/partial"
 )
 
 type Remote struct {
@@ -216,71 +220,67 @@ func (r *Remote) Chown(ctx context.Context, path string, uid, gid int) error {
 	return errors.Unsupported("Chown", "remote URLs")
 }
 
-func (r *Remote) Download(ctx context.Context, url, dst string, progress func(int)) error { //nolint:gocyclo
-	size, _, _, err := r.GetInfo(ctx, url)
-	if err != nil {
-		return errors.Op("Download", url, err)
-	}
-
-	// validate destination
-	if dst == "" && strings.HasSuffix(dst, string(os.PathSeparator)) || strings.TrimSpace(dst) == "" || strings.ContainsRune(dst, 0) {
+func (r *Remote) Download(
+	ctx context.Context,
+	url string,
+	dst string,
+	progress func(int),
+) error {
+	if strings.TrimSpace(dst) == "" || strings.ContainsRune(dst, 0) {
 		return errors.Op("Download", dst, fmt.Errorf("invalid destination"))
 	}
+	limit := cmp.Or(r.client.Timeout, time.Duration(math.MaxInt64))
+	watched, end := context.WithCancelCause(ctx)
+	defer end(nil)
+	silence := time.AfterFunc(limit, func() { end(fmt.Errorf("the server was silent for %s", limit)) })
+	defer silence.Stop()
 
-	var source io.ReadCloser
-	if size < config.DefaultMaxMemorySize { //nolint:nestif
-		resp, err := r.doRequest(ctx, "GET", url) //nolint:bodyclose
-		if err != nil {
-			return errors.Op("Download", url, err)
-		}
-		source = resp.Body
-	} else {
-		reader, err := r.DownloadStream(ctx, url, progress)
-		if err != nil {
-			return err
-		}
-		source = reader
+	err := r.receive(watched, url, filepath.Clean(dst), progress, silence, limit)
+	if err != nil && watched.Err() != nil {
+		err = context.Cause(watched)
 	}
-	defer source.Close() //nolint:errcheck
+	return errors.Op("Download", url, err)
+}
 
-	cleanDst := filepath.Clean(dst)
-	dstFile, err := os.Create(cleanDst)
+func (r *Remote) receive(
+	ctx context.Context,
+	url string,
+	dst string,
+	progress func(int),
+	silence *time.Timer,
+	limit time.Duration,
+) error {
+	client := *r.client
+	client.Timeout = 0
+	file, body, held, err := partial.Open(ctx, &client, url, dst)
 	if err != nil {
-		return errors.Op("Download", cleanDst, err)
+		return err
 	}
-	defer dstFile.Close() //nolint:errcheck
+	defer func() { _ = body.Close() }()
 
+	written := int(held)
 	buf := make([]byte, r.bufferSize)
-	var totalWritten int
-	for {
-		n, err := source.Read(buf)
-		if n > 0 { //nolint:nestif
-			written, wErr := dstFile.Write(buf[:n])
-			if wErr != nil {
-				return errors.Op("Download", cleanDst, wErr)
-			}
-			totalWritten += written
-
-			if progress != nil {
-				progress(totalWritten)
-			}
-
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			default:
-			}
-		}
-
-		if err == io.EOF {
+	for err == nil {
+		var n int
+		silence.Reset(limit)
+		n, err = body.Read(buf)
+		silence.Stop()
+		if _, wErr := file.Write(buf[:n]); wErr != nil {
+			err = wErr
 			break
 		}
-		if err != nil {
-			return errors.Op("Download", url, err)
+		written += n
+		if n > 0 && progress != nil {
+			progress(written)
+		}
+		if ctx.Err() != nil {
+			err = ctx.Err()
 		}
 	}
-
-	return nil
+	if err == io.EOF {
+		err = nil
+	}
+	return partial.Settle(dst, goerrors.Join(err, file.Close()))
 }
 
 func (r *Remote) DownloadStream(ctx context.Context, url string, progress func(int)) (io.ReadCloser, error) {

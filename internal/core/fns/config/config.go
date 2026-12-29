@@ -9,6 +9,8 @@ const (
 	DefaultMaxMemorySize = 20 * 1024 * 1024
 	DefaultBufferSize    = 32 * 1024
 	DefaultHTTPTimeout   = 30 * time.Second
+
+	MarkSuffix = ".mark"
 )
 
 type Config struct {

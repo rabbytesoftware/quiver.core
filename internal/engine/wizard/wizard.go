@@ -127,6 +127,7 @@ type wizard struct {
 	runtime      wizrt.Runtime
 	shelf        shelf.Shelf
 	exposer      stepexpose.Handler
+	fetcher      stepdownload.Handler
 	shutdownCtx  context.Context
 	cancel       context.CancelFunc
 	wg           sync.WaitGroup // tracks one-shot executions and probes; see IsOneShotMethod
@@ -174,6 +175,7 @@ func New(
 		runtime:     rt,
 		shelf:       sh,
 		exposer:     stepexpose.NewHandler(sh),
+		fetcher:     stepdownload.NewHandler(),
 		shutdownCtx: shutdownCtx,
 		cancel:      cancel,
 		dispatch:    make(map[domainstep.StepType]DispatchFn),
@@ -181,7 +183,7 @@ func New(
 	}
 
 	adapt(w.dispatch, domainstep.StepTypeRun, steprun.NewHandler(rt))
-	adapt(w.dispatch, domainstep.StepTypeFetch, stepdownload.NewHandler())
+	adapt(w.dispatch, domainstep.StepTypeFetch, wizstep.Handler[domainstep.FetchStep](w.fetcher))
 	adapt(w.dispatch, domainstep.StepTypeSignal, stepsignal.NewHandler())
 	adapt(w.dispatch, domainstep.StepTypeDependencies, stepdeps.NewHandler(depExec))
 	adapt(w.dispatch, domainstep.StepTypeExtract, stepextract.NewHandler(extractMaxBytes))
@@ -442,6 +444,7 @@ func (w *wizard) runSteps(
 		return domainRuntime.ExecutionOutcomeCancelled
 	}
 
+	w.fetcher.Sweep(stepReq, req.Steps)
 	return domainRuntime.ExecutionOutcomeSuccess
 }
 

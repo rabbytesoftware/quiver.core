@@ -18,6 +18,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns/config"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	wizstep "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/download/internal/halves"
 )
 
 // ErrChecksumMismatch means a fetch step's downloaded content did not match
@@ -53,10 +54,21 @@ const (
 	sha256SumsPrefix        = "sha256sums:"
 )
 
-type handler struct{}
+type Handler interface {
+	wizstep.Handler[domainstep.FetchStep]
 
-func NewHandler() wizstep.Handler[domainstep.FetchStep] {
-	return &handler{}
+	Sweep(
+		req wizstep.Request,
+		steps []domainstep.Step,
+	)
+}
+
+type handler struct {
+	halves halves.Halves
+}
+
+func NewHandler() Handler {
+	return &handler{halves: halves.New()}
 }
 
 func (h *handler) Execute(
@@ -78,31 +90,26 @@ func (h *handler) Execute(
 		stepCtx, cancel = context.WithTimeout(ctx, d)
 		defer cancel()
 
-		// Disable the HTTP client's own Timeout so the context deadline is the
-		// sole authority. Without this, the default 30s client timeout fires
-		// before any step timeout longer than 30s can take effect.
 		downloadOpts = append(downloadOpts, config.WithTimeout(0))
 	}
 
-	dst := req.Expand(s.To.Resolve(req.OSArch.String()))
-	if !filepath.IsAbs(dst) {
-		dst = filepath.Join(req.WorkDir, dst)
-	}
-
+	dst := destination(req, s)
 	src := req.Expand(s.URL.Resolve(req.OSArch.String()))
 	if err := requireHTTP(src); err != nil {
 		return err
 	}
 
-	staged, err := stagingPath(dst)
+	spare, err := stagingPath(dst)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(staged) //nolint:errcheck // gone already once it replaced dst
+	staged, release := h.halves.Claim(dst, spare)
+	defer release()
 
 	if err := fns.Download(stepCtx, src, staged, nil, downloadOpts...); err != nil {
 		return err
 	}
+	defer func() { _ = os.Remove(staged) }()
 	if err := h.verify(stepCtx, req, s, src, staged); err != nil {
 		return err
 	}
@@ -112,6 +119,28 @@ func (h *handler) Execute(
 	}
 	sweepStale(dst)
 	return nil
+}
+
+func (h *handler) Sweep(
+	req wizstep.Request,
+	steps []domainstep.Step,
+) {
+	for _, s := range steps {
+		if fetch, isFetch := s.(domainstep.FetchStep); isFetch {
+			h.halves.Sweep(filepath.Dir(destination(req, fetch)))
+		}
+	}
+}
+
+func destination(
+	req wizstep.Request,
+	s domainstep.FetchStep,
+) string {
+	dst := req.Expand(s.To.Resolve(req.OSArch.String()))
+	if filepath.IsAbs(dst) {
+		return dst
+	}
+	return filepath.Join(req.WorkDir, dst)
 }
 
 // verify checks the staged download against the step's checksum, if it
