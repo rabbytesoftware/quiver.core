@@ -411,7 +411,7 @@ func (s *runtimeRepository) ListenEnded(
 func hasEndedBeside(
 	rt domainRuntime.ArrowRuntime,
 ) bool {
-	return rt.State == domain.ArrowStateRunning && rt.LastReturn != nil && rt.LastReturn.Method != domain.MethodStop
+	return rt.State == domain.ArrowStateRunning && rt.LastReturn != nil && rt.LastReturn.Method != domain.MethodStop && rt.LastReturn.Method != domain.MethodUpdate
 }
 
 func (s *runtimeRepository) ReconcileVersionBadge(

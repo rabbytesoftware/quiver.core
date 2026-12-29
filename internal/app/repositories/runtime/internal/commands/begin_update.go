@@ -33,7 +33,7 @@ func (c BeginUpdate) Validate(current *domainRuntime.ArrowRuntime) error {
 }
 
 func (c BeginUpdate) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	return domainRuntime.ArrowRuntime{
+	next := domainRuntime.ArrowRuntime{
 		Ref:   c.Namespace,
 		State: domain.ArrowStateUpdating,
 		Execution: &domainRuntime.Execution{
@@ -46,4 +46,8 @@ func (c BeginUpdate) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntim
 		LastReturn:     preserveLastReturn(current),
 		PendingDepSync: nil,
 	}
+	if current.Execution.WasOpenedByHand() {
+		next.Execution.Beside = current.Execution
+	}
+	return next
 }

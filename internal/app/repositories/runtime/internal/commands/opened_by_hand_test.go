@@ -65,3 +65,33 @@ func TestOpenedByHand_IsNotOpenedAgain(
 
 	assert.ErrorIs(t, again.Validate(openedByHand()), asynxModels.ErrValidation)
 }
+
+func TestOpenedByHand_AnUpdateGivesItBack(
+	t *testing.T,
+) {
+	opened := openedByHand()
+	opened.Execution.ID = "app"
+	updating := commands.BeginUpdate{Namespace: openedRow, ExecutionID: "update"}.EmitEvent(opened)
+	restarted := commands.RestartExecution{Namespace: openedRow, ExecutionID: "update"}.EmitEvent(&updating)
+	outcomes := []domainRuntime.ExecutionOutcome{domainRuntime.ExecutionOutcomeSuccess, domainRuntime.ExecutionOutcomeFailed}
+	for _, outcome := range outcomes {
+		t.Run(string(outcome), func(t *testing.T) {
+			ended := commands.EndExecution{Namespace: openedRow, ExecutionID: "update", Outcome: outcome}.EmitEvent(&restarted)
+
+			assert.Equal(t, domain.ArrowStateRunning, ended.State)
+			assert.Equal(t, opened.Execution, ended.Execution)
+			assert.Equal(t, domain.MethodUpdate, ended.LastReturn.Method)
+		})
+	}
+
+	t.Run("closed meanwhile", func(t *testing.T) {
+		closing := commands.EndExecution{Namespace: openedRow, ExecutionID: "app"}
+		require.NoError(t, closing.Validate(&updating))
+		closed := closing.EmitEvent(&updating)
+		ended := commands.EndExecution{Namespace: openedRow, ExecutionID: "update"}.EmitEvent(&closed)
+
+		assert.Equal(t, domain.ArrowStateUpdating, closed.State)
+		assert.Equal(t, domain.ArrowStateReady, ended.State)
+		assert.Nil(t, ended.Execution)
+	})
+}

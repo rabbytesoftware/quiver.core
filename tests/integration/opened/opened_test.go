@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -245,6 +246,8 @@ func (s *OpenedSuite) TestOpened_AsksForItsOwnUpdate_AndGoesOn() {
 
 	s.waitInstalled(s.stable, "v1.1.0")
 	s.assertStillOpen(opened)
+	s.waitShown(s.stable, opened)
+	s.NotContains(s.statesAfterTheUpdate(s.stable), string(domain.ArrowStateReady))
 	s.assertShown(s.stable, opened)
 }
 
@@ -258,6 +261,8 @@ func (s *OpenedSuite) TestOpened_AsksForItsOwnSwitch_AndIsShownUnderTheNewName()
 	s.Equal(s.beta, row)
 	s.waitInstalled(s.beta, "v2.0.0-beta.1")
 	s.assertStillOpen(opened)
+	s.waitShown(s.beta, opened)
+	s.NotContains(s.statesAfterTheUpdate(s.beta), string(domain.ArrowStateReady))
 	s.assertShown(s.beta, opened)
 }
 
@@ -299,4 +304,13 @@ func (s *OpenedSuite) TestOpened_HasNoOutputOfItsOwn() {
 	s.Equal(http.StatusOK, status)
 	s.Equal("open", printed.Text, "what the last run of Core printed")
 	s.False(printed.Running)
+}
+
+func (s *OpenedSuite) statesAfterTheUpdate(
+	ns string,
+) []string {
+	history := s.env.StateHistory(ns)
+	began := slices.Index(history, string(domain.ArrowStateUpdating))
+	s.Require().GreaterOrEqual(began, 0)
+	return history[began:]
 }
