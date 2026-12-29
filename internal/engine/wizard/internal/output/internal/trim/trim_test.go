@@ -12,7 +12,22 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/output/internal/trim"
 )
 
-func TestToTail(
+func cut(
+	t *testing.T,
+	path string,
+	freed int64,
+) (nowFreed, from int64) {
+	t.Helper()
+	from, err := trim.TailFrom(path, freed, 10, 8, []string{"hunter22"})
+	require.NoError(t, err)
+	if from == freed {
+		return freed, from
+	}
+	require.NoError(t, trim.DropBefore(path, from))
+	return trim.FreedBy(from), from
+}
+
+func TestTrim(
 	t *testing.T,
 ) {
 	testCases := []struct {
@@ -33,10 +48,9 @@ func TestToTail(
 			require.NoError(t, os.WriteFile(path, []byte(tc.printed), 0o600))
 			program := printingInto(t, path)
 
-			removed, freed, err := trim.ToTail(path, 0, 10, 8, []string{"hunter22"})
-			require.NoError(t, err)
-			assert.Equal(t, int64(len(tc.printed)-len(tc.want)), removed)
-			_, err = program.WriteString("next\n")
+			freed, from := cut(t, path, 0)
+			assert.Equal(t, int64(len(tc.printed)-len(tc.want)), from)
+			_, err := program.WriteString("next\n")
 			require.NoError(t, err)
 
 			left, err := os.ReadFile(path)
@@ -46,7 +60,7 @@ func TestToTail(
 	}
 }
 
-func TestToTail_AgainAndAgain(
+func TestTrim_AgainAndAgain(
 	t *testing.T,
 ) {
 	path := filepath.Join(t.TempDir(), "output.log")
@@ -57,9 +71,8 @@ func TestToTail_AgainAndAgain(
 	for _, line := range []string{"one\n", "two\n", "three\n", "four\n", "five\n", "six\n"} {
 		_, err := program.WriteString(line)
 		require.NoError(t, err)
-		removed, nowFreed, err := trim.ToTail(path, freed, 10, 8, []string{"hunter22"})
-		require.NoError(t, err)
-		start, freed = start+removed, nowFreed
+		nowFreed, from := cut(t, path, freed)
+		start, freed = start+from-freed, nowFreed
 	}
 
 	left, err := os.ReadFile(path)
@@ -68,21 +81,19 @@ func TestToTail_AgainAndAgain(
 	assert.Equal(t, int64(len("one\ntwo\nthree\nfour\nfive\n")), start)
 }
 
-func TestToTail_AFileThatIsGone(
-	t *testing.T,
-) {
-	_, _, err := trim.ToTail(filepath.Join(t.TempDir(), "gone"), 0, 1, 1, nil)
-
-	require.ErrorIs(t, err, os.ErrNotExist)
-}
-
-func TestToTail_WhatCannotBeCut(
+func TestTrim_WhatCannotBeCut(
 	t *testing.T,
 ) {
 	folder := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(folder, "file"), nil, 0o600))
+	gone := filepath.Join(folder, "gone")
 
-	_, _, err := trim.ToTail(folder, 0, -1, 0, nil)
+	_, goneErr := trim.TailFrom(gone, 0, 1, 1, nil)
+	_, folderErr := trim.TailFrom(folder, 0, -1, 1, nil)
 
-	require.Error(t, err)
+	require.ErrorIs(t, goneErr, os.ErrNotExist)
+	require.Error(t, folderErr)
+	require.ErrorIs(t, trim.DropBefore(gone, 1), os.ErrNotExist)
+	require.Error(t, trim.DropBefore(folder, 1))
+	require.Error(t, trim.DropBefore(filepath.Join(folder, "file"), -1))
 }

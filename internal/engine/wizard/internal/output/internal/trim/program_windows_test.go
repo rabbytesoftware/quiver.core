@@ -27,16 +27,15 @@ func printingInto(
 	return program
 }
 
-func TestToTail_TheFreedPartTakesNoSpace(
+func TestDropBefore_TheFreedPartTakesNoSpace(
 	t *testing.T,
 ) {
 	path := filepath.Join(t.TempDir(), "output.log")
 	require.NoError(t, os.WriteFile(path, make([]byte, 8<<20), 0o600))
 	program := printingInto(t, path)
 
-	_, _, err := trim.ToTail(path, 0, 2<<20, 1<<20, nil)
-	require.NoError(t, err)
-	_, err = program.WriteString("next\n")
+	require.NoError(t, trim.DropBefore(path, 7<<20))
+	_, err := program.WriteString("next\n")
 	require.NoError(t, err)
 
 	assert.Less(t, onDisk(t, path), 2<<20)

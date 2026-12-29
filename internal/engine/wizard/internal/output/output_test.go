@@ -251,6 +251,24 @@ func TestLimit_CutsOnlyWhatIsTooLongAndOffsetsStayTrue(
 	}
 }
 
+func TestLimit_NothingIsCutThatCouldNotBeNoted(
+	t *testing.T,
+) {
+	logs := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		o, ended := output.New(inFolder(logs)), make(chan struct{})
+		path := o.Begin(t.Context(), execute(), ended)
+		say(t, path, strings.Repeat("a line\n", 2<<20))
+		require.NoError(t, os.MkdirAll(strings.TrimSuffix(path, ".0.log")+".json.new", 0o700))
+
+		time.Sleep(1500 * time.Millisecond)
+		synctest.Wait()
+		close(ended)
+
+		assert.Equal(t, domainRuntime.Output{Text: "a line\n", Next: 14 << 20}, read(t, o, since(14<<20-7)))
+	})
+}
+
 func TestLimit_AFileThatIsGoneIsLeftAlone(
 	t *testing.T,
 ) {

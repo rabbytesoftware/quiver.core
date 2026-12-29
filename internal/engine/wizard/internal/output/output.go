@@ -196,12 +196,19 @@ func (o *output) trim(
 	if err != nil || known.File != file {
 		return err
 	}
-	removed, freed, err := trim.ToTail(file, known.Freed, limit, tail, known.Secrets)
-	if removed == 0 {
+	from, err := trim.TailFrom(file, known.Freed, limit, tail, known.Secrets)
+	if err != nil || from == known.Freed {
 		return err
 	}
-	known.Start, known.Freed = known.Start+removed, freed
-	return errors.Join(err, note.Save(notePath, known))
+	cut := known
+	cut.Start, cut.Freed = known.Start+from-known.Freed, trim.FreedBy(from)
+	if err := note.Save(notePath, cut); err != nil {
+		return err
+	}
+	if err := trim.DropBefore(file, from); err != nil {
+		return errors.Join(err, note.Save(notePath, known))
+	}
+	return nil
 }
 
 func (o *output) read(

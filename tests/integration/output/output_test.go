@@ -4,7 +4,9 @@ package output_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 const (
 	wait     = 60 * time.Second
 	printing = "github.com/quiver-test/printing@v1"
+	lasting  = "github.com/quiver-test/lasting@v1"
 	manifest = `schema: "arrow@v0"
 metadata:
   name: quiver-test.printing
@@ -35,7 +38,7 @@ targets:
     lifecycle:
       execute:
         - type: run
-          command: "echo key ${KEY}; echo begun > ${BEGUN}; read go < ${LET_GO}; echo done >&2"
+          command: "%s"
           title: Execute
           timeout: 60s
           exit_on_failure: true
@@ -64,9 +67,10 @@ func TestOutputIntegration(
 
 func (s *OutputSuite) read(
 	c *kit.Client,
+	ns string,
 	query string,
 ) (int, output.DTO) {
-	resp := c.ReadOutput(printing, query)
+	resp := c.ReadOutput(ns, query)
 	defer resp.Body.Close()
 	var answer struct {
 		Data output.DTO `json:"data"`
@@ -78,10 +82,10 @@ func (s *OutputSuite) read(
 func (s *OutputSuite) TestOutput_IsReadAndFollowedWithoutItsSecret() {
 	env, held := s.NewEnv(), kit.NewHeldStep(s.T())
 	client, tc := env.Client(s.T()), env.TypedClient(s.T())
-	client.Seed(printing, []byte(manifest)).Body.Close()
+	client.Seed(printing, fmt.Appendf(nil, manifest, "echo key ${KEY}; echo begun > ${BEGUN}; read go < ${LET_GO}; echo done >&2")).Body.Close()
 	s.Require().Equal(http.StatusAccepted, tc.Install(printing, nil))
 	env.WaitForState(s.T(), printing, domain.ArrowStateReady, wait)
-	never, _ := s.read(client, "")
+	never, _ := s.read(client, printing, "")
 	s.Equal(http.StatusNotFound, never)
 
 	vars := held.Vars()
@@ -89,7 +93,7 @@ func (s *OutputSuite) TestOutput_IsReadAndFollowedWithoutItsSecret() {
 	s.Require().Equal(http.StatusAccepted, tc.Execute(printing, "execute", vars))
 	held.WaitBegun(s.T())
 	env.WaitForActivePID(s.T(), printing, wait)
-	_, during := s.read(client, "")
+	_, during := s.read(client, printing, "")
 	s.Equal(output.DTO{Method: "execute", Text: "key [redacted]\n", Next: 13, Running: true}, during)
 
 	conn, err := client.FollowOutput(printing, "?since=13")
@@ -109,25 +113,33 @@ func (s *OutputSuite) TestOutput_IsReadAndFollowedWithoutItsSecret() {
 	s.Equal([]output.EventDTO{{Event: "output", Text: "done\n", Next: 18}, {Event: "ended"}}, events)
 
 	env.WaitForState(s.T(), printing, domain.ArrowStateReady, wait)
-	_, after := s.read(client, "?since=6")
+	_, after := s.read(client, printing, "?since=6")
 	s.Equal(output.DTO{Method: "execute", Text: "\ndone\n", Next: 18}, after, "the rest of a secret isn't given either")
 }
 
-func (s *OutputSuite) TestOutput_KeepsItsSecretAfterAStop() {
-	env, held := s.NewEnv(), kit.NewHeldStep(s.T())
+func (s *OutputSuite) TestOutput_OfAProgramThatGoesOnUntilItIsStopped() {
+	env := s.NewEnv()
 	client, tc := env.Client(s.T()), env.TypedClient(s.T())
-	client.Seed(printing, []byte(manifest)).Body.Close()
-	s.Require().Equal(http.StatusAccepted, tc.Install(printing, nil))
-	env.WaitForState(s.T(), printing, domain.ArrowStateReady, wait)
-	vars := held.Vars()
-	vars["KEY"] = "hunter22"
-	s.Require().Equal(http.StatusAccepted, tc.Execute(printing, "execute", vars))
-	held.WaitBegun(s.T())
-	env.WaitForActivePID(s.T(), printing, wait)
+	client.Seed(lasting, fmt.Appendf(nil, manifest, "echo key ${KEY}&& sleep 300")).Body.Close()
+	s.Require().Equal(http.StatusAccepted, tc.Install(lasting, nil))
+	env.WaitForState(s.T(), lasting, domain.ArrowStateReady, wait)
+	s.Require().Equal(http.StatusAccepted, tc.Execute(lasting, "execute", map[string]string{"KEY": "hunter22"}))
+	env.WaitForActivePID(s.T(), lasting, wait)
 
-	client.Stop(printing).Body.Close()
-	env.WaitForState(s.T(), printing, domain.ArrowStateReady, wait)
+	conn, err := client.FollowOutput(lasting, "?since=0")
+	s.Require().NoError(err)
+	defer conn.Close()
+	var printed output.EventDTO
+	for printed.Text == "" {
+		s.Require().NoError(conn.ReadJSON(&printed))
+	}
+	s.Equal("key [redacted]", strings.TrimSpace(printed.Text))
 
-	_, stopped := s.read(client, "")
-	s.Equal("key [redacted]\n", stopped.Text)
+	client.Stop(lasting).Body.Close()
+	var ended output.EventDTO
+	s.Require().NoError(conn.ReadJSON(&ended))
+	s.Equal(output.EventDTO{Event: output.EventEnded}, ended)
+	env.WaitForState(s.T(), lasting, domain.ArrowStateReady, wait)
+	_, stopped := s.read(client, lasting, "")
+	s.Equal(output.DTO{Method: "execute", Text: printed.Text, Next: printed.Next}, stopped, "the secret is known after the stop too")
 }

@@ -11,38 +11,42 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/output/internal/redact"
 )
 
-func ToTail(
+func TailFrom(
 	path string,
 	freed int64,
 	limit int64,
 	tail int64,
 	secrets []string,
-) (removed, nowFreed int64, err error) {
-	info, err := os.Stat(path)
+) (int64, error) {
+	file, err := os.Open(filepath.Clean(path))
 	if err != nil {
-		return 0, freed, fmt.Errorf("trim: %w", err)
+		return freed, fmt.Errorf("trim: %w", err)
 	}
-	if info.Size()-freed <= limit {
-		return 0, freed, nil
-	}
-
-	file, err := os.OpenFile(filepath.Clean(path), os.O_RDWR, 0)
-	if err != nil {
-		return 0, freed, fmt.Errorf("trim: %w", err)
+	size, err := file.Seek(0, io.SeekEnd)
+	if err != nil || size-freed <= limit {
+		return freed, errors.Join(err, file.Close())
 	}
 	pieces := redact.Pieces(secrets)
-	margin := min(redact.Margin(pieces), info.Size()-tail-freed)
-	last, err := io.ReadAll(io.NewSectionReader(file, info.Size()-tail-margin, tail+margin))
-	if err != nil {
-		return 0, freed, fmt.Errorf("trim: %w", errors.Join(err, file.Close()))
-	}
-	lines := fromLineStart(last[redact.Past(last, int(margin), pieces):])
-	from := info.Size() - int64(len(lines))
-	removed, nowFreed, err = dropBefore(file, freed, from, lines)
+	margin := min(redact.Margin(pieces), size-tail-freed)
+	last, err := io.ReadAll(io.NewSectionReader(file, size-tail-margin, tail+margin))
 	if err := errors.Join(err, file.Close()); err != nil {
-		return removed, nowFreed, fmt.Errorf("trim: %w", err)
+		return freed, fmt.Errorf("trim: %w", err)
 	}
-	return removed, nowFreed, nil
+	return size - int64(len(fromLineStart(last[redact.Past(last, int(margin), pieces):]))), nil
+}
+
+func DropBefore(
+	path string,
+	from int64,
+) error {
+	file, err := os.OpenFile(filepath.Clean(path), os.O_RDWR, 0)
+	if err != nil {
+		return fmt.Errorf("trim: %w", err)
+	}
+	if err := errors.Join(dropBefore(file, from), file.Close()); err != nil {
+		return fmt.Errorf("trim: %w", err)
+	}
+	return nil
 }
 
 func fromLineStart(
