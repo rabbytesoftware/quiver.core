@@ -54,6 +54,10 @@ type Runtime interface {
 		targetRef string,
 	) error
 
+	EndProgram(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	RuntimeExists(
 		ctx context.Context,
 		ns domain.Namespace,

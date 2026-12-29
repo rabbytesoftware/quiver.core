@@ -146,6 +146,10 @@ func (m *MockArrow) Advance(
 }
 
 type MockRuntime struct {
+	EndProgramFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	BeginInstallFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -301,6 +305,16 @@ func (m *MockRuntime) MarkOutdated(
 func (m *MockRuntime) ReconcileVersionBadge(ctx context.Context, ns domain.Namespace) error {
 	if m.ReconcileVersionBadgeFn != nil {
 		return m.ReconcileVersionBadgeFn(ctx, ns)
+	}
+	return nil
+}
+
+func (m *MockRuntime) EndProgram(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if m.EndProgramFn != nil {
+		return m.EndProgramFn(ctx, ns)
 	}
 	return nil
 }

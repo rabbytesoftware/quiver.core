@@ -300,14 +300,15 @@ sequenceDiagram
 |-------------|--------------|
 | `running` | `Wizard.Resume` takes the program back, and its execution is drained like any other |
 | `stopping` | `RecoverInterrupted` puts the run that was being stopped back (`running`), then as above; `ready` when no program was saved |
-| `installing`, `uninstalling`, `updating`, `draining` | `RecoverInterrupted`: `absent` for the first three, `ready` for draining |
+| `installing`, `uninstalling`, `updating` | The saved program is ended first, when it is still the same one by its start time (`runtime/internal/program`), then `RecoverInterrupted`: `absent`. One that can't be ended, or was saved without a start time, is named in the log |
+| `draining` | `RecoverInterrupted`: `ready` |
 | `absent`, `ready`, `detached`, `removed`, `outdated` | nothing |
 
 What the resumed execution reports decides the rest:
 
 - **The program lives** → nothing is written, the arrow stays `running` with the same program and can be stopped. When the program ends, the run ends with the outcome `unknown`: Quiver isn't its parent, so the exit code can't be known.
 - **The program is gone** → the execution ends at once, with `unknown`, and the arrow is `ready`.
-- **It can't be followed** (saved without a start time by an older Quiver, or a run with an interface) → `RecordDetached`.
+- **It can't be followed** (saved without a start time by an older Quiver, or a run with an interface) → `RecordDetached`. A stop ends its program like that of a running arrow, but never one without a start time: the pid may be another program's by now. That stop fails, says so, and the arrow stays `detached`.
 
 ### How a stop finds its program
 

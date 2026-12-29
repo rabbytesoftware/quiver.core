@@ -49,6 +49,10 @@ type Runtime interface {
 		vars map[string]string,
 		targetRef string,
 	) error
+	EndProgram(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	Forget(
 		ctx context.Context,
 		ns domain.Namespace,

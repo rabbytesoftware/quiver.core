@@ -3,6 +3,7 @@ package supervision
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 
@@ -116,7 +117,10 @@ func (s *supervision) Run(
 		exec.Deliver(models.Event{Kind: models.EventKindStillRunning, Outcome: domainRuntime.ExecutionOutcomeCancelled})
 		return domainRuntime.ExecutionOutcomeCancelled
 	}
-	program := s.programToStop(ctx, req)
+	program, err := s.programToStop(ctx, req)
+	if err != nil {
+		return leave(ctx, req, exec, err)
+	}
 	outcome := runSteps(ctx, req, program, exec)
 	if program == nil {
 		return outcome
@@ -149,16 +153,43 @@ func (s *supervision) halt(
 func (s *supervision) programToStop(
 	ctx context.Context,
 	req models.RunRequest,
-) wizrt.Program {
+) (wizrt.Program, error) {
 	if req.PID <= 0 {
-		return nil
+		return nil, nil
 	}
 	program, err := s.runtime.Take(ctx, req.PID, req.StartedAt)
+	if errors.Is(err, wizrt.ErrStartUnknown) {
+		return nil, fmt.Errorf("it may be another program by now, so it isn't signalled: %w", err)
+	}
 	if err != nil {
 		slog.WarnContext(ctx, "wizard: no program to stop", "ns", req.Namespace, "err", err)
-		return nil
+		return nil, nil
 	}
-	return program
+	return program, nil
+}
+
+func leave(
+	ctx context.Context,
+	req models.RunRequest,
+	exec *models.ExecutionImpl,
+	reason error,
+) domainRuntime.ExecutionOutcome {
+	failStop(ctx, req, exec, reason)
+	exec.Deliver(models.Event{Kind: models.EventKindStillRunning, Outcome: domainRuntime.ExecutionOutcomeFailed})
+	exec.Deliver(models.Event{Kind: models.EventKindDetached})
+	return domainRuntime.ExecutionOutcomeUnknown
+}
+
+func failStop(
+	ctx context.Context,
+	req models.RunRequest,
+	exec *models.ExecutionImpl,
+	reason error,
+) {
+	slog.WarnContext(ctx, "wizard: stop failed", "ns", req.Namespace, "err", reason)
+	if len(req.Steps) > 0 {
+		exec.Emit(models.Event{Kind: models.EventKindStepFailed, StepIndex: len(req.Steps) - 1, Err: reason})
+	}
 }
 
 func settleStop(
@@ -193,9 +224,6 @@ func awaitStop(
 		return domainRuntime.ExecutionOutcomeCancelled
 	}
 
-	slog.WarnContext(ctx, "wizard: stop failed", "ns", req.Namespace, "err", err)
-	if len(req.Steps) > 0 {
-		exec.Emit(models.Event{Kind: models.EventKindStepFailed, StepIndex: len(req.Steps) - 1, Err: err})
-	}
+	failStop(ctx, req, exec, err)
 	return domainRuntime.ExecutionOutcomeFailed
 }

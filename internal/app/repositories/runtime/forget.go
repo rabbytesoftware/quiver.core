@@ -7,8 +7,23 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/bind"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/program"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
+
+func (s *runtimeRepository) EndProgram(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	rt, err := s.GetRuntime(ctx, ns)
+	if err != nil {
+		return fmt.Errorf("end program: %w", err)
+	}
+	if rt == nil || s.wizard == nil {
+		return nil
+	}
+	return program.End(ctx, s.wizard, *rt)
+}
 
 func (s *runtimeRepository) Forget(
 	ctx context.Context,

@@ -268,7 +268,7 @@ See [wizard.md § Cancel / Stop Flow](wizard.md#cancel--stop-flow) for the wizar
 | `Running` | the program is gone | `EndExecution` with `unknown` → `runtime.ended.<ns>` (state → Ready) |
 | `Running` | alive, but no start time or an interface | `RecordDetached` → `runtime.detached.<ns>` (state → Detached) |
 | `Stopping` | — | `RecoverInterrupted` → `runtime.recovered.<ns>` (state → Running, then as above; Ready without a saved program) |
-| `Installing` / `Uninstalling` / `Updating` / `Draining` | — | `RecoverInterrupted` → `runtime.recovered.<ns>` (state → Absent for install/uninstall/update; Ready for draining) |
+| `Installing` / `Uninstalling` / `Updating` / `Draining` | — | after the saved program of the first three was ended: `RecoverInterrupted` → `runtime.recovered.<ns>` (state → Absent for install/uninstall/update; Ready for draining) |
 | `Ready` / `Absent` / `Detached` / `Removed` / `Outdated` | — | no-op (already stable) |
 
 The hub broadcasts these events through the runtime callback wiring, so the WebSocket frontend sees the state-corrected aggregate immediately on daemon startup.

@@ -148,7 +148,8 @@ Invoked from `Start(ctx)` (called by the container's `Start` hook). Walks every 
 | `running` | lives | `Wizard.Resume` follows it; the arrow stays `running`. |
 | `running` | lives, no start time or an interface | `RecordDetached{ns}`. |
 | `running` | gone | `EndExecution` with `unknown` (→ `ready`). |
-| `installing`, `uninstalling`, `updating` | n/a | `RecoverInterrupted{ns}` (reset to `absent` — partial work is unsafe). |
+| `installing`, `uninstalling`, `updating` | saved | The program is ended, then `RecoverInterrupted{ns}` (reset to `absent` — partial work is unsafe). |
+| `installing`, `uninstalling`, `updating` | none | `RecoverInterrupted{ns}` (reset to `absent`). |
 | `stopping` | saved | `RecoverInterrupted{ns}` (back to `running`), then as `running`. |
 | `stopping` without a program, `draining` | n/a | `RecoverInterrupted{ns}` (reset to `ready`). |
 | `absent`, `ready`, `detached`, `removed`, `outdated` | n/a | No-op (already stable). |
@@ -242,6 +243,7 @@ The execution lifecycle surface. Each verb rejects reserved variables and hands 
 | `Uninstall(ctx, ns, userVars)` | `graph.HasDependents`, `runtime.BeginUninstall` | Refuses if any other installed arrow depends on `ns`. The `runtime.ended.<ns>` reaction (`onUninstallEnded`) handles cascading orphan cleanup of non-user-installed deps. | `ErrDependentsExist`, `ErrStateViolation`. |
 | `Execute(ctx, ns, method, userVars)` | `runtime.BeginExecution` (default) or the lifecycle's update bracket (when `method == _update`) | For `_update` on a `ready`, `outdated` or `running` row, runs the update bracket: re-resolve and record `Available` (nothing ahead: no-op; `Update` reports it as not started, which the API answers with 200), stop if running, stage the target manifest (`arrow.RefreshToTarget`), mark and sync dependency changes, then `BeginUpdate`, which runs the target's `update:` steps — or, for a target that declares none (every manifest Fletcher drafts), its `install:` steps again, in place. The settling of its end commits it (see below). A second bracket for a row whose previous one is unsettled is refused. For all other methods, plain `BeginExecution`. | `ErrStateViolation`. |
 | `Stop(ctx, ns)` | `arrow.ResolveCatalogued`, `runtime.BeginStop` | The wizard cancellation happens inside the runtime repository's drain machinery. | `ErrStateViolation`. |
+| `Reset(ctx, ns)` | `runtime.BeginStop`, `runtime.EndProgram`, `runtime.Forget` | Forgets the runtime, as the way out for a stuck row; the catalog row stays. A running or detached arrow is stopped first, and in any other state the program the row knows is ended, within a minute. When that fails the log says so and the runtime is forgotten all the same. | The errors of `Forget`. |
 | `RuntimeExists(ctx, ns)` | `runtime.RuntimeExists` | — | — |
 | `Start(ctx)` | `runtime.Start` | Triggers `RecoverTransients`. Called by `app.Container.Start`. | — |
 | `Settling(ns)` | `lifecycle.Settling` | True from the moment an update of `ns` begins until its commit has landed or been given up, including after its steps ended while the runtime already reads `ready`/`outdated`. Surfaced as `settling` on `GET /v0/runtime` reads; the CLI never idle-stops a daemon with a settling row. | — |

@@ -368,7 +368,7 @@ A run this Core didn't start isn't known here. Its program is the one of `req.PI
 
 After the steps of `_stop` the wizard waits until the program has ended (on macOS and Linux its whole process group), up to the `timeout` of the last signal step that has one, else 30 seconds. If the program goes on, the last step fails with a message that names the pid. Nothing is ended by force that the manifest didn't ask for.
 
-A stop that fails or is cancelled while the program goes on emits `still_running` and follows the program until it ends, so its end is reported by the execution the row now holds. When `Shutdown` cancels that, the execution ends with `cancelled` and the row stays `running` for the next start. The run being stopped has its own execution, whose progress the row no longer takes; neither waits for the other.
+A stop that fails or is cancelled while the program goes on emits `still_running` and follows the program until it ends, so its end is reported by the execution the row now holds. A program that was saved without a start time is never signalled and the steps of the stop don't run: it emits `still_running` and `detached`. When `Shutdown` cancels that, the execution ends with `cancelled` and the row stays `running` for the next start. The run being stopped has its own execution, whose progress the row no longer takes; neither waits for the other.
 
 ### Process registry — none
 
@@ -409,7 +409,7 @@ flowchart TD
 The wizard itself starts empty; `RecoverTransients` (in `internal/app/repositories/runtime/internal/recovery.go`) walks the persisted aggregates and either:
 
 - **Resumes** — for a `Running` aggregate, and a `Stopping` one with a saved program, `Wizard.Resume` takes the program back and the same drain as after a start writes what it reports.
-- **Recovers interrupted** — for any namespace stuck in another transient state (`Installing`/`Uninstalling`/`Updating`/`Draining`, or `Stopping` without a saved program), a `RecoverInterrupted` command resets the aggregate back to a stable state.
+- **Recovers interrupted** — for any namespace stuck in another transient state (`Installing`/`Uninstalling`/`Updating`/`Draining`, or `Stopping` without a saved program), a `RecoverInterrupted` command resets the aggregate back to a stable state, after the program of an install, uninstall or update was ended.
 
 The PID and start time are persisted through the `RecordPID` asynx command (sent by `drainExecution` when the wizard emits `EventKindPID`). On the next boot, those fields are the only bridge from the previous wizard generation to the new one.
 

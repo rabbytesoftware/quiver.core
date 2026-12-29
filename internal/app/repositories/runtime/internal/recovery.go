@@ -8,6 +8,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/program"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
@@ -38,8 +39,10 @@ func RecoverTransients(
 			recoverUnstopped(ctx, ns, hooks, w, axRuntime, tryAddDrain)
 		case domain.ArrowStateInstalling,
 			domain.ArrowStateUninstalling,
-			domain.ArrowStateUpdating,
-			domain.ArrowStateDraining:
+			domain.ArrowStateUpdating:
+			endLeftOver(ctx, w, rt)
+			sendRecoverInterrupted(ctx, ns, rt.State, axRuntime)
+		case domain.ArrowStateDraining:
 			sendRecoverInterrupted(ctx, ns, rt.State, axRuntime)
 		case domain.ArrowStateAbsent,
 			domain.ArrowStateReady,
@@ -88,6 +91,16 @@ func collectRecoveryNamespaces(
 	}
 
 	return out
+}
+
+func endLeftOver(
+	ctx context.Context,
+	w wizardPkg.Wizard,
+	rt domainRuntime.ArrowRuntime,
+) {
+	if err := program.End(ctx, w, rt); err != nil {
+		slog.WarnContext(ctx, "crash recovery: a program was left running", "ns", rt.Ref, "from", rt.State, "err", err)
+	}
 }
 
 func recoverRunning(

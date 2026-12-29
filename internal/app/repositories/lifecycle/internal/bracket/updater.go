@@ -14,6 +14,8 @@ import (
 // must happen even then.
 const restoreTimeout = 30 * time.Second
 
+const resetPatience = time.Minute
+
 // Updater opens update brackets and runs the verbs that go through one.
 type Updater interface {
 	Execute(
@@ -97,11 +99,26 @@ func (u *updater) Reset(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
+	if err := u.endProgram(ctx, ns); err != nil {
+		slog.WarnContext(ctx, "reset: the arrow's program may still run", "ns", ns, "err", err)
+	}
 	if err := u.runtime.Forget(ctx, ns); err != nil {
 		return fmt.Errorf("reset: %w", err)
 	}
 	u.targets.Take(ns)
 	return nil
+}
+
+func (u *updater) endProgram(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	limited, cancel := context.WithTimeout(ctx, resetPatience)
+	defer cancel()
+	if err := u.deps.StopIfRunning(limited, ns); err != nil {
+		return err
+	}
+	return u.runtime.EndProgram(limited, ns)
 }
 
 // executeUpdate opens the update bracket: it re-resolves what is ahead of

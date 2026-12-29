@@ -159,11 +159,11 @@ Captures the OS process ID that the wizard launched and the start time it report
 
 ### `RecordDetached` (`runtime.detached`)
 
-Transitions an arrow whose process survived a Quiver restart but can't be followed (no saved start time, or an interface) into the `detached` state. Validation defers to the domain state machine's `CanTransitionTo(detached)`; the emitted aggregate clears `Execution` (Quiver no longer monitors the process) but keeps `LastReturn` for diagnostics. The user must explicitly stop and restart the arrow to bring it back under Quiver's supervision.
+Transitions an arrow whose process survived a Quiver restart but can't be followed (no saved start time, or an interface) into the `detached` state. Validation defers to the domain state machine's `CanTransitionTo(detached)`; the emitted aggregate keeps `Execution` without its surface, so a stop still finds the program, and `LastReturn`. Quiver doesn't follow the program. The user must stop and restart the arrow to bring it back under Quiver's supervision.
 
 ### `RecoverInterrupted` (`runtime.recovered`)
 
-Resets an arrow caught in a transient state at startup back to a stable state. Mapping: `installing`/`uninstalling`/`updating` → `absent` (partial work cannot be trusted); `stopping` with a saved program → `running`, with the run that was being stopped; `stopping` without one, `running` without an execution and `draining` → `ready`. Validation rejects stable states (`absent`, `ready`, `detached`, `removed`, `outdated`) so recovery is idempotent.
+Resets an arrow caught in a transient state at startup back to a stable state. Mapping: `installing`/`uninstalling`/`updating` → `absent` (partial work cannot be trusted), after the program of that run was ended; `stopping` with a saved program → `running`, with the run that was being stopped; `stopping` without one, `running` without an execution and `draining` → `ready`. Validation rejects stable states (`absent`, `ready`, `detached`, `removed`, `outdated`) so recovery is idempotent.
 
 ### `MarkOutdated` (`runtime.outdated`)
 

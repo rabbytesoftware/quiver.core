@@ -497,6 +497,10 @@ func (m *MockArrow) OnArrowRemoved(
 }
 
 type MockRuntime struct {
+	EndProgramFn func(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	BeginInstallFn func(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -833,6 +837,16 @@ func (m *MockRuntime) ClearVersionBadge(ctx context.Context, ns domain.Namespace
 func (m *MockRuntime) MarkReady(ctx context.Context, ns domain.Namespace) error {
 	if m.MarkReadyFn != nil {
 		return m.MarkReadyFn(ctx, ns)
+	}
+	return nil
+}
+
+func (m *MockRuntime) EndProgram(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	if m.EndProgramFn != nil {
+		return m.EndProgramFn(ctx, ns)
 	}
 	return nil
 }

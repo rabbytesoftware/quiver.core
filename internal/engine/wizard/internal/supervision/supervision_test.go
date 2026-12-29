@@ -262,3 +262,29 @@ func TestRun_ARunThatIsOver_IsNotWaitedFor(
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, got)
 	assert.False(t, run.IsHalted())
 }
+
+func TestRun_AStopOfAProgramWithoutAStartTime_FailsAndLeavesItDetached(
+	t *testing.T,
+) {
+	s := New(fakeRuntime{err: wizrt.ErrStartUnknown})
+	stop := models.RunRequest{PID: 42, Steps: []domainstep.Step{domainstep.SignalStep{}}}
+	exec := s.Begin(stop)
+
+	exec.Finish(s.Run(context.Background(), stop, exec, func(
+		context.Context,
+		models.RunRequest,
+		wizrt.Program,
+		*models.ExecutionImpl,
+	) domainRuntime.ExecutionOutcome {
+		t.Error("a step of the stop ran")
+		return domainRuntime.ExecutionOutcomeSuccess
+	}))
+
+	failed := <-exec.Events()
+	assert.Equal(t, models.EventKindStepFailed, failed.Kind)
+	assert.ErrorIs(t, failed.Err, wizrt.ErrStartUnknown)
+	still := <-exec.Events()
+	assert.Equal(t, models.EventKindStillRunning, still.Kind)
+	assert.Equal(t, domainRuntime.ExecutionOutcomeFailed, still.Outcome)
+	assert.Equal(t, []models.EventKind{models.EventKindDetached, models.EventKindEnded}, kindsOf(exec))
+}
