@@ -1,21 +1,23 @@
-package sqlite
+package cancellation
 
 import (
 	"context"
 	"errors"
 	"testing"
 
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
-func TestOpenDB_ARead_SaysWhetherItsCallerLeft(
+func TestName_ARead_SaysWhetherItsCallerLeft(
 	t *testing.T,
 ) {
 	const interrupted, corrupt = driverFault(9), driverFault(11)
-	find := func(db *gorm.DB) error { return db.Find(&[]testItem{}).Error }
-	scan := func(db *gorm.DB) error { return db.Raw("SELECT * FROM test_items").Scan(&[]testItem{}).Error }
+	find := func(db *gorm.DB) error { return db.Table("items").Find(&[]map[string]any{}).Error }
+	scan := func(db *gorm.DB) error { return db.Raw("SELECT * FROM items").Scan(&[]map[string]any{}).Error }
 	testCases := []struct {
 		name        string
 		read        func(*gorm.DB) error
@@ -31,9 +33,9 @@ func TestOpenDB_ARead_SaysWhetherItsCallerLeft(
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			db, err := OpenDB(":memory:")
+			db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
 			require.NoError(t, err)
-			t.Cleanup(func() { _ = CloseDB(db) })
+			require.NoError(t, Name(db))
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			leave := func() {}

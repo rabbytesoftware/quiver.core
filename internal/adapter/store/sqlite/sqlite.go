@@ -12,9 +12,8 @@ import (
 	"gorm.io/gorm/schema"
 
 	"github.com/rabbytesoftware/quiver.core/internal/adapter/store"
+	"github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite/internal/cancellation"
 )
-
-const codeInterrupted = 9
 
 type gormStore[T any, K comparable] struct {
 	db     *gorm.DB
@@ -63,26 +62,10 @@ func OpenDB(
 func NameCancellations(
 	db *gorm.DB,
 ) error {
-	const name = "quiver:cancellation"
-	err := errors.Join(
-		db.Callback().Query().After("gorm:query").Register(name, nameCancellation),
-		db.Callback().Row().After("gorm:row").Register(name, nameCancellation),
-	)
-	if err != nil {
+	if err := cancellation.Name(db); err != nil {
 		return fmt.Errorf("sqlite: name cancellations: %w", err)
 	}
 	return nil
-}
-
-func nameCancellation(
-	db *gorm.DB,
-) {
-	reason := db.Statement.Context.Err()
-	fault, ok := errors.AsType[codedError](db.Error)
-	if reason == nil || !ok || fault.Code() != codeInterrupted {
-		return
-	}
-	db.Error = fmt.Errorf("%w: %w", reason, db.Error)
 }
 
 // CloseDB releases a database opened by OpenDB, flushing its journal and freeing

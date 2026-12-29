@@ -223,3 +223,14 @@ func TestGormStore_Close_BorrowedDB_LeavesHandleOpen(t *testing.T) {
 	_, err = s.FindAll(context.Background())
 	assert.NoError(t, err, "only the opener of a handle may close it")
 }
+
+func TestOpenDB_NamesTheCancellationOfARead(
+	t *testing.T,
+) {
+	db, err := OpenDB(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = CloseDB(db) })
+
+	assert.NotNil(t, db.Callback().Query().Get("quiver:cancellation"))
+	assert.NotNil(t, db.Callback().Row().Get("quiver:cancellation"))
+}
