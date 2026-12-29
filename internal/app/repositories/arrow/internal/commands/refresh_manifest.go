@@ -19,6 +19,7 @@ type RefreshManifest struct {
 	Netbridge []netbridge.PortDef
 	Targets   map[domain.OS]domain.Target
 	Readme    string
+	Installed *domain.Resolved
 }
 
 func (c RefreshManifest) AggregateID() string {
@@ -38,6 +39,9 @@ func (c RefreshManifest) Validate(
 ) error {
 	if current == nil {
 		return fmt.Errorf("refresh manifest: %w", asynxModels.ErrValidation)
+	}
+	if c.Installed != nil && (current.Available != nil || current.Resolved != *c.Installed) {
+		return fmt.Errorf("refresh manifest: the row moved on: %w", asynxModels.ErrValidation)
 	}
 	return nil
 }

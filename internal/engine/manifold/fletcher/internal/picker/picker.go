@@ -2,6 +2,7 @@ package picker
 
 import (
 	"regexp"
+	"strings"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
@@ -59,6 +60,14 @@ type picker struct {
 	companion       *regexp.Regexp
 	separator       *regexp.Regexp
 	nonAlnum        *regexp.Regexp
+}
+
+var platformWord = regexp.MustCompile("^(?:" + linuxSource + "|" + darwinSource + "|" + windowsSource + ")$")
+
+func IsPlatformWord(
+	word string,
+) bool {
+	return platformWord.MatchString(strings.ToLower(word))
 }
 
 func New() Picker {
