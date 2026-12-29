@@ -245,7 +245,7 @@ func TestSendRetryingConflicts_StopsWaitingWhenTheContextEnds(t *testing.T) {
 	cancel()
 
 	err := runtimeinternal.SendRetryingConflicts(ctx, ax, commands.RecordPID{
-		Namespace: probeNs, ExecutionID: testExecutionID, PID: 42,
+		Namespace: probeNs, ExecutionID: testExecutionID, Process: domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 42}}},
 	})
 
 	require.ErrorIs(t, err, asynxModels.ErrPipelineFailed)
@@ -258,7 +258,7 @@ func TestSendRetryingConflicts_DoesNotRetryAWriteThatLanded(t *testing.T) {
 	closed := &dispatcherClosedRuntime{Asynx: ax, onSend: func() { landed++ }}
 
 	err := runtimeinternal.SendRetryingConflicts(t.Context(), closed, commands.RecordPID{
-		Namespace: probeNs, ExecutionID: testExecutionID, PID: 42,
+		Namespace: probeNs, ExecutionID: testExecutionID, Process: domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 42}}},
 	})
 
 	require.ErrorIs(t, err, asynxModels.ErrDispatcherClosed)
@@ -370,7 +370,7 @@ func TestSendRetryingConflicts_PlainPipelineFailureIsNotRetried(t *testing.T) {
 	ax := &pipelineFailingRuntime{Asynx: newTestRuntime(t), onSend: func() { sends++ }}
 
 	err := runtimeinternal.SendRetryingConflicts(t.Context(), ax, commands.RecordPID{
-		Namespace: probeNs, ExecutionID: testExecutionID, PID: 42,
+		Namespace: probeNs, ExecutionID: testExecutionID, Process: domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 42}}},
 	})
 
 	require.ErrorIs(t, err, asynxModels.ErrPipelineFailed)

@@ -183,7 +183,7 @@ func sendPID(
 	err := sendRetryingConflicts(ctx, axRuntime, runtimecmds.RecordPID{
 		Namespace:   domain.Namespace(ns),
 		ExecutionID: executionID,
-		PID:         pid,
+		Process:     domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: pid}}},
 	})
 	if err == nil {
 		return false

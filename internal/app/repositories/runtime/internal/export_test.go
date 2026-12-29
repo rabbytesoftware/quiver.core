@@ -45,7 +45,7 @@ func SendRecoverInterrupted(
 	from domain.ArrowState,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 ) {
-	sendRecoverInterrupted(ctx, ns, from, axRuntime)
+	sendRecoverInterrupted(ctx, ns, domainRuntime.ArrowRuntime{State: from}, axRuntime)
 }
 
 // RecoverRunning exposes recoverRunning for tests.

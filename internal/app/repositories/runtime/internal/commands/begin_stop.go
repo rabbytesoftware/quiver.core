@@ -10,6 +10,8 @@ import (
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
+const quitTitle = "Quit"
+
 type BeginStop struct {
 	Namespace   domain.Namespace
 	ExecutionID string
@@ -38,21 +40,37 @@ func (c BeginStop) Validate(current *domainRuntime.ArrowRuntime) error {
 }
 
 func (c BeginStop) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	pid := 0
-	if current != nil && current.Execution != nil {
-		pid = current.Execution.PID
+	next := carried(current)
+	next.Ref = c.Namespace
+	next.State = domain.ArrowStateStopping
+	next.Execution = &domainRuntime.Execution{
+		ID:        c.ExecutionID,
+		Method:    domain.MethodStop,
+		Steps:     initialSteps(c.stepsFor(next)),
+		Variables: c.Variables,
+		WorkDir:   c.WorkDir,
+		Stops:     next.Execution,
+		Family:    domainRuntime.Family{ProcessID: idOf(next.Process)},
 	}
-	return domainRuntime.ArrowRuntime{
-		Ref:   c.Namespace,
-		State: domain.ArrowStateStopping,
-		Execution: &domainRuntime.Execution{
-			ID:        c.ExecutionID,
-			Method:    domain.MethodStop,
-			Steps:     initialSteps(c.Steps),
-			Variables: c.Variables,
-			Family:    domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: pid}},
-			WorkDir:   c.WorkDir,
-		},
-		LastReturn: preserveLastReturn(current),
+	next.PendingDepSync = nil
+	return next
+}
+
+func (c BeginStop) stepsFor(
+	current domainRuntime.ArrowRuntime,
+) []domainStep.Step {
+	hasProgram := current.Process != nil || current.Execution != nil
+	if len(c.Steps) > 0 || !hasProgram {
+		return c.Steps
 	}
+	return []domainStep.Step{domainStep.NewSignalStep(quitTitle, domainStep.SignalKindGraceful, "", true)}
+}
+
+func idOf(
+	process *domainRuntime.Process,
+) domainRuntime.ProcessID {
+	if process == nil {
+		return domainRuntime.ProcessID{}
+	}
+	return process.ProcessID
 }

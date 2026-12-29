@@ -168,3 +168,25 @@ func TestMarkVersionOutdated_ThroughAsynx_NoAggregate_Rejected(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, isValidationErr(err))
 }
+
+func TestMarkVersionOutdated_WithARunBeside_CarriesItAndTheProcess(
+	t *testing.T,
+) {
+	row := rowWithARunBeside(domain.ArrowStateReady)
+	want := row
+	want.State = domain.ArrowStateOutdated
+
+	assert.Equal(t, want, runtimecmds.MarkVersionOutdated{Namespace: row.Ref}.EmitEvent(&row))
+}
+
+func rowWithARunBeside(
+	state domain.ArrowState,
+) domainRuntime.ArrowRuntime {
+	return domainRuntime.ArrowRuntime{
+		Ref:            testNs(),
+		State:          state,
+		SideRun:        &domainRuntime.Execution{ID: "side", Method: "backup"},
+		LastSideReturn: &domainRuntime.Return{ExecutionID: "side-before", Method: "backup"},
+		Process:        &domainRuntime.Process{Family: domainRuntime.Family{ProcessID: domainRuntime.ProcessID{PID: 4821, Birth: "1"}}},
+	}
+}

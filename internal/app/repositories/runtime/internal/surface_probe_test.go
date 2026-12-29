@@ -295,7 +295,7 @@ func TestDrainExecution_SurfaceEvent_StartsTheProbe(t *testing.T) {
 func TestDrainExecution_SurfaceEventAfterTakeover_IsDropped(t *testing.T) {
 	ns := domain.Namespace("github.com/user/chat-takeover@v1.0.0")
 	ax := newTestAsynxRuntimeForHooks(t)
-	runID, _ := seedStoppedOverRun(t, ax, ns)
+	runID, _ := seedReplacedRun(t, ax, ns)
 	var probes atomic.Int32
 	hooks := runtimeinternal.CatalogHooks{
 		SurfaceReady: func(context.Context, domain.Namespace, domainRuntime.Surface) bool {
@@ -379,7 +379,7 @@ func TestDrainExecution_SecondRunSurfaceIsReleasedAtEndWhenItsCloseWasLost(t *te
 func TestDrainExecution_SurfaceClosedAfterTakeover_ClosesNothing(t *testing.T) {
 	ns := domain.Namespace("github.com/user/chat-closed-takeover@v1.0.0")
 	ax := newTestAsynxRuntimeForHooks(t)
-	runID, _ := seedStoppedOverRun(t, ax, ns)
+	runID, _ := seedReplacedRun(t, ax, ns)
 	closed := 0
 	hooks := runtimeinternal.CatalogHooks{
 		CloseSurface: func(domain.Namespace) { closed++ },
@@ -467,4 +467,20 @@ func TestFinishExecution_InstallSurfaceIsClosedAndDroppedAtEnd(t *testing.T) {
 			assert.Nil(t, rt.Execution, "an ended install keeps no surface for the proxy to serve")
 		})
 	}
+}
+
+func seedReplacedRun(
+	t *testing.T,
+	ax asynx.Asynx[domainRuntime.ArrowRuntime],
+	ns domain.Namespace,
+) (runID, laterID string) {
+	t.Helper()
+	runID, stopID := seedStoppedOverRun(t, ax, ns)
+	_, err := ax.Send(t.Context(), commands.EndExecution{
+		Namespace: ns, ExecutionID: stopID, Outcome: domainRuntime.ExecutionOutcomeSuccess,
+	})
+	require.NoError(t, err)
+	_, err = ax.Send(t.Context(), commands.BeginExecution{Namespace: ns, ExecutionID: "later", Method: domain.MethodExecute})
+	require.NoError(t, err)
+	return runID, "later"
 }

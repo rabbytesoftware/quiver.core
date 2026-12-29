@@ -23,6 +23,9 @@ var (
 	ErrUnauthorized         = errors.New("unauthorized")
 	ErrChannelNotFound      = errors.New("channel not found")
 	ErrNoSurface            = errors.New("arrow has no open surface")
+
+	ErrMethodRunning = errors.New("another method is already running beside the arrow")
+	ErrProgramLeft   = errors.New("a program of the last run still runs")
 )
 
 // StateViolationError describes an operation rejected because the arrow was in

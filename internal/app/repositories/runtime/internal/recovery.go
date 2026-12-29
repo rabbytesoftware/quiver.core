@@ -59,7 +59,7 @@ func RecoverTransients(
 			domain.ArrowStateUpdating,
 			domain.ArrowStateStopping,
 			domain.ArrowStateDraining:
-			sendRecoverInterrupted(ctx, ns, rt.State, axRuntime)
+			sendRecoverInterrupted(ctx, ns, rt, axRuntime)
 		case domain.ArrowStateAbsent,
 			domain.ArrowStateReady,
 			domain.ArrowStateDetached,
@@ -150,7 +150,7 @@ func recoverRunning(
 	sendRecoverInterrupted(
 		ctx,
 		ns,
-		domain.ArrowStateRunning,
+		rt,
 		axRuntime,
 	)
 	if closeSurface != nil && rt.Execution != nil && rt.Execution.Surface != nil {
@@ -161,18 +161,22 @@ func recoverRunning(
 func sendRecoverInterrupted(
 	ctx context.Context,
 	ns domain.Namespace,
-	from domain.ArrowState,
+	rt domainRuntime.ArrowRuntime,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 ) {
+	executionID := ""
+	if rt.Execution != nil {
+		executionID = rt.Execution.ID
+	}
 	if _, err := axRuntime.SendWait(
 		ctx,
-		runtimecmds.RecoverInterrupted{Namespace: ns},
+		runtimecmds.RecoverInterrupted{Namespace: ns, ExecutionID: executionID},
 	); err != nil {
 		slog.WarnContext(
 			ctx,
 			"crash recovery: failed to recover",
 			"ns", ns,
-			"from", from,
+			"from", rt.State,
 			"err", err,
 		)
 
@@ -182,6 +186,6 @@ func sendRecoverInterrupted(
 		ctx,
 		"crash recovery: recovered",
 		"ns", ns,
-		"from", from,
+		"from", rt.State,
 	)
 }

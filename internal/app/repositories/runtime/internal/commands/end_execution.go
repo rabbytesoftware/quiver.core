@@ -9,6 +9,7 @@ type EndExecution struct {
 	Namespace   domain.Namespace
 	ExecutionID string
 	Outcome     domainRuntime.ExecutionOutcome
+	Left        *domainRuntime.Process
 }
 
 func (c EndExecution) AggregateID() string {
@@ -28,25 +29,26 @@ func (c EndExecution) Validate(current *domainRuntime.ArrowRuntime) error {
 }
 
 func (c EndExecution) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	exec := current.Execution
-
-	ret := domainRuntime.Return{
-		ExecutionID: exec.ID,
-		Method:      exec.Method,
-		Outcome:     c.Outcome,
-		Steps:       exec.Steps,
-		Variables:   exec.Variables,
+	run := *current.Execution
+	next := *current
+	next.State = stateAfterEnd(run.Method, c.Outcome)
+	next.Execution = nil
+	next.Process = nil
+	if c.Left != nil {
+		next = goingOn(current, *c.Left)
 	}
+	next.LastReturn = returnOf(run, c.Outcome)
+	return next
+}
 
-	newState := stateAfterEnd(exec.Method, c.Outcome)
-
-	return domainRuntime.ArrowRuntime{
-		Ref:            c.Namespace,
-		State:          newState,
-		Execution:      nil,
-		LastReturn:     &ret,
-		PendingDepSync: current.PendingDepSync,
+func goingOn(
+	current *domainRuntime.ArrowRuntime,
+	left domainRuntime.Process,
+) domainRuntime.ArrowRuntime {
+	if !left.IsIdentified() {
+		return detached(current, left)
 	}
+	return takenBack(current, left)
 }
 
 func stateAfterEnd(method string, outcome domainRuntime.ExecutionOutcome) domain.ArrowState {

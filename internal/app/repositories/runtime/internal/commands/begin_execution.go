@@ -2,6 +2,7 @@ package commands
 
 import (
 	"fmt"
+	"slices"
 
 	asynxModels "github.com/char2cs/asynx/models"
 
@@ -37,27 +38,29 @@ func (c BeginExecution) ShouldSnapshot() bool {
 }
 
 func (c BeginExecution) Validate(current *domainRuntime.ArrowRuntime) error {
-	if current == nil || current.Ref == "" {
+	if current == nil || current.Ref == "" || current.Execution != nil {
 		return fmt.Errorf("begin execution: %w", asynxModels.ErrValidation)
 	}
-	if current.Execution != nil {
+	if !c.availableFrom(current) {
 		return fmt.Errorf("begin execution: %w", asynxModels.ErrValidation)
 	}
-	if len(c.AvailableIn) == 0 {
-		if current.State != domain.ArrowStateReady && !isVersionDriftOutdated(current) {
-			return fmt.Errorf("begin execution: %w", asynxModels.ErrValidation)
-		}
+	if c.Method == domain.MethodExecute {
 		return nil
 	}
-	for _, s := range c.AvailableIn {
-		if s == current.State {
-			return nil
-		}
-		if s == domain.ArrowStateReady && isVersionDriftOutdated(current) {
-			return nil
-		}
+	return requireAlone("begin execution", current)
+}
+
+func (c BeginExecution) availableFrom(
+	current *domainRuntime.ArrowRuntime,
+) bool {
+	state := current.State
+	if isVersionDriftOutdated(current) {
+		state = domain.ArrowStateReady
 	}
-	return fmt.Errorf("begin execution: %w", asynxModels.ErrValidation)
+	if len(c.AvailableIn) == 0 {
+		return state == domain.ArrowStateReady
+	}
+	return slices.Contains(c.AvailableIn, state) || slices.Contains(c.AvailableIn, current.State)
 }
 
 // isVersionDriftOutdated reports Outdated caused only by a passive version
@@ -70,18 +73,19 @@ func isVersionDriftOutdated(current *domainRuntime.ArrowRuntime) bool {
 }
 
 func (c BeginExecution) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	return domainRuntime.ArrowRuntime{
-		Ref:   c.Namespace,
-		State: domain.ArrowStateRunning,
-		Execution: &domainRuntime.Execution{
-			ID:        c.ExecutionID,
-			Method:    c.Method,
-			Steps:     initialSteps(c.Steps),
-			Variables: c.Variables,
-			WorkDir:   c.WorkDir,
-		},
-		LastReturn: preserveLastReturn(current),
+	next := carried(current)
+	next.Ref = c.Namespace
+	next.State = domain.ArrowStateRunning
+	next.Execution = &domainRuntime.Execution{
+		ID:        c.ExecutionID,
+		Method:    c.Method,
+		Steps:     initialSteps(c.Steps),
+		Variables: c.Variables,
+		WorkDir:   c.WorkDir,
 	}
+	next.PendingDepSync = nil
+	next.Process = nil
+	return next
 }
 
 func initialSteps(steps []domainStep.Step) []domainRuntime.StepProgress {
@@ -94,11 +98,4 @@ func initialSteps(steps []domainStep.Step) []domainRuntime.StepProgress {
 		}
 	}
 	return result
-}
-
-func preserveLastReturn(current *domainRuntime.ArrowRuntime) *domainRuntime.Return {
-	if current == nil {
-		return nil
-	}
-	return current.LastReturn
 }
