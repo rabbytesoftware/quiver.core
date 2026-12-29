@@ -8,7 +8,6 @@ import (
 	asynxModels "github.com/char2cs/asynx/models"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
@@ -16,68 +15,55 @@ func RegisterReactions(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	hooks CatalogHooks,
 	w wizardPkg.Wizard,
-	tryAddDrain func(method string) (func(), bool),
 ) error {
 	if _, err := axRuntime.Subscribe(asynx.Topic("runtime.begun.*"), func(
 		ctx context.Context,
 		evt asynxModels.Event[domainRuntime.ArrowRuntime],
 	) {
-		onBegun(ctx, evt, hooks, axRuntime, w, tryAddDrain)
+		onBegun(ctx, evt.Aggregate, hooks, axRuntime, w)
 	}); err != nil {
 		return fmt.Errorf("runtime: runtime.begun subscription: %w", err)
 	}
-
 	return nil
 }
 
 func onBegun(
 	ctx context.Context,
-	evt asynxModels.Event[domainRuntime.ArrowRuntime],
+	rt domainRuntime.ArrowRuntime,
 	hooks CatalogHooks,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	w wizardPkg.Wizard,
-	tryAddDrain func(method string) (func(), bool),
 ) {
-	rt := evt.Aggregate
-	if rt.Execution == nil {
+	if rt.Execution == nil || w == nil {
 		return
 	}
-	if w == nil {
-		return
-	}
-
+	ctx = context.WithoutCancel(ctx)
+	run := *rt.Execution
 	request := wizardPkg.RunRequest{
 		Namespace: rt.Ref,
-		Method:    rt.Execution.Method,
-		Steps:     stepsFromProgress(rt.Execution.Steps),
-		Variables: rt.Execution.Variables,
-		WorkDir:   rt.Execution.WorkDir,
-		PID:       rt.Execution.PID,
+		Method:    run.Method,
+		Steps:     run.PlannedSteps(),
+		Variables: run.Variables,
+		WorkDir:   run.WorkDir,
+		PID:       run.PID,
 	}
-	exec := w.Start(context.WithoutCancel(ctx), request)
+	exec := w.Start(ctx, request)
 
-	done, ok := tryAddDrain(rt.Execution.Method)
-	if !ok {
-		return
+	drainRun := func(ctx context.Context) {
+		superviseExecution(ctx, exec, request, run.ID, hooks, w, axRuntime)
 	}
-	go func() {
-		defer done()
-		superviseExecution(
-			context.WithoutCancel(ctx),
-			exec,
-			request,
-			rt.Execution.ID,
-			hooks,
-			w,
-			axRuntime,
-		)
-	}()
+	if wizardPkg.IsOneShotMethod(run.Method) {
+		drainRun = toItsEnd(drainRun)
+	}
+	hooks.Drains.Go(ctx, drainRun)
 }
 
-func stepsFromProgress(steps []domainRuntime.StepProgress) []domainStep.Step {
-	result := make([]domainStep.Step, len(steps))
-	for i, sp := range steps {
-		result[i] = sp.Step
-	}
-	return result
+func toItsEnd(
+	run func(
+		ctx context.Context,
+	),
+) func(
+	ctx context.Context,
+) {
+	return func(ctx context.Context) { run(context.WithoutCancel(ctx)) }
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -42,4 +43,5 @@ type CatalogHooks struct {
 	// CloseSurface releases what a finished execution's surface held (its
 	// socket file).
 	CloseSurface func(ns domain.Namespace)
+	Drains       shutdown.Group
 }

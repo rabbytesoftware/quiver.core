@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 
 	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
@@ -63,7 +62,7 @@ type Runtime interface {
 		ctx context.Context,
 	)
 	// Shutdown stops the wizard, waits for the one-shot-method drain goroutines
-	// to finish (see waitDrains), then drains the runtime aggregate. It does not
+	// to finish, then drains the runtime aggregate. It does not
 	// wait for the drain goroutine of an _execute or custom-method execution —
 	// those are supervised processes meant to outlive the daemon's own shutdown,
 	// so waiting for them here would defeat that. Every phase runs even when an
@@ -179,9 +178,7 @@ type runtimeRepository struct {
 	listRuntimeAggregates ListRuntimeAggregatesFn
 	closeSurface          func(ns domain.Namespace)
 	netbridge             netbridge.Netbridge
-	drainWg               sync.WaitGroup // tracks only one-shot-method drains; see waitDrains
-	drainMu               sync.Mutex
-	drainClosed           bool
+	drains                shutdown.Group
 }
 
 func New(
@@ -204,6 +201,7 @@ func New(
 	planned := plannedAssembler{assembler.New(assembler.GetArrowFn(getArrow), assembler.GetArrowFn(getDepArrow), axRuntime, v, nb, surfaces, os), getArrow, os}
 	repo := &runtimeRepository{
 		Hooks:                 runtimeinternal.NewHooks(axRuntime),
+		drains:                shutdown.NewGroup(),
 		axRuntime:             axRuntime,
 		wizard:                w,
 		netbridge:             nb,
@@ -224,10 +222,11 @@ func New(
 		ReconcileVersionBadge: repo.reconcileBadge,
 		RefreshManifest:       refreshManifest,
 		Reassemble:            repo.Reassemble,
+		Drains:                repo.drains,
 	}
 
 	if err := runtimeinternal.RegisterReactions(
-		axRuntime, withSurface(hooks, surfaces), w, repo.tryAddDrain,
+		axRuntime, withSurface(hooks, surfaces), w,
 	); err != nil {
 		return nil, fmt.Errorf("runtime: register reactions: %w", err)
 	}
@@ -299,33 +298,10 @@ func (s *runtimeRepository) Start(ctx context.Context) {
 	runtimeinternal.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, s.axRuntime, s.wizard, opts...)
 }
 
-// tryAddDrain registers one drain goroutine, if Shutdown should wait for it.
-// Returns (nil, false) if Shutdown has already closed the gate — the caller
-// must not start the goroutine. Otherwise it returns (done, true): done must
-// be called when the goroutine exits, but is only wired into s.drainWg for a
-// one-shot method (_install, _uninstall, _update, _stop). A drain for
-// _execute or a custom method — a supervised process that survives the
-// daemon's own shutdown, per wizard.Shutdown's own contract — gets a no-op
-// done instead, so waitDrains never waits on a goroutine that only returns
-// once that survivor's Events() channel closes, which during shutdown it
-// correctly never does.
-func (s *runtimeRepository) tryAddDrain(method string) (func(), bool) {
-	s.drainMu.Lock()
-	defer s.drainMu.Unlock()
-	if s.drainClosed {
-		return nil, false
-	}
-	if !wizardPkg.IsOneShotMethod(method) {
-		return func() {}, true
-	}
-	s.drainWg.Add(1)
-	return s.drainWg.Done, true
-}
-
 func (s *runtimeRepository) Shutdown(ctx context.Context) error {
 	return shutdown.Split(ctx, "runtime shutdown", []shutdown.Phase{
 		{Name: "wizard", Run: s.shutdownWizard},
-		{Name: "drain", Run: s.waitDrains},
+		{Name: "drain", Run: s.drains.Stop},
 		{Name: "aggregate", Run: s.axRuntime.Shutdown},
 	})
 }
@@ -335,42 +311,6 @@ func (s *runtimeRepository) shutdownWizard(ctx context.Context) error {
 		return nil
 	}
 	return s.wizard.Shutdown(ctx)
-}
-
-// waitDrains closes the drain gate, then waits only for the one-shot-method
-// drain goroutines already past it (_install, _uninstall, _update, _stop) —
-// bounded by ctx, which carries this phase's own share of the shutdown budget
-// rather than whatever the wizard left behind. It does not wait for the drain
-// goroutine of an _execute or custom-method execution: that goroutine only
-// returns once its Execution's Events() channel closes, which happens when
-// wizard.Shutdown lets that execution finish — and per wizard.Shutdown's own
-// contract, a supervised process like this is deliberately left running, not
-// finished, so waiting for it here would just re-introduce the same bug one
-// layer up.
-//
-// The bound on the drains it does wait for is still not optional. A one-shot
-// execution's drain goroutine is only guaranteed to finish once wizard.Shutdown
-// itself returns, and wizard.Shutdown can report a timeout for that same
-// execution — leaving its drainExecution partner still ranging and still
-// counted here. An unbounded Wait would therefore hang the whole shutdown
-// sequence in exactly the case the caller gave us a deadline for.
-func (s *runtimeRepository) waitDrains(ctx context.Context) error {
-	s.drainMu.Lock()
-	s.drainClosed = true
-	s.drainMu.Unlock()
-
-	done := make(chan struct{})
-	go func() {
-		s.drainWg.Wait()
-		close(done)
-	}()
-
-	select {
-	case <-done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
 }
 
 func (s *runtimeRepository) GetState(

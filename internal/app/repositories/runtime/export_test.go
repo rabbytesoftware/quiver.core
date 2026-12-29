@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 
 	"github.com/char2cs/asynx"
@@ -38,6 +39,7 @@ func NewTestable(
 ) (Runtime, error) {
 	repo := &runtimeRepository{
 		Hooks:                 runtimeinternal.NewHooks(axRuntime),
+		drains:                shutdown.NewGroup(),
 		axRuntime:             axRuntime,
 		wizard:                w,
 		hasDependents:         hasDependents,
@@ -50,6 +52,7 @@ func NewTestable(
 		MarkInstalled:   markInstalled,
 		MarkUninstalled: markUninstalled,
 		MarkLastUsed:    markLastUsed,
+		Drains:          repo.drains,
 	}
 	if len(reconcileVersionBadge) > 0 {
 		hooks.ReconcileVersionBadge = reconcileVersionBadge[0]
@@ -57,7 +60,7 @@ func NewTestable(
 	}
 
 	if err := runtimeinternal.RegisterReactions(
-		axRuntime, hooks, w, repo.tryAddDrain,
+		axRuntime, hooks, w,
 	); err != nil {
 		return nil, fmt.Errorf("runtime: register reactions: %w", err)
 	}
