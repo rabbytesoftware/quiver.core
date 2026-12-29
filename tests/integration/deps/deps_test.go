@@ -5,12 +5,14 @@ package deps_test
 import (
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/suite"
 
+	dto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/tests/kit"
 )
@@ -31,9 +33,9 @@ func (s *DepsSuite) TestDeps_TransitiveInstall() {
 	s.Equal(http.StatusAccepted, tc.Install(kit.NSFor("quiver-test/composed-c", "v1"), nil))
 
 	env.WaitForState(s.T(), kit.NSFor("quiver-test/tool-a", "v1"), domain.ArrowStateReady, 120*time.Second)
-	// service-b is a long-running service; it transitions to running, not ready
-	env.WaitForState(s.T(), kit.NSFor("quiver-test/service-b", "v1"), domain.ArrowStateRunning, 120*time.Second)
+	env.WaitForState(s.T(), kit.NSFor("quiver-test/service-b", "v1"), domain.ArrowStateReady, 120*time.Second)
 	env.WaitForState(s.T(), kit.NSFor("quiver-test/composed-c", "v1"), domain.ArrowStateReady, 120*time.Second)
+	s.NotContains(env.StateHistory(kit.NSFor("quiver-test/service-b", "v1")), string(domain.ArrowStateRunning))
 }
 
 func (s *DepsSuite) TestDeps_DiamondDeduplication() {
@@ -95,11 +97,8 @@ func (s *DepsSuite) TestDeps_RemoveAfterDependentsGone() {
 	s.Equal(http.StatusCreated, tc.Add(kit.NSFor("quiver-test/composed-c", "v1")))
 	s.Equal(http.StatusAccepted, tc.Install(kit.NSFor("quiver-test/composed-c", "v1"), nil))
 	env.WaitForState(s.T(), kit.NSFor("quiver-test/tool-a", "v1"), domain.ArrowStateReady, 120*time.Second)
-	env.WaitForState(s.T(), kit.NSFor("quiver-test/service-b", "v1"), domain.ArrowStateRunning, 120*time.Second)
-	env.WaitForState(s.T(), kit.NSFor("quiver-test/composed-c", "v1"), domain.ArrowStateReady, 120*time.Second)
-
-	s.Equal(http.StatusAccepted, tc.Stop(kit.NSFor("quiver-test/service-b", "v1")))
 	env.WaitForState(s.T(), kit.NSFor("quiver-test/service-b", "v1"), domain.ArrowStateReady, 120*time.Second)
+	env.WaitForState(s.T(), kit.NSFor("quiver-test/composed-c", "v1"), domain.ArrowStateReady, 120*time.Second)
 
 	s.Equal(http.StatusAccepted, tc.Uninstall(kit.NSFor("quiver-test/composed-c", "v1"), nil))
 	env.WaitForState(s.T(), kit.NSFor("quiver-test/composed-c", "v1"), domain.ArrowStateAbsent, 120*time.Second)
@@ -124,7 +123,7 @@ func (s *DepsSuite) TestDeps_OrphanCleanup() {
 	s.Equal(http.StatusCreated, tc.Add(kit.NSFor("quiver-test/composed-c", "v1")))
 	s.Equal(http.StatusAccepted, tc.Install(kit.NSFor("quiver-test/composed-c", "v1"), nil))
 	env.WaitForState(s.T(), kit.NSFor("quiver-test/tool-a", "v1"), domain.ArrowStateReady, 120*time.Second)
-	env.WaitForState(s.T(), kit.NSFor("quiver-test/service-b", "v1"), domain.ArrowStateRunning, 120*time.Second)
+	env.WaitForState(s.T(), kit.NSFor("quiver-test/service-b", "v1"), domain.ArrowStateReady, 120*time.Second)
 	env.WaitForState(s.T(), kit.NSFor("quiver-test/composed-c", "v1"), domain.ArrowStateReady, 120*time.Second)
 
 	s.Equal(http.StatusAccepted, tc.Uninstall(kit.NSFor("quiver-test/composed-c", "v1"), nil))
@@ -148,22 +147,95 @@ func (s *DepsSuite) TestDeps_ExportsInjectedToConsumer() {
 	env.WaitForState(s.T(), kit.NSFor("quiver-test/tool-consumer", "v1"), domain.ArrowStateReady, 120*time.Second)
 }
 
-func (s *DepsSuite) TestStop_CascadesOrphanedService() {
+const serviceWait = 120 * time.Second
+
+func (s *DepsSuite) installedConsumer(
+	env *kit.Env,
+	tc *kit.TypedClient,
+	key string,
+) string {
+	s.Repos.Set(key, kit.BuildUpgradeRepo(s.T(), kit.ReadFixture(s.T(), "composed-c/arrow.yaml")))
+	s.T().Cleanup(func() { s.Repos.Delete(key) })
+	ns := kit.NSFor(key, "v1")
+	s.Equal(http.StatusCreated, tc.Add(ns))
+	s.Equal(http.StatusAccepted, tc.Install(ns, nil))
+	env.WaitForState(s.T(), ns, domain.ArrowStateReady, serviceWait)
+	return ns
+}
+
+func (s *DepsSuite) run(
+	tc *kit.TypedClient,
+	ns string,
+) int {
+	s.Equal(http.StatusAccepted, tc.Execute(ns, domain.MethodExecute, nil))
+	return s.hasItsProgram(tc, ns)
+}
+
+func (s *DepsSuite) hasItsProgram(
+	tc *kit.TypedClient,
+	ns string,
+) int {
+	detail := kit.WaitForDetail(s.T(), tc, ns, "it has its program", serviceWait, func(
+		d dto.ArrowDetailDTO,
+		_ int,
+	) bool {
+		return d.ActiveRun != nil && d.ActiveRun.Method == domain.MethodExecute && d.ActiveRun.PID > 0
+	})
+	return detail.ActiveRun.PID
+}
+
+func (s *DepsSuite) TestRun_StartsItsServiceEachTime_AndAStopEndsIt() {
 	env := s.NewEnv()
 	tc := env.TypedClient(s.T())
+	service := kit.NSFor("quiver-test/service-b", "v1")
+	consumer := s.installedConsumer(env, tc, "quiver-test/consumer-again")
 
-	s.Equal(http.StatusCreated, tc.Add(kit.NSFor("quiver-test/composed-c", "v1")))
-	s.Equal(http.StatusAccepted, tc.Install(kit.NSFor("quiver-test/composed-c", "v1"), nil))
-	env.WaitForState(s.T(), kit.NSFor("quiver-test/tool-a", "v1"), domain.ArrowStateReady, 120*time.Second)
-	env.WaitForState(s.T(), kit.NSFor("quiver-test/service-b", "v1"), domain.ArrowStateRunning, 120*time.Second)
-	env.WaitForState(s.T(), kit.NSFor("quiver-test/composed-c", "v1"), domain.ArrowStateReady, 120*time.Second)
+	for range 2 {
+		s.run(tc, consumer)
+		s.hasItsProgram(tc, service)
+		env.WaitForState(s.T(), service, domain.ArrowStateRunning, serviceWait)
+		s.Equal(http.StatusAccepted, tc.Stop(consumer))
+		env.WaitForState(s.T(), consumer, domain.ArrowStateReady, serviceWait)
+		env.WaitForState(s.T(), service, domain.ArrowStateReady, serviceWait)
+	}
+}
 
-	s.Equal(http.StatusAccepted, tc.Execute(kit.NSFor("quiver-test/composed-c", "v1"), domain.MethodExecute, nil))
-	env.WaitForState(s.T(), kit.NSFor("quiver-test/composed-c", "v1"), domain.ArrowStateRunning, 120*time.Second)
+func (s *DepsSuite) TestRun_EndsByItself_StopsItsService() {
+	env := s.NewEnv()
+	tc := env.TypedClient(s.T())
+	service := kit.NSFor("quiver-test/service-b", "v1")
+	consumer := s.installedConsumer(env, tc, "quiver-test/consumer-ends")
 
-	s.Equal(http.StatusAccepted, tc.Stop(kit.NSFor("quiver-test/composed-c", "v1")))
-	env.WaitForState(s.T(), kit.NSFor("quiver-test/composed-c", "v1"), domain.ArrowStateReady, 120*time.Second)
-	env.WaitForState(s.T(), kit.NSFor("quiver-test/service-b", "v1"), domain.ArrowStateReady, 120*time.Second)
+	pid := s.run(tc, consumer)
+	s.hasItsProgram(tc, service)
+	env.WaitForState(s.T(), service, domain.ArrowStateRunning, serviceWait)
+	env.KillDetachedProcess(s.T(), pid)
+
+	env.WaitForState(s.T(), consumer, domain.ArrowStateReady, serviceWait)
+	env.WaitForState(s.T(), service, domain.ArrowStateReady, serviceWait)
+}
+
+func (s *DepsSuite) TestStop_ASharedServiceGoesOnUntilTheLastRunEnds() {
+	env := s.NewEnv()
+	tc := env.TypedClient(s.T())
+	service := kit.NSFor("quiver-test/service-b", "v1")
+	first := s.installedConsumer(env, tc, "quiver-test/consumer-first")
+	second := s.installedConsumer(env, tc, "quiver-test/consumer-second")
+	s.run(tc, first)
+	s.run(tc, second)
+	s.hasItsProgram(tc, service)
+	env.WaitForState(s.T(), service, domain.ArrowStateRunning, serviceWait)
+
+	s.Equal(http.StatusAccepted, tc.Stop(first))
+	env.WaitForState(s.T(), first, domain.ArrowStateReady, serviceWait)
+	s.Equal(http.StatusAccepted, tc.Stop(second))
+	env.WaitForState(s.T(), second, domain.ArrowStateReady, serviceWait)
+	env.WaitForState(s.T(), service, domain.ArrowStateReady, serviceWait)
+
+	states := slices.DeleteFunc(env.StateHistory(service), func(state string) bool {
+		return state != string(domain.ArrowStateStopping)
+	})
+	s.Len(slices.Compact(states), 1)
 }
 
 // TestDeps_ThreeNodeCycle: A→B→C→A must be rejected (409 Conflict).

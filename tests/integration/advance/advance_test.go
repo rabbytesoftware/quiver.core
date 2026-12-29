@@ -548,7 +548,8 @@ func (s *AdvanceSuite) TestAdvance_GainedDependency_SyncedBeforeUpdateSteps() {
 
 	s.update(tc, ns)
 	advanced := s.waitAdvanced(tc, ns, v2)
-	env.WaitForState(s.T(), depNS, domain.ArrowStateRunning, wait)
+	env.WaitForState(s.T(), depNS, domain.ArrowStateReady, wait)
+	s.NotContains(env.StateHistory(depNS), string(domain.ArrowStateRunning))
 
 	s.Equal("v2", advanced.ResolvedRef)
 	s.Require().NotNil(advanced.LastReturn)

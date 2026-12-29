@@ -1,0 +1,370 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+)
+
+const (
+	app      = domain.Namespace("test/app@v1")
+	other    = domain.Namespace("test/other@v1")
+	tool     = domain.Namespace("test/tool@v1")
+	database = domain.Namespace("test/database@v1")
+	cache    = domain.Namespace("test/cache@v1")
+)
+
+const (
+	absent   = domain.ArrowStateAbsent
+	ready    = domain.ArrowStateReady
+	running  = domain.ArrowStateRunning
+	stopping = domain.ArrowStateStopping
+	detached = domain.ArrowStateDetached
+)
+
+var errBroken = errors.New("broken")
+
+type states map[domain.Namespace]domain.ArrowState
+
+type fakeQuiver struct {
+	states     states
+	plan       models.Plan
+	planErr    error
+	dependents map[domain.Namespace][]domain.Namespace
+	needErr    error
+	refusals   map[domain.Namespace]error
+	stopEndsAs domain.ArrowState
+	begun      []domain.Namespace
+	stopped    []domain.Namespace
+}
+
+func newFakeQuiver(
+	of states,
+) *fakeQuiver {
+	return &fakeQuiver{
+		states: of,
+		plan: models.Plan{
+			{Namespace: tool, Type: domain.ToolDep},
+			{Namespace: database, Type: domain.ServiceDep},
+			{Namespace: cache, Type: domain.ServiceDep},
+		},
+		dependents: map[domain.Namespace][]domain.Namespace{database: {app, other}, cache: {app}},
+	}
+}
+
+func (*fakeQuiver) ResolveCatalogued(
+	_ context.Context,
+	ns domain.Namespace,
+) (domain.Namespace, error) {
+	return ns, nil
+}
+
+func (q *fakeQuiver) Resolve(
+	_ context.Context,
+	_ domain.Namespace,
+) (models.Plan, error) {
+	return q.plan, q.planErr
+}
+
+func (q *fakeQuiver) GetDependents(
+	_ context.Context,
+	ns domain.Namespace,
+) ([]domain.Namespace, error) {
+	return q.dependents[ns], q.needErr
+}
+
+func (q *fakeQuiver) GetState(
+	_ context.Context,
+	ns domain.Namespace,
+) (domain.ArrowState, error) {
+	state := q.states[ns]
+	if state == stopping && q.stopEndsAs != "" {
+		q.states[ns] = q.stopEndsAs
+	}
+	return state, nil
+}
+
+func (q *fakeQuiver) BeginExecution(
+	_ context.Context,
+	ns domain.Namespace,
+	_ string,
+	_ map[string]string,
+) error {
+	if err := q.refusals[ns]; err != nil {
+		return err
+	}
+	if q.states[ns] != ready {
+		return apperrors.NewStateViolation("run", string(q.states[ns]))
+	}
+	q.states[ns] = running
+	q.begun = append(q.begun, ns)
+	return nil
+}
+
+func (q *fakeQuiver) BeginStop(
+	_ context.Context,
+	ns domain.Namespace,
+) error {
+	q.states[ns] = stopping
+	q.stopped = append(q.stopped, ns)
+	return nil
+}
+
+func (q *fakeQuiver) ListenEnded(
+	_ context.Context,
+	ns domain.Namespace,
+) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+	ended := make(chan domainRuntime.ArrowRuntime, 1)
+	if q.states[ns] == stopping && q.stopEndsAs != "" {
+		ended <- domainRuntime.ArrowRuntime{Ref: ns, State: q.stopEndsAs}
+	}
+	return ended, func() {}, nil
+}
+
+func (q *fakeQuiver) run(
+	ctx context.Context,
+) error {
+	return Run(ctx, q, q, q, app, nil)
+}
+
+func TestRun_StartsTheServicesThatDontRunYet(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name      string
+		database  domain.ArrowState
+		wantBegun []domain.Namespace
+	}{
+		{name: "none runs", database: ready, wantBegun: []domain.Namespace{database, cache, app}},
+		{name: "one runs already", database: running, wantBegun: []domain.Namespace{cache, app}},
+		{name: "one runs detached", database: detached, wantBegun: []domain.Namespace{cache, app}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			q := newFakeQuiver(states{app: ready, database: tc.database, cache: ready})
+
+			require.NoError(t, q.run(context.Background()))
+
+			assert.Equal(t, tc.wantBegun, q.begun)
+			assert.Empty(t, q.stopped)
+		})
+	}
+}
+
+func TestRun_AServiceThatIsStopping_IsWaitedFor(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name       string
+		stopEndsAs domain.ArrowState
+		wantBegun  []domain.Namespace
+	}{
+		{name: "and started again", stopEndsAs: ready, wantBegun: []domain.Namespace{database, cache, app}},
+		{name: "and left alone when its stop failed", stopEndsAs: running, wantBegun: []domain.Namespace{cache, app}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			q := newFakeQuiver(states{app: ready, database: stopping, cache: ready})
+			q.stopEndsAs = tc.stopEndsAs
+
+			require.NoError(t, q.run(context.Background()))
+
+			assert.Equal(t, tc.wantBegun, q.begun)
+		})
+	}
+}
+
+func TestRun_TheCallerGivesUpWaiting_StartsNothing(
+	t *testing.T,
+) {
+	q := newFakeQuiver(states{app: ready, database: stopping, cache: ready})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	require.ErrorIs(t, q.run(ctx), context.Canceled)
+	assert.Empty(t, q.begun)
+}
+
+func TestRun_SomethingCannotStart_StopsWhatItStarted(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name        string
+		of          states
+		refusals    map[domain.Namespace]error
+		want        error
+		wantNamed   domain.Namespace
+		wantStopped []domain.Namespace
+	}{
+		{
+			name:        "a service isn't installed",
+			of:          states{app: ready, database: ready, cache: absent},
+			want:        apperrors.ErrStateViolation,
+			wantNamed:   cache,
+			wantStopped: []domain.Namespace{database},
+		},
+		{
+			name:        "a service can't be started",
+			of:          states{app: ready, database: ready, cache: ready},
+			refusals:    map[domain.Namespace]error{cache: errBroken},
+			want:        errBroken,
+			wantNamed:   cache,
+			wantStopped: []domain.Namespace{database},
+		},
+		{
+			name:        "the arrow itself can't",
+			of:          states{app: ready, database: ready, cache: ready},
+			refusals:    map[domain.Namespace]error{app: errBroken},
+			want:        errBroken,
+			wantStopped: []domain.Namespace{database, cache},
+		},
+		{
+			name:      "what ran before goes on",
+			of:        states{app: ready, database: running, cache: absent},
+			want:      apperrors.ErrStateViolation,
+			wantNamed: cache,
+		},
+		{
+			name:      "what another arrow needs by now goes on",
+			of:        states{app: ready, database: ready, cache: absent, other: running},
+			want:      apperrors.ErrStateViolation,
+			wantNamed: cache,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			q := newFakeQuiver(tc.of)
+			q.refusals = tc.refusals
+
+			err := q.run(context.Background())
+
+			require.ErrorIs(t, err, tc.want)
+			assert.NotContains(t, q.begun, app)
+			assert.Equal(t, tc.wantStopped, q.stopped)
+			_, sentence, detail := apperrors.Describe(err)
+			if tc.wantNamed == "" {
+				assert.Nil(t, detail)
+				return
+			}
+			assert.Equal(t, map[string]any{"namespaces": []string{tc.wantNamed.String()}}, detail)
+			assert.NotEmpty(t, sentence)
+		})
+	}
+}
+
+func TestRun_AnArrowThatCannotRun_TouchesNoService(
+	t *testing.T,
+) {
+	for _, state := range []domain.ArrowState{absent, running, stopping} {
+		q := newFakeQuiver(states{app: state, database: ready, cache: ready})
+
+		require.ErrorIs(t, q.run(context.Background()), apperrors.ErrStateViolation)
+
+		assert.Empty(t, q.begun)
+	}
+}
+
+func TestRun_ItsServicesCannotBeTold_StartsNothing(
+	t *testing.T,
+) {
+	q := newFakeQuiver(states{app: ready, database: ready, cache: ready})
+	q.planErr = errBroken
+
+	require.ErrorIs(t, q.run(context.Background()), errBroken)
+	assert.Empty(t, q.begun)
+}
+
+func endOf(
+	method string,
+	state domain.ArrowState,
+) domainRuntime.ArrowRuntime {
+	return domainRuntime.ArrowRuntime{Ref: app, State: state, LastReturn: &domainRuntime.Return{Method: method}}
+}
+
+func TestStopUnneeded_WhichEndsCount(
+	t *testing.T,
+) {
+	both := []domain.Namespace{database, cache}
+	testCases := []struct {
+		name  string
+		ended domainRuntime.ArrowRuntime
+		want  []domain.Namespace
+	}{
+		{name: "a stop", ended: endOf(domain.MethodStop, ready), want: both},
+		{name: "the run ended by itself", ended: endOf(domain.MethodExecute, ready), want: both},
+		{name: "a stop that failed", ended: endOf(domain.MethodStop, running)},
+		{name: "a custom method", ended: endOf("backup", ready)},
+		{name: "an install", ended: endOf(domain.MethodInstall, ready)},
+		{name: "nothing returned", ended: domainRuntime.ArrowRuntime{Ref: app, State: ready}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			q := newFakeQuiver(states{app: tc.ended.State, database: running, cache: running, other: ready})
+
+			StopUnneeded(context.Background(), q, q, q, tc.ended)
+
+			assert.Equal(t, tc.want, q.stopped)
+		})
+	}
+}
+
+func TestStopUnneeded_WhoStillNeedsAService(
+	t *testing.T,
+) {
+	throughATool := map[domain.Namespace][]domain.Namespace{database: {app, tool}, tool: {app, other, database}}
+	testCases := []struct {
+		name       string
+		of         states
+		dependents map[domain.Namespace][]domain.Namespace
+		needErr    error
+		wantStops  bool
+	}{
+		{name: "nobody", of: states{}, wantStops: true},
+		{name: "an arrow that is only installed doesn't", of: states{other: ready}, wantStops: true},
+		{name: "a running arrow does", of: states{other: running}},
+		{name: "a detached arrow does", of: states{other: detached}},
+		{name: "an arrow that is still stopping does", of: states{other: stopping}},
+		{name: "the arrow itself, started again", of: states{app: running}},
+		{name: "a running arrow behind a tool does", of: states{other: running}, dependents: throughATool},
+		{name: "an installed arrow behind a tool doesn't", of: states{other: ready}, dependents: throughATool, wantStops: true},
+		{name: "it can't be told", of: states{}, needErr: errBroken},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			q := newFakeQuiver(tc.of)
+			q.states[database] = running
+			q.needErr = tc.needErr
+			if tc.dependents != nil {
+				q.dependents = tc.dependents
+			}
+
+			StopUnneeded(context.Background(), q, q, q, endOf(domain.MethodStop, ready))
+
+			assert.Equal(t, tc.wantStops, len(q.stopped) == 1)
+		})
+	}
+}
+
+func TestStopUnneeded_ThePlanCannotBeTold_StopsNothing(
+	t *testing.T,
+) {
+	q := newFakeQuiver(states{database: running})
+	q.planErr = errBroken
+
+	StopUnneeded(context.Background(), q, q, q, endOf(domain.MethodStop, ready))
+
+	assert.Empty(t, q.stopped)
+}
