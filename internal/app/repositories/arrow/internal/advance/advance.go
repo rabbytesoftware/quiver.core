@@ -124,10 +124,6 @@ func New(
 	}
 }
 
-// Advance fetches the manifest at target's commit, replaces the cached one —
-// the cache is keyed by the row's identity, which a rolling selector keeps
-// across commits — and moves the row to target. A git-only advance has no
-// asset checksum, so its fingerprint is the commit.
 func (a *advancer) Advance(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -137,12 +133,9 @@ func (a *advancer) Advance(
 		return fmt.Errorf("advance %s: target has no commit: %w", ns, apperrors.ErrInvalidNamespace)
 	}
 
-	exists, err := a.axArrow.Exists(ctx, ns.String())
+	current, err := a.axArrow.Get(ctx, ns.String())
 	if err != nil {
-		return fmt.Errorf("advance %s: %w", ns, err)
-	}
-	if !exists {
-		return fmt.Errorf("advance %s: %w", ns, apperrors.ErrNotFound)
+		return fmt.Errorf("advance %s: %w", ns, apperrors.FromRead(err))
 	}
 
 	m, raw, filename, err := a.manifestAt(ctx, ns, target, true)
@@ -156,7 +149,10 @@ func (a *advancer) Advance(
 
 	command := advanceTo(ns, m, domain.Resolved{Ref: target.Ref, Commit: target.Commit, Fingerprint: target.Commit})
 	command.KeepNewerAvailable = true
-	return a.sendAdvance(ctx, command)
+	if !current.InstalledAt.IsZero() {
+		command.Usage = UsageOf(ctx, a.vault, ns)
+	}
+	return mapSendErr("advance", ns, a.sendRetryingConflicts(ctx, command))
 }
 
 // Adopt parses manifest locally and records it, with resolved, as what ns
@@ -239,10 +235,6 @@ func (a *advancer) adoptNew(
 	return mapCreateErr("adopt", ns, a.create(ctx, ns, arrow))
 }
 
-// adoptOnto writes m and resolved onto the existing row current, replacing
-// the cache first, or writes nothing when the row already holds both. A
-// resolved with no commit naming the row's own ref is no advance: the row
-// keeps the commit it learned.
 func (a *advancer) adoptOnto(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -263,8 +255,8 @@ func (a *advancer) adoptOnto(
 	}
 	if advance {
 		command := advanceTo(ns, m, resolved)
-		command.InstalledAt = time.Now().UTC()
-		return a.sendAdvance(ctx, command)
+		command.InstalledAt, command.Usage = time.Now().UTC(), UsageOf(ctx, a.vault, ns)
+		return mapSendErr("advance", ns, a.sendRetryingConflicts(ctx, command))
 	}
 	err := a.sendRetryingConflicts(ctx, arrowcmds.RefreshManifest{
 		Namespace: ns,
@@ -332,14 +324,6 @@ func advanceTo(
 		Readme:    m.Readme,
 		Resolved:  resolved,
 	}
-}
-
-func (a *advancer) sendAdvance(
-	ctx context.Context,
-	command arrowcmds.AdvanceArrow,
-) error {
-	command.Usage = UsageOf(ctx, a.vault, command.Namespace)
-	return mapSendErr("advance", command.Namespace, a.sendRetryingConflicts(ctx, command))
 }
 
 // sendRetryingConflicts resends a write whose event depends only on the row

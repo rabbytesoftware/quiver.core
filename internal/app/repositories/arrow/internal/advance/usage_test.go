@@ -46,3 +46,15 @@ func TestAdvance_AnUpdateSavesWhatTheFolderTakes(
 		})
 	}
 }
+
+func TestAdvance_ARowNothingIsInstalledFromIsNotCounted(
+	t *testing.T,
+) {
+	ax, ns, folders := newTestAsynxArrow(t), stableNs(), &mocks.Vault{}
+	seedSelectorRow(t, ax, ns, domain.SelectorChannel, domain.Resolved{Ref: "v1", Commit: "c1"})
+	cat := newTestable(&arrowStoreMocks.MockCQRS{}, ax, folders, targetManifold())
+
+	require.NoError(t, cat.Advance(t.Context(), ns, domain.Available{Ref: "v2", Commit: "c2"}))
+
+	assert.Zero(t, folders.UsageCalls)
+}

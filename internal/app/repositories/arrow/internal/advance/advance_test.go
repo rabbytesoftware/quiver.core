@@ -107,15 +107,15 @@ func TestAdvance_AsynxFailures_AreMapped(t *testing.T) {
 		wantErrIs error
 	}{
 		{
-			name: "existence check fails",
+			name: "the row cannot be read",
 			ax: &arrowMocks.AsynxArrow{
-				ExistsFn: func(_ context.Context, _ string) (bool, error) { return false, errors.New("db down") },
+				GetFn: func(_ context.Context, _ string) (domain.Arrow, error) { return domain.Arrow{}, errors.New("db down") },
 			},
 		},
 		{
 			name: "the advance is rejected",
 			ax: &arrowMocks.AsynxArrow{
-				ExistsFn: func(_ context.Context, _ string) (bool, error) { return true, nil },
+				GetFn: func(_ context.Context, _ string) (domain.Arrow, error) { return domain.Arrow{}, nil },
 				SendWaitFn: func(_ context.Context, _ asynxModels.Command[domain.Arrow]) (asynxModels.Event[domain.Arrow], error) {
 					return asynxModels.Event[domain.Arrow]{}, fmt.Errorf("pipeline: %w", asynxModels.ErrValidation)
 				},
@@ -125,7 +125,7 @@ func TestAdvance_AsynxFailures_AreMapped(t *testing.T) {
 		{
 			name: "the advance fails to send",
 			ax: &arrowMocks.AsynxArrow{
-				ExistsFn: func(_ context.Context, _ string) (bool, error) { return true, nil },
+				GetFn: func(_ context.Context, _ string) (domain.Arrow, error) { return domain.Arrow{}, nil },
 				SendWaitFn: func(_ context.Context, _ asynxModels.Command[domain.Arrow]) (asynxModels.Event[domain.Arrow], error) {
 					return asynxModels.Event[domain.Arrow]{}, errors.New("closed")
 				},

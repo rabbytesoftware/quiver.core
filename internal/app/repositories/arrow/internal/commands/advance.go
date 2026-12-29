@@ -11,12 +11,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 )
 
-// AdvanceArrow moves an existing row to a newly installed ref in place: the
-// row's identity, install stamps and selector kind are kept, while the
-// manifest and Resolved are replaced, and Available is cleared. With
-// KeepNewerAvailable, Available is cleared only when it names what was just
-// installed: an update's commit keeps a release a check recorded beyond its
-// target while the update ran.
 type AdvanceArrow struct {
 	Namespace          domain.Namespace
 	ArrowMeta          domain.ArrowMeta
