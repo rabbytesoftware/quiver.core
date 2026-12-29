@@ -6,7 +6,7 @@ Related specs: [domain.md](domain.md) · [manifests/v0/arrow.md](manifests/v0/ar
 
 Netbridge owns dynamic **TCP/UDP port allocation** and best-effort **router port forwarding** for arrows that need to expose network endpoints (game servers, web services, etc.).
 
-When the assembler resolves variables for an execution, it walks the arrow's `netbridge:` block and asks Netbridge for a port per entry. Netbridge picks an available port number, attempts to open it on the local router, persists the allocation, and returns the port number to the caller. The caller binds the port name (e.g., `GAME_PORT`) to that number in the variable map.
+When a method is about to run, the assembler asks Netbridge for each port of the arrow's `netbridge:` block that the steps of that method use and that the arrow doesn't hold yet (§9). Netbridge picks an available port number, attempts to open it on the local router, persists the allocation, and returns the port number to the caller. The caller binds the port name (e.g., `GAME_PORT`) to that number in the variable map.
 
 Allocations are **ephemeral** and **owner-scoped**. They are released in bulk by an opaque `ownerKey` — the assembler uses the arrow namespace string. Netbridge does not interpret the key.
 
@@ -299,12 +299,13 @@ Netbridge has no concept of "arrow" or "execution"; it just sees `ownerKey` stri
 | Arrow lifecycle event | Netbridge interaction |
 |---|---|
 | Manifest validation | `manifold/ruleset/arrow/netbridge.go` runs `PortDef.Validate()` per entry and rejects duplicate names. No allocation yet. |
-| Variable assembly (any method execution) | For each `arrow.Netbridge` entry the runtime does not already hold a port for, `Allocate(ctx, namespace, port.Protocol, port.Default)` is called. Result `→ vars[port.Name] = strconv.Itoa(allocated)`. On error: abort if `Required`, skip otherwise. This is **layer 4** of the 6-layer variable resolution pipeline (between manifest defaults and stored vars from last execution). A port named in the stored variables of the previous execution is **held**: it is not allocated again, and layer 5 supplies its number. |
+| Variable assembly (any method execution) | `Allocate(ctx, namespace, port.Protocol, port.Default)` is called for each `arrow.Netbridge` entry that the steps of this method use and the runtime does not already hold a port for. An entry they don't use is not asked for and has no variable, so an install that doesn't write the number down reserves none. Result `→ vars[port.Name] = strconv.Itoa(allocated)`. On error: abort if `Required`, skip otherwise. This is **layer 4** of the 6-layer variable resolution pipeline (between manifest defaults and stored vars from last execution). A port named in the stored variables of the previous execution, or in those of the execution that runs now, is **held**: it is not allocated again, and layer 5 supplies its number, also to a method that doesn't use it, so the number outlives that method. |
+| A run that is refused | No Netbridge work. A missing variable and a row that doesn't allow the method now are both found before a port is asked for. |
 | Method execution begins / ends | No Netbridge work. The ports stay with the arrow, so a method run beside a live server sees the number that server is bound to. |
 | Arrow uninstall | No Netbridge work: the ports stay held with the arrow's runtime, and a reinstall runs on the same numbers. |
 | Runtime forgotten (arrow removed from the catalogue) | `runtime.Forget` calls `DeallocateByOwner(ctx, namespace)` before forgetting the aggregate, whether or not a runtime aggregate exists (an install that failed after allocating leaves ports but no runtime). A failed release stops the forget so it can be retried. |
 
-The assembler uses the **bare namespace string** as the owner key. Netbridge serializes `Allocate` and `DeallocateByOwner` and waits for each command's projection before returning, so back-to-back allocations (the assembler allocates every declared port in a row) and concurrent assemblies never pick a port whose allocation is still being projected.
+The assembler uses the **bare namespace string** as the owner key. Netbridge serializes `Allocate` and `DeallocateByOwner` and waits for each command's projection before returning, so back-to-back allocations (the assembler allocates the ports of a method in a row) and concurrent assemblies never pick a port whose allocation is still being projected.
 
 ---
 
@@ -395,7 +396,7 @@ Note: `domain/netbridge.Protocol` and `domain/netbridge.PortDef` come from the *
 - **Event log is the source of truth.** The read model is rebuildable from the asynx stream. Read-model writes during projection are silently ignored if they fail.
 - **A read model behind the event store heals.** Before claiming a port `Allocate` reads its aggregate; one that is already live (the read model missed it: allocations made before the database existed, a lost projection, an in-memory model after a restart) is saved into the read model and the search moves on, so `AllocatePort`'s `ErrValidation` is never how a stale port is discovered and `DeallocateByOwner` can later release it. At most 64 such ports are adopted per call; beyond that `Allocate` returns `ErrNoPortAvailable`.
 - **Serialized allocation.** `Allocate` and `DeallocateByOwner` hold one mutex and wait for the read model to reflect their commands before returning. The read model is projected asynchronously: without the wait, a second allocation could pick the port the first just took and its `AllocatePort` would be rejected with `ErrValidation`.
-- **Port stability.** An arrow keeps the numbers of its first execution for as long as its runtime lives (see §9). A partial allocation left by a `Required` failure stays held under the owner key and is released with the rest by `DeallocateByOwner` when the runtime is forgotten.
+- **Port stability.** An arrow keeps the number a method first got for a port for as long as its runtime lives (see §9). When an execution is dropped without a result, because Core restarted in the middle of it, or lost sight of the program, the row's last return takes over the variables it lacks, the ports among them. Two cases lose the number, and the next run that uses the port gets another one: a stop of an arrow without `stop:` steps records no variables, and an arrow without a last return (installed before Quiver knew it) has none to add them to. A partial allocation left by a `Required` failure stays held under the owner key and is released with the rest by `DeallocateByOwner` when the runtime is forgotten.
 
 ---
 

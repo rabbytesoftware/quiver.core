@@ -74,10 +74,15 @@ func TestBeside_ItsProgressAndItsEnd_LeaveTheArrowsOwnRunAlone(
 	t *testing.T,
 ) {
 	row := running()
-	own := *row.Execution
+	row.Execution.Variables = map[string]string{"GAME_PORT": "25565"}
+	begin := beside()
+	begin.Variables = map[string]string{"GAME_PORT": "1", "QUERY_PORT": "27015"}
 
-	begun := beside().EmitEvent(&row)
+	begun := begin.EmitEvent(&row)
 	assert.Nil(t, row.Execution.Beside)
+	assert.Len(t, row.Execution.Variables, 1)
+	own := *row.Execution
+	own.Variables = map[string]string{"GAME_PORT": "25565", "QUERY_PORT": "27015"}
 	advance := commands.AdvanceStep{ExecutionID: "beside", ToStatus: domainRuntime.StepStatusCompleted}
 	require.NoError(t, advance.Validate(&begun))
 	advanced := advance.EmitEvent(&begun)

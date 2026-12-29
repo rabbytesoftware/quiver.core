@@ -45,7 +45,7 @@ func (c RecordDetached) EmitEvent(
 		Ref:        current.Ref,
 		State:      domain.ArrowStateDetached,
 		Execution:  withoutSurface(current.Execution),
-		LastReturn: current.LastReturn,
+		LastReturn: returnKeepingRun(current),
 	}
 }
 

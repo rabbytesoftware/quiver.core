@@ -136,7 +136,7 @@ Starts a custom or built-in `_execute`-style method from `ready` (or another whi
 
 ### `BeginBeside` (`runtime.begun_beside`)
 
-Starts a method beside the running arrow. The state and the arrow's own run stay, and the new run is kept in `Execution.Beside`. `AdvanceStep`, `RecordPID` and `EndExecution` find it by its execution id. Its end empties `Execution.Beside` and is the last return. There is one at a time.
+Starts a method beside the running arrow. The state and the arrow's own run stay, and the new run is kept in `Execution.Beside`. `AdvanceStep`, `RecordPID` and `EndExecution` find it by its execution id. The own run takes over the variables it lacks, so a port that only this method uses keeps its number when the arrow ends. Its end empties `Execution.Beside` and is the last return. There is one at a time.
 
 ### `BeginStop` (`runtime.begun`)
 

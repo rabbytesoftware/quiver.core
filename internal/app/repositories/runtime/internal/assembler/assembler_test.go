@@ -12,6 +12,7 @@ import (
 
 	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	appMocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -293,6 +294,40 @@ func TestAssemble_RefVariable(t *testing.T) {
 			result, err := asm.Assemble(context.Background(), tc.ns, domain.MethodInstall, tc.userVars, tc.opts...)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantRef, result.Variables[domain.VarRef])
+		})
+	}
+}
+
+func TestAssemble_WithRefusal(
+	t *testing.T,
+) {
+	arrow := testArrowWithInstall()
+	getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return arrow, nil }
+	refuseWhatIsAbsent := func(current *domainRuntime.ArrowRuntime, _ []domain.ArrowState, _ []domainStep.Step) error {
+		if current == nil {
+			return asynxModels.ErrValidation
+		}
+		return nil
+	}
+	testCases := []struct {
+		name    string
+		readErr error
+		want    error
+	}{
+		{name: "a row that allows it"},
+		{name: "no row", readErr: asynxModels.ErrNotFound, want: asynxModels.ErrValidation},
+		{name: "a row that can't be read is judged when the run is saved", readErr: assert.AnError},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			rows := &appMocks.AsynxRuntime{GetFn: func(context.Context, string) (domainRuntime.ArrowRuntime, error) {
+				return domainRuntime.ArrowRuntime{Ref: testNs()}, tc.readErr
+			}}
+			asm := assembler.New(getArrow, getArrow, rows, nil, nil, nil, testOs())
+
+			_, err := asm.Assemble(context.Background(), testNs(), domain.MethodInstall, nil, assembler.WithRefusal(refuseWhatIsAbsent))
+
+			require.ErrorIs(t, err, tc.want)
 		})
 	}
 }

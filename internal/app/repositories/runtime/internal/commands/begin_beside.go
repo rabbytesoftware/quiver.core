@@ -2,6 +2,7 @@ package commands
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 
 	asynxModels "github.com/char2cs/asynx/models"
@@ -57,8 +58,18 @@ func (c BeginBeside) EmitEvent(
 		Variables: c.Variables,
 		WorkDir:   c.WorkDir,
 	}
+	run.Variables = c.withValuesOf(current.Execution)
 	next.Execution = &run
 	return next
+}
+
+func (c BeginBeside) withValuesOf(
+	run *domainRuntime.Execution,
+) map[string]string {
+	values := make(map[string]string, len(run.Variables)+len(c.Variables))
+	maps.Copy(values, c.Variables)
+	maps.Copy(values, run.Variables)
+	return values
 }
 
 func hasSurface(

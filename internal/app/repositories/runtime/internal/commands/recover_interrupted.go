@@ -59,7 +59,7 @@ func (c RecoverInterrupted) EmitEvent(current *domainRuntime.ArrowRuntime) domai
 		Ref:        c.Namespace,
 		State:      stableStateFor(current.State),
 		Execution:  nil,
-		LastReturn: current.LastReturn,
+		LastReturn: returnKeepingRun(current),
 	}
 }
 

@@ -466,7 +466,7 @@ func TestResolveVariables_Netbridge_SuccessfulAllocation(t *testing.T) {
 		nb,
 		nil,
 		nil,
-		stepsUnderTest(arrow),
+		stepsUsingThePorts(arrow),
 	)
 	require.NoError(t, err)
 	assert.Equal(t, "9000", vars["API_PORT"])
@@ -486,7 +486,7 @@ func TestResolveVariables_Netbridge_PortHeldFromTheLastReturn_IsNotAllocatedAgai
 	nb := &mocks.Netbridge{AllocatePort: 7000}
 
 	vars, err := assemblerinternal.ResolveVariables(context.Background(), ns, arrow, domain.Target{}, domain.OSDarwinARM64,
-		testGetArrow(arrow), axRuntime, nil, nb, nil, nil, stepsUnderTest(arrow))
+		testGetArrow(arrow), axRuntime, nil, nb, nil, nil, stepsUsingThePorts(arrow))
 	require.NoError(t, err)
 	assert.Equal(t, "9000", vars["API_PORT"], "a method run beside a live server must see the port that server is on")
 	assert.Zero(t, nb.AllocateCalls, "the arrow's ports are held until its runtime is forgotten")
@@ -507,7 +507,7 @@ func TestResolveVariables_Netbridge_OnlyThePortsNotHeldAreAllocated(t *testing.T
 	nb := &mocks.Netbridge{AllocatePort: 25566}
 
 	vars, err := assemblerinternal.ResolveVariables(context.Background(), ns, arrow, domain.Target{}, domain.OSDarwinARM64,
-		testGetArrow(arrow), axRuntime, nil, nb, nil, nil, stepsUnderTest(arrow))
+		testGetArrow(arrow), axRuntime, nil, nb, nil, nil, stepsUsingThePorts(arrow))
 	require.NoError(t, err)
 	assert.Equal(t, "25565", vars["GAME_PORT"])
 	assert.Equal(t, "25566", vars["QUERY_PORT"])
@@ -539,7 +539,7 @@ func TestResolveVariables_Netbridge_RequiredAllocationError(t *testing.T) {
 		nb,
 		nil,
 		nil,
-		stepsUnderTest(arrow),
+		stepsUsingThePorts(arrow),
 	)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "port unavailable")
@@ -570,11 +570,97 @@ func TestResolveVariables_Netbridge_OptionalAllocationError_Skipped(t *testing.T
 		nb,
 		nil,
 		nil,
-		stepsUnderTest(arrow),
+		stepsUsingThePorts(arrow),
 	)
 	require.NoError(t, err)
 	_, hasPort := vars["API_PORT"]
 	assert.False(t, hasPort)
+}
+
+func stepsUsingThePorts(
+	arrow *domain.Arrow,
+) []domainStep.Step {
+	command := "serve"
+	for _, port := range arrow.Netbridge {
+		command += " ${" + port.Name + "}"
+	}
+	return []domainStep.Step{domainStep.NewRunStep("serve", command, false, "10s", true)}
+}
+
+func resolvePorts(
+	t *testing.T,
+	arrow *domain.Arrow,
+	nb *mocks.Netbridge,
+	userVars map[string]string,
+	steps []domainStep.Step,
+) (map[string]string, error) {
+	t.Helper()
+	return assemblerinternal.ResolveVariables(context.Background(), testNsForVars(), arrow, domain.Target{}, domain.OSDarwinARM64,
+		testGetArrow(arrow), newTestAsynxRuntimeForVars(t), nil, nb, nil, userVars, steps)
+}
+
+func arrowWithAPIPort(
+	required bool,
+	variables ...domain.Variable,
+) *domain.Arrow {
+	return &domain.Arrow{
+		Namespace: testNsForVars(),
+		Variables: variables,
+		Netbridge: []netbridge.PortDef{
+			{Name: "API_PORT", Protocol: netbridge.ProtocolTCP, Default: 8080, Required: required},
+		},
+	}
+}
+
+func TestResolveVariables_Netbridge_APortTheStepsDontUse_IsNotAskedFor(
+	t *testing.T,
+) {
+	arrow := arrowWithAPIPort(true)
+	nb := &mocks.Netbridge{AllocatePort: 9000}
+
+	vars, err := resolvePorts(t, arrow, nb, nil, stepsUnderTest(arrow))
+
+	require.NoError(t, err)
+	assert.Zero(t, nb.AllocateCalls)
+	assert.NotContains(t, vars, "API_PORT")
+}
+
+func TestResolveVariables_Netbridge_APortInTheFolderAnInterfaceIsServedFrom_IsAskedFor(
+	t *testing.T,
+) {
+	nb := &mocks.Netbridge{AllocatePort: 9000}
+	served := domainStep.NewRunStep("serve", "serve", false, "10s", true).WithUI(domainStep.UIOptions{Static: "sites/${API_PORT}"})
+
+	vars, err := resolvePorts(t, arrowWithAPIPort(true), nb, nil, []domainStep.Step{served})
+
+	require.NoError(t, err)
+	assert.Equal(t, "9000", vars["API_PORT"])
+}
+
+func TestResolveVariables_Netbridge_AGivenValueWins(
+	t *testing.T,
+) {
+	arrow := arrowWithAPIPort(true)
+	nb := &mocks.Netbridge{AllocatePort: 9000}
+
+	vars, err := resolvePorts(t, arrow, nb, map[string]string{"API_PORT": "7777"}, stepsUsingThePorts(arrow))
+
+	require.NoError(t, err)
+	assert.Equal(t, "7777", vars["API_PORT"])
+	assert.Equal(t, 1, nb.AllocateCalls)
+}
+
+func TestResolveVariables_Netbridge_APortNamedLikeARequiredVariable_AnswersForIt(
+	t *testing.T,
+) {
+	arrow := arrowWithAPIPort(false, domain.Variable{Name: "API_PORT"})
+
+	vars, err := resolvePorts(t, arrow, &mocks.Netbridge{AllocatePort: 9000}, nil, stepsUsingThePorts(arrow))
+	require.NoError(t, err)
+	assert.Equal(t, "9000", vars["API_PORT"])
+
+	_, err = resolvePorts(t, arrow, &mocks.Netbridge{AllocateErr: errors.New("port unavailable")}, nil, stepsUsingThePorts(arrow))
+	require.ErrorIs(t, err, apperrors.ErrMissingVariable)
 }
 
 func TestResolveVariables_DepExport_RelativePath_WithInstallPath(t *testing.T) {

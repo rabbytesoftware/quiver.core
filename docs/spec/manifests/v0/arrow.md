@@ -1232,7 +1232,8 @@ In `ready` a method is the arrow's own run: the state is `running` until it ends
 runs beside the arrow:
 
 - One at a time. A second one is refused.
-- It gets the variables of the arrow's own run, with the same ports. A port of its own isn't given.
+- It gets the variables of the arrow's own run, with the same ports. A port that only it
+  uses is asked for, and the arrow keeps that number.
 - A `signal` step reaches the program of the arrow and doesn't wait for its end.
 - It can't have a step with a `ui`.
 - It ends with the arrow, whether that is stopped, updated or ends by itself, and it ends with Core.

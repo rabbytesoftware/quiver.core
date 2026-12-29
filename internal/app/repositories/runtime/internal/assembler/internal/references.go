@@ -28,9 +28,6 @@ func ReferencedVariables(
 	return referenced
 }
 
-// collectStepReferences adds one step's references. The switch covers the
-// step types that carry an expandable field; DependenciesStep, SignalStep and
-// anything else carry none.
 func collectStepReferences(
 	s domainStep.Step,
 	into map[string]struct{},
@@ -38,13 +35,10 @@ func collectStepReferences(
 	switch typed := s.(type) {
 	case domainStep.RunStep:
 		collectOverrideable(typed.Command, into)
+		collectStaticDir(typed.UI, into)
 	case domainStep.FetchStep:
 		collectOverrideable(typed.URL, into)
 		collectOverrideable(typed.To, into)
-		// Checksum is expanded exactly like the other two, and the download
-		// handler refuses a ${...} that resolved to empty rather than
-		// skipping verification -- so a checksum reference that went
-		// unrequired here would turn a missing value into a failed fetch.
 		collectOverrideable(typed.Checksum, into)
 	case domainStep.ExtractStep:
 		collectOverrideable(typed.From, into)
@@ -52,6 +46,15 @@ func collectStepReferences(
 	case domainStep.PortableStep:
 		collectOverrideable(typed.From, into)
 		collectOverrideable(typed.To, into)
+	}
+}
+
+func collectStaticDir(
+	ui *domainStep.UIOptions,
+	into map[string]struct{},
+) {
+	if ui != nil {
+		collectTokens(ui.Static, into)
 	}
 }
 
