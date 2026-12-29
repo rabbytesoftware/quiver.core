@@ -1,13 +1,13 @@
 package trim
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/output/internal/part"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/output/internal/redact"
 )
 
@@ -32,7 +32,7 @@ func TailFrom(
 	if err := errors.Join(err, file.Close()); err != nil {
 		return freed, fmt.Errorf("trim: %w", err)
 	}
-	return size - int64(len(fromLineStart(last[redact.Past(last, int(margin), pieces):]))), nil
+	return size - int64(len(part.FromLineStart(last[redact.Past(last, int(margin), pieces):]))), nil
 }
 
 func DropBefore(
@@ -47,14 +47,4 @@ func DropBefore(
 		return fmt.Errorf("trim: %w", err)
 	}
 	return nil
-}
-
-func fromLineStart(
-	last []byte,
-) []byte {
-	_, lines, _ := bytes.Cut(last, []byte("\n"))
-	if len(lines) == 0 {
-		return last
-	}
-	return lines
 }

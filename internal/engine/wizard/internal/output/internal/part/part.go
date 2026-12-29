@@ -50,7 +50,7 @@ func Read(
 	first := min(len(window), int(from-start))
 	last := min(len(window), first+int(size))
 	if isNewest && from > 0 {
-		first += lineStartIn(window[first:last])
+		first = last - len(FromLineStart(window[first:last]))
 	}
 	isCut := start+int64(last) < end
 	if isCut || mayGrow {
@@ -59,14 +59,14 @@ func Read(
 	return Part{Text: redact.Between(window, first, last, pieces), Next: start + int64(last)}, nil
 }
 
-func lineStartIn(
+func FromLineStart(
 	text []byte,
-) int {
+) []byte {
 	_, lines, _ := bytes.Cut(text, []byte("\n"))
 	if len(lines) == 0 {
-		return 0
+		return text
 	}
-	return len(text) - len(lines)
+	return lines
 }
 
 func wholeIn(
