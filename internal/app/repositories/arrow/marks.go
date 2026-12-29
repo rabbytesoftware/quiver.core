@@ -9,7 +9,6 @@ import (
 	asynxModels "github.com/char2cs/asynx/models"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
@@ -52,7 +51,7 @@ func (s *arrowService) MarkUserInstalled(
 ) error {
 	current, err := s.axArrow.Get(ctx, ns.String())
 	if err != nil {
-		return fmt.Errorf("mark user installed %s: %w", ns, advance.MapGetErr(err))
+		return fmt.Errorf("mark user installed %s: %w", ns, apperrors.FromRead(err))
 	}
 	if current.UserInstalled {
 		return nil
@@ -61,8 +60,7 @@ func (s *arrowService) MarkUserInstalled(
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, asynxModels.ErrValidation) ||
-		errors.Is(err, asynxModels.ErrPipelineFailed) {
+	if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
 		return fmt.Errorf("mark user installed %s: %w", ns, apperrors.ErrStateViolation)
 	}
 	return fmt.Errorf("mark user installed %s: %w", ns, err)

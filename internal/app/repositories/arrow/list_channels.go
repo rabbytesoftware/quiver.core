@@ -2,10 +2,13 @@ package arrow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	manifoldresolver "github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
 )
 
 func (s *arrowService) ListChannels(
@@ -16,6 +19,9 @@ func (s *arrowService) ListChannels(
 	var err error
 	if !held {
 		channels, err = s.manifold.ListChannels(ctx, ns)
+	}
+	if errors.Is(err, manifoldresolver.ErrNotFound) {
+		return nil, fmt.Errorf("list channels: %w: %w", apperrors.ErrNotFound, err)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("list channels: %w", err)

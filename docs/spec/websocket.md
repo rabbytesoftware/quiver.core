@@ -235,7 +235,7 @@ The underlying Go type wrapping the WS payload is named `collectionEventDTO` (em
 
 ## 5. Event-to-Push Mapping
 
-The mapping is implemented in two places: the arrow repository's own subscribers (`registerProjections` in `internal/app/repositories/arrow/arrow.go`), and runtime + collection projections in `internal/app/repositories/container.go`'s `RegisterHubProjections`.
+The mapping is implemented in two places: the arrow repository's own subscribers (`RegisterReactions` in `internal/app/repositories/arrow/internal/reactions.go`), and runtime + collection projections in `internal/app/repositories/container.go`'s `RegisterHubProjections`.
 
 ### Arrow catalog feed — `Asynx[Arrow]`
 

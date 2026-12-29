@@ -27,7 +27,7 @@ internal/api/        ← HTTP + WebSocket delivery (Gin)
 internal/app/        ← Orchestration: usecases, repositories, hub
 internal/engine/     ← Stateless business engines
 internal/adapter/    ← Storage backends (SQLite via Asynx + GORM)
-internal/core/       ← Process singletons: config, paths, logger, logring, fns
+internal/core/       ← Process singletons: config, paths, logger, logring, fns, shutdown, throttle
 internal/domain/     ← Pure types and state machines (no I/O, no internal imports)
 ```
 
@@ -36,7 +36,7 @@ internal/domain/     ← Pure types and state machines (no I/O, no internal impo
 | Layer | Key rule |
 |-------|----------|
 | `domain/` | No I/O. No imports from other internal packages. Pure types + state machines. |
-| `core/` | Config, embedded metadata, path resolution, logger, `logring` (the log ring the logger tees into), FetchNShare I/O. |
+| `core/` | Config, embedded metadata, path resolution, logger, `logring` (the log ring the logger tees into), FetchNShare I/O, `shutdown` (background work that is ended with Core), `throttle` (how long a host asks to be left alone). |
 | `adapter/` | Asynx event store (SQLite) + generic `Store[T,K]` (sqlite/memory). |
 | `engine/` | Manifold, Vault, Wizard, DepTree, Netbridge, Surface. Each is independent — no engine imports another; manifold (and its Fletcher subengine) reaches `engine/provider` only through the `hosts.Host` interface wired in `engine/container.go`. |
 | `app/` | Owns Asynx aggregates, composes engines + adapters into usecases, owns `WebSocketHub`. |
@@ -514,7 +514,7 @@ Single API for local files and HTTP/HTTPS. `fns.Read`, `fns.Write`, `fns.Fetch`,
 
 ### 15.6 Manifest resolution — `engine/manifold`
 
-Injected via DI. Use `manifold.ResolveArrow(ctx, ns)` for the full fetch+parse+compile+validate pipeline (`ResolveArrowAtCommit` to read it at a commit). Use `manifold.ResolveCollection(ctx, ns)` for collections. Use `manifold.ParseArrow(data)` for raw bytes. Use `Snapshot` / `FreshSnapshot` for a repository's refs, and the package's pure functions over a snapshot (`ClassifySelector`, `Target`, `Drift`, `ChannelsOf`, `DefaultChannel`) for version decisions. Read the interface in `internal/engine/manifold/` for current method signatures.
+Injected via DI. Use `manifold.ResolveArrow(ctx, ns)` for the full fetch+parse+compile+validate pipeline (`ResolveArrowAtCommit` to read it at a commit), for what a person named; what nobody named goes through `ResolveFoundArrow`, which never clones. Use `manifold.ResolveCollection(ctx, ns)` for collections. Use `manifold.ParseArrow(data)` for raw bytes. Use `Snapshot` / `FreshSnapshot` for a repository's refs, and the package's pure functions over a snapshot (`ClassifySelector`, `Target`, `Drift`, `ChannelsOf`, `DefaultChannel`) for version decisions. Read the interface in `internal/engine/manifold/` for current method signatures.
 
 **Fletcher** (`engine/manifold/fletcher`) is manifold's subengine that synthesizes an `arrow@v0` manifest from a repository's release assets when it ships no `ARROW.md`/`arrow.yaml`. Its root is only the public API — `fletcher.go` (`Fletcher.Recover`, `Releases` — the struct of release-question functions manifold fills with its own methods, `New`) and `errors.go` (`NotFletchableError`, reasons, `ErrNotFletchable`); the implementation lives in `fletcher/internal/{fallback,gather,confidence,picker,readme,forge,media,models}` (`fallback` holds the trigger, ref/tag policy and error mapping). Manifold builds it itself with `manifold.WithFletcher(enabled)` from its own host lookup and fetch timeout; `engine/container.go` passes only `config.manifold.fletcher.enabled` (default `false`). It runs only inside `ResolveArrow`, only on `resolver.ErrManifestNotFound` (every fetcher definitively reported absence — never on a transport or rate-limit error). Its output is manifest bytes that go through the normal pipeline; origin and confidence travel as `metadata.generator`, as data exposed for debugging — no code outside Fletcher branches on them. Fletcher refuses a low-confidence build itself (not fletchable, reason `low_confidence`), and every not-fletchable outcome leaves `ResolveArrow` as `resolver.ErrManifestNotFound` — to the app layer, exactly a repository without a manifest. There is one Fletcher build: search results, details and adds all come from it and are cached by Vault like any other manifest — the arrow store's resolver reads the vault first, else calls `ResolveArrow` and `PutArrow`s the result; discovery calls `ResolveArrow` at the default branch the search response named, then `PutArrow`s it. `Recover` also returns the ref it drafted from and `ResolveArrow` stamps it on the arrow's `Namespace` when it differs from the ref asked; discovery files an arrow under that ref (a release tag, not the default branch it asked for), which is the ref details, add and install resolve to, so none of them builds a discovered arrow again. See `docs/spec/manifold.md` §4.1.
 
@@ -554,7 +554,7 @@ The shelf root (`shelf.go`) only orchestrates; each OS is a strategy composed on
 
 ### 15.12 Arrow catalog — `app/repositories/arrow`
 
-Injected into usecases. Methods include: `Get`, `Exists`, `List`, `GetDetail`, `ResolveManifest`, `ResolveCatalogued`, `Add` (resolves the selector via manifold), `AddDependency`, `Adopt`, `AdoptInstalled` (declared installed state, admitted against the selector), `Remove`, `CheckAvailable`, `TargetUnmoved`, `RefreshToTarget`, `Advance`, `MarkInstalled` / `MarkUninstalled` / `MarkLastUsed`, `HoldBadgeWhile`, `CheckInstalledVersions`, `WatchVersions` / `StopWatchingVersions` (the periodic version check, `arrows.version_check_interval`, started by `app.Container.Start` and stopped first on shutdown), and event hooks (`OnArrowAdded`, `OnArrowUpdated`, `OnArrowRemoved`). Read the interface in `internal/app/repositories/arrow/arrow.go`.
+Injected into usecases. Methods include: `Get`, `Exists`, `List`, `GetDetail`, `ResolveManifest`, `ResolveFoundManifest` (for a member of a collection, never clones), `ResolveCatalogued`, `Add` (resolves the selector via manifold), `AddDependency`, `Adopt`, `AdoptInstalled` (declared installed state, admitted against the selector), `Remove`, `CheckAvailable`, `TargetUnmoved`, `RefreshToTarget`, `Advance`, `MarkInstalled` / `MarkUninstalled` / `MarkLastUsed`, `HoldBadgeWhile`, `CheckInstalledVersions`, `WatchVersions` / `StopWatchingVersions` (the periodic version check, `arrows.version_check_interval`, started by `app.Container.Start` and stopped first on shutdown), and event hooks (`OnArrowAdded`, `OnArrowUpdated`, `OnArrowRemoved`). Read the interface in `internal/app/repositories/arrow/arrow.go`.
 
 **Do NOT:** call `asynx.Send` directly from usecases, read `domain.Arrow` from Asynx directly.
 
@@ -630,7 +630,7 @@ Two formatters run via `make fmt`:
 | `unused` | No unexported unused symbols |
 | `whitespace` | No unnecessary blank lines |
 
-Test files are exempt from `funlen`, `gocyclo`, `errcheck`, `gosec`. Suppression: `//nolint:lintername` on the specific line with a comment explaining why.
+Test files are exempt from `funlen`, `gocyclo`, `errcheck`, `gosec`. A finding that is wrong for one file is excluded for that file and that check in `.golangci.yml`, never with `//nolint` or `#nosec`. `make security` runs gosec by itself, which doesn't read `.golangci.yml`, so a gosec finding is excluded in each of the two that report it: `.golangci.yml` for golangci-lint, and `GOSEC_EXCLUSIONS` in the Makefile for `make security`.
 
 ### 16.3 No `init()` functions
 
@@ -646,18 +646,19 @@ Used to make constructors testable without coupling to the process environment. 
 
 ### 16.6 Comment style
 
-- Doc comments on exported symbols: single sentence starting with the symbol name, period at end.
-- Inline comments: only when WHY is non-obvious. Never explain what the code does.
-- No TODO/FIXME in new code. No commented-out code. No "added for X"/"used by Y" annotations.
+- No comments in new or moved code: no doc comments, no inline comments, no TODO/FIXME, no commented-out code. This holds for Go, YAML and SQL. If something needs an explanation, it gets a better name or a function of its own.
+- Reasons and contracts are written in `docs/spec`.
+- Lines a machine reads stay: `//go:build`, `//go:embed`, `//go:generate`, `// Output:` in an example test, the C lines above `import "C"`, and every `// @…` line the API docs are generated from. The sentence above those `// @…` lines isn't written. Generated files stay as the tool writes them.
+- Code that moves, and a function that changes, loses its comments. What one of them explains and the code can't say goes to the document about it in the same pull request. Comments on code a change doesn't touch stay.
 - English only. No Spanish in source files.
 
 ### 16.7 Function length
 
-Hard limits: 100 lines / 50 statements. When over the limit, extract a private helper — do not just add `//nolint:funlen`.
+Hard limits: 100 lines / 50 statements. When over the limit, extract a private helper.
 
 ### 16.8 Switch exhaustiveness
 
-`default-signifies-exhaustive: false` — a `default` case does NOT satisfy the `exhaustive` linter. Either cover all cases explicitly, or add `//nolint:exhaustive` with justification.
+`default-signifies-exhaustive: false` — a `default` case does NOT satisfy the `exhaustive` linter. Cover all cases explicitly.
 
 ### 16.9 Error message format
 
@@ -696,7 +697,7 @@ Run from `quiver.core/` root.
 | `make fmt` | Run gofumpt then goimports. Run before every commit. |
 | `make vet` | `go vet ./...` |
 | `make lint` | `golangci-lint run ./...` |
-| `make security` | Install + run gosec |
+| `make security` | Install + run gosec with the exclusions in `GOSEC_EXCLUSIONS`; CI runs it too |
 
 ### Testing
 
@@ -782,4 +783,5 @@ This only affects the current Go version's packages directory. Re-run when switc
 12. No mutable package-level variables.
 13. Map Asynx errors to app sentinels before returning.
 14. Run `make fmt` before every commit. Run `make build-docs` before pushing if any handler or swagger annotation changed.
-15. Don't suppress linter warnings without a justification comment.
+15. Never suppress a linter with `//nolint` or `#nosec`. Exclude the finding as §16.2 says.
+16. Don't write comments, doc comments included (§16.6).

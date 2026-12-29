@@ -1,19 +1,21 @@
-package advance_test
+package errors_test
 
 import (
 	"errors"
 	"fmt"
 	"testing"
 
+	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	manifoldresolver "github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset"
 )
 
-func TestMapResolveErr_Classifies(t *testing.T) {
+func TestFromResolve_Classifies(
+	t *testing.T,
+) {
 	testCases := []struct {
 		name string
 		err  error
@@ -28,8 +30,18 @@ func TestMapResolveErr_Classifies(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.ErrorIs(t, advance.MapResolveErr(tc.err), tc.want)
+			assert.ErrorIs(t, apperrors.FromResolve(tc.err), tc.want)
 		})
 	}
-	assert.NoError(t, advance.MapResolveErr(nil))
+	assert.NoError(t, apperrors.FromResolve(nil))
+}
+
+func TestFromRead(
+	t *testing.T,
+) {
+	other := errors.New("boom")
+
+	assert.ErrorIs(t, apperrors.FromRead(fmt.Errorf("get: %w", asynxModels.ErrNotFound)), apperrors.ErrNotFound)
+	assert.Equal(t, other, apperrors.FromRead(other))
+	assert.NoError(t, apperrors.FromRead(nil))
 }
