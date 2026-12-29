@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/config"
+	"github.com/rabbytesoftware/quiver.core/internal/core/gateway/lender"
 	"github.com/rabbytesoftware/quiver.core/internal/core/gateway/transports"
 	"github.com/rabbytesoftware/quiver.core/internal/core/metadata"
 )
@@ -17,6 +18,17 @@ const (
 	pipePrefix = `\\.\pipe\`
 	pipeName   = "quiver"
 )
+
+type Lender interface {
+	net.Listener
+	Lend() net.Listener
+}
+
+func NewLender(
+	listener net.Listener,
+) Lender {
+	return lender.New(listener)
+}
 
 // New creates a network listener from the API config host URI.
 // Supports unix:// (Unix domain socket), npipe:// (Windows named pipe) and

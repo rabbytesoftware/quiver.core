@@ -279,7 +279,17 @@ See [runtime.md § PID Persistence and Crash Recovery](runtime.md#pid-persistenc
 
 ## Shutdown
 
-There is no SIGTERM/SIGINT signal handler in `cmd/quiver/daemon.go` today. `daemon.go` calls `internal.Container.Start(ctx, host, port)`, which blocks on `c.API.Run(host, port)` (Gin's `Run`). When Gin returns, the goroutine returns and the process exits without calling `App.Shutdown` or the engine container's shutdown hooks.
+`quiver daemon` ends the context of `internal.Container.Start` on SIGINT and SIGTERM, and the container then goes through its phases (`shutdownPhases`), each with a budget of its own:
+
+1. Requests stop.
+2. The update commits that are in flight land.
+3. The app drains: every aggregate, as below.
+4. The engines end what they still hold.
+5. The stores close, so a write that was in flight still reached an open one.
+6. The folder is released ([One Core for a folder](#one-core-for-a-folder)).
+7. The log closes last, so the others can still write to it.
+
+A phase that takes longer than its budget is left behind and not waited for. A write that comes after its store closed is then lost, and the aggregate is read from the event store on the next start. A daemon that never exits would be worse.
 
 `App.Shutdown(ctx)` exists and delegates to `Runtime.Shutdown(ctx)`, which:
 
@@ -290,9 +300,61 @@ There is no SIGTERM/SIGINT signal handler in `cmd/quiver/daemon.go` today. `daem
 
 Every phase runs even when an earlier one fails, and each gets its own share of the context. A process that refuses to stop would otherwise spend the whole budget in the wizard, and the aggregate would drain on a dead context: it would return at once and leave its last writes to land on a store that is closing.
 
-Because nothing wires this to a process signal, in practice the daemon currently terminates abruptly. Subscriptions stop firing the moment the process dies; partial executions are surfaced on the next start by `RecoverTransients`.
-
 See [wizard.md § Shutdown](wizard.md#shutdown) and [runtime.md § Shutdown](runtime.md#shutdown) for the engine-side details.
+
+### One Core for a folder
+
+Two Cores on one folder would each follow, end and record the same programs. So a Core holds its folder from before it opens a store in it until its stores are closed: an exclusive lock on `store/core.lock` (`core/filelock`, taken in `internal/internal.go`). The system lets go of it when the process ends, however it ends, so a crash leaves nothing to clean up. The file stays, and holds the number of whoever held it last. That number is only true while somebody holds the lock, and nothing is ever signalled by it.
+
+A file system without locks (some network shares) refuses the lock itself. Core then starts without it and says so in the log, since a second Core in that folder would stay unnoticed.
+
+A second Core waits as long as the phases above can take, because the first one may be ending. If the folder isn't free by then it says which folder is in use and exits without having opened a store. It listens before it waits, so that of two Cores started at once one loses the socket and ends before it touches a store.
+
+### What a starting Core says
+
+From the moment the socket is bound until the API serves, a small server on a loan of that listener (`gateway.Lender`, `api/v0/starting`, given in `internal/internal.go`) answers `starting` with the reason of the moment, and takes a shutdown over the local socket. So a client can tell a Core that migrates a big store from one that hangs, and the updater waits for the first as long as it says so.
+
+A shutdown that comes this early ends the wait for the folder at once. Data that is being opened or migrated is finished first: the engines get a context without that cancellation, and Core leaves when it has everything open, through the phases above, without having begun its work. When it comes before anything was opened, nothing is.
+
+The server then takes no more connections and answers every one it has already accepted, for 2 seconds at most. The ones after that go to the API itself, so no request, and above all no request to stop, is lost in between. `http.Server.Shutdown` isn't used for this: it drops a request that it reads after it was called.
+
+### How a Core replaces itself
+
+An update runs the new binary as `quiver self-update`, which detaches itself, because the Core that started it is what it has to stop. It opens the new binary first, since that file can go while the old Core ends. Then:
+
+1. It asks for `POST /system/shutdown` and gets the program, its arguments and `started_by`. Nothing is swapped before that process and its socket are gone.
+2. The binary is copied beside the old one, the old one is moved aside, and the last step is one rename, so there is never half a binary at the path.
+3. It starts the new Core with the same arguments, and with `QUIVER_STARTED_BY` when the old one had an id, on every system.
+4. It asks for `/health`. A Core that says `starting` is waited for as long as it says so: it may be migrating. One that says nothing for 30 seconds is ended, and any failure from step 2 on puts the old binary back and starts it the same way.
+5. `quiver.pid` gets the number of the Core that runs now, but only when it had the number of the one that was replaced. A left-over number stays.
+
+### Who ends an idle Core
+
+The CLI starts a Core when none answers, and ends it after a command once nothing runs. It waits 15 seconds at most until Core answers `/health` with something else than `starting`. After that it says that Core is still starting, or, when it never got an answer, that Core doesn't answer. `quiver.pid` says: the CLI started the Core with this number, and may end it when it is idle. A Core the desktop app or a service manager started has no such file, and lives on. A Core of an earlier version holds no `core.lock`, so whether that number is its own can't be told: the CLI doesn't stop it and says so on stderr, with the number.
+
+The CLI never signals a process. It compares the number in `quiver.pid` with the one in `core.lock`, and only when the lock is really held and the two are the same it asks for `POST /system/shutdown` over the local socket.
+
+The socket the CLI talks to is always the one of `~/.quiver`, while `quiver.pid` and `core.lock` are in Core's home. With `QUIVER_HOME` set to another folder the two say nothing about each other, so the CLI then leaves every Core alone, and `quiver.pid` too.
+
+| What the CLI finds | What it does |
+|---|---|
+| A Core that answers and holds the lock with the number of `quiver.pid` | Asks it to shut down, if nothing runs, and removes `quiver.pid` |
+| A Core that answers and has another number | `quiver.pid` is a left-over: it goes, the Core stays |
+| A Core that answers, and a lock nobody holds (an older Core) | Leaves it alone, and says so on stderr with the number of `quiver.pid` |
+| A Core that answers, and a held lock without a number | Nothing |
+| A Core that is starting | Nothing |
+| No answer, and nobody holds the lock | Removes `quiver.pid` |
+| No answer, and the lock is held | Says on stderr that Core is running but doesn't answer, with its number. The exit code of the command stays |
+
+### One Core for a socket
+
+A Core binds its socket file a moment before it listens on it. A second Core that dials in between is refused exactly as it is by the file a crash left behind, so an unanswered file says nothing about its owner. Whoever listens on a socket therefore holds an exclusive lock on the file beside it, `quiver.sock.lock` for `quiver.sock` (`core/gateway/transports`, over `core/filelock`), from before it looks at the socket file until it has closed the listener. Who doesn't get the lock says that a daemon is already running and leaves at once. Only the holder may take a socket file for a leftover and remove it, and only when the connection is refused: on Linux a full backlog means that somebody listens, and any other failure to dial says nothing, so the file stays. macOS calls a full backlog refused too, which only matters beside a Core of an earlier version.
+
+Who closes lets go of the lock right after its file is gone. A successor can't lose in between: a self-update starts the new Core only when the old process has ended, and with it every lock it held, and whoever else sees that the socket is gone still has to start a process before that one asks for the lock.
+
+The file of the lock stays. A Core of an earlier version holds no such lock, so the holder still dials before it removes anything, and an earlier version started at the same instant can still take the socket file of a newer one. When it closes, it removes the socket file only if that is still the one it bound.
+
+---
 
 ## Event Fan-Out — Diagram
 

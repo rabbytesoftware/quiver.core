@@ -72,6 +72,14 @@ type daemon struct {
 	done   chan struct{}
 }
 
+func homeEnv(
+	t *testing.T,
+	user string,
+) []string {
+	t.Helper()
+	return append(os.Environ(), "QUIVER_HOME="+filepath.Join(user, ".quiver"), "HOME="+user, "HTTPS_PROXY="+hostOfTheTest(t))
+}
+
 func hostOfTheTest(
 	t *testing.T,
 ) string {
@@ -91,9 +99,10 @@ func startOldDaemon(
 	bins binaries,
 ) *daemon {
 	t.Helper()
-	home, err := os.MkdirTemp("", "qe")
+	user, err := os.MkdirTemp("", "qe")
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	t.Cleanup(func() { _ = os.RemoveAll(user) })
+	home := filepath.Join(user, ".quiver")
 
 	self := filepath.Join(home, "self", "quiver")
 	require.NoError(t, os.MkdirAll(filepath.Dir(self), 0o755))
@@ -104,7 +113,7 @@ func startOldDaemon(
 	t.Cleanup(func() { _ = logFile.Close() })
 
 	cmd := exec.Command(self, "daemon")
-	cmd.Env = append(os.Environ(), "QUIVER_HOME="+home, "HOME="+home, "HTTPS_PROXY="+hostOfTheTest(t))
+	cmd.Env = homeEnv(t, user)
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	require.NoError(t, cmd.Start())
 
@@ -275,10 +284,10 @@ func triggerUpdate(t *testing.T, d *daemon, srv *httptest.Server) {
 	require.True(t, started, "the update run must start")
 }
 
-// The whole of the feature, on real processes: the old build's own update
-// downloads the new build, the new build replaces the daemon on the same
-// socket, and a process the old daemon supervised outlives it.
-func TestSelfUpdate_E2E_NewDaemonTakesOverTheSocket(t *testing.T) {
+func TestSelfUpdate_E2E_NewDaemonTakesOverTheSocket(
+	t *testing.T,
+) {
+	t.Setenv(startedByVariable, starterID)
 	bins := buildBinaries(t)
 	d := startOldDaemon(t, bins)
 	version, buildID := d.version()
@@ -297,6 +306,7 @@ func TestSelfUpdate_E2E_NewDaemonTakesOverTheSocket(t *testing.T) {
 		t.Fatal("the old daemon process is still running")
 	}
 	assert.Equal(t, fileSum(t, bins.new), fileSum(t, d.self), "the new build is at the self path")
+	assert.JSONEq(t, `{"status":"ok","started_by":"`+starterID+`"}`, d.health())
 	require.Eventually(t, func() bool {
 		left, _ := filepath.Glob(filepath.Join(filepath.Dir(d.self), "quiver.old-*"))
 		return len(left) == 0

@@ -399,6 +399,16 @@ func TestContainer_Start_SelfRegistrationFails_LogsAndContinues(t *testing.T) {
 	assert.NotPanics(t, func() { c.Start(context.Background()) })
 }
 
+func TestWithStartedBy_SetsOption(
+	t *testing.T,
+) {
+	cfg := appOpts{}
+
+	WithStartedBy("someone")(&cfg)
+
+	assert.Equal(t, appOpts{startedBy: "someone"}, cfg)
+}
+
 func TestWithChannel_SetsOption(t *testing.T) {
 	cfg := appOpts{}
 	WithChannel("beta")(&cfg)
