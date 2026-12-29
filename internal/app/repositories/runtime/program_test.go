@@ -26,6 +26,7 @@ import (
 type programCore struct {
 	runtime.Runtime
 	runtimes asynx.Asynx[domainRuntime.ArrowRuntime]
+	wizard   *heldWizard
 	recorded chan domainRuntime.ArrowRuntime
 	ended    chan domainRuntime.ArrowRuntime
 }
@@ -33,7 +34,7 @@ type programCore struct {
 func startProgramCore(
 	t *testing.T,
 	home string,
-	steps map[string]domainStep.Step,
+	steps map[string]domainStep.StepList,
 ) *programCore {
 	t.Helper()
 	events, err := sqlite.NewEventStore(filepath.Join(home, "events.db"))
@@ -45,8 +46,9 @@ func startProgramCore(
 		WithSnapshotStore(snapshots).
 		Build()
 	require.NoError(t, err)
-	wizard, err := wizardPkg.New(nil, 0, wizardPkg.WithSandboxHome(home))
+	engine, err := wizardPkg.New(nil, 0, wizardPkg.WithSandboxHome(home))
 	require.NoError(t, err)
+	wizard := &heldWizard{Wizard: engine}
 
 	assembler := &runtimeMocks.MockAssembler{AssembleFn: func(
 		_ context.Context,
@@ -54,7 +56,7 @@ func startProgramCore(
 		method string,
 		_ map[string]string,
 	) (runtime.ResolvedExecution, error) {
-		return runtime.ResolvedExecution{WorkDir: home, Steps: domainStep.StepList{steps[method]}}, nil
+		return runtime.ResolvedExecution{WorkDir: home, Steps: steps[method]}, nil
 	}}
 	f := catToFuncs(&runtimeMocks.MockArrow{})
 	repository, err := runtime.NewTestable(
@@ -67,6 +69,7 @@ func startProgramCore(
 	core := &programCore{
 		Runtime:  repository,
 		runtimes: runtimes,
+		wizard:   wizard,
 		recorded: make(chan domainRuntime.ArrowRuntime, 16),
 		ended:    make(chan domainRuntime.ArrowRuntime, 16),
 	}
@@ -91,21 +94,21 @@ func (c *programCore) run(
 
 func runStep(
 	command string,
-) domainStep.Step {
-	return domainStep.NewRunStep("run", command, false, "", true)
+) domainStep.StepList {
+	return domainStep.StepList{domainStep.NewRunStep("run", command, false, "", true)}
 }
 
 func signalStep(
 	kind domainStep.SignalKind,
-) domainStep.Step {
-	return domainStep.NewSignalStep("stop", kind, "", false)
+) domainStep.StepList {
+	return domainStep.StepList{domainStep.NewSignalStep("stop", kind, "", false)}
 }
 
 func TestProgram_ItsStartIsSavedBesideThePID(
 	t *testing.T,
 ) {
 	home := t.TempDir()
-	core := startProgramCore(t, home, map[string]domainStep.Step{
+	core := startProgramCore(t, home, map[string]domainStep.StepList{
 		domain.MethodExecute: runStep("sleep 300"),
 		domain.MethodStop:    signalStep(domainStep.SignalKindKill),
 	})
@@ -122,13 +125,13 @@ func TestProgram_ItsStartIsSavedBesideThePID(
 func runIgnoringTERM(
 	t *testing.T,
 	home string,
-) (*programCore, map[string]domainStep.Step, domainRuntime.Execution) {
+) (*programCore, map[string]domainStep.StepList, domainRuntime.Execution) {
 	t.Helper()
 	begun := filepath.Join(home, "begun")
 	require.NoError(t, syscall.Mkfifo(begun, 0o600))
-	steps := map[string]domainStep.Step{
+	steps := map[string]domainStep.StepList{
 		domain.MethodExecute: runStep("trap '' TERM; echo ready > " + begun + "; exec sleep 300"),
-		domain.MethodStop:    domainStep.NewSignalStep("stop", domainStep.SignalKindGraceful, "1ms", false),
+		domain.MethodStop:    {domainStep.NewSignalStep("stop", domainStep.SignalKindGraceful, "1ms", false)},
 	}
 	core := startProgramCore(t, home, steps)
 	run := core.run(t)
@@ -199,7 +202,7 @@ func TestProgram_ItsCoreWasStartedAgain_IsRunningAndStoppable(
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, home := context.Background(), t.TempDir()
-			steps := map[string]domainStep.Step{
+			steps := map[string]domainStep.StepList{
 				domain.MethodExecute: runStep("sleep 300"),
 				domain.MethodStop:    signalStep(domainStep.SignalKindKill),
 			}
@@ -229,7 +232,7 @@ func TestProgram_EndedWhileNoCoreRan_LeavesTheArrowReady(
 	t *testing.T,
 ) {
 	ctx, home := context.Background(), t.TempDir()
-	steps := map[string]domainStep.Step{domain.MethodExecute: runStep("sleep 300")}
+	steps := map[string]domainStep.StepList{domain.MethodExecute: runStep("sleep 300")}
 	former := startProgramCore(t, home, steps)
 	run := former.run(t)
 	require.NoError(t, former.Shutdown(ctx))
@@ -247,7 +250,7 @@ func TestProgram_ItsCoreShutsDownDuringAStop_StaysTheArrowsProgram(
 	t *testing.T,
 ) {
 	ctx, home := context.Background(), t.TempDir()
-	core := startProgramCore(t, home, map[string]domainStep.Step{
+	core := startProgramCore(t, home, map[string]domainStep.StepList{
 		domain.MethodExecute: runStep("sleep 300"),
 		domain.MethodStop:    runStep("sleep 300"),
 	})

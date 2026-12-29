@@ -23,6 +23,7 @@ type Event struct {
 	StepIndex int
 	PID       int
 	StartedAt string
+	OfStopped bool
 	Err       error
 	Note      string
 	Outcome   domainRuntime.ExecutionOutcome

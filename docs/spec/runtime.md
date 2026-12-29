@@ -311,7 +311,7 @@ What the resumed execution reports decides the rest:
 
 ### How a stop finds its program
 
-`BeginStop` copies the pid and start time of the running execution to the stop, and keeps that execution in `Execution.Stopping`. The wizard takes the program with them, and the signal steps and the wait after them work on that one handle.
+`BeginStop` copies the pid and start time of the running execution to the stop, and keeps that execution in `Execution.Stopping`. The wizard asks the run for its program first ([wizard.md](wizard.md#which-program-a-stop-takes)) and uses these when this Core didn't start it. The signal steps and the wait after them work on that one handle.
 
 ---
 

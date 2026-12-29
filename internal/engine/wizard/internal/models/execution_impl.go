@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"sync"
 
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -11,12 +12,16 @@ type ExecutionImpl struct {
 	done    chan struct{}
 	outcome domainRuntime.ExecutionOutcome
 	mu      sync.RWMutex
+	program Event
+	known   chan struct{}
+	halted  bool
 }
 
 func NewExecution() *ExecutionImpl {
 	return &ExecutionImpl{
 		events: make(chan Event, 16),
 		done:   make(chan struct{}),
+		known:  make(chan struct{}),
 	}
 }
 
@@ -40,6 +45,7 @@ func (e *ExecutionImpl) Emit(
 	if ev.Kind == EventKindStepProgress && len(e.events) >= cap(e.events)/2 {
 		return
 	}
+	e.track(ev)
 	select {
 	case e.events <- ev:
 	default:
@@ -50,6 +56,55 @@ func (e *ExecutionImpl) Deliver(
 	ev Event,
 ) {
 	e.events <- ev
+}
+
+func (e *ExecutionImpl) track(
+	ev Event,
+) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	hasProgram := e.program.PID > 0
+	if ev.Kind == EventKindPID && !hasProgram && ev.PID > 0 {
+		e.program = ev
+		close(e.known)
+	}
+	hasStepEnded := ev.Kind == EventKindStepCompleted || ev.Kind == EventKindStepFailed
+	if hasStepEnded && hasProgram {
+		e.program = Event{}
+		e.known = make(chan struct{})
+	}
+}
+
+func (e *ExecutionImpl) Halt() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.halted = true
+}
+
+func (e *ExecutionImpl) IsHalted() bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.halted
+}
+
+func (e *ExecutionImpl) AwaitProgram(
+	ctx context.Context,
+) (program Event, isRunning bool, err error) {
+	for {
+		e.mu.RLock()
+		found, known := e.program, e.known
+		e.mu.RUnlock()
+		if found.PID > 0 {
+			return found, true, nil
+		}
+		select {
+		case <-known:
+		case <-e.done:
+			return Event{}, false, nil
+		case <-ctx.Done():
+			return Event{}, false, ctx.Err()
+		}
+	}
 }
 
 // Finish sets the outcome, emits EventKindEnded (best-effort), then closes
