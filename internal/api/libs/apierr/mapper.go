@@ -52,7 +52,8 @@ func StatusAndMessage(err error) (int, string) {
 
 func statuses() map[string]int {
 	return map[string]int{
-		apperrors.CodePortTaken: http.StatusUnprocessableEntity,
+		apperrors.CodeServiceFailed: http.StatusUnprocessableEntity,
+		apperrors.CodePortTaken:     http.StatusUnprocessableEntity,
 	}
 }
 

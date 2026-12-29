@@ -202,6 +202,11 @@ type MockRuntime struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	AwaitStoppedFn      func(ctx context.Context, ns domain.Namespace) error
+	ReserveExecutionFn  func(ctx context.Context, ns domain.Namespace, method string, vars map[string]string) error
+	BeginServiceFn      func(ctx context.Context, ns domain.Namespace) error
+	ServiceRunsFn       func(ctx context.Context) ([]domain.Namespace, error)
+	MethodsFn           func(arrow domain.Arrow) []domain.MethodEntry
 	ForgottenNamespaces []domain.Namespace
 	ForgetErr           error
 }
@@ -330,7 +335,29 @@ type MockGraph struct {
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domain.Namespace, error)
-	DiffDepsFn func(old, new *domain.Arrow) models.DepDiff
+	DiffDepsFn          func(old, new *domain.Arrow) models.DepDiff
+	ServicesFn          func(ctx context.Context, ns domain.Namespace) ([]domain.Namespace, error)
+	ServiceDependentsFn func(ctx context.Context, ns domain.Namespace) ([]domain.Namespace, error)
+}
+
+func (m *MockGraph) Services(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domain.Namespace, error) {
+	if m.ServicesFn != nil {
+		return m.ServicesFn(ctx, ns)
+	}
+	return nil, nil
+}
+
+func (m *MockGraph) ServiceDependents(
+	ctx context.Context,
+	ns domain.Namespace,
+) ([]domain.Namespace, error) {
+	if m.ServiceDependentsFn != nil {
+		return m.ServiceDependentsFn(ctx, ns)
+	}
+	return nil, nil
 }
 
 func (m *MockGraph) Resolve(

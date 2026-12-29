@@ -1,3 +1,6 @@
 package errors
 
-const CodePortTaken = "port_taken"
+const (
+	CodeServiceFailed = "service_failed"
+	CodePortTaken     = "port_taken"
+)

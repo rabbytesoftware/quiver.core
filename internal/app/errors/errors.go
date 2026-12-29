@@ -24,6 +24,7 @@ var (
 	ErrChannelNotFound      = errors.New("channel not found")
 	ErrNoSurface            = errors.New("arrow has no open surface")
 	ErrPortTaken            = errors.New("port is already in use")
+	ErrServiceFailed        = errors.New("a service of the arrow could not be started")
 )
 
 // StateViolationError describes an operation rejected because the arrow was in

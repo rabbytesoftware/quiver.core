@@ -25,6 +25,7 @@ func namedErrorOf(
 
 func namedErrors() []namedError {
 	return []namedError{
+		{ErrServiceFailed, CodeServiceFailed, nil},
 		{ErrPortTaken, CodePortTaken, portTakenSentence},
 	}
 }

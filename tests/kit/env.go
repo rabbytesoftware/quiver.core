@@ -26,6 +26,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/hosts"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/provider"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
@@ -59,6 +60,13 @@ type envConfig struct {
 	cloneOnly bool
 	fletcher  hosts.Lookup
 	logs      logring.Ring
+	netbridge netbridge.Netbridge
+}
+
+func WithNetbridge(
+	ports netbridge.Netbridge,
+) EnvOption {
+	return func(c *envConfig) { c.netbridge = ports }
 }
 
 // WithLogRing sets the ring the console's log stream reads from, so a test can
@@ -277,6 +285,9 @@ func stubEngines(
 	// engine.New builds providers from the real platform metadata. Keeping only
 	// what the test asked for is what stops a discovery pass reaching github.com.
 	engines.Providers = cfg.providers
+	if cfg.netbridge != nil {
+		engines.Netbridge = cfg.netbridge
+	}
 }
 
 // BuildEnv wires a full test server using the given homeDir for path isolation.

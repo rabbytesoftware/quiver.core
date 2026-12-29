@@ -241,6 +241,7 @@ func (u *runtimeUsecase) runtimeOrAbsent(
 
 func (u *runtimeUsecase) Start(ctx context.Context) {
 	u.runtime.Start(ctx)
+	u.lifecycle.StopUnneededServices(ctx)
 }
 
 func (u *runtimeUsecase) Settling(ns domain.Namespace) bool {

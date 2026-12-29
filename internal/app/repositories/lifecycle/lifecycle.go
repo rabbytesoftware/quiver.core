@@ -8,6 +8,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/bracket"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/commits"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/settle"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -61,6 +62,13 @@ type Lifecycle interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (models.UpdateResult, error)
+	Methods(
+		ctx context.Context,
+		arrow domain.Arrow,
+	) ([]domain.MethodEntry, error)
+	StopUnneededServices(
+		ctx context.Context,
+	)
 	// Settling reports whether an update of ns began and has not committed
 	// yet. Its runtime may already read ready or outdated: the commit that
 	// advances the row runs after the update's steps ended.
@@ -93,6 +101,7 @@ type Runtime interface {
 	bracket.Runtime
 	settle.Runtime
 	deps.Runtime
+	service.Runtime
 	OnRuntimeEnded(fn func(
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
@@ -103,6 +112,7 @@ type Runtime interface {
 type Graph interface {
 	bracket.Graph
 	deps.Graph
+	service.Graph
 }
 
 type lifecycle struct {
@@ -123,7 +133,7 @@ func New(
 	targets := bracket.NewTargets()
 	inFlight := commits.New()
 	settler := settle.New(arrow, runtime, targets, inFlight)
-	depsRunner := deps.New(arrow, runtime, graph, targets, settler.OnUpdateEnded)
+	depsRunner := deps.New(arrow, runtime, graph, targets, service.New(arrow, runtime, graph), settler.OnUpdateEnded)
 
 	return &lifecycle{
 		runtime:  runtime,
@@ -131,7 +141,7 @@ func New(
 		commits:  inFlight,
 		settler:  settler,
 		deps:     depsRunner,
-		updater:  bracket.NewUpdater(arrow, runtime, targets, settler, depsRunner),
+		updater:  bracket.NewUpdater(arrow, runtime, targets, settler, depsRunner, depsRunner),
 		advancer: bracket.NewAdvancer(arrow, runtime, graph, targets),
 	}
 }
@@ -188,6 +198,19 @@ func (l *lifecycle) Recheck(
 	ns domain.Namespace,
 ) (models.UpdateResult, error) {
 	return l.advancer.Recheck(ctx, ns)
+}
+
+func (l *lifecycle) Methods(
+	ctx context.Context,
+	arrow domain.Arrow,
+) ([]domain.MethodEntry, error) {
+	return l.deps.Methods(ctx, arrow)
+}
+
+func (l *lifecycle) StopUnneededServices(
+	ctx context.Context,
+) {
+	l.deps.StopUnneeded(ctx)
 }
 
 func (l *lifecycle) Settling(ns domain.Namespace) bool {

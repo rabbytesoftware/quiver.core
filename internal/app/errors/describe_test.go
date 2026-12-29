@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
 type description struct {
@@ -31,7 +32,8 @@ func TestDescribe_NamedErrors(
 		code     string
 		sentence string
 	}{
-		"ErrPortTaken": {apperrors.ErrPortTaken, "port_taken", "port is already in use"},
+		"ErrServiceFailed": {apperrors.ErrServiceFailed, "service_failed", "a service of the arrow could not be started"},
+		"ErrPortTaken":     {apperrors.ErrPortTaken, "port_taken", "port is already in use"},
 	}
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
@@ -43,6 +45,8 @@ func TestDescribe_NamedErrors(
 func TestDescribe_WrappedErrors(
 	t *testing.T,
 ) {
+	needed := []domain.Namespace{"github.com/acme/site@stable"}
+	namespaces := map[string]any{"namespaces": []string{"github.com/acme/site@stable"}}
 	testCases := []struct {
 		name string
 		err  error
@@ -57,6 +61,14 @@ func TestDescribe_WrappedErrors(
 			"an error without a code",
 			fmt.Errorf("catalog: %w", apperrors.ErrNotFound),
 			description{sentence: "internal error"},
+		},
+		{
+			"a failed service wins over what made it fail",
+			fmt.Errorf("%w: %w", apperrors.NewAffectedArrows(apperrors.ErrServiceFailed, needed), apperrors.ErrNotFound),
+			description{
+				code:     "service_failed",
+				sentence: "a service of the arrow could not be started", detail: namespaces,
+			},
 		},
 		{
 			"no error",

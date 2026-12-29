@@ -146,12 +146,6 @@ func (d *deps) installPlan(
 		if err := d.installOneDep(ctx, depNs); err != nil {
 			return err
 		}
-		if entry.Type != domain.ServiceDep {
-			continue
-		}
-		if err := d.startServiceDep(ctx, depNs); err != nil {
-			return err
-		}
 	}
 	return nil
 }
@@ -203,23 +197,6 @@ func (d *deps) installOneDep(ctx context.Context, depNs domain.Namespace) error 
 		slog.ErrorContext(ctx, "install dep: timeout waiting for install", "dep", depNs)
 		return ctx.Err()
 	}
-}
-
-func (d *deps) startServiceDep(ctx context.Context, depNs domain.Namespace) error {
-	state, err := d.runtime.GetState(ctx, depNs)
-	if err != nil {
-		return fmt.Errorf("start service dep %s: get state: %w", depNs, err)
-	}
-	if state == domain.ArrowStateRunning {
-		return nil
-	}
-
-	if beErr := d.runtime.BeginExecution(ctx, depNs, domain.MethodExecute, nil); beErr != nil {
-		if !errors.Is(beErr, apperrors.ErrStateViolation) {
-			return fmt.Errorf("start service dep %s: %w", depNs, beErr)
-		}
-	}
-	return nil
 }
 
 // isCatalogued reports whether declared is already a row; a bare
