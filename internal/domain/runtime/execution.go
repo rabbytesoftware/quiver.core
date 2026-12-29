@@ -18,8 +18,6 @@ type Execution struct {
 	StartedAt string            `json:"startedAt,omitempty"`
 	WorkDir   string            `json:"workDir,omitempty"`
 	Surface   *Surface          `json:"surface,omitempty"`
-	Ports     []string          `json:"ports,omitempty"`
-	Service   bool              `json:"service,omitempty"`
 	Stopping  *Execution        `json:"stopping,omitempty"`
 }
 

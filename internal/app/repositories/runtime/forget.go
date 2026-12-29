@@ -14,8 +14,10 @@ func (s *runtimeRepository) Forget(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	if err := s.netbridge.Release(ctx, ns.String()); err != nil {
-		return fmt.Errorf("forget runtime: release ports: %w", err)
+	if s.netbridge != nil {
+		if err := s.netbridge.DeallocateByOwner(ctx, ns.String()); err != nil {
+			return fmt.Errorf("forget runtime: release ports: %w", err)
+		}
 	}
 	exists, err := s.axRuntime.Exists(ctx, ns.String())
 	if err != nil {
@@ -24,11 +26,7 @@ func (s *runtimeRepository) Forget(
 	if !exists {
 		return nil
 	}
-	if err := s.forgetRow(ctx, ns); err != nil {
-		return err
-	}
-	s.forgotten.Tell(ns)
-	return nil
+	return s.forgetRow(ctx, ns)
 }
 
 func (s *runtimeRepository) forgetRow(

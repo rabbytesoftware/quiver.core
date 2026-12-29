@@ -6,7 +6,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/commits"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/deps"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/mocks"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/service"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/settle"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -31,8 +30,8 @@ func newUC(a *mocks.MockArrow, rt *mocks.MockRuntime, g *mocks.MockGraph) *harne
 		detach:  func(fn func()) { fn() },
 	}
 	h.settler = settle.New(a, rt, h.targets, h.commits, settle.WithDetach(func(fn func()) { h.detach(fn) }))
-	h.deps = deps.New(a, rt, g, h.targets, service.New(a, rt, g), h.settler.OnUpdateEnded)
-	h.updater = NewUpdater(a, rt, h.targets, h.settler, h.deps, h.deps)
+	h.deps = deps.New(a, rt, g, h.targets, h.settler.OnUpdateEnded)
+	h.updater = NewUpdater(a, rt, h.targets, h.settler, h.deps)
 	return h
 }
 

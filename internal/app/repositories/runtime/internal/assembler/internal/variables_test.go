@@ -16,6 +16,7 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	assemblerinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/surface"
@@ -51,17 +52,27 @@ func testGetArrow(arrow *domain.Arrow) assemblerinternal.GetArrowFn {
 	}
 }
 
-func TestVariables_Resolve_BuiltIns(
-	t *testing.T,
-) {
+func TestResolveVariables_BuiltIns(t *testing.T) {
 	ns := testNsForVars()
 	arrow := &domain.Arrow{Namespace: ns}
+	target := domain.Target{}
 	os := domain.OSDarwinARM64
 	vault := &mocks.Vault{WorkDirValue: "/tmp/workdir"}
 	axRuntime := newTestAsynxRuntimeForVars(t)
 
-	vars, err := assemblerinternal.NewVariables(testGetArrow(arrow), axRuntime, vault, &mocks.Netbridge{}, nil, os).Resolve(
-		context.Background(), ns, arrow, domain.MethodExecute, stepsUnderTest(arrow), nil,
+	vars, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		target,
+		os,
+		testGetArrow(arrow),
+		axRuntime,
+		vault,
+		nil,
+		nil,
+		nil,
+		stepsUnderTest(arrow),
 	)
 	require.NoError(t, err)
 	assert.Equal(t, "/tmp/workdir", vars["INSTALL_PATH"])
@@ -71,9 +82,7 @@ func TestVariables_Resolve_BuiltIns(
 	assert.Equal(t, "v1.0.0", vars["REF"])
 }
 
-func TestVariables_Resolve_Ref(
-	t *testing.T,
-) {
+func TestResolveVariables_Ref(t *testing.T) {
 	testCases := []struct {
 		name        string
 		ns          domain.Namespace
@@ -106,8 +115,19 @@ func TestVariables_Resolve_Ref(
 			arrow := &domain.Arrow{Namespace: tc.ns}
 			axRuntime := newTestAsynxRuntimeForVars(t)
 
-			vars, err := assemblerinternal.NewVariables(testGetArrow(arrow), axRuntime, nil, &mocks.Netbridge{}, nil, domain.OSDarwinARM64).Resolve(
-				context.Background(), tc.ns, arrow, domain.MethodExecute, stepsUnderTest(arrow), nil,
+			vars, err := assemblerinternal.ResolveVariables(
+				context.Background(),
+				tc.ns,
+				arrow,
+				domain.Target{},
+				domain.OSDarwinARM64,
+				testGetArrow(arrow),
+				axRuntime,
+				nil,
+				nil,
+				nil,
+				nil,
+				stepsUnderTest(arrow),
 			)
 			require.NoError(t, err)
 			assert.Equal(t, tc.expectedRef, vars["REF"])
@@ -115,16 +135,26 @@ func TestVariables_Resolve_Ref(
 	}
 }
 
-func TestVariables_Resolve_NilVault_NoInstallPath(
-	t *testing.T,
-) {
+func TestResolveVariables_NilVault_NoInstallPath(t *testing.T) {
 	ns := testNsForVars()
 	arrow := &domain.Arrow{Namespace: ns}
+	target := domain.Target{}
 	os := domain.OSDarwinARM64
 	axRuntime := newTestAsynxRuntimeForVars(t)
 
-	vars, err := assemblerinternal.NewVariables(testGetArrow(arrow), axRuntime, nil, &mocks.Netbridge{}, nil, os).Resolve(
-		context.Background(), ns, arrow, domain.MethodExecute, stepsUnderTest(arrow), nil,
+	vars, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		target,
+		os,
+		testGetArrow(arrow),
+		axRuntime,
+		nil,
+		nil,
+		nil,
+		nil,
+		stepsUnderTest(arrow),
 	)
 	require.NoError(t, err)
 	_, hasInstallPath := vars["INSTALL_PATH"]
@@ -132,9 +162,7 @@ func TestVariables_Resolve_NilVault_NoInstallPath(
 	assert.Equal(t, ns.String(), vars["ARROW_NAMESPACE"])
 }
 
-func TestVariables_Resolve_WithDefaults(
-	t *testing.T,
-) {
+func TestResolveVariables_WithDefaults(t *testing.T) {
 	ns := testNsForVars()
 	arrow := &domain.Arrow{
 		Namespace: ns,
@@ -143,20 +171,30 @@ func TestVariables_Resolve_WithDefaults(
 			{Name: "DB_PORT", Default: "5432"},
 		},
 	}
+	target := domain.Target{}
 	os := domain.OSDarwinARM64
 	axRuntime := newTestAsynxRuntimeForVars(t)
 
-	vars, err := assemblerinternal.NewVariables(testGetArrow(arrow), axRuntime, nil, &mocks.Netbridge{}, nil, os).Resolve(
-		context.Background(), ns, arrow, domain.MethodExecute, stepsUnderTest(arrow), nil,
+	vars, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		target,
+		os,
+		testGetArrow(arrow),
+		axRuntime,
+		nil,
+		nil,
+		nil,
+		nil,
+		stepsUnderTest(arrow),
 	)
 	require.NoError(t, err)
 	assert.Equal(t, "localhost", vars["DB_HOST"])
 	assert.Equal(t, "5432", vars["DB_PORT"])
 }
 
-func TestVariables_Resolve_UserVarsOverrideDefaults(
-	t *testing.T,
-) {
+func TestResolveVariables_UserVarsOverrideDefaults(t *testing.T) {
 	ns := testNsForVars()
 	arrow := &domain.Arrow{
 		Namespace: ns,
@@ -164,40 +202,59 @@ func TestVariables_Resolve_UserVarsOverrideDefaults(
 			{Name: "DB_HOST", Default: "localhost"},
 		},
 	}
+	target := domain.Target{}
 	os := domain.OSDarwinARM64
 	axRuntime := newTestAsynxRuntimeForVars(t)
 
-	vars, err := assemblerinternal.NewVariables(testGetArrow(arrow), axRuntime, nil, &mocks.Netbridge{}, nil, os).Resolve(
-		context.Background(), ns, arrow, domain.MethodExecute, stepsUnderTest(arrow), map[string]string{"DB_HOST": "production.db"},
+	vars, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		target,
+		os,
+		testGetArrow(arrow),
+		axRuntime,
+		nil,
+		nil,
+		nil,
+		map[string]string{"DB_HOST": "production.db"},
+		stepsUnderTest(arrow),
 	)
 	require.NoError(t, err)
 	assert.Equal(t, "production.db", vars["DB_HOST"])
 }
 
-func TestVariables_Resolve_MissingRequired_Error(
-	t *testing.T,
-) {
+func TestResolveVariables_MissingRequired_Error(t *testing.T) {
 	ns := testNsForVars()
 	arrow := &domain.Arrow{
 		Namespace: ns,
 		Variables: []domain.Variable{
-			{Name: "REQUIRED_VAR", Default: ""},
+			{Name: "REQUIRED_VAR", Default: ""}, // no default = required
 		},
 	}
+	target := domain.Target{}
 	os := domain.OSDarwinARM64
 	axRuntime := newTestAsynxRuntimeForVars(t)
 
-	_, err := assemblerinternal.NewVariables(testGetArrow(arrow), axRuntime, nil, &mocks.Netbridge{}, nil, os).Resolve(
-		context.Background(), ns, arrow, domain.MethodExecute,
-		stepsUnderTest(arrow), nil,
+	_, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		target,
+		os,
+		testGetArrow(arrow),
+		axRuntime,
+		nil,
+		nil,
+		nil,
+		nil, // no user vars
+		stepsUnderTest(arrow),
 	)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, apperrors.ErrMissingVariable)
 }
 
-func TestVariables_Resolve_MissingRequired_ProvidedByUser(
-	t *testing.T,
-) {
+func TestResolveVariables_MissingRequired_ProvidedByUser(t *testing.T) {
 	ns := testNsForVars()
 	arrow := &domain.Arrow{
 		Namespace: ns,
@@ -205,38 +262,60 @@ func TestVariables_Resolve_MissingRequired_ProvidedByUser(
 			{Name: "REQUIRED_VAR", Default: ""},
 		},
 	}
+	target := domain.Target{}
 	os := domain.OSDarwinARM64
 	axRuntime := newTestAsynxRuntimeForVars(t)
 
-	vars, err := assemblerinternal.NewVariables(testGetArrow(arrow), axRuntime, nil, &mocks.Netbridge{}, nil, os).Resolve(
-		context.Background(), ns, arrow, domain.MethodExecute, stepsUnderTest(arrow), map[string]string{"REQUIRED_VAR": "value"},
+	vars, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		target,
+		os,
+		testGetArrow(arrow),
+		axRuntime,
+		nil,
+		nil,
+		nil,
+		map[string]string{"REQUIRED_VAR": "value"},
+		stepsUnderTest(arrow),
 	)
 	require.NoError(t, err)
 	assert.Equal(t, "value", vars["REQUIRED_VAR"])
 }
 
-func TestVariables_Resolve_StoredVarsFromLastReturn(
-	t *testing.T,
-) {
+func TestResolveVariables_StoredVarsFromLastReturn(t *testing.T) {
 	ns := testNsForVars()
 	arrow := &domain.Arrow{Namespace: ns}
+	target := domain.Target{}
 	os := domain.OSDarwinARM64
 	axRuntime := newTestAsynxRuntimeForVars(t)
 
+	// Seed a runtime with a previous execution that stored vars
+	// We need to directly set a state with LastReturn
 	cmdImpl := &setStoredVarsCommand{ns: ns, storedVars: map[string]string{"STORED_VAR": "stored_value"}}
 	_, err := axRuntime.Send(context.Background(), cmdImpl)
 	require.NoError(t, err)
 
-	vars, err := assemblerinternal.NewVariables(testGetArrow(arrow), axRuntime, nil, &mocks.Netbridge{}, nil, os).Resolve(
-		context.Background(), ns, arrow, domain.MethodExecute, stepsUnderTest(arrow), nil,
+	vars, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		target,
+		os,
+		testGetArrow(arrow),
+		axRuntime,
+		nil,
+		nil,
+		nil,
+		nil,
+		stepsUnderTest(arrow),
 	)
 	require.NoError(t, err)
 	assert.Equal(t, "stored_value", vars["STORED_VAR"])
 }
 
-func TestVariables_Resolve_DepBuiltIns_WithVault(
-	t *testing.T,
-) {
+func TestResolveVariables_DepBuiltIns_WithVault(t *testing.T) {
 	ns := testNsForVars()
 	depNs := domain.Namespace("github.com/user/dep")
 	os := domain.OSDarwinARM64
@@ -252,6 +331,7 @@ func TestVariables_Resolve_DepBuiltIns_WithVault(
 		},
 	}
 
+	target := arrow.Targets[os]
 	vault := &mocks.Vault{WorkDirValue: "/workdir"}
 	axRuntime := newTestAsynxRuntimeForVars(t)
 
@@ -262,16 +342,26 @@ func TestVariables_Resolve_DepBuiltIns_WithVault(
 		return arrow, nil
 	}
 
-	vars, err := assemblerinternal.NewVariables(getArrow, axRuntime, vault, &mocks.Netbridge{}, nil, os).Resolve(
-		context.Background(), ns, arrow, domain.MethodExecute, stepsUnderTest(arrow), nil,
+	vars, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		target,
+		os,
+		getArrow,
+		axRuntime,
+		vault,
+		nil,
+		nil,
+		nil,
+		stepsUnderTest(arrow),
 	)
 	require.NoError(t, err)
+	// Dep exports should be available
 	assert.Equal(t, "/bin/dep", vars[depNs.String()+".bin"])
 }
 
-func TestVariables_Resolve_DepNotFound_Skipped(
-	t *testing.T,
-) {
+func TestResolveVariables_DepNotFound_Skipped(t *testing.T) {
 	ns := testNsForVars()
 	depNs := domain.Namespace("github.com/user/dep")
 	os := domain.OSDarwinARM64
@@ -282,6 +372,7 @@ func TestVariables_Resolve_DepNotFound_Skipped(
 			os: {Tools: []domain.DependencyEdge{{Namespace: depNs}}},
 		},
 	}
+	target := arrow.Targets[os]
 	axRuntime := newTestAsynxRuntimeForVars(t)
 
 	getArrow := func(ctx context.Context, n domain.Namespace) (*domain.Arrow, error) {
@@ -291,16 +382,26 @@ func TestVariables_Resolve_DepNotFound_Skipped(
 		return arrow, nil
 	}
 
-	vars, err := assemblerinternal.NewVariables(getArrow, axRuntime, nil, &mocks.Netbridge{}, nil, os).Resolve(
-		context.Background(), ns, arrow, domain.MethodExecute, stepsUnderTest(arrow), nil,
+	// Should not error - missing dep is skipped
+	vars, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		target,
+		os,
+		getArrow,
+		axRuntime,
+		nil,
+		nil,
+		nil,
+		nil,
+		stepsUnderTest(arrow),
 	)
 	require.NoError(t, err)
 	assert.NotNil(t, vars)
 }
 
-func TestVariables_Resolve_GetArrowUnexpectedError_Logged(
-	t *testing.T,
-) {
+func TestResolveVariables_GetArrowUnexpectedError_Logged(t *testing.T) {
 	ns := testNsForVars()
 	depNs := domain.Namespace("github.com/user/dep")
 	os := domain.OSDarwinARM64
@@ -311,6 +412,7 @@ func TestVariables_Resolve_GetArrowUnexpectedError_Logged(
 			os: {Tools: []domain.DependencyEdge{{Namespace: depNs}}},
 		},
 	}
+	target := arrow.Targets[os]
 	axRuntime := newTestAsynxRuntimeForVars(t)
 
 	getArrow := func(ctx context.Context, n domain.Namespace) (*domain.Arrow, error) {
@@ -320,16 +422,248 @@ func TestVariables_Resolve_GetArrowUnexpectedError_Logged(
 		return arrow, nil
 	}
 
-	vars, err := assemblerinternal.NewVariables(getArrow, axRuntime, nil, &mocks.Netbridge{}, nil, os).Resolve(
-		context.Background(), ns, arrow, domain.MethodExecute, stepsUnderTest(arrow), nil,
+	// Unexpected errors are logged but not returned
+	vars, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		target,
+		os,
+		getArrow,
+		axRuntime,
+		nil,
+		nil,
+		nil,
+		nil,
+		stepsUnderTest(arrow),
 	)
 	require.NoError(t, err)
 	assert.NotNil(t, vars)
 }
 
-func TestVariables_Resolve_DepExport_RelativePath_WithInstallPath(
+func TestResolveVariables_Netbridge_SuccessfulAllocation(t *testing.T) {
+	ns := testNsForVars()
+	arrow := &domain.Arrow{
+		Namespace: ns,
+		Netbridge: []netbridge.PortDef{
+			{Name: "API_PORT", Protocol: netbridge.ProtocolTCP, Default: 8080, Required: false},
+		},
+	}
+	target := domain.Target{}
+	os := domain.OSDarwinARM64
+	axRuntime := newTestAsynxRuntimeForVars(t)
+	nb := &mocks.Netbridge{AllocatePort: 9000}
+
+	vars, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		target,
+		os,
+		testGetArrow(arrow),
+		axRuntime,
+		nil,
+		nb,
+		nil,
+		nil,
+		stepsUsingThePorts(arrow),
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "9000", vars["API_PORT"])
+}
+
+func TestResolveVariables_Netbridge_PortHeldFromTheLastReturn_IsNotAllocatedAgain(t *testing.T) {
+	ns := testNsForVars()
+	arrow := &domain.Arrow{
+		Namespace: ns,
+		Netbridge: []netbridge.PortDef{
+			{Name: "API_PORT", Protocol: netbridge.ProtocolTCP, Default: 8080, Required: true},
+		},
+	}
+	axRuntime := newTestAsynxRuntimeForVars(t)
+	_, err := axRuntime.Send(context.Background(), &setStoredVarsCommand{ns: ns, storedVars: map[string]string{"API_PORT": "9000"}})
+	require.NoError(t, err)
+	nb := &mocks.Netbridge{AllocatePort: 7000}
+
+	vars, err := assemblerinternal.ResolveVariables(context.Background(), ns, arrow, domain.Target{}, domain.OSDarwinARM64,
+		testGetArrow(arrow), axRuntime, nil, nb, nil, nil, stepsUsingThePorts(arrow))
+	require.NoError(t, err)
+	assert.Equal(t, "9000", vars["API_PORT"], "a method run beside a live server must see the port that server is on")
+	assert.Zero(t, nb.AllocateCalls, "the arrow's ports are held until its runtime is forgotten")
+}
+
+func TestResolveVariables_Netbridge_OnlyThePortsNotHeldAreAllocated(t *testing.T) {
+	ns := testNsForVars()
+	arrow := &domain.Arrow{
+		Namespace: ns,
+		Netbridge: []netbridge.PortDef{
+			{Name: "GAME_PORT", Protocol: netbridge.ProtocolTCP, Default: 25565, Required: true},
+			{Name: "QUERY_PORT", Protocol: netbridge.ProtocolUDP, Default: 25566, Required: true},
+		},
+	}
+	axRuntime := newTestAsynxRuntimeForVars(t)
+	_, err := axRuntime.Send(context.Background(), &setStoredVarsCommand{ns: ns, storedVars: map[string]string{"GAME_PORT": "25565"}})
+	require.NoError(t, err)
+	nb := &mocks.Netbridge{AllocatePort: 25566}
+
+	vars, err := assemblerinternal.ResolveVariables(context.Background(), ns, arrow, domain.Target{}, domain.OSDarwinARM64,
+		testGetArrow(arrow), axRuntime, nil, nb, nil, nil, stepsUsingThePorts(arrow))
+	require.NoError(t, err)
+	assert.Equal(t, "25565", vars["GAME_PORT"])
+	assert.Equal(t, "25566", vars["QUERY_PORT"])
+	assert.Equal(t, 1, nb.AllocateCalls)
+}
+
+func TestResolveVariables_Netbridge_RequiredAllocationError(t *testing.T) {
+	ns := testNsForVars()
+	arrow := &domain.Arrow{
+		Namespace: ns,
+		Netbridge: []netbridge.PortDef{
+			{Name: "API_PORT", Protocol: "tcp", Default: 8080, Required: true},
+		},
+	}
+	target := domain.Target{}
+	os := domain.OSDarwinARM64
+	axRuntime := newTestAsynxRuntimeForVars(t)
+	nb := &mocks.Netbridge{AllocateErr: errors.New("port unavailable")}
+
+	_, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		target,
+		os,
+		testGetArrow(arrow),
+		axRuntime,
+		nil,
+		nb,
+		nil,
+		nil,
+		stepsUsingThePorts(arrow),
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "port unavailable")
+}
+
+func TestResolveVariables_Netbridge_OptionalAllocationError_Skipped(t *testing.T) {
+	ns := testNsForVars()
+	arrow := &domain.Arrow{
+		Namespace: ns,
+		Netbridge: []netbridge.PortDef{
+			{Name: "API_PORT", Protocol: netbridge.ProtocolTCP, Default: 8080, Required: false},
+		},
+	}
+	target := domain.Target{}
+	os := domain.OSDarwinARM64
+	axRuntime := newTestAsynxRuntimeForVars(t)
+	nb := &mocks.Netbridge{AllocateErr: errors.New("port unavailable")}
+
+	vars, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		target,
+		os,
+		testGetArrow(arrow),
+		axRuntime,
+		nil,
+		nb,
+		nil,
+		nil,
+		stepsUsingThePorts(arrow),
+	)
+	require.NoError(t, err)
+	_, hasPort := vars["API_PORT"]
+	assert.False(t, hasPort)
+}
+
+func stepsUsingThePorts(
+	arrow *domain.Arrow,
+) []domainStep.Step {
+	command := "serve"
+	for _, port := range arrow.Netbridge {
+		command += " ${" + port.Name + "}"
+	}
+	return []domainStep.Step{domainStep.NewRunStep("serve", command, false, "10s", true)}
+}
+
+func resolvePorts(
+	t *testing.T,
+	arrow *domain.Arrow,
+	nb *mocks.Netbridge,
+	userVars map[string]string,
+	steps []domainStep.Step,
+) (map[string]string, error) {
+	t.Helper()
+	return assemblerinternal.ResolveVariables(context.Background(), testNsForVars(), arrow, domain.Target{}, domain.OSDarwinARM64,
+		testGetArrow(arrow), newTestAsynxRuntimeForVars(t), nil, nb, nil, userVars, steps)
+}
+
+func arrowWithAPIPort(
+	required bool,
+	variables ...domain.Variable,
+) *domain.Arrow {
+	return &domain.Arrow{
+		Namespace: testNsForVars(),
+		Variables: variables,
+		Netbridge: []netbridge.PortDef{
+			{Name: "API_PORT", Protocol: netbridge.ProtocolTCP, Default: 8080, Required: required},
+		},
+	}
+}
+
+func TestResolveVariables_Netbridge_APortTheStepsDontUse_IsNotAskedFor(
 	t *testing.T,
 ) {
+	arrow := arrowWithAPIPort(true)
+	nb := &mocks.Netbridge{AllocatePort: 9000}
+
+	vars, err := resolvePorts(t, arrow, nb, nil, stepsUnderTest(arrow))
+
+	require.NoError(t, err)
+	assert.Zero(t, nb.AllocateCalls)
+	assert.NotContains(t, vars, "API_PORT")
+}
+
+func TestResolveVariables_Netbridge_APortInTheFolderAnInterfaceIsServedFrom_IsAskedFor(
+	t *testing.T,
+) {
+	nb := &mocks.Netbridge{AllocatePort: 9000}
+	served := domainStep.NewRunStep("serve", "serve", false, "10s", true).WithUI(domainStep.UIOptions{Static: "sites/${API_PORT}"})
+
+	vars, err := resolvePorts(t, arrowWithAPIPort(true), nb, nil, []domainStep.Step{served})
+
+	require.NoError(t, err)
+	assert.Equal(t, "9000", vars["API_PORT"])
+}
+
+func TestResolveVariables_Netbridge_AGivenValueWins(
+	t *testing.T,
+) {
+	arrow := arrowWithAPIPort(true)
+	nb := &mocks.Netbridge{AllocatePort: 9000}
+
+	vars, err := resolvePorts(t, arrow, nb, map[string]string{"API_PORT": "7777"}, stepsUsingThePorts(arrow))
+
+	require.NoError(t, err)
+	assert.Equal(t, "7777", vars["API_PORT"])
+	assert.Equal(t, 1, nb.AllocateCalls)
+}
+
+func TestResolveVariables_Netbridge_APortNamedLikeARequiredVariable_AnswersForIt(
+	t *testing.T,
+) {
+	arrow := arrowWithAPIPort(false, domain.Variable{Name: "API_PORT"})
+
+	vars, err := resolvePorts(t, arrow, &mocks.Netbridge{AllocatePort: 9000}, nil, stepsUsingThePorts(arrow))
+	require.NoError(t, err)
+	assert.Equal(t, "9000", vars["API_PORT"])
+
+	_, err = resolvePorts(t, arrow, &mocks.Netbridge{AllocateErr: errors.New("port unavailable")}, nil, stepsUsingThePorts(arrow))
+	require.ErrorIs(t, err, apperrors.ErrMissingVariable)
+}
+
+func TestResolveVariables_DepExport_RelativePath_WithInstallPath(t *testing.T) {
 	ns := testNsForVars()
 	depFullNs := domain.Namespace("github.com/user/dep@v1")
 	depBareNs := domain.Namespace("github.com/user/dep")
@@ -346,6 +680,7 @@ func TestVariables_Resolve_DepExport_RelativePath_WithInstallPath(
 		},
 	}
 
+	target := arrow.Targets[os]
 	vault := &mocks.Vault{WorkDirValue: "/home/user/quiver"}
 	axRuntime := newTestAsynxRuntimeForVars(t)
 
@@ -356,16 +691,26 @@ func TestVariables_Resolve_DepExport_RelativePath_WithInstallPath(
 		return arrow, nil
 	}
 
-	vars, err := assemblerinternal.NewVariables(getArrow, axRuntime, vault, &mocks.Netbridge{}, nil, os).Resolve(
-		context.Background(), ns, arrow, domain.MethodExecute, stepsUnderTest(arrow), nil,
+	vars, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		target,
+		os,
+		getArrow,
+		axRuntime,
+		vault,
+		nil,
+		nil,
+		nil,
+		stepsUnderTest(arrow),
 	)
 	require.NoError(t, err)
+	// Relative path should be anchored to dep's INSTALL_PATH (using bare namespace)
 	assert.Equal(t, filepath.Join("/home/user/quiver", "bin/dep"), vars[depBareNs.String()+".bin"])
 }
 
-func TestVariables_Resolve_DepExport_BareEdgeNamespace_WorkDirUsesResolvedDepNamespace(
-	t *testing.T,
-) {
+func TestResolveVariables_DepExport_BareEdgeNamespace_WorkDirUsesResolvedDepNamespace(t *testing.T) {
 	ns := testNsForVars()
 	depBareNs := domain.Namespace("github.com/rabbytesoftware/quiver.essentials/appimage-runtime")
 	depResolvedNs := domain.Namespace("github.com/rabbytesoftware/quiver.essentials/appimage-runtime@master")
@@ -382,6 +727,7 @@ func TestVariables_Resolve_DepExport_BareEdgeNamespace_WorkDirUsesResolvedDepNam
 		},
 	}
 
+	target := arrow.Targets[os]
 	vault := &mocks.Vault{WorkDirValue: "/home/user/.quiver/namespaces/github.com/rabbytesoftware/quiver.essentials/appimage-runtime@master"}
 	axRuntime := newTestAsynxRuntimeForVars(t)
 
@@ -392,8 +738,19 @@ func TestVariables_Resolve_DepExport_BareEdgeNamespace_WorkDirUsesResolvedDepNam
 		return arrow, nil
 	}
 
-	vars, err := assemblerinternal.NewVariables(getArrow, axRuntime, vault, &mocks.Netbridge{}, nil, os).Resolve(
-		context.Background(), ns, arrow, domain.MethodExecute, stepsUnderTest(arrow), nil,
+	vars, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		target,
+		os,
+		getArrow,
+		axRuntime,
+		vault,
+		nil,
+		nil,
+		nil,
+		stepsUnderTest(arrow),
 	)
 	require.NoError(t, err)
 	require.Len(t, vault.WorkDirNamespaces, 2)
@@ -401,9 +758,7 @@ func TestVariables_Resolve_DepExport_BareEdgeNamespace_WorkDirUsesResolvedDepNam
 	assert.Equal(t, filepath.Join(vault.WorkDirValue, "appimage-extract.sh"), vars[depBareNs.String()+".extract"])
 }
 
-func TestVariables_Resolve_DepNoTarget_Skipped(
-	t *testing.T,
-) {
+func TestResolveVariables_DepNoTarget_Skipped(t *testing.T) {
 	ns := testNsForVars()
 	depNs := domain.Namespace("github.com/user/dep@v1")
 	os := domain.OSDarwinARM64
@@ -411,7 +766,8 @@ func TestVariables_Resolve_DepNoTarget_Skipped(
 
 	depArrow := &domain.Arrow{
 		Namespace: depNs,
-		Targets:   map[domain.OS]domain.Target{otherOS: {Exports: map[string]string{"bin": "/bin/dep"}}},
+		// Target for otherOS, not os
+		Targets: map[domain.OS]domain.Target{otherOS: {Exports: map[string]string{"bin": "/bin/dep"}}},
 	}
 	arrow := &domain.Arrow{
 		Namespace: ns,
@@ -420,6 +776,7 @@ func TestVariables_Resolve_DepNoTarget_Skipped(
 		},
 	}
 
+	target := arrow.Targets[os]
 	axRuntime := newTestAsynxRuntimeForVars(t)
 
 	getArrow := func(ctx context.Context, n domain.Namespace) (*domain.Arrow, error) {
@@ -429,17 +786,27 @@ func TestVariables_Resolve_DepNoTarget_Skipped(
 		return arrow, nil
 	}
 
-	vars, err := assemblerinternal.NewVariables(getArrow, axRuntime, nil, &mocks.Netbridge{}, nil, os).Resolve(
-		context.Background(), ns, arrow, domain.MethodExecute, stepsUnderTest(arrow), nil,
+	vars, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		target,
+		os,
+		getArrow,
+		axRuntime,
+		nil,
+		nil,
+		nil,
+		nil,
+		stepsUnderTest(arrow),
 	)
 	require.NoError(t, err)
+	// Dep exports for missing OS should be skipped
 	_, hasExport := vars[depNs.String()+".bin"]
 	assert.False(t, hasExport)
 }
 
-func TestVariables_Resolve_VaultWorkDirError_Skipped(
-	t *testing.T,
-) {
+func TestResolveVariables_VaultWorkDirError_Skipped(t *testing.T) {
 	ns := testNsForVars()
 	depFullNs := domain.Namespace("github.com/user/dep@v1")
 	depBareNs := domain.Namespace("github.com/user/dep")
@@ -456,6 +823,8 @@ func TestVariables_Resolve_VaultWorkDirError_Skipped(
 		},
 	}
 
+	target := arrow.Targets[os]
+	// Vault that fails on the dependency's WorkDir only
 	vault := depFailingVault{Vault: &mocks.Vault{}, own: ns}
 	axRuntime := newTestAsynxRuntimeForVars(t)
 
@@ -466,12 +835,25 @@ func TestVariables_Resolve_VaultWorkDirError_Skipped(
 		return arrow, nil
 	}
 
-	vars, err := assemblerinternal.NewVariables(getArrow, axRuntime, vault, &mocks.Netbridge{}, nil, os).Resolve(
-		context.Background(), ns, arrow, domain.MethodExecute, stepsUnderTest(arrow), nil,
+	vars, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		target,
+		os,
+		getArrow,
+		axRuntime,
+		vault,
+		nil,
+		nil,
+		nil,
+		stepsUnderTest(arrow),
 	)
 	require.NoError(t, err)
+	// Dep INSTALL_PATH should not be set due to vault error
 	_, hasInstallPath := vars[depBareNs.String()+".INSTALL_PATH"]
 	assert.False(t, hasInstallPath)
+	// But relative path export should be treated as-is without anchoring
 	assert.Equal(t, "./bin/dep", vars[depBareNs.String()+".bin"])
 }
 
@@ -501,9 +883,9 @@ func (c *setStoredVarsCommand) EmitEvent(_ *domainRuntime.ArrowRuntime) domainRu
 	}
 }
 
-func TestVariables_Resolve_ReservedUserVars_KeepTheComputedValue(
-	t *testing.T,
-) {
+// The boundary rejects reserved names, but the assembler must not depend on
+// that: a built-in reaching it directly still loses to the computed value.
+func TestResolveVariables_ReservedUserVars_KeepTheComputedValue(t *testing.T) {
 	ns := testNsForVars()
 	arrow := &domain.Arrow{Namespace: ns}
 	os := domain.OSDarwinARM64
@@ -516,8 +898,19 @@ func TestVariables_Resolve_ReservedUserVars_KeepTheComputedValue(
 	}
 	userVars["PORT"] = "8080"
 
-	vars, err := assemblerinternal.NewVariables(testGetArrow(arrow), axRuntime, vault, &mocks.Netbridge{}, nil, os).Resolve(
-		context.Background(), ns, arrow, domain.MethodExecute, stepsUnderTest(arrow), userVars,
+	vars, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		domain.Target{},
+		os,
+		testGetArrow(arrow),
+		axRuntime,
+		vault,
+		nil,
+		nil,
+		userVars,
+		stepsUnderTest(arrow),
 	)
 	require.NoError(t, err)
 
@@ -529,15 +922,26 @@ func TestVariables_Resolve_ReservedUserVars_KeepTheComputedValue(
 	assert.Equal(t, "8080", vars["PORT"])
 }
 
-func TestVariables_Resolve_ReservedUserVar_WithoutVault_IsStillDropped(
-	t *testing.T,
-) {
+// A reserved name is dropped, not turned into an error and not left unset: the
+// computed value stands even when the vault could not supply a workdir.
+func TestResolveVariables_ReservedUserVar_WithoutVault_IsStillDropped(t *testing.T) {
 	ns := testNsForVars()
 	arrow := &domain.Arrow{Namespace: ns}
 	axRuntime := newTestAsynxRuntimeForVars(t)
 
-	vars, err := assemblerinternal.NewVariables(testGetArrow(arrow), axRuntime, nil, &mocks.Netbridge{}, nil, domain.OSDarwinARM64).Resolve(
-		context.Background(), ns, arrow, domain.MethodExecute, stepsUnderTest(arrow), map[string]string{domain.VarWorkdir: "/etc"},
+	vars, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		domain.Target{},
+		domain.OSDarwinARM64,
+		testGetArrow(arrow),
+		axRuntime,
+		nil,
+		nil,
+		nil,
+		map[string]string{domain.VarWorkdir: "/etc"},
+		stepsUnderTest(arrow),
 	)
 	require.NoError(t, err)
 
@@ -562,9 +966,15 @@ func stepsUnderTest(arrow *domain.Arrow) []domainStep.Step {
 	}
 }
 
-func TestVariables_Resolve_UnreferencedRequiredVar_NotDemanded(
-	t *testing.T,
-) {
+// TestResolveVariables_UnreferencedRequiredVar_NotDemanded is the C1 case, in
+// the shape both self-manifests actually hit: an arrow declares a no-default
+// variable for its install and update lifecycles, and a method that never
+// expands it (uninstall) is run with no variables at all. That used to be
+// refused, which is what made quiver.desktop's uninstall and update buttons
+// -- neither of which sends variables -- unreachable from the real app, and
+// what made quiver.core's own self-arrow fail to install as a dependency of
+// quiver.desktop, since installOneDep passes nil.
+func TestResolveVariables_UnreferencedRequiredVar_NotDemanded(t *testing.T) {
 	ns := testNsForVars()
 	arrow := &domain.Arrow{
 		Namespace: ns,
@@ -577,18 +987,30 @@ func TestVariables_Resolve_UnreferencedRequiredVar_NotDemanded(
 		domainStep.NewRunStep("remove it", `rm -f "${APPIMAGE_PATH}"`, false, "2m", true),
 	}
 
-	vars, err := assemblerinternal.NewVariables(testGetArrow(arrow), newTestAsynxRuntimeForVars(t), nil, &mocks.Netbridge{}, nil, domain.OSLinuxAMD64).Resolve(
-		context.Background(), ns, arrow, domain.MethodExecute,
-		uninstallSteps, nil,
+	vars, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		domain.Target{},
+		domain.OSLinuxAMD64,
+		testGetArrow(arrow),
+		newTestAsynxRuntimeForVars(t),
+		nil,
+		nil,
+		nil,
+		nil, // exactly what the desktop UI sends on uninstall
+		uninstallSteps,
 	)
 
 	require.NoError(t, err)
 	assert.Equal(t, "/opt/Quiver.AppImage", vars["APPIMAGE_PATH"])
 }
 
-func TestVariables_Resolve_ReferencedRequiredVar_StillDemanded(
-	t *testing.T,
-) {
+// TestResolveVariables_ReferencedRequiredVar_StillDemanded is the other half,
+// and the one that must not regress: a step that expands a variable with no
+// value has to be refused by name, not left to expand to an empty URL and
+// fetch nothing.
+func TestResolveVariables_ReferencedRequiredVar_StillDemanded(t *testing.T) {
 	ns := testNsForVars()
 	arrow := &domain.Arrow{
 		Namespace: ns,
@@ -598,8 +1020,19 @@ func TestVariables_Resolve_ReferencedRequiredVar_StillDemanded(
 		domainStep.NewFetchStep("download", "${QUIVER_RELEASE_ASSET_URL}", "./x", "", "10m", true),
 	}
 
-	_, err := assemblerinternal.NewVariables(testGetArrow(arrow), newTestAsynxRuntimeForVars(t), nil, &mocks.Netbridge{}, nil, domain.OSLinuxAMD64).Resolve(
-		context.Background(), ns, arrow, domain.MethodExecute, updateSteps, nil,
+	_, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		domain.Target{},
+		domain.OSLinuxAMD64,
+		testGetArrow(arrow),
+		newTestAsynxRuntimeForVars(t),
+		nil,
+		nil,
+		nil,
+		nil,
+		updateSteps,
 	)
 
 	require.Error(t, err)
@@ -607,9 +1040,9 @@ func TestVariables_Resolve_ReferencedRequiredVar_StillDemanded(
 	assert.Contains(t, err.Error(), "QUIVER_RELEASE_ASSET_URL")
 }
 
-func TestVariables_Resolve_ReferencedRequiredVar_SuppliedByCaller(
-	t *testing.T,
-) {
+// TestResolveVariables_ReferencedRequiredVar_SuppliedByCaller closes the
+// triangle: supplied, and the execution proceeds.
+func TestResolveVariables_ReferencedRequiredVar_SuppliedByCaller(t *testing.T) {
 	ns := testNsForVars()
 	arrow := &domain.Arrow{
 		Namespace: ns,
@@ -619,17 +1052,33 @@ func TestVariables_Resolve_ReferencedRequiredVar_SuppliedByCaller(
 		domainStep.NewFetchStep("download", "${QUIVER_RELEASE_ASSET_URL}", "./x", "", "10m", true),
 	}
 
-	vars, err := assemblerinternal.NewVariables(testGetArrow(arrow), newTestAsynxRuntimeForVars(t), nil, &mocks.Netbridge{}, nil, domain.OSLinuxAMD64).Resolve(
-		context.Background(), ns, arrow, domain.MethodExecute, updateSteps, map[string]string{"QUIVER_RELEASE_ASSET_URL": "https://example.invalid/asset"},
+	vars, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		domain.Target{},
+		domain.OSLinuxAMD64,
+		testGetArrow(arrow),
+		newTestAsynxRuntimeForVars(t),
+		nil,
+		nil,
+		nil,
+		map[string]string{"QUIVER_RELEASE_ASSET_URL": "https://example.invalid/asset"},
+		updateSteps,
 	)
 
 	require.NoError(t, err)
 	assert.Equal(t, "https://example.invalid/asset", vars["QUIVER_RELEASE_ASSET_URL"])
 }
 
-func TestVariables_Resolve_RequiredVar_NotCarriedForward(
-	t *testing.T,
-) {
+// TestResolveVariables_RequiredVar_NotCarriedForward is the stale-value
+// hazard, asserted at its source. An arrow updated once with a release URL
+// must not be updatable a second time with no URL at all: layer 5 used to
+// copy the previous execution's whole variable map forward, which satisfied
+// the required-variable check without anyone having supplied anything and
+// re-downloaded the asset from the LAST update -- the version the user
+// already has. The failure has to be loud.
+func TestResolveVariables_RequiredVar_NotCarriedForward(t *testing.T) {
 	ns := testNsForVars()
 	arrow := &domain.Arrow{
 		Namespace: ns,
@@ -640,14 +1089,27 @@ func TestVariables_Resolve_RequiredVar_NotCarriedForward(
 	}
 	axRuntime := newTestAsynxRuntimeForVars(t)
 
+	// The first update happened, and recorded the URL it ran with.
 	_, err := axRuntime.Send(context.Background(), &setStoredVarsCommand{
 		ns:         ns,
 		storedVars: map[string]string{"QUIVER_RELEASE_ASSET_URL": "https://example.test/OLD.AppImage"},
 	})
 	require.NoError(t, err)
 
-	vars, err := assemblerinternal.NewVariables(testGetArrow(arrow), axRuntime, nil, &mocks.Netbridge{}, nil, domain.OSLinuxAMD64).Resolve(
-		context.Background(), ns, arrow, domain.MethodExecute, updateSteps, nil,
+	// A second update, named by nobody.
+	vars, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		domain.Target{},
+		domain.OSLinuxAMD64,
+		testGetArrow(arrow),
+		axRuntime,
+		nil,
+		nil,
+		nil,
+		nil,
+		updateSteps,
 	)
 
 	require.Error(t, err)
@@ -656,9 +1118,10 @@ func TestVariables_Resolve_RequiredVar_NotCarriedForward(
 	assert.Nil(t, vars)
 }
 
-func TestVariables_Resolve_RequiredVar_CallerValueWinsOverStored(
-	t *testing.T,
-) {
+// TestResolveVariables_RequiredVar_CallerValueWinsOverStored is the same
+// situation with the caller doing its job: a fresh value is used, and the
+// stored one is not merely outranked but never considered.
+func TestResolveVariables_RequiredVar_CallerValueWinsOverStored(t *testing.T) {
 	ns := testNsForVars()
 	arrow := &domain.Arrow{
 		Namespace: ns,
@@ -675,17 +1138,32 @@ func TestVariables_Resolve_RequiredVar_CallerValueWinsOverStored(
 	})
 	require.NoError(t, err)
 
-	vars, err := assemblerinternal.NewVariables(testGetArrow(arrow), axRuntime, nil, &mocks.Netbridge{}, nil, domain.OSLinuxAMD64).Resolve(
-		context.Background(), ns, arrow, domain.MethodExecute, updateSteps, map[string]string{"QUIVER_RELEASE_ASSET_URL": "https://example.test/NEW.AppImage"},
+	vars, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		domain.Target{},
+		domain.OSLinuxAMD64,
+		testGetArrow(arrow),
+		axRuntime,
+		nil,
+		nil,
+		nil,
+		map[string]string{"QUIVER_RELEASE_ASSET_URL": "https://example.test/NEW.AppImage"},
+		updateSteps,
 	)
 
 	require.NoError(t, err)
 	assert.Equal(t, "https://example.test/NEW.AppImage", vars["QUIVER_RELEASE_ASSET_URL"])
 }
 
-func TestVariables_Resolve_DefaultedVar_StillCarriedForward(
-	t *testing.T,
-) {
+// TestResolveVariables_DefaultedVar_StillCarriedForward is the other side of
+// the same rule, and the reason it is scoped to no-default variables rather
+// than removing layer 5 wholesale. A variable the author gave a fallback to
+// is one the author CAN guess, so remembering the last answer refines a
+// fallback instead of standing in for an answer nobody gave. The settings a
+// user chose at install time still survive to the next run.
+func TestResolveVariables_DefaultedVar_StillCarriedForward(t *testing.T) {
 	ns := testNsForVars()
 	arrow := &domain.Arrow{
 		Namespace: ns,
@@ -699,17 +1177,30 @@ func TestVariables_Resolve_DefaultedVar_StillCarriedForward(
 	})
 	require.NoError(t, err)
 
-	vars, err := assemblerinternal.NewVariables(testGetArrow(arrow), axRuntime, nil, &mocks.Netbridge{}, nil, domain.OSLinuxAMD64).Resolve(
-		context.Background(), ns, arrow, domain.MethodExecute, stepsUnderTest(arrow), nil,
+	vars, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		domain.Target{},
+		domain.OSLinuxAMD64,
+		testGetArrow(arrow),
+		axRuntime,
+		nil,
+		nil,
+		nil,
+		nil,
+		stepsUnderTest(arrow),
 	)
 
 	require.NoError(t, err)
 	assert.Equal(t, "25570", vars["PORT"], "a remembered value must still beat the manifest default")
 }
 
-func TestVariables_Resolve_UndeclaredStoredVar_StillCarriedForward(
-	t *testing.T,
-) {
+// TestResolveVariables_UndeclaredStoredVar_StillCarriedForward keeps the
+// filter narrow: a name the manifest never declared is not a required
+// variable, so nothing about it is being asked for on every execution and it
+// keeps carrying exactly as before.
+func TestResolveVariables_UndeclaredStoredVar_StillCarriedForward(t *testing.T) {
 	ns := testNsForVars()
 	arrow := &domain.Arrow{
 		Namespace: ns,
@@ -726,8 +1217,20 @@ func TestVariables_Resolve_UndeclaredStoredVar_StillCarriedForward(
 	})
 	require.NoError(t, err)
 
-	vars, err := assemblerinternal.NewVariables(testGetArrow(arrow), axRuntime, nil, &mocks.Netbridge{}, nil, domain.OSLinuxAMD64).Resolve(
-		context.Background(), ns, arrow, domain.MethodExecute, []domainStep.Step{domainStep.NewRunStep("noop", "true", false, "10s", true)}, nil,
+	// A method that expands neither, so nothing is required of this call.
+	vars, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		domain.Target{},
+		domain.OSLinuxAMD64,
+		testGetArrow(arrow),
+		axRuntime,
+		nil,
+		nil,
+		nil,
+		nil,
+		[]domainStep.Step{domainStep.NewRunStep("noop", "true", false, "10s", true)},
 	)
 
 	require.NoError(t, err)
@@ -736,9 +1239,11 @@ func TestVariables_Resolve_UndeclaredStoredVar_StillCarriedForward(
 		"a required variable must not reappear from the previous execution")
 }
 
-func TestVariables_Resolve_ComputedValuesNeverCarriedForward(
-	t *testing.T,
-) {
+// A previous run's facts are never this run's: ${REF} names the release the
+// row has resolved now (a PATCH may have advanced it, a failed update may have
+// left another target in LastReturn), and paths and dependency values are
+// computed again.
+func TestResolveVariables_ComputedValuesNeverCarriedForward(t *testing.T) {
 	ns := testNsForVars()
 	arrow := &domain.Arrow{
 		Namespace: ns,
@@ -763,8 +1268,19 @@ func TestVariables_Resolve_ComputedValuesNeverCarriedForward(
 	})
 	require.NoError(t, err)
 
-	vars, err := assemblerinternal.NewVariables(testGetArrow(arrow), axRuntime, nil, &mocks.Netbridge{}, nil, domain.OSLinuxAMD64).Resolve(
-		context.Background(), ns, arrow, domain.MethodExecute, []domainStep.Step{domainStep.NewRunStep("noop", "true", false, "10s", true)}, nil,
+	vars, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		domain.Target{},
+		domain.OSLinuxAMD64,
+		testGetArrow(arrow),
+		axRuntime,
+		nil,
+		nil,
+		nil,
+		nil,
+		[]domainStep.Step{domainStep.NewRunStep("noop", "true", false, "10s", true)},
 	)
 
 	require.NoError(t, err)
@@ -791,23 +1307,20 @@ func (v depFailingVault) WorkDir(_ context.Context, ns domain.Namespace) (string
 	return "", errors.New("vault unavailable")
 }
 
-func TestVariables_Resolve_OwnWorkDirError_IsFatal(
-	t *testing.T,
-) {
+func TestResolveVariables_OwnWorkDirError_IsFatal(t *testing.T) {
 	ns := testNsForVars()
 	arrow := &domain.Arrow{Namespace: ns}
 	boom := errors.New("disk gone")
 
-	_, err := assemblerinternal.NewVariables(testGetArrow(arrow), newTestAsynxRuntimeForVars(t), &mocks.Vault{WorkDirErr: boom}, &mocks.Netbridge{}, nil, domain.OSLinuxAMD64).Resolve(
-		context.Background(), ns, arrow, domain.MethodExecute, nil, nil,
+	_, err := assemblerinternal.ResolveVariables(
+		context.Background(), ns, arrow, domain.Target{}, domain.OSLinuxAMD64,
+		testGetArrow(arrow), newTestAsynxRuntimeForVars(t), &mocks.Vault{WorkDirErr: boom}, nil, nil, nil, nil,
 	)
 
 	require.ErrorIs(t, err, boom)
 }
 
-func TestVariables_Resolve_ReferencedRequiredVarGivenEmpty_IsMissingAndNamed(
-	t *testing.T,
-) {
+func TestResolveVariables_ReferencedRequiredVarGivenEmpty_IsMissingAndNamed(t *testing.T) {
 	ns := testNsForVars()
 	arrow := &domain.Arrow{
 		Namespace: ns,
@@ -817,8 +1330,19 @@ func TestVariables_Resolve_ReferencedRequiredVarGivenEmpty_IsMissingAndNamed(
 		domainStep.NewFetchStep("download", "${QUIVER_RELEASE_ASSET_URL}", "./x", "", "10m", true),
 	}
 
-	_, err := assemblerinternal.NewVariables(testGetArrow(arrow), newTestAsynxRuntimeForVars(t), nil, &mocks.Netbridge{}, nil, domain.OSLinuxAMD64).Resolve(
-		context.Background(), ns, arrow, domain.MethodExecute, updateSteps, map[string]string{"QUIVER_RELEASE_ASSET_URL": ""},
+	_, err := assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		domain.Target{},
+		domain.OSLinuxAMD64,
+		testGetArrow(arrow),
+		newTestAsynxRuntimeForVars(t),
+		nil,
+		nil,
+		nil,
+		map[string]string{"QUIVER_RELEASE_ASSET_URL": ""},
+		updateSteps,
 	)
 
 	require.ErrorIs(t, err, apperrors.ErrMissingVariable)
@@ -845,8 +1369,19 @@ func resolveUI(
 	t.Helper()
 	ns := testNsForVars()
 	arrow := &domain.Arrow{Namespace: ns}
-	return assemblerinternal.NewVariables(testGetArrow(arrow), newTestAsynxRuntimeForVars(t), nil, &mocks.Netbridge{}, socks, domain.OSDarwinARM64).Resolve(
-		context.Background(), ns, arrow, domain.MethodExecute, steps, userVars,
+	return assemblerinternal.ResolveVariables(
+		context.Background(),
+		ns,
+		arrow,
+		domain.Target{},
+		domain.OSDarwinARM64,
+		testGetArrow(arrow),
+		newTestAsynxRuntimeForVars(t),
+		nil,
+		nil,
+		socks,
+		userVars,
+		steps,
 	)
 }
 
@@ -881,9 +1416,7 @@ func resolveErr(
 	return err
 }
 
-func TestVariables_Resolve_ProvisionsArrowUIListen(
-	t *testing.T,
-) {
+func TestResolveVariables_ProvisionsArrowUIListen(t *testing.T) {
 	socks := &fakeSockets{path: "/run/abc.sock"}
 	steps := []domainStep.Step{domainStep.NewRunStep("chat", "./chat", false, "", true).WithUI(domainStep.UIOptions{Listen: []string{"unix"}})}
 
@@ -893,9 +1426,7 @@ func TestVariables_Resolve_ProvisionsArrowUIListen(
 	require.Equal(t, []domain.Namespace{testNsForVars()}, socks.asked)
 }
 
-func TestVariables_Resolve_StaticUINoSocket(
-	t *testing.T,
-) {
+func TestResolveVariables_StaticUINoSocket(t *testing.T) {
 	socks := &fakeSockets{path: "/run/abc.sock"}
 	steps := []domainStep.Step{domainStep.NewRunStep("keepalive", "./keep", false, "", true).WithUI(domainStep.UIOptions{Static: "./dist"})}
 
@@ -905,9 +1436,7 @@ func TestVariables_Resolve_StaticUINoSocket(
 	require.Empty(t, socks.asked)
 }
 
-func TestVariables_Resolve_DefaultListenUIProvisionsSocket(
-	t *testing.T,
-) {
+func TestResolveVariables_DefaultListenUIProvisionsSocket(t *testing.T) {
 	socks := &fakeSockets{path: "/run/abc.sock"}
 	steps := []domainStep.Step{domainStep.NewRunStep("chat", "./chat", false, "", true).WithUI(domainStep.UIOptions{})}
 
@@ -916,9 +1445,7 @@ func TestVariables_Resolve_DefaultListenUIProvisionsSocket(
 	require.Equal(t, "/run/abc.sock", vars[domain.VarArrowUIListen])
 }
 
-func TestVariables_Resolve_RunWithoutUINoSocket(
-	t *testing.T,
-) {
+func TestResolveVariables_RunWithoutUINoSocket(t *testing.T) {
 	socks := &fakeSockets{path: "/run/abc.sock"}
 	steps := []domainStep.Step{domainStep.NewRunStep("plain", "./x", false, "", true)}
 
@@ -928,9 +1455,7 @@ func TestVariables_Resolve_RunWithoutUINoSocket(
 	require.Empty(t, socks.asked)
 }
 
-func TestVariables_Resolve_NoSocketProviderNoSocket(
-	t *testing.T,
-) {
+func TestResolveVariables_NoSocketProviderNoSocket(t *testing.T) {
 	steps := []domainStep.Step{domainStep.NewRunStep("chat", "./chat", false, "", true).WithUI(domainStep.UIOptions{Listen: []string{"unix"}})}
 
 	vars := resolveWithSockets(t, nil, steps)
@@ -938,9 +1463,7 @@ func TestVariables_Resolve_NoSocketProviderNoSocket(
 	require.NotContains(t, vars, domain.VarArrowUIListen)
 }
 
-func TestVariables_Resolve_UserCannotOverrideArrowUIListen(
-	t *testing.T,
-) {
+func TestResolveVariables_UserCannotOverrideArrowUIListen(t *testing.T) {
 	socks := &fakeSockets{path: "/run/abc.sock"}
 	steps := []domainStep.Step{domainStep.NewRunStep("chat", "./chat", false, "", true).WithUI(domainStep.UIOptions{Listen: []string{"unix"}})}
 
@@ -949,9 +1472,7 @@ func TestVariables_Resolve_UserCannotOverrideArrowUIListen(
 	require.Equal(t, "/run/abc.sock", vars[domain.VarArrowUIListen])
 }
 
-func TestVariables_Resolve_PrepareErrorPropagates(
-	t *testing.T,
-) {
+func TestResolveVariables_PrepareErrorPropagates(t *testing.T) {
 	prepareErr := errors.New("path too long")
 	socks := &fakeSockets{err: prepareErr}
 	steps := []domainStep.Step{domainStep.NewRunStep("chat", "./chat", false, "", true).WithUI(domainStep.UIOptions{Listen: []string{"unix"}})}
@@ -959,9 +1480,7 @@ func TestVariables_Resolve_PrepareErrorPropagates(
 	require.ErrorIs(t, resolveErr(t, socks, steps), prepareErr)
 }
 
-func TestVariables_Resolve_SocketPathTooLongIsAConfigError(
-	t *testing.T,
-) {
+func TestResolveVariables_SocketPathTooLongIsAConfigError(t *testing.T) {
 	socks := &fakeSockets{err: fmt.Errorf("%w: 108 bytes (max 107): /x", surface.ErrPathTooLong)}
 	steps := []domainStep.Step{domainStep.NewRunStep("chat", "./chat", false, "", true).WithUI(domainStep.UIOptions{Listen: []string{"unix"}})}
 

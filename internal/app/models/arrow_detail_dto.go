@@ -28,5 +28,4 @@ type ArrowDetailDTO struct {
 	Origin        string                      `json:"origin"`
 	Generator     *domain.ArrowGenerator      `json:"generator,omitempty"`
 	Stars         *int                        `json:"stars,omitempty"`
-	Methods       []domain.MethodEntry        `json:"methods"`
 }

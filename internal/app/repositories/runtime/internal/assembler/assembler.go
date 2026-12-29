@@ -29,7 +29,6 @@ type ResolvedExecution struct {
 	Variables   map[string]string
 	AvailableIn []domain.ArrowState
 	WorkDir     string
-	Opens       []string
 }
 
 // Assembler translates a namespace + method into a concrete execution plan.
@@ -41,10 +40,6 @@ type Assembler interface {
 		userVars map[string]string,
 		opts ...AssembleOption,
 	) (ResolvedExecution, error)
-	Preview(
-		ctx context.Context,
-		order domainRuntime.RunOrder,
-	) error
 }
 
 // AssembleOption adjusts a single Assemble call.
@@ -52,6 +47,20 @@ type AssembleOption func(*assembleOptions)
 
 type assembleOptions struct {
 	targetRef string
+	refuse    RefuseFn
+}
+
+type RefuseFn func(
+	current *domainRuntime.ArrowRuntime,
+	availableIn []domain.ArrowState,
+) error
+
+func WithRefusal(
+	refuse RefuseFn,
+) AssembleOption {
+	return func(o *assembleOptions) {
+		o.refuse = refuse
+	}
 }
 
 // WithTargetRef sets ${REF} to the ref an update is moving to, overriding the installed one.
@@ -62,10 +71,13 @@ func WithTargetRef(ref string) AssembleOption {
 }
 
 type assemblerService struct {
-	getArrow  GetArrowFn
-	variables assemblerinternal.Variables
-	vault     vault.Vault
-	os        domain.OS
+	getArrow    GetArrowFn
+	getDepArrow GetArrowFn
+	axRuntime   asynx.Asynx[domainRuntime.ArrowRuntime]
+	vault       vault.Vault
+	netbridge   netbridge.Netbridge
+	surfaces    assemblerinternal.SocketProvider
+	os          domain.OS
 }
 
 func New(
@@ -78,10 +90,13 @@ func New(
 	os domain.OS,
 ) Assembler {
 	return &assemblerService{
-		getArrow:  getArrow,
-		variables: assemblerinternal.NewVariables(getDepArrow, axRuntime, v, nb, surfaces, os),
-		vault:     v,
-		os:        os,
+		getArrow:    getArrow,
+		getDepArrow: getDepArrow,
+		axRuntime:   axRuntime,
+		vault:       v,
+		netbridge:   nb,
+		surfaces:    surfaces,
+		os:          os,
 	}
 }
 
@@ -121,9 +136,31 @@ func (a *assemblerService) Assemble(
 		return ResolvedExecution{}, err
 	}
 
-	vars, err := a.variables.Resolve(ctx, ns, arrow, method, steps, userVars)
+	refused := a.refusal(ctx, ns, o.refuse, availableIn)
+	ports := a.netbridge
+	if refused != nil {
+		ports = nil
+	}
+
+	vars, err := assemblerinternal.ResolveVariables(
+		ctx,
+		ns,
+		arrow,
+		target,
+		a.os,
+		a.getDepArrow,
+		a.axRuntime,
+		a.vault,
+		ports,
+		a.surfaces,
+		userVars,
+		steps,
+	)
 	if err != nil {
 		return ResolvedExecution{}, err
+	}
+	if refused != nil {
+		return ResolvedExecution{}, refused
 	}
 	if o.targetRef != "" {
 		vars[domain.VarRef] = o.targetRef
@@ -145,18 +182,21 @@ func (a *assemblerService) Assemble(
 	}, nil
 }
 
-func (a *assemblerService) Preview(
+func (a *assemblerService) refusal(
 	ctx context.Context,
-	order domainRuntime.RunOrder,
+	ns domain.Namespace,
+	refuse RefuseFn,
+	availableIn []domain.ArrowState,
 ) error {
-	target, err := assemblerinternal.ResolveTarget(order.Manifest, a.os)
-	if err != nil {
-		return err
+	if refuse == nil {
+		return nil
 	}
-	steps, _, err := assemblerinternal.StepsForMethod(target, order.Method)
-	if err != nil {
-		return err
+	row, err := a.axRuntime.Get(ctx, ns.String())
+	if errors.Is(err, asynxModels.ErrNotFound) {
+		return refuse(nil, availableIn)
 	}
-	_, err = a.variables.Preview(ctx, order.Namespace, order.Manifest, order.Method, steps, order.Variables)
-	return err
+	if err != nil {
+		return nil
+	}
+	return refuse(&row, availableIn)
 }

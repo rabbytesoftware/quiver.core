@@ -12,9 +12,6 @@ type Group interface {
 			ctx context.Context,
 		),
 	) bool
-	Wait(
-		ctx context.Context,
-	) error
 	Stop(
 		ctx context.Context,
 	) error
@@ -50,13 +47,6 @@ func (g *group) Go(
 		run(runCtx)
 	}()
 	return true
-}
-
-func (g *group) Wait(
-	ctx context.Context,
-) error {
-	g.refuse()
-	return g.untilEnded(ctx)
 }
 
 func (g *group) Stop(

@@ -11,7 +11,6 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	runtimeMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	"github.com/rabbytesoftware/quiver.core/internal/domain/openport"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/surface"
@@ -104,7 +103,7 @@ func TestNewPlanned_AddsTheStepsTheWizardPlans(
 	}
 	getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return arrow, nil }
 
-	resolved, err := assembler.NewPlanned(inner, getArrow, openport.OpenPorts, domain.OSDarwinARM64).Assemble(t.Context(), ns, domain.MethodInstall, nil)
+	resolved, err := assembler.NewPlanned(inner, getArrow, domain.OSDarwinARM64).Assemble(t.Context(), ns, domain.MethodInstall, nil)
 
 	require.NoError(t, err)
 	assert.Equal(t, "/work", resolved.WorkDir)
@@ -132,7 +131,7 @@ func TestNewPlanned_ErrorsPassThrough(
 			}
 			getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, tc.arrowErr }
 
-			_, err := assembler.NewPlanned(inner, getArrow, openport.OpenPorts, domain.OSDarwinARM64).Assemble(t.Context(), "github.com/user/tool@v1.0.0", domain.MethodInstall, nil)
+			_, err := assembler.NewPlanned(inner, getArrow, domain.OSDarwinARM64).Assemble(t.Context(), "github.com/user/tool@v1.0.0", domain.MethodInstall, nil)
 
 			require.ErrorIs(t, err, assert.AnError)
 		})

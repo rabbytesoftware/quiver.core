@@ -54,16 +54,3 @@ func TestOnRuntimeEnded_TheStopFailed_LeavesTheDependenciesRunning(
 
 	assert.False(t, resolved)
 }
-
-func TestOnRuntimeEnded_TheStopOfAServiceFailed_IsNotTriedAgainAtOnce(
-	t *testing.T,
-) {
-	rt := &mocks.MockRuntime{
-		ServiceRunsFn: func(context.Context) ([]domain.Namespace, error) {
-			t.Error("looked for services to stop")
-			return nil, nil
-		},
-	}
-
-	newUC(&mocks.MockArrow{}, rt, &mocks.MockGraph{}).onRuntimeEnded(t.Context(), givenBackByAFailedStop())
-}

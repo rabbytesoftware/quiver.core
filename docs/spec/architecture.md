@@ -115,7 +115,7 @@ flowchart LR
 
 Each repository's `internal/` subtree holds its commands, upcasters, store schema, and reactions. The graph repository is special: it has no aggregate of its own — it subscribes to arrow events and rebuilds the dep-edge table as a projection.
 
-`lifecycle` owns no aggregate either: it orchestrates the runtime verbs (installs with their dependencies, uninstalls, stops, executions) and the update bracket over the arrow, runtime and graph repositories, which it reaches only through the interfaces `lifecycle.go` declares. Its `internal/` splits the per-row bracket (`bracket/`), the detached commits a shutdown drains (`commits/`), the settling of an ended update (`settle/`), the services that run with an arrow (`service/`) and the dependency work and cascades (`deps/`). The repositories container builds it, lets the arrow repository's version check ask it whether to hold a settling row's badge, and starts its `runtime.ended` reaction.
+`lifecycle` owns no aggregate either: it orchestrates the runtime verbs (installs with their dependencies, uninstalls, stops, executions) and the update bracket over the arrow, runtime and graph repositories, which it reaches only through the interfaces `lifecycle.go` declares. Its `internal/` splits the per-row bracket (`bracket/`), the detached commits a shutdown drains (`commits/`), the settling of an ended update (`settle/`) and the dependency work and cascades (`deps/`). The repositories container builds it, lets the arrow repository's version check ask it whether to hold a settling row's badge, and starts its `runtime.ended` reaction.
 
 ### 3.3 Hub
 
@@ -242,8 +242,6 @@ For the full type catalog see [domain.md](domain.md). For namespaces and `namesp
 | `core/logger` | `slog` initialization. Stderr-only when disabled; rotating file under `logs/Quiver.log` plus stdout when enabled. Each goes on without the other: the file when nobody reads stdout any more, stdout when the disk is full. The file is written first. |
 | `core/throttle` | How long a host asks to be left alone, read out of a 429 or a 403, and `Waits`, which remembers it per host for the engines. |
 | `core/fns` | FetchNShare — strategy-dispatched filesystem and HTTP I/O (`Read`, `Write`, `Download`, `Fetch`, `Copy`, etc.). Local strategy for paths, remote strategy for `http://` and `https://` URLs. |
-| `core/shutdown` | Bounded release of what a process holds: `Sequence` and `Split` run ordered phases, `Share` is a part of the time a context has left, and `Group` owns background work, so a stop refuses more of it, cancels what runs and waits for it. Its `Wait` refuses more too, but lets what runs finish. |
-| `core/turn` | `Turn[K]` lets work on one key wait for the work before it on the same key, for as long as its context allows. Work on two keys never waits for each other. |
 
 `core.Core` (in `core.go`) is a thin façade combining metadata and config; it is not the DI container — `internal.Container` is.
 

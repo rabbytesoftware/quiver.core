@@ -246,12 +246,11 @@ domain time).
 |------------------|-------------------------------|---------------------------------------------------------------|
 | `Requirements`   | `Requirement`                 | CPU / RAM / disk minimums for this OS.                        |
 | `Tools`          | `[]DependencyEdge`            | Install-time arrow dependencies.                              |
-| `Services`       | `[]DependencyEdge`            | Arrows that run while this one runs. `_execute` starts them.  |
+| `Services`       | `[]DependencyEdge`            | Runtime arrow dependencies (must be running for `_execute`).  |
 | `Exports`        | `map[string]string`           | Static key/value exports made available to dependents.        |
 | `Expose`         | `Expose`                      | CLI and desktop entries to place on the host (`ExposeEntry`: `Name`, `Path`, `Icon`, `Categories`). |
 | `Lifecycle`      | `TargetLifecycle`             | The five reserved step lists.                                 |
 | `Methods`        | `map[string]Method`           | Developer-defined custom actions.                             |
-| `MethodOrder`    | `[]string`                    | Their names, in the order the manifest has them.              |
 
 `TargetLifecycle` carries five named `step.StepList` slices: `Install`, `Update`,
 `Execute`, `Stop`, `Uninstall`. Each corresponds to one of the underscore
@@ -337,16 +336,6 @@ The reserved underscore methods (`_install`, `_uninstall`, `_update`, `_execute`
 `_stop`) are not stored here — they live as `TargetLifecycle` fields. Authors
 add named methods (`backup`, `flush-cache`, …) gated by their valid states.
 
-`MethodEntry` is one entry of what an arrow can do: `Name` as it is stored
-(`_execute`, `backup`), `AvailableIn`, and the `Consent` to ask for before it
-runs. `consent.Consent` is `Required` and a list of `consent.Permission`: a
-`Type` (`internet`), the `Arrow` whose ports they are, and the names of the
-`Ports`.
-
-Two functions read a manifest and touch nothing else. `methodports.MethodPorts`
-gives the ports a method uses. `stepreferences.StepReferences` gives the names
-in `${…}` that a list of steps uses.
-
 ---
 
 ## 9. `DependencyEdge`
@@ -361,19 +350,13 @@ A resolved dependency link between two arrows. Used inside `Target.Tools` and
 | `Type`       | `DepType`   | `tool` or `service`.                                                       |
 
 `DepType` values: `ToolDep = "tool"`, `ServiceDep = "service"`. Tools must be
-present at install time. Services are installed with the arrow and run while it
-runs: starting it starts them, and they stop when no running arrow needs them.
+present at install time; services must be running at execute time.
 
 ---
 
 ## 10. `netbridge` subpackage
 
-`PortDef` and `Protocol` model what a manifest declares. `PortOrder` is what an arrow
-asks the engine for a run: `methodports.PortOrder` builds it from the manifest, the
-method and the row. A number a person gave is had or refused with a `PortTakenError`
-(`Name`, `Number`), and a value that is no port number with an `InvalidNumberError`.
-Beside `methodports`, `openport` names the ports a run opens and `methodlist` lists what
-an arrow can do. See [netbridge.md](netbridge.md).
+Two value types model network port requirements.
 
 `PortDef` (`internal/domain/netbridge/port_def.go`):
 
@@ -422,8 +405,6 @@ the dep-sync reaction knows what changed.
 | `StartedAt` | `string`             | When that process was started, as the wizard reported it.       |
 | `Stopping`  | `*Execution`         | On a `_stop`: the run it stops, put back if the stop fails.     |
 | `WorkDir`   | `string`             | Working directory of the child.                                 |
-| `Ports`     | `[]string`           | Names of the ports this run opens to the internet. A stop keeps those of the run it stops. |
-| `Service`   | `bool`               | Quiver started this run because another arrow needs it. One that a person started is never stopped by Quiver. |
 | `Surface`   | `*Surface`           | The interface opened by the `ui` node of the `run` step currently running; nil until that run opens it, cleared when the run exits, dropped with the execution. |
 
 `Surface` is `{Mode, Path, Dir, Ready}`: `Mode` is `listen` or `static`, `Path` the initial path, `Dir` the absolute directory served in static mode (never exposed over the API), `Ready` whether it answers requests. See [surface.md](surface.md).

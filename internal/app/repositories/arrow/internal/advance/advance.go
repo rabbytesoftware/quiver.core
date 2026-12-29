@@ -11,7 +11,6 @@ import (
 	asynxModels "github.com/char2cs/asynx/models"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
-	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	arrowcmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/commands"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -71,16 +70,6 @@ type Advancer interface {
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
-	) (*domain.Arrow, error)
-	FetchTarget(
-		ctx context.Context,
-		ns domain.Namespace,
-		target domain.Available,
-	) (manifest.Fetched, error)
-	StageTarget(
-		ctx context.Context,
-		ns domain.Namespace,
-		target manifest.Fetched,
 	) (*domain.Arrow, error)
 	// AddDependency catalogues the row a dependency declaration installs, if
 	// it is not catalogued yet, and returns its identity.

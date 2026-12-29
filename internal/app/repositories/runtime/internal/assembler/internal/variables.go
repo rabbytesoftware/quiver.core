@@ -8,17 +8,17 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
-	asynxModels "github.com/char2cs/asynx/models"
+	"github.com/char2cs/asynx"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	"github.com/rabbytesoftware/quiver.core/internal/domain/methodports"
-	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
+	domainNetbridge "github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
-	"github.com/rabbytesoftware/quiver.core/internal/domain/stepreferences"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/surface"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
 )
@@ -48,191 +48,158 @@ func provisionSocket(ns domain.Namespace, surfaces SocketProvider) (string, erro
 	return socket, nil
 }
 
-func (r *resolver) Resolve(
+func ResolveVariables( //nolint:gocyclo
 	ctx context.Context,
 	ns domain.Namespace,
 	arrow *domain.Arrow,
-	method string,
-	steps []domainStep.Step,
+	target domain.Target,
+	os domain.OS,
+	getArrow GetArrowFn,
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
+	v vault.Vault,
+	nb netbridge.Netbridge,
+	surfaces SocketProvider,
 	userVars map[string]string,
+	steps []domainStep.Step,
 ) (map[string]string, error) {
-	vars, err := builtIns(ctx, ns, arrow, r.os, r.vault)
+	vars, err := builtIns(ctx, ns, arrow, os, v)
 	if err != nil {
 		return nil, err
 	}
-	err = r.addSocket(ns, steps, vars)
-	if err != nil {
+	if surfaces != nil && hasListenUI(steps) {
+		socket, err := provisionSocket(ns, surfaces)
+		if err != nil {
+			return nil, err
+		}
+		vars[domain.VarArrowUIListen] = socket
+	}
+	for _, edge := range append(target.Tools, target.Services...) {
+		depNs := edge.Namespace.BareNamespace()
+
+		depArrow, err := getArrow(ctx, edge.Namespace)
+		if err != nil {
+			if !errors.Is(err, apperrors.ErrNotFound) {
+				slog.WarnContext(
+					ctx,
+					"resolveVariables: unexpected error fetching dep",
+					"dep",
+					depNs,
+					"err",
+					err,
+				)
+			}
+			continue
+		}
+
+		depTarget, ok := depArrow.Targets[os]
+		if !ok {
+			continue
+		}
+		if v != nil {
+			if workdir, err := v.WorkDir(ctx, depArrow.Namespace); err == nil {
+				vars[depNs.String()+".INSTALL_PATH"] = workdir
+			}
+		}
+		installPath := vars[depNs.String()+".INSTALL_PATH"]
+		for exportName, exportValue := range depTarget.Exports {
+			resolved := exportValue
+			if strings.HasPrefix(exportValue, "./") && installPath != "" {
+				resolved = filepath.Join(installPath, exportValue)
+			}
+			vars[depNs.String()+"."+exportName] = resolved
+		}
+	}
+	for _, v := range arrow.Variables {
+		if v.Default != "" {
+			vars[v.Name] = v.Default
+		}
+	}
+
+	stored := rememberedVariables(ctx, ns, arrow, axRuntime)
+	applyAnswers(vars, stored, userVars)
+	unasked := portsToAsk(arrow, nb, stored, steps)
+	if err := requireReferenced(arrow, steps, vars, unasked); err != nil {
 		return nil, err
 	}
-	r.addDependencies(ctx, arrow, vars)
-	addDefaults(arrow, vars)
-	err = r.addAnswersAndPorts(ctx, ns, arrow, method, userVars, vars)
-	if err != nil {
+	if err := allocatePorts(ctx, ns, nb, unasked, vars); err != nil {
 		return nil, err
 	}
-	err = requireReferenced(arrow, steps, vars)
-	if err != nil {
+	applyAnswers(vars, stored, userVars)
+	if err := requireReferenced(arrow, steps, vars, nil); err != nil {
 		return nil, err
 	}
 	return vars, nil
 }
 
-func (r *resolver) addSocket(
+func rememberedVariables(
+	ctx context.Context,
 	ns domain.Namespace,
-	steps []domainStep.Step,
+	arrow *domain.Arrow,
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
+) map[string]string {
+	stored := make(map[string]string)
+	row, err := axRuntime.Get(ctx, ns.String())
+	if err != nil {
+		return stored
+	}
+	if row.LastReturn != nil {
+		stored = carryForward(arrow, row.LastReturn.Variables)
+	}
+	if row.Execution == nil {
+		return stored
+	}
+	running := carryForward(arrow, row.Execution.Variables)
+	for _, port := range arrow.Netbridge {
+		if stored[port.Name] == "" && running[port.Name] != "" {
+			stored[port.Name] = running[port.Name]
+		}
+	}
+	return stored
+}
+
+func applyAnswers(
 	vars map[string]string,
-) error {
-	if r.surfaces == nil || !hasListenUI(steps) {
+	stored map[string]string,
+	userVars map[string]string,
+) {
+	maps.Copy(vars, stored)
+	applyUserVars(vars, userVars)
+}
+
+func portsToAsk(
+	arrow *domain.Arrow,
+	nb netbridge.Netbridge,
+	held map[string]string,
+	steps []domainStep.Step,
+) []domainNetbridge.PortDef {
+	if nb == nil {
 		return nil
 	}
-	socket, err := provisionSocket(ns, r.surfaces)
-	if err != nil {
-		return err
-	}
-	vars[domain.VarArrowUIListen] = socket
-	return nil
+	referenced := ReferencedVariables(steps)
+	return slices.DeleteFunc(slices.Clone(arrow.Netbridge), func(port domainNetbridge.PortDef) bool {
+		_, used := referenced[port.Name]
+		return !used || held[port.Name] != ""
+	})
 }
 
-func (r *resolver) addDependencies(
-	ctx context.Context,
-	arrow *domain.Arrow,
-	vars map[string]string,
-) {
-	target := arrow.Targets[r.os]
-	for _, edge := range slices.Concat(target.Tools, target.Services) {
-		r.addDependency(ctx, edge.Namespace, vars)
-	}
-}
-
-func (r *resolver) addDependency(
+func allocatePorts(
 	ctx context.Context,
 	ns domain.Namespace,
-	vars map[string]string,
-) {
-	dependency, err := r.getDepArrow(ctx, ns)
-	if errors.Is(err, apperrors.ErrNotFound) {
-		return
-	}
-	if err != nil {
-		slog.WarnContext(ctx, "resolveVariables: unexpected error fetching dep", "dep", ns.BareNamespace(), "err", err)
-		return
-	}
-	target, isCovered := dependency.Targets[r.os]
-	if !isCovered {
-		return
-	}
-	scope := ns.BareNamespace().String() + "."
-	r.addInstallPath(ctx, dependency.Namespace, scope, vars)
-	addExports(target.Exports, scope, vars)
-}
-
-func (r *resolver) addInstallPath(
-	ctx context.Context,
-	ns domain.Namespace,
-	scope string,
-	vars map[string]string,
-) {
-	if r.vault == nil {
-		return
-	}
-	workdir, err := r.vault.WorkDir(ctx, ns)
-	if err != nil {
-		return
-	}
-	vars[scope+domain.VarInstallPath] = workdir
-}
-
-func addExports(
-	exports map[string]string,
-	scope string,
-	vars map[string]string,
-) {
-	installPath := vars[scope+domain.VarInstallPath]
-	for name, value := range exports {
-		if strings.HasPrefix(value, "./") && installPath != "" {
-			value = filepath.Join(installPath, value)
-		}
-		vars[scope+name] = value
-	}
-}
-
-func addDefaults(
-	arrow *domain.Arrow,
-	vars map[string]string,
-) {
-	for _, declared := range arrow.Variables {
-		if declared.Default != "" {
-			vars[declared.Name] = declared.Default
-		}
-	}
-}
-
-func (r *resolver) addAnswersAndPorts(
-	ctx context.Context,
-	ns domain.Namespace,
-	arrow *domain.Arrow,
-	method string,
-	userVars map[string]string,
+	nb netbridge.Netbridge,
+	ports []domainNetbridge.PortDef,
 	vars map[string]string,
 ) error {
-	runtime, err := r.runtimeOf(ctx, ns)
-	if err != nil {
-		return err
+	for _, port := range ports {
+		allocated, err := nb.Allocate(ctx, ns.String(), port.Protocol, port.Default)
+		if err != nil && port.Required {
+			return fmt.Errorf("allocate port %s: %w", port.Name, err)
+		}
+		if err != nil {
+			continue
+		}
+		vars[port.Name] = strconv.Itoa(allocated)
 	}
-	var stored map[string]string
-	if runtime.LastReturn != nil {
-		stored = carryForward(arrow, runtime.LastReturn.Variables)
-	}
-	chosen := make(map[string]string, len(userVars))
-	applyUserVars(chosen, userVars)
-	order := methodports.PortOrder(*arrow, arrow.Targets[r.os], method, runtime)
-	order.Owner, order.Chosen, order.Stored = ns.String(), chosen, stored
-	ports, err := r.portNumbers(ctx, order)
-	if err != nil {
-		return apperrors.FromPorts(err)
-	}
-	maps.Copy(vars, withoutPorts(arrow, stored))
-	maps.Copy(vars, withoutPorts(arrow, chosen))
-	maps.Copy(vars, ports)
 	return nil
-}
-
-func (r *resolver) portNumbers(
-	ctx context.Context,
-	order netbridge.PortOrder,
-) (map[string]string, error) {
-	if len(order.Declared) == 0 {
-		return nil, nil
-	}
-	if r.isPreview {
-		return r.nb.Preview(ctx, order)
-	}
-	return r.nb.Reserve(ctx, order)
-}
-
-func withoutPorts(
-	arrow *domain.Arrow,
-	vars map[string]string,
-) map[string]string {
-	others := maps.Clone(vars)
-	for _, port := range arrow.Netbridge {
-		delete(others, port.Name)
-	}
-	return others
-}
-
-func (r *resolver) runtimeOf(
-	ctx context.Context,
-	ns domain.Namespace,
-) (domainRuntime.ArrowRuntime, error) {
-	runtime, err := r.axRuntime.Get(ctx, ns.String())
-	if errors.Is(err, asynxModels.ErrNotFound) {
-		return domainRuntime.ArrowRuntime{}, nil
-	}
-	if err != nil {
-		return domainRuntime.ArrowRuntime{}, fmt.Errorf("resolve variables: read the arrow's runs: %w", err)
-	}
-	return runtime, nil
 }
 
 // builtIns computes the variables every run gets: its workdir, identity,
@@ -310,19 +277,15 @@ func isComputed(
 	return domain.IsReservedVariable(name) || strings.Contains(name, "/")
 }
 
-// requireReferenced refuses an execution missing a variable its own steps
-// are about to expand. The scope is the method being run, not the arrow:
-// demanding every declared no-default variable on every execution once made
-// quiver.desktop's uninstall and update buttons unreachable, since neither
-// sends the release asset URL the arrow declares but that method never reads.
 func requireReferenced(
 	arrow *domain.Arrow,
 	steps []domainStep.Step,
 	vars map[string]string,
+	unasked []domainNetbridge.PortDef,
 ) error {
-	referenced := stepreferences.StepReferences(steps)
+	referenced := ReferencedVariables(steps)
 	for _, declared := range arrow.Variables {
-		if declared.Default != "" {
+		if declared.Default != "" || isPort(unasked, declared.Name) {
 			continue
 		}
 		if _, used := referenced[declared.Name]; !used {
@@ -333,6 +296,15 @@ func requireReferenced(
 		}
 	}
 	return nil
+}
+
+func isPort(
+	ports []domainNetbridge.PortDef,
+	name string,
+) bool {
+	return slices.ContainsFunc(ports, func(port domainNetbridge.PortDef) bool {
+		return port.Name == name
+	})
 }
 
 // applyUserVars copies the caller's variables over the resolved ones, skipping

@@ -43,7 +43,6 @@ func TestDescribe_NamedErrors(
 		code     string
 		sentence string
 	}{
-		"ErrServiceFailed": {apperrors.ErrServiceFailed, "service_failed", "a service of the arrow could not be started"},
 		"ErrStateUnreadable": {
 			apperrors.ErrStateUnreadable, "state_unreadable", "the state of this arrow can't be read; remove the arrow and add it again",
 		},
@@ -57,7 +56,6 @@ func TestDescribe_NamedErrors(
 		"ErrPlatformNotSupported": {apperrors.ErrPlatformNotSupported, "platform_not_supported", "no target for the current platform"},
 		"ErrMissingVariable":      {apperrors.ErrMissingVariable, "missing_variable", "required variable not provided"},
 		"ErrReservedVariable":     {apperrors.ErrReservedVariable, "reserved_variable", "variable is reserved by quiver and cannot be set"},
-		"ErrPortTaken":            {apperrors.ErrPortTaken, "port_taken", "port is already in use"},
 		"ErrInvalidConfig":        {apperrors.ErrInvalidConfig, "invalid_config", "invalid config"},
 		"ErrInvalidManifest":      {apperrors.ErrInvalidManifest, "invalid_manifest", "invalid manifest"},
 		"ErrChannelNotFound":      {apperrors.ErrChannelNotFound, "channel_not_found", "channel not found"},
@@ -147,19 +145,6 @@ func TestDescribe_WrappedErrors(
 			"a cyclic dependency",
 			fmt.Errorf("sync: %w", deptree.ErrCyclicDependency),
 			description{code: "cyclic_dependency", sentence: "cyclic dependency"},
-		},
-		{
-			"a failed service wins over what made it fail",
-			fmt.Errorf("%w: %w", apperrors.NewAffectedArrows(apperrors.ErrServiceFailed, needed), apperrors.ErrNotFound),
-			description{
-				code:     "service_failed",
-				sentence: "a service of the arrow could not be started", detail: namespaces,
-			},
-		},
-		{
-			"no error",
-			nil,
-			description{code: "internal", sentence: "internal error"},
 		},
 		{
 			"context stays out of the sentence",

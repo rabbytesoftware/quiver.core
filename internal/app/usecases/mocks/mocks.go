@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
-	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/graph"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/recommendation"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -418,22 +417,6 @@ func (m *MockArrow) RefreshToTarget(
 		return m.RefreshToTargetFn(ctx, ns, target)
 	}
 	return &domain.Arrow{Namespace: ns}, nil
-}
-
-func (m *MockArrow) FetchTarget(
-	ctx context.Context,
-	ns domain.Namespace,
-	target domain.Available,
-) (manifest.Fetched, error) {
-	return manifest.Fetched{Arrow: &domain.Arrow{Namespace: ns}, Release: target}, nil
-}
-
-func (m *MockArrow) StageTarget(
-	ctx context.Context,
-	ns domain.Namespace,
-	target manifest.Fetched,
-) (*domain.Arrow, error) {
-	return target.Arrow, nil
 }
 
 func (m *MockArrow) AddDependency(
@@ -1346,8 +1329,6 @@ type MockLifecycle struct {
 	UpdateTargetFn func(ns domain.Namespace) (domain.Available, bool)
 	DrainFn        func(ctx context.Context) error
 	StartFn        func() error
-	MethodsFn      func(ctx context.Context, arrow domain.Arrow) ([]domain.MethodEntry, error)
-	StopUnneededFn func(ctx context.Context)
 }
 
 func (m *MockLifecycle) Install(ctx context.Context, ns domain.Namespace, vars map[string]string) (bool, error) {

@@ -24,9 +24,10 @@ func TestPortStore_Save_FindByKey(
 ) {
 	rm := NewPortMemory()
 	alloc := ports.PortAllocation{
-		Port:     8080,
-		Protocol: netbridge.ProtocolTCP,
-		OwnerKey: "owner-1",
+		Port:      8080,
+		Protocol:  netbridge.ProtocolTCP,
+		OwnerKey:  "owner-1",
+		Forwarded: false,
 	}
 
 	err := rm.Save(context.Background(), alloc)
@@ -43,10 +44,10 @@ func TestPortStore_FindByPort(
 ) {
 	rm := NewPortMemory()
 	alloc := ports.PortAllocation{
-		Port:     8080,
-		Protocol: netbridge.ProtocolUDP,
-		OwnerKey: "owner-2",
-		Name:     "GAME_PORT", Open: true,
+		Port:      8080,
+		Protocol:  netbridge.ProtocolUDP,
+		OwnerKey:  "owner-2",
+		Forwarded: true,
 	}
 
 	err := rm.Save(context.Background(), alloc)
@@ -119,10 +120,10 @@ func TestPortStore_SQLite_Save_FindByKey(
 	require.NoError(t, err)
 
 	alloc := ports.PortAllocation{
-		Port:     9999,
-		Protocol: netbridge.ProtocolTCP,
-		OwnerKey: "owner-sqlite",
-		Name:     "GAME_PORT", Open: true,
+		Port:      9999,
+		Protocol:  netbridge.ProtocolTCP,
+		OwnerKey:  "owner-sqlite",
+		Forwarded: true,
 	}
 
 	err = rm.Save(context.Background(), alloc)
@@ -178,36 +179,4 @@ func TestPortStore_Close_SQLite_ReleasesHandle(
 
 	_, err = rm.FindAll(context.Background())
 	assert.Error(t, err, "a closed port store must refuse further reads")
-}
-
-func TestPortStore_FindByName(
-	t *testing.T,
-) {
-	game := ports.PortAllocation{Port: 8080, OwnerKey: "owner-1", Name: "GAME_PORT"}
-	admin := ports.PortAllocation{Port: 8081, OwnerKey: "owner-1", Name: "ADMIN_PORT"}
-	other := ports.PortAllocation{Port: 8082, OwnerKey: "owner-2", Name: "OTHER_PORT"}
-	rm := NewPortMemory()
-	for _, alloc := range []ports.PortAllocation{game, admin, other} {
-		require.NoError(t, rm.Save(context.Background(), alloc))
-	}
-
-	found, err := rm.FindByName(context.Background(), "owner-1", "ADMIN_PORT")
-	require.NoError(t, err)
-	assert.Equal(t, &admin, found)
-
-	found, err = rm.FindByName(context.Background(), "owner-1", "OTHER_PORT")
-	require.NoError(t, err)
-	assert.Nil(t, found)
-}
-
-func TestPortStore_FindByName_ReadFailure(
-	t *testing.T,
-) {
-	rm, err := NewPortSQLite(":memory:")
-	require.NoError(t, err)
-	require.NoError(t, rm.Close())
-
-	_, err = rm.FindByName(context.Background(), "owner-1", "GAME_PORT")
-
-	require.Error(t, err)
 }

@@ -573,13 +573,9 @@ sequenceDiagram
     U->>A: CheckAvailable(ns)
     A->>M: FreshSnapshot + Drift
     A-->>U: Available (nil -> nothing to do, HTTP 200 no-op)
-    U->>A: FetchTarget(ns, target)
-    A->>M: manifest at target commit
-    U->>R: Prepare(order), could it run?
-    Note over U,R: refused up to here: nothing was stopped
     U->>R: stop and wait, if running
-    U->>R: SettlePorts (the router closes what the arrow had open)
-    U->>A: StageTarget(ns, target manifest)
+    U->>A: RefreshToTarget(ns, target)
+    A->>M: manifest at target commit
     A-->>U: target manifest staged (arrow.manifest_refreshed)
     U->>R: MarkOutdated + dep sync, if the target's deps differ
     U->>R: BeginUpdate (target's update: steps, ${REF} = target ref)
@@ -605,19 +601,9 @@ sequenceDiagram
    instead of 202.
    A runtime not in `ready`, `outdated` or `running` skips the bracket and goes to the
    runtime's ordinary method path, which applies its own state rules.
-3. **Read the target, check it, then stop.** `FetchTarget` reads the manifest at the target
-   commit and changes nothing. One that can't be read refuses the update, and the row is
-   judged again, so a target without a manifest stops being offered. `runtime.Prepare`
-   then refuses what the target's manifest shows already: no target for this platform
-   (`ErrPlatformNotSupported`), a value its update steps need and the request doesn't give
-   (`ErrMissingVariable`), or a port number in the request that can't be had (`ErrPortTaken`).
-   Each is answered with 422, and the arrow runs on. Then a running arrow is stopped, and
-   the bracket waits for the stop to finish. It also waits for the router's answer to
-   closing the arrow's ports (`runtime.SettlePorts`), because a port whose protocol the
-   target changes can only be had once it is closed. It waits for 30 seconds at most, and
-   goes on when the router hasn't answered: most updates change no protocol.
-4. **Stage the target manifest.** `StageTarget` takes the manifest step 3 read, so nothing is
-   fetched while the arrow is down. It replaces the vault cache and sends `RefreshManifest`
+3. **Stop.** A running arrow is stopped, and the bracket waits for the stop to finish.
+4. **Stage the target manifest.** `RefreshToTarget` fetches the manifest at the target
+   commit, replaces the vault cache and sends `RefreshManifest`
    (`arrow.manifest_refreshed.<ns>`). `Resolved` and `Available` are left alone, so the
    row still says what is installed while the target's own `update:` steps are assembled.
 5. **Dependencies.** Dependencies the target gained or lost are marked on the runtime

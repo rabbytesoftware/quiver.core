@@ -176,9 +176,7 @@ A projection on `collection.followed` mirrors the aggregate into a Bolt store (`
 
 ### 2.4 Graph repository
 
-Public methods: `Resolve`, `Unplan`, `HasDependents`, `Orphans`, `GetDependents`, `Services`, `ServiceDependents`, `SyncDependencies`, `RemoveDependencies`, `DiffDeps`.
-
-`Services` gives the services an arrow names, in the order of its manifest. `ServiceDependents` gives the arrows that name this one as a service, with this version or with none.
+Public methods: `Resolve`, `Unplan`, `HasDependents`, `Orphans`, `GetDependents`, `SyncDependencies`, `RemoveDependencies`, `DiffDeps`.
 
 Owns a `dep_edges` table keyed by (from\_namespace, from\_version, to\_namespace, to\_version, constraint, dep\_type); both versions are selectors. `SyncDependencies` upserts an arrow's edges and `RemoveDependencies` deletes them; the repositories container calls them from the arrow repository's `OnArrowAdded` / `OnArrowUpdated` (added and advanced or refreshed rows) and `OnArrowRemoved` callbacks.
 
@@ -225,7 +223,7 @@ Read/write surface over the catalog. Composes `arrow` + `graph` + `runtime` repo
 | `Update(ctx, ns)` | `lifecycle.Recheck` → `arrow.ResolveCatalogued`, `arrow.Get`, `arrow.CheckAvailable`, `runtime.GetState`, `arrow.Advance`, `graph.DiffDeps` | Re-resolves the selector and records `Available`. Nothing ahead: empty result. An installed row stays where it is and the result carries `Available` — only the runtime update runs update steps. A row nothing is installed from is advanced at once and the result is the dep diff `UpdateResult{AddedDeps, RemovedFromManifest, ConstrainedDeps}`. | `ErrNotFound`, `ErrFetchFailed`, `ErrStateViolation`. |
 | `List(ctx, userInstalled)` | `arrow.List` → `runtime.GetState` per version | Hydrates each version's `State` from the runtime aggregate. Each entry also says which platforms its targets cover, sorted, and the stars its row holds. | — |
 | `Get(ctx, ns)` | `arrow.Get` | Bare metadata fetch of the row `ns` names: exactly that identity when it carries a ref (another row of the same repository is never substituted), the preferred row when it has none. | `ErrNotFound`. |
-| `GetDetail(ctx, ns)` | `arrow.GetDetail` → `runtime.GetRuntime` → `lifecycle.Methods` | Merges runtime state, active execution, last return and what the arrow can do into the detail view. A row nobody can decode leaves the runtime fields empty and `methods` without the ports of its services, so the arrow can still be opened and removed. | `ErrNotFound`. |
+| `GetDetail(ctx, ns)` | `arrow.GetDetail` → `runtime.GetRuntime` | Merges runtime state, active execution, last return into the detail view. | `ErrNotFound`. |
 | `GetManifest(ctx, ns)` | `arrow.ResolveManifest` | Returns the manifest as its author wrote it; a refless namespace resolves to the catalogued row, or the way an add would when uncatalogued. | `ErrNotFound`, `ErrFetchFailed`. |
 | `HasDependents(ctx, ns, excludeNs)` | `graph.HasDependents` | Direct passthrough. | — |
 | `Seed(ctx, ns, data)` | `arrow.Adopt` | Adopts the posted manifest as a pin of `ns`'s own ref (`Resolved{Ref: ns.Ref()}`, no commit). Seeding the same identity again replaces its manifest. | `ErrInvalidNamespace`, `ErrInvalidManifest`. |
@@ -237,13 +235,12 @@ The execution lifecycle surface. Each verb rejects reserved variables and hands 
 
 | Method | Engines / repositories | Behaviour | Errors |
 |--------|------------------------|-----------|--------|
-| `Install(ctx, ns, userVars)` | `arrow.ResolveCatalogued`, `arrow.Exists`, `arrow.CheckAvailable`, `arrow.Advance`, `graph.Resolve`, `arrow.AddDependency`, `runtime.BeginInstall` (per dep, then root), `runtime.ListenEnded` (sync wait). | A row nothing is installed from whose `Available` is set is first judged again against a fresh snapshot and advanced in place to what stands ahead now (an unreachable re-check falls back to the recorded `Available`; a target that cannot be read is logged and the recorded release installs); then resolves the dep plan; catalogues every declared dependency that has no row yet (as a non-user-installed row keyed by its declared selector) before installing any; installs each dep synchronously by sending `BeginInstall` and waiting on `runtime.ended.<dep>`; finally sends `BeginInstall` for the root. Idempotent — skips deps already in non-absent states. | `ErrNotFound`, `ErrFetchFailed`, plus dep-install failures. |
+| `Install(ctx, ns, userVars)` | `arrow.ResolveCatalogued`, `arrow.Exists`, `arrow.CheckAvailable`, `arrow.Advance`, `graph.Resolve`, `arrow.AddDependency`, `runtime.BeginInstall` (per dep, then root), `runtime.ListenEnded` (sync wait), `runtime.BeginExecution` for service deps. | A row nothing is installed from whose `Available` is set is first judged again against a fresh snapshot and advanced in place to what stands ahead now (an unreachable re-check falls back to the recorded `Available`; a target that cannot be read is logged and the recorded release installs); then resolves the dep plan; catalogues every declared dependency that has no row yet (as a non-user-installed row keyed by its declared selector) before installing any; installs each dep synchronously by sending `BeginInstall` and waiting on `runtime.ended.<dep>`; auto-starts service deps; finally sends `BeginInstall` for the root. Idempotent — skips deps already in non-absent states. | `ErrNotFound`, `ErrFetchFailed`, plus dep-install failures. |
 | `Uninstall(ctx, ns, userVars)` | `graph.HasDependents`, `runtime.BeginUninstall` | Refuses if any other installed arrow depends on `ns`. The `runtime.ended.<ns>` reaction (`onUninstallEnded`) handles cascading orphan cleanup of non-user-installed deps. | `ErrDependentsExist`, `ErrStateViolation`. |
-| `Execute(ctx, ns, method, userVars)` | `runtime.BeginExecution` (default) or the lifecycle's update bracket (when `method == _update`) | For `_update` on a `ready`, `outdated` or `running` row, runs the update bracket: re-resolve and record `Available` (nothing ahead: no-op; `Update` reports it as not started, which the API answers with 200), fetch the target manifest (`arrow.FetchTarget`), refuse what the target's manifest shows can't run (`runtime.Prepare`), stop if running, wait until the router has closed the ports (`runtime.SettlePorts`), stage the target manifest (`arrow.StageTarget`), mark and sync dependency changes, then `BeginUpdate`, which runs the target's `update:` steps — or, for a target that declares none (every manifest Fletcher drafts), its `install:` steps again, in place. The settling of its end commits it (see below). A second bracket for a row whose previous one is unsettled is refused. `_execute` starts the arrow's services first (see [Services](#services)). Any other method is a plain `BeginExecution`. | `ErrStateViolation`, `ErrServiceFailed`, `ErrPortTaken`, `ErrMissingVariable`, `ErrPlatformNotSupported`. |
+| `Execute(ctx, ns, method, userVars)` | `runtime.BeginExecution` (default) or the lifecycle's update bracket (when `method == _update`) | For `_update` on a `ready`, `outdated` or `running` row, runs the update bracket: re-resolve and record `Available` (nothing ahead: no-op; `Update` reports it as not started, which the API answers with 200), stop if running, stage the target manifest (`arrow.RefreshToTarget`), mark and sync dependency changes, then `BeginUpdate`, which runs the target's `update:` steps — or, for a target that declares none (every manifest Fletcher drafts), its `install:` steps again, in place. The settling of its end commits it (see below). A second bracket for a row whose previous one is unsettled is refused. For all other methods, plain `BeginExecution`. | `ErrStateViolation`. |
 | `Stop(ctx, ns)` | `arrow.ResolveCatalogued`, `runtime.BeginStop` | The wizard cancellation happens inside the runtime repository's drain machinery. | `ErrStateViolation`. |
 | `RuntimeExists(ctx, ns)` | `runtime.RuntimeExists` | — | — |
-| `Reset(ctx, ns)` | `runtime.Forget` | Forgets the runtime, which clears one that is stuck, releases its ports, and stops the services only it needed. No run ends here, so nothing else would stop them. The catalog row stays. | — |
-| `Start(ctx)` | `runtime.Start`, `lifecycle.StopUnneededServices` | Triggers `RecoverTransients`, then stops the services that still read `running` and that nothing needs. Called by `app.Container.Start`. | — |
+| `Start(ctx)` | `runtime.Start` | Triggers `RecoverTransients`. Called by `app.Container.Start`. | — |
 | `Settling(ns)` | `lifecycle.Settling` | True from the moment an update of `ns` begins until its commit has landed or been given up, including after its steps ended while the runtime already reads `ready`/`outdated`. Surfaced as `settling` on `GET /v0/runtime` reads; the CLI never idle-stops a daemon with a settling row. | — |
 | `Drain(ctx)` | `lifecycle.Drain` | Refuses every later update commit and waits for the ones in flight. When `ctx` ends first it aborts them and returns the context error: those rows stay outdated and their next update runs again. Called by `app.Container.Shutdown` (and `DrainUpdates`) before any aggregate drains. | context error on timeout. |
 | `Shutdown(ctx)` | `runtime.Shutdown` | Drains in-flight executions, then shuts down Asynx. Called by `app.Container.Shutdown`. | — |
@@ -254,30 +251,7 @@ The execution lifecycle surface. Each verb rejects reserved variables and hands 
 
 | Source event | Handler | Behaviour |
 |--------------|---------|-----------|
-| `runtime.ended.*` | `lifecycle/internal/deps` `OnRuntimeEnded` | Stops the services nothing needs any more, then dispatches on `LastReturn.Method`: `_stop` uninstalls the arrow if it was a dependency nothing installed needs; `_uninstall` runs orphan cleanup of non-user-installed deps; `_update` closes the update bracket (`lifecycle/internal/settle` `OnUpdateEnded`): on success, and only if the target ref still stands at the target commit, `arrow.Advance` then `runtime.ReconcileVersionBadge`, detached from the handler but tracked so a graceful shutdown waits for it (`Drain`); otherwise nothing is stamped. quiver.core's own row is skipped — its relaunched build adopts its new state on boot. |
-
-#### Services
-
-An arrow's services run while it runs. `lifecycle/internal/service/services.go` starts and stops them, and nothing else does: installing and updating only install them.
-
-| Moment | What happens |
-|---|---|
-| `_execute` | The arrow's state is checked first. Then its run is assembled without beginning it (`runtime.ReserveExecution`): every variable has to be given, and the arrow takes its port numbers, so none of its services can take one of them. A start that is refused starts no service. Then every service is started, each after its own, and then the arrow. A tool isn't running, so the services a tool names aren't started. |
-| A service already runs, or is `detached` | Left as it is. |
-| It is stopping | The start waits until it has left that state, however it does: by ending or by a reset. The caller giving up ends the wait too (`runtime.AwaitStopped`). |
-| It runs one of its own methods, or is being installed or updated | `ErrServiceFailed` at once. |
-| It can't be started, or isn't installed | The arrow isn't started. The answer is `ErrServiceFailed` with the service's name, and the services started for this are stopped again. |
-| The arrow can't begin, or ends at once | The same: its services are stopped again. |
-| Any run ends, a runtime is reset, or Core has recovered its rows | Every running service that Quiver started is stopped, unless an arrow that names it is `running`, `stopping`, `draining` or `detached`. An arrow that is stopping counts, so its stop steps can still use the service. |
-| A person started the service | It is never stopped here. `Execution.Service` tells the two apart. |
-
-While an arrow is being started, every service it will need is held, and a held service isn't stopped. Without that, a run that ends elsewhere could stop a service whose arrow hasn't begun yet. Holds are counted, because two arrows can start at the same moment, and are only in memory. One lock covers each decision to start or stop a service. It is never held while something is waited for.
-
-What can't be read is kept: a service is stopped only when it is certain that nothing needs it.
-
-#### What an arrow can do
-
-`lifecycle.Methods` gives install, update, execute, stop and uninstall as far as the arrow has them, and then its custom methods in the manifest's order. `_stop` is there when there is something to run. `runtime.Methods` fills each one's consent with the ports a run of it would open, from the same function the run itself uses. Starting an arrow also starts its services, so their ports are added to `_execute`, each with the arrow it belongs to. One that runs already is named too, so the answer doesn't depend on the moment. Before the arrow is installed only its own ports are named, because its services may not have a manifest here yet. When the services can't be read, only its own ports are named too, and the reason is logged: the arrow's detail never fails because of a service.
+| `runtime.ended.*` | `lifecycle/internal/deps` `OnRuntimeEnded` | Dispatches on `LastReturn.Method`: `_stop` runs the cascading service-dep stop / orphan auto-uninstall flow; `_uninstall` runs orphan cleanup of non-user-installed deps; `_update` closes the update bracket (`lifecycle/internal/settle` `OnUpdateEnded`): on success, and only if the target ref still stands at the target commit, `arrow.Advance` then `runtime.ReconcileVersionBadge`, detached from the handler but tracked so a graceful shutdown waits for it (`Drain`); otherwise nothing is stamped. quiver.core's own row is skipped — its relaunched build adopts its new state on boot. |
 
 ### 3.3 CollectionUsecase — `usecases/collection.go`
 
@@ -322,27 +296,19 @@ The assembler builds the variable map in six priority layers (later layers win):
 | 1 | Built-ins | `INSTALL_PATH` and `WORKDIR` from `vault.WorkDir(ns)`; `ARROW_NAMESPACE` from the namespace; `REF` from the target ref during `_update`, else `Resolved.Ref`, else the namespace ref; `PLATFORM` from the configured `domain.OS`. |
 | 2 | Dep built-ins + named exports | For each `Tool` and `Service` edge in the OS target: `<dep>.INSTALL_PATH` from `vault.WorkDir(depNs)`, plus every entry in the dep target's `Exports` map (relative paths anchored to the dep's `INSTALL_PATH`). |
 | 3 | Manifest defaults | `arrow.Variables[].Default`. |
-| 4 | Stored vars | `runtime.LastReturn.Variables` from the previous execution, without what is computed for each run and without a variable that has no default. |
-| 5 | User overrides | `userVars` passed by the API caller, without the built-ins and without the declared ports. |
-| 6 | Ports | `netbridge.Reserve` for the ports this method uses and for those the caller gave a number, then the number of every port the arrow holds, under its name. A required port without a number stops the assembly; an optional one is left out and logged. |
+| 4 | Netbridge ports | `netbridge.Allocate(ns, protocol, default)` per `arrow.Netbridge` entry that the steps of the method use and the arrow does not hold yet; the allocated port number is stored as a string under the port name. A held port (present in the variables of the previous execution or of the running one) is not allocated again. It is asked for last, after everything else that can refuse the run, but keeps this place in the order of values. Required ports abort the assembly on failure; optional ports are skipped. `runtime.Forget` releases them with `DeallocateByOwner`. |
+| 5 | Stored vars | `runtime.LastReturn.Variables` from the previous execution — never a built-in or a dependency's `<namespace>.<name>` value, which are computed for each run, and never a declared variable without a default. |
+| 6 | User overrides | `userVars` passed by the API caller. |
 
-After all layers merge, `variables.go` enforces that every manifest variable without a `Default` has been resolved by some later layer; otherwise it returns `ErrMissingVariable`.
+`variables.go` enforces that every manifest variable without a `Default` that the steps of the method use has been resolved by some later layer; otherwise it returns `ErrMissingVariable`. The scope is the method and not the arrow: an uninstall is not asked for the asset URL only an install reads.
 
-A port is read from netbridge instead of the previous execution, because the arrow holds it. An arrow that was never told a port by a run still knows it.
+What the steps use is `ReferencedVariables` (`references.go`): the `${NAME}` references in a `run` command, in the folder its `ui` serves (`static`), in the `url`, `to` and `checksum` of a `fetch` and in the `from` and `to` of an `extract` or `portable`, each in the text for every platform. The checksum counts because a download is refused when its checksum is empty. There is no other way in: the wizard replaces references once, so a `${NAME}` inside the default of a variable or inside a dependency's export stays text, and Quiver adds no variable to the environment of a process.
 
-A number the caller gives under a port's name isn't a variable but a wish to the reservation, which moves to it. So the number the steps are told is always the one that is opened. The run is refused before any step when it can't be had:
-
-| The caller gave | Answer |
-|---|---|
-| Nothing, or an empty text | The port keeps the number it has. When another program listens on that one now while the arrow is idle, `ErrPortTaken`, with the port's name and number: it never moves by itself |
-| A number another arrow or name holds, or on which a program listens | `ErrPortTaken`, with the port's name and number |
-| Any number, or none, when this version uses another protocol for the port and the router hasn't closed the arrow's own earlier opening of that number yet | `ErrPortTaken`, with the port's name and number. The sentence says that it isn't closed yet, not that it is in use |
-| Something that is no number from 1 to 65535 | `ErrInvalidConfig` |
-| Any number, or none, for `_stop` or `_uninstall` | The port keeps its number, whoever listens on it: neither opens a port |
-
-An update is checked against the target's manifest before the running arrow is stopped (`runtime.Prepare`): the platform, the numbers given for its ports, and the values its steps need. So a mistyped number or a forgotten value doesn't leave a server down. The platform and the steps come from the same code that assembles the run. A value counts only when this request gives it: one from an earlier run isn't carried forward to a variable without a default, and the stop in between would replace that run as the last one anyway. Quiver's own variables and the ports are never missing.
+A row that doesn't allow the method now is refused with `ErrStateViolation` after that check and before a port is asked for; the `Begin*` command checks it again when it is saved.
 
 The resolved map is attached to the `Begin*` command and flows through to the wizard via the runtime aggregate's `Execution.Variables`.
+
+> Netbridge currently exists as a registered engine but the production wiring passes `nil` for the assembler's netbridge dependency (`assembler.New(... nil ... )` in `repositories/container.go`). Layer 4 is therefore inactive until netbridge is wired in.
 
 ---
 
@@ -467,6 +433,9 @@ sequenceDiagram
         Wiz-->>AxR: AdvanceStep / RecordPID / Ended
         AxR-->>Run: drain → EndExecution
         AxR-->>UC: runtime.ended.<dep> via ListenEnded
+        opt entry.Type == ServiceDep
+            UC->>Run: BeginExecution(dep, _execute)
+        end
     end
 
     UC->>Run: BeginInstall(ns, userVars)
@@ -515,7 +484,7 @@ sequenceDiagram
     end
 ```
 
-A dependency that was running is only stopped here. When its stop has ended, `maybeAutoUninstallStopped` uninstalls it if nothing installed needs it.
+`onStopEnded` runs an analogous cascade for service deps when a `_stop` ends (and may auto-uninstall a stopped non-user-installed dep with no remaining running parents).
 
 ---
 

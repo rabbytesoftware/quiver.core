@@ -100,8 +100,8 @@ func TestRuntimeOnUpdateEnded_FailedUpdateReleasesTheRow(t *testing.T) {
 	assert.False(t, remembered)
 	require.NoError(t, uc.Execute(context.Background(), rollingRow, domain.MethodUpdate, nil))
 	assert.Equal(t, []string{
-		"check available", "stage c2", "begin update",
-		"check available", "stage c2", "begin update",
+		"check available", "refresh to c2", "begin update",
+		"check available", "refresh to c2", "begin update",
 	}, f.log.all())
 }
 

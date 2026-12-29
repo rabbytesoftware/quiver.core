@@ -8,13 +8,11 @@ import (
 
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
-	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/forgotten"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
-	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
 // Re-export for tests.
@@ -39,8 +37,6 @@ func NewTestable(
 		hasDependents:         hasDependents,
 		listArrows:            listArrows,
 		listRuntimeAggregates: listRuntimeAggregates,
-		netbridge:             &mocks.Netbridge{Closed: true},
-		forgotten:             forgotten.New(),
 	}
 	repo.Launch = launch.New(axRuntime, asm, repo.GetRuntime)
 
@@ -48,7 +44,6 @@ func NewTestable(
 		MarkInstalled:   markInstalled,
 		MarkUninstalled: markUninstalled,
 		MarkLastUsed:    markLastUsed,
-		RowSaved:        repo.rowSaved,
 	}
 	if len(reconcileVersionBadge) > 0 {
 		repo.hooks.ReconcileVersionBadge = reconcileVersionBadge[0]
@@ -64,10 +59,8 @@ func NewTestable(
 	return repo, nil
 }
 
-func WithNetbridge(
-	rt Runtime,
-	nb netbridge.Netbridge,
-) Runtime {
+// WithNetbridge hands a test repository the Netbridge New would have been given.
+func WithNetbridge(rt Runtime, nb netbridge.Netbridge) Runtime {
 	rt.(*runtimeRepository).netbridge = nb
 	return rt
 }

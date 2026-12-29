@@ -25,8 +25,6 @@ var (
 	ErrNoSurface            = errors.New("arrow has no open surface")
 
 	ErrStateUnreadable = errors.New("the state of this arrow can't be read; remove the arrow and add it again")
-	ErrPortTaken       = errors.New("port is already in use")
-	ErrServiceFailed   = errors.New("a service of the arrow could not be started")
 )
 
 // StateViolationError describes an operation rejected because the arrow was in

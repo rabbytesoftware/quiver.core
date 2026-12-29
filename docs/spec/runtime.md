@@ -313,13 +313,6 @@ What the resumed execution reports decides the rest:
 
 `BeginStop` copies the pid and start time of the running execution to the stop, and keeps that execution in `Execution.Stopping`. The wizard takes the program with them, and the signal steps and the wait after them work on that one handle.
 
-### Ports and services after a restart
-
-- **Ports.** The renewal of open ports starts with the engines, and its first round closes every port the last Core left open. It doesn't look at the rows, so a port whose arrow is unknown is closed too. A run that is taken back names its ports again, and they are opened; when its program is gone the run ends at once, and they are closed. All of it happens beside the start of Core, which never waits for a router.
-- **Services.** One that is taken back is still known as a service. When nothing needs it, it is stopped.
-
-`RecordDetached` clears the execution, and with it the names of the ports and whether the arrow was started as a service. So the ports of a detached arrow are closed although it still runs: Core can't tell when it ends, and an open port must never outlive the program behind it. A detached service is left for the person to stop.
-
 ---
 
 ## Shutdown

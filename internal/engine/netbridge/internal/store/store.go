@@ -17,9 +17,4 @@ type PortStore interface {
 		ctx context.Context,
 		ownerKey string,
 	) ([]ports.PortAllocation, error)
-	FindByName(
-		ctx context.Context,
-		ownerKey string,
-		name string,
-	) (*ports.PortAllocation, error)
 }

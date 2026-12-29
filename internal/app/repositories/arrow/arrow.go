@@ -11,7 +11,6 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	apphub "github.com/rabbytesoftware/quiver.core/internal/app/hub"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
-	"github.com/rabbytesoftware/quiver.core/internal/app/models/manifest"
 	arrowinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/advance"
 	arrowstore "github.com/rabbytesoftware/quiver.core/internal/app/repositories/arrow/internal/store"
@@ -88,16 +87,6 @@ type Arrow interface {
 		ctx context.Context,
 		ns domain.Namespace,
 		target domain.Available,
-	) (*domain.Arrow, error)
-	FetchTarget(
-		ctx context.Context,
-		ns domain.Namespace,
-		target domain.Available,
-	) (manifest.Fetched, error)
-	StageTarget(
-		ctx context.Context,
-		ns domain.Namespace,
-		target manifest.Fetched,
 	) (*domain.Arrow, error)
 	AddDependency(
 		ctx context.Context,

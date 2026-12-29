@@ -79,7 +79,7 @@ func toTarget(t targetV0) (models.PrecompiledTarget, error) {
 		return models.PrecompiledTarget{}, fmt.Errorf("invalid lifecycle: %w", err)
 	}
 
-	methods, err := toMethods(t.Methods.ByName)
+	methods, err := toMethods(t.Methods)
 	if err != nil {
 		return models.PrecompiledTarget{}, fmt.Errorf("invalid methods: %w", err)
 	}
@@ -92,7 +92,6 @@ func toTarget(t targetV0) (models.PrecompiledTarget, error) {
 		Exports:      toExports(t.Exports),
 		Lifecycle:    lifecycle,
 		Methods:      methods,
-		MethodOrder:  t.Methods.Order,
 		Expose:       toExpose(t.Expose),
 	}, nil
 }

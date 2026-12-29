@@ -104,7 +104,6 @@ func recoverRunning(
 	}
 	outlasting := context.WithoutCancel(ctx)
 	request := requestOf(rt)
-	hooks.rowSaved(outlasting, rt.Ref, rt)
 	exec := w.Resume(outlasting, request)
 	superviseInBackground(outlasting, exec, request, rt.Execution.ID, hooks, w, axRuntime, tryAddDrain)
 }

@@ -1,23 +1,35 @@
-package ports_test
+package ports
 
 import (
-	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
-	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge/internal/ports"
 )
 
-func TestPortAllocation_WrittenByAnEarlierVersion_StillReads(
+func TestPortAllocation_ZeroValue(
 	t *testing.T,
 ) {
-	var alloc ports.PortAllocation
+	var alloc PortAllocation
+	assert.Equal(t, 0, alloc.Port)
+	assert.Equal(t, netbridge.Protocol(""), alloc.Protocol)
+	assert.Equal(t, "", alloc.OwnerKey)
+	assert.False(t, alloc.Forwarded)
+}
 
-	err := json.Unmarshal([]byte(`{"Port":8080,"Protocol":"tcp","OwnerKey":"owner-1","Forwarded":true}`), &alloc)
+func TestPortAllocation_FieldAssignment(
+	t *testing.T,
+) {
+	alloc := PortAllocation{
+		Port:      8080,
+		Protocol:  netbridge.ProtocolTCP,
+		OwnerKey:  "owner-1",
+		Forwarded: true,
+	}
 
-	require.NoError(t, err)
-	assert.Equal(t, ports.PortAllocation{Port: 8080, Protocol: netbridge.ProtocolTCP, OwnerKey: "owner-1"}, alloc)
+	assert.Equal(t, 8080, alloc.Port)
+	assert.Equal(t, netbridge.ProtocolTCP, alloc.Protocol)
+	assert.Equal(t, "owner-1", alloc.OwnerKey)
+	assert.True(t, alloc.Forwarded)
 }

@@ -23,15 +23,4 @@ type CatalogHooks struct {
 	) ([]domainStep.Step, error)
 	SurfaceReady func(ctx context.Context, ns domain.Namespace, s domainRuntime.Surface) bool
 	CloseSurface func(ns domain.Namespace)
-	RowSaved     func(ctx context.Context, ns domain.Namespace, row domainRuntime.ArrowRuntime)
-}
-
-func (h CatalogHooks) rowSaved(
-	ctx context.Context,
-	ns domain.Namespace,
-	row domainRuntime.ArrowRuntime,
-) {
-	if h.RowSaved != nil {
-		h.RowSaved(ctx, ns, row)
-	}
 }

@@ -12,9 +12,9 @@ import (
 
 	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	appMocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
-	"github.com/rabbytesoftware/quiver.core/internal/domain/netbridge"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
@@ -298,42 +298,36 @@ func TestAssemble_RefVariable(t *testing.T) {
 	}
 }
 
-func TestPreview_OfTheManifestOfTheOrder(
+func TestAssemble_WithRefusal(
 	t *testing.T,
 ) {
-	unread := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return nil, errors.New("read the row") }
-	elsewhere := testArrowWithInstall()
-	elsewhere.Targets = map[domain.OS]domain.Target{domain.OSWindowsAMD64: {}}
+	arrow := testArrowWithInstall()
+	getArrow := func(context.Context, domain.Namespace) (*domain.Arrow, error) { return arrow, nil }
+	refuseWhatIsAbsent := func(current *domainRuntime.ArrowRuntime, _ []domain.ArrowState) error {
+		if current == nil {
+			return asynxModels.ErrValidation
+		}
+		return nil
+	}
 	testCases := []struct {
-		name string
-		next *domain.Arrow
-		user map[string]string
-		want error
+		name    string
+		readErr error
+		want    error
 	}{
-		{name: "everything can be had", next: nextRelease(), user: map[string]string{"GAME_PORT": "25566", "TOKEN": "x"}},
-		{name: "a number that can't be had", next: nextRelease(), user: map[string]string{"GAME_PORT": "25565", "TOKEN": "x"}, want: apperrors.ErrPortTaken},
-		{name: "a value its install steps need", next: nextRelease(), want: apperrors.ErrMissingVariable},
-		{name: "another platform", next: elsewhere, want: apperrors.ErrPlatformNotSupported},
+		{name: "a row that allows it"},
+		{name: "no row", readErr: asynxModels.ErrNotFound, want: asynxModels.ErrValidation},
+		{name: "a row that can't be read is judged when the run is saved", readErr: assert.AnError},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			nb := &mocks.Netbridge{Taken: []string{"25565"}}
-			asm := assembler.New(unread, unread, newTestAsynxRuntime(t), nil, nb, nil, testOs())
+			rows := &appMocks.AsynxRuntime{GetFn: func(context.Context, string) (domainRuntime.ArrowRuntime, error) {
+				return domainRuntime.ArrowRuntime{Ref: testNs()}, tc.readErr
+			}}
+			asm := assembler.New(getArrow, getArrow, rows, nil, nil, nil, testOs())
 
-			err := asm.Preview(t.Context(), domainRuntime.RunOrder{Namespace: testNs(), Method: domain.MethodUpdate, Variables: tc.user, Manifest: tc.next})
+			_, err := asm.Assemble(context.Background(), testNs(), domain.MethodInstall, nil, assembler.WithRefusal(refuseWhatIsAbsent))
 
 			require.ErrorIs(t, err, tc.want)
-			assert.Empty(t, nb.Orders(), "nothing is reserved")
 		})
 	}
-}
-
-func nextRelease() *domain.Arrow {
-	next := testArrowWithInstall()
-	next.Variables = []domain.Variable{{Name: "TOKEN"}}
-	next.Netbridge = []netbridge.PortDef{{Name: "GAME_PORT", Protocol: netbridge.ProtocolTCP}}
-	next.Targets[testOs()] = domain.Target{Lifecycle: domain.TargetLifecycle{
-		Install: domainStep.StepList{domainStep.NewRunStep("install", "./install ${TOKEN}", false, "", true)},
-	}}
-	return next
 }

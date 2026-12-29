@@ -39,10 +39,8 @@ func (c BeginStop) Validate(current *domainRuntime.ArrowRuntime) error {
 
 func (c BeginStop) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
 	pid, startedAt := 0, ""
-	var ports []string
 	if current != nil && current.Execution != nil {
 		pid, startedAt = current.Execution.PID, current.Execution.StartedAt
-		ports = current.Execution.Ports
 	}
 	return domainRuntime.ArrowRuntime{
 		Ref:   c.Namespace,
@@ -55,7 +53,6 @@ func (c BeginStop) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.
 			PID:       pid,
 			StartedAt: startedAt,
 			WorkDir:   c.WorkDir,
-			Ports:     ports,
 			Stopping:  current.Execution,
 		},
 		LastReturn: preserveLastReturn(current),

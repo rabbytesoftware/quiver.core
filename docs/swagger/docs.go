@@ -1818,7 +1818,7 @@ const docTemplate = `{
                         }
                     },
                     "422": {
-                        "description": "State violation, a service of the arrow could not be started, or a port number that was asked for is already in use",
+                        "description": "State violation, e.g. an update while the previous one is still settling",
                         "schema": {
                             "$ref": "#/definitions/libs.ErrResponse"
                         }
@@ -2334,9 +2334,6 @@ const docTemplate = `{
                     "type": "integer",
                     "maximum": 65535,
                     "minimum": 1
-                },
-                "lease": {
-                    "type": "string"
                 }
             }
         },
@@ -2681,12 +2678,6 @@ const docTemplate = `{
                 "lifecycle": {
                     "$ref": "#/definitions/domain.TargetLifecycle"
                 },
-                "method_order": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
                 "methods": {
                     "type": "object",
                     "additionalProperties": {
@@ -2864,12 +2855,6 @@ const docTemplate = `{
                 },
                 "license": {
                     "type": "string"
-                },
-                "methods": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/method.DTO"
-                    }
                 },
                 "name": {
                     "type": "string"
@@ -3884,64 +3869,6 @@ const docTemplate = `{
                 "data": {},
                 "success": {
                     "type": "boolean"
-                }
-            }
-        },
-        "method.ConsentDTO": {
-            "type": "object",
-            "properties": {
-                "permissions": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/method.ConsentPermissionDTO"
-                    }
-                },
-                "required": {
-                    "type": "boolean"
-                }
-            }
-        },
-        "method.ConsentPermissionDTO": {
-            "type": "object",
-            "properties": {
-                "arrow": {
-                    "type": "string"
-                },
-                "ports": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "type": {
-                    "type": "string",
-                    "enum": [
-                        "internet"
-                    ]
-                }
-            }
-        },
-        "method.DTO": {
-            "type": "object",
-            "properties": {
-                "available_in": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "consent": {
-                    "$ref": "#/definitions/method.ConsentDTO"
-                },
-                "kind": {
-                    "type": "string",
-                    "enum": [
-                        "lifecycle",
-                        "custom"
-                    ]
-                },
-                "name": {
-                    "type": "string"
                 }
             }
         },

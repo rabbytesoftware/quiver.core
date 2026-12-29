@@ -1,7 +1,6 @@
 package errors
 
 const (
-	CodeServiceFailed        = "service_failed"
 	CodeNotFound             = "not_found"
 	CodeAlreadyExists        = "already_exists"
 	CodeStateViolation       = "state_violation"
@@ -12,7 +11,6 @@ const (
 	CodePlatformNotSupported = "platform_not_supported"
 	CodeMissingVariable      = "missing_variable"
 	CodeReservedVariable     = "reserved_variable"
-	CodePortTaken            = "port_taken"
 	CodeInvalidConfig        = "invalid_config"
 	CodeInvalidManifest      = "invalid_manifest"
 	CodeChannelNotFound      = "channel_not_found"

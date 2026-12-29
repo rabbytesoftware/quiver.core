@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
-	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/method"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/platform"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -270,8 +269,7 @@ func TestArrowDetailDTO_InstalledArrow_MatchesContract(
 				"windows/arm64": {Confidence: "medium", Warnings: []string{"emulated"}},
 			},
 		},
-		Stars:   new(1240),
-		Methods: gameMethods(),
+		Stars: new(1240),
 	})
 }
 
@@ -283,14 +281,4 @@ func TestArrowDetailDTOFrom_Stars(
 
 	assert.InDelta(t, 1240, known["stars"], 0)
 	assert.NotContains(t, unknown, "stars")
-}
-
-func gameMethods() []method.DTO {
-	return []method.DTO{
-		{Name: "install", Kind: "lifecycle", Consent: method.ConsentDTO{Required: false, Permissions: []method.ConsentPermissionDTO{}}},
-		{Name: "execute", Kind: "lifecycle", Consent: method.ConsentDTO{Required: true, Permissions: []method.ConsentPermissionDTO{
-			{Type: "internet", Arrow: "github.com/acme/game@stable", Ports: []string{"GAME_PORT"}},
-		}}},
-		{Name: "backup", Kind: "custom", AvailableIn: []string{"running"}, Consent: method.ConsentDTO{Required: false, Permissions: []method.ConsentPermissionDTO{}}},
-	}
 }

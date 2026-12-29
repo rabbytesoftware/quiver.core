@@ -2,6 +2,7 @@ package commands
 
 import (
 	"fmt"
+	"maps"
 
 	asynxModels "github.com/char2cs/asynx/models"
 
@@ -22,8 +23,6 @@ type BeginExecution struct {
 	Steps       []domainStep.Step
 	Variables   map[string]string
 	WorkDir     string
-	Ports       []string
-	Service     bool
 }
 
 func (c BeginExecution) AggregateID() string {
@@ -68,7 +67,7 @@ func (c BeginExecution) Validate(current *domainRuntime.ArrowRuntime) error {
 // the lifecycle's dependency sync needs the aggregate to still be Outdated to consume
 // it, so starting from there would strand the sync at Ready.
 func isVersionDriftOutdated(current *domainRuntime.ArrowRuntime) bool {
-	return current.State == domain.ArrowStateOutdated && !current.NeedsDependencies()
+	return current.State == domain.ArrowStateOutdated && current.PendingDepSync == nil
 }
 
 func (c BeginExecution) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
@@ -81,8 +80,6 @@ func (c BeginExecution) EmitEvent(current *domainRuntime.ArrowRuntime) domainRun
 			Steps:     initialSteps(c.Steps),
 			Variables: c.Variables,
 			WorkDir:   c.WorkDir,
-			Ports:     c.Ports,
-			Service:   c.Service,
 		},
 		LastReturn: preserveLastReturn(current),
 	}
@@ -105,4 +102,17 @@ func preserveLastReturn(current *domainRuntime.ArrowRuntime) *domainRuntime.Retu
 		return nil
 	}
 	return current.LastReturn
+}
+
+func returnKeepingRun(
+	current *domainRuntime.ArrowRuntime,
+) *domainRuntime.Return {
+	if current.LastReturn == nil || current.Execution == nil {
+		return current.LastReturn
+	}
+	kept := *current.LastReturn
+	kept.Variables = make(map[string]string, len(current.Execution.Variables))
+	maps.Copy(kept.Variables, current.Execution.Variables)
+	maps.Copy(kept.Variables, current.LastReturn.Variables)
+	return &kept
 }

@@ -165,21 +165,6 @@ func TestWriteFailure_WritesCodeDetailAndNamespace(
 	}
 }
 
-func TestWriteFailure_APortThatIsTaken_IsNamedInTheDetail(
-	t *testing.T,
-) {
-	c, w := newContext(http.MethodPost, "/")
-
-	libs.WriteFailure(c, fmt.Errorf("begin execution: %w", apperrors.NewPortTaken("GAME_PORT", 25565)), "")
-
-	assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
-	assert.JSONEq(
-		t,
-		`{"success":false,"error":"port 25565 is already in use","code":"port_taken","detail":{"name":"GAME_PORT","port":25565}}`,
-		w.Body.String(),
-	)
-}
-
 func TestWriteErr_HasNoCode(
 	t *testing.T,
 ) {

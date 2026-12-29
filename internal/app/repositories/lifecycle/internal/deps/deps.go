@@ -45,23 +45,9 @@ type Deps interface {
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
 	)
-	Methods(
-		ctx context.Context,
-		arrow domain.Arrow,
-	) ([]domain.MethodEntry, error)
-	RunWithServices(
-		ctx context.Context,
-		ns domain.Namespace,
-		vars map[string]string,
-	) error
-	StopUnneeded(
-		ctx context.Context,
-	)
 }
 
 type deps struct {
-	Services
-
 	arrow       Arrow
 	runtime     Runtime
 	graph       Graph
@@ -74,11 +60,9 @@ func New(
 	runtime Runtime,
 	graph Graph,
 	brackets Brackets,
-	services Services,
 	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime),
 ) Deps {
 	return &deps{
-		Services:    services,
 		arrow:       arrow,
 		runtime:     runtime,
 		graph:       graph,

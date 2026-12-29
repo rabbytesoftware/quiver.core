@@ -1,7 +1,6 @@
 package dto
 
 import (
-	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/method"
 	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 )
 
@@ -25,7 +24,6 @@ type ArrowDetailDTO struct {
 	Origin          string        `json:"origin" yaml:"origin"`
 	Inference       *InferenceDTO `json:"inference,omitempty" yaml:"inference,omitempty"`
 	Stars           *int          `json:"stars,omitempty" yaml:"stars,omitempty"`
-	Methods         []method.DTO  `json:"methods,omitzero" yaml:"methods,omitempty"`
 }
 
 func ArrowDetailDTOFrom(
@@ -51,6 +49,5 @@ func ArrowDetailDTOFrom(
 		Origin:          a.Origin,
 		Inference:       InferenceDTOFrom(a.Generator),
 		Stars:           a.Stars,
-		Methods:         method.DTOsFrom(a.Methods),
 	}
 }

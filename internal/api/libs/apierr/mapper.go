@@ -25,7 +25,6 @@ func statusOf(
 
 func statuses() map[string]int {
 	return map[string]int{
-		apperrors.CodeServiceFailed:        http.StatusUnprocessableEntity,
 		apperrors.CodeNotFound:             http.StatusNotFound,
 		apperrors.CodeAlreadyExists:        http.StatusConflict,
 		apperrors.CodeStateViolation:       http.StatusUnprocessableEntity,
@@ -36,7 +35,6 @@ func statuses() map[string]int {
 		apperrors.CodePlatformNotSupported: http.StatusUnprocessableEntity,
 		apperrors.CodeMissingVariable:      http.StatusUnprocessableEntity,
 		apperrors.CodeReservedVariable:     http.StatusBadRequest,
-		apperrors.CodePortTaken:            http.StatusUnprocessableEntity,
 		apperrors.CodeInvalidConfig:        http.StatusUnprocessableEntity,
 		apperrors.CodeInvalidManifest:      http.StatusUnprocessableEntity,
 		apperrors.CodeChannelNotFound:      http.StatusBadRequest,

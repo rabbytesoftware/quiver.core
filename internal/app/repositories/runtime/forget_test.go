@@ -65,7 +65,7 @@ func TestForget_ReleasesThePortsTheArrowHeld(
 	repo := runtime.WithNetbridge(newRepoWithAssembler(t, ax, successAssembler()), nb)
 
 	require.NoError(t, repo.Forget(context.Background(), testNs()))
-	assert.Equal(t, []string{testNs().String()}, nb.Released())
+	assert.Equal(t, []string{testNs().String()}, nb.DeallocatedOwners)
 }
 
 func TestForget_MissingRuntime_StillReleasesPorts(
@@ -78,7 +78,7 @@ func TestForget_MissingRuntime_StillReleasesPorts(
 	repo := runtime.WithNetbridge(newRepoWithAssembler(t, ax, successAssembler()), nb)
 
 	require.NoError(t, repo.Forget(context.Background(), testNs()))
-	assert.Equal(t, []string{testNs().String()}, nb.Released())
+	assert.Equal(t, []string{testNs().String()}, nb.DeallocatedOwners)
 }
 
 func TestForget_ReleasePortsError_StopsBeforeForgetting(
@@ -93,7 +93,7 @@ func TestForget_ReleasePortsError_StopsBeforeForgetting(
 			return nil
 		},
 	}
-	nb := &mocks.Netbridge{ReleaseErr: releaseErr}
+	nb := &mocks.Netbridge{DeallocateErr: releaseErr}
 	repo := runtime.WithNetbridge(newRepoWithAssembler(t, ax, successAssembler()), nb)
 
 	err := repo.Forget(context.Background(), testNs())

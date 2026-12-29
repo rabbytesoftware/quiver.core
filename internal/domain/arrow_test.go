@@ -301,25 +301,6 @@ func TestArrow_Generator_JSONOmittedWhenDeclared(t *testing.T) {
 	assert.Contains(t, string(inferred), `"generator":{"name":"fletcher/1","confidence":"high"}`)
 }
 
-func TestArrowState_IsInstalled(
-	t *testing.T,
-) {
-	installed := map[ArrowState]bool{
-		"":                     false,
-		ArrowStateAbsent:       false,
-		ArrowStateRemoved:      false,
-		ArrowStateInstalling:   false,
-		ArrowStateReady:        true,
-		ArrowStateOutdated:     true,
-		ArrowStateRunning:      true,
-		ArrowStateUpdating:     true,
-		ArrowStateUninstalling: true,
-	}
-	for state, want := range installed {
-		assert.Equal(t, want, state.IsInstalled(), string(state))
-	}
-}
-
 func TestArrow_CompatibleOS(
 	t *testing.T,
 ) {
