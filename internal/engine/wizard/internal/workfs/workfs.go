@@ -47,12 +47,12 @@ func Swap(
 ) error {
 	err := rename(dest, aside)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("move %s aside: %w", dest, err)
+		return fmt.Errorf("move %s aside: %w", dest, Explained(err))
 	}
 	previous := err == nil
 
 	if err := rename(staged, dest); err != nil {
-		moveErr := fmt.Errorf("move %s into place: %w", dest, err)
+		moveErr := fmt.Errorf("move %s into place: %w", dest, Explained(err))
 		if previous {
 			return errors.Join(moveErr, rename(aside, dest))
 		}

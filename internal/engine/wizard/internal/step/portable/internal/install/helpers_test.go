@@ -57,7 +57,7 @@ func runPortableWith(
 	}
 	defer cancel()
 
-	return install.New(unpack.New(maxBytes)).Install(ctx, install.Request{
+	return install.New(unpack.New(maxBytes), nobodyRuns).Install(ctx, install.Request{
 		NSKey:   req.NSKey,
 		WorkDir: req.WorkDir,
 		From:    req.ResolvePath(from),
@@ -79,4 +79,11 @@ func readRecord(
 	require.NoError(t, json.Unmarshal(data, &record))
 
 	return record
+}
+
+func nobodyRuns(
+	_ context.Context,
+	_ string,
+) bool {
+	return false
 }

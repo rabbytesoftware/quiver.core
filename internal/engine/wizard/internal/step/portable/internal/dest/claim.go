@@ -1,6 +1,7 @@
 package dest
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -24,6 +25,7 @@ type Build func(
 
 type Destination interface {
 	Stage(
+		ctx context.Context,
 		unit unpack.Unit,
 		build Build,
 	) (unpack.Result, error)
@@ -33,6 +35,7 @@ type destination struct {
 	path   string
 	source string
 	owned  bool
+	isUsed workfs.InUse
 }
 
 // Claim decides whether the step owns to: only a destination inside the
@@ -42,8 +45,9 @@ func Claim(
 	workDir string,
 	from string,
 	to string,
+	isUsed workfs.InUse,
 ) (Destination, error) {
-	d := &destination{path: to}
+	d := &destination{path: to, isUsed: isUsed}
 	source, ok := WorkdirRel(workDir, from)
 	if _, inside := WorkdirRel(workDir, to); !ok || !inside || workfs.Inside(to, from) {
 		return d, nil
@@ -62,14 +66,15 @@ func Claim(
 }
 
 func (d *destination) Stage(
+	ctx context.Context,
 	unit unpack.Unit,
 	build Build,
 ) (unpack.Result, error) {
 	if d.owned {
-		return stageOwned(d.path, d.source, unit, build)
+		return stageOwned(ctx, d.path, d.source, unit, build, d.isUsed)
 	}
 	if unit.Dir != "" {
-		return stageUnit(d.path, unit, build)
+		return stageUnit(ctx, d.path, unit, build, d.isUsed)
 	}
 
 	return build(d.path)
@@ -104,7 +109,7 @@ func restoreAside(
 
 	// A crash between the swap's two renames leaves the previous install only
 	// at the aside path; put it back so the destination is never left empty.
-	aside := sibling(to, workfs.AsideSuffix)
+	aside := workfs.HiddenAside(to)
 	info, err := os.Lstat(aside)
 	if err != nil || !info.IsDir() {
 		return nil

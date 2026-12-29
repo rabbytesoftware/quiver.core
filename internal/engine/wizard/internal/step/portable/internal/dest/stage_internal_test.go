@@ -1,6 +1,7 @@
 package dest
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -37,50 +38,59 @@ func TestUnitPaths_RejectsNamesOutsideDestination(t *testing.T) {
 	}
 }
 
-func TestReplaceUnit_MissingStagingFails(t *testing.T) {
+func TestReplace_MissingStagingFails(
+	t *testing.T,
+) {
 	to := t.TempDir()
 
-	err := replaceUnit(filepath.Join(to, ".app.quiver-tmp"), filepath.Join(to, "app"), unpack.LauncherName)
+	err := replace(t.Context(), filepath.Join(to, ".app.quiver-tmp"), filepath.Join(to, "app"), nobodyRunsFrom)
 
 	require.Error(t, err)
 	assert.ErrorIs(t, err, os.ErrNotExist)
 	assert.NoDirExists(t, filepath.Join(to, "app"))
 }
 
-func TestRemoveUnit_PermissionErrors(t *testing.T) {
+func TestRequireUnit_PermissionErrors(
+	t *testing.T,
+) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("permission bits do not block access here")
 	}
 
-	testCases := []struct {
-		name   string
-		locked func(to, appDir string) string
-	}{
-		{
-			name:   "unsearchable parent",
-			locked: func(to, appDir string) string { return to },
-		},
-		{
-			name:   "undeletable contents",
-			locked: func(to, appDir string) string { return filepath.Join(appDir, "usr") },
-		},
+	to := filepath.Join(t.TempDir(), "to")
+	appDir := filepath.Join(to, "app")
+	require.NoError(t, os.MkdirAll(appDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(appDir, unpack.LauncherName), []byte("x"), 0o600))
+	require.NoError(t, os.Chmod(to, 0o400))
+	t.Cleanup(func() { _ = os.Chmod(to, 0o755) })
+
+	assert.ErrorIs(t, requireUnit(appDir, unpack.LauncherName), fs.ErrPermission)
+}
+
+func TestReplace_WhatWasThereCannotBeRemoved_TheNewOneIsInPlaceAllTheSame(
+	t *testing.T,
+) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("permission bits do not block access here")
 	}
+	to := t.TempDir()
+	staging, place := filepath.Join(to, ".app.quiver-tmp"), filepath.Join(to, "app")
+	stuck := filepath.Join(to, ".app.quiver-old", "usr")
+	require.NoError(t, os.MkdirAll(staging, 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(place, "usr"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(place, "usr", "lib"), []byte("x"), 0o600))
+	require.NoError(t, os.Chmod(filepath.Join(place, "usr"), 0o500))
+	t.Cleanup(func() { _ = os.Chmod(stuck, 0o755) })
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			to := filepath.Join(t.TempDir(), "to")
-			appDir := filepath.Join(to, "app")
-			require.NoError(t, os.MkdirAll(filepath.Join(appDir, "usr"), 0o755))
-			require.NoError(t, os.WriteFile(filepath.Join(appDir, "usr", "lib"), []byte("x"), 0o600))
-			require.NoError(t, os.WriteFile(filepath.Join(appDir, unpack.LauncherName), []byte("x"), 0o600))
-			locked := tc.locked(to, appDir)
-			require.NoError(t, os.Chmod(locked, 0o400))
-			t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	require.NoError(t, replace(t.Context(), staging, place, nobodyRunsFrom))
 
-			err := removeUnit(appDir, unpack.LauncherName)
+	assert.NoDirExists(t, filepath.Join(place, "usr"))
+	assert.ErrorContains(t, clearLeftovers(t.Context(), staging, place, nobodyRunsFrom), "leftovers")
+}
 
-			require.Error(t, err)
-			assert.ErrorIs(t, err, fs.ErrPermission)
-		})
-	}
+func nobodyRunsFrom(
+	_ context.Context,
+	_ string,
+) bool {
+	return false
 }

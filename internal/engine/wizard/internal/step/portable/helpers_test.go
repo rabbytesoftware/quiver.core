@@ -25,7 +25,7 @@ func runPortable(
 ) error {
 	t.Helper()
 
-	h := portable.NewHandler(mocks.TestMaxBytes)
+	h := portable.NewHandler(mocks.TestMaxBytes, nobodyRuns)
 	s := domainstep.NewPortableStep("portable", from, to, timeout, true)
 
 	return h.Execute(context.Background(), req, s)
@@ -44,4 +44,11 @@ func readRecord(
 	require.NoError(t, json.Unmarshal(data, &record))
 
 	return record
+}
+
+func nobodyRuns(
+	_ context.Context,
+	_ string,
+) bool {
+	return false
 }
