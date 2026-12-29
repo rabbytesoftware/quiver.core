@@ -66,6 +66,18 @@ func Wait(
 	}
 }
 
+func RunOf(
+	evt apidto.ArrowRuntimeDTO,
+	method string,
+) *apidto.RunRecordDTO {
+	for _, run := range []*apidto.RunRecordDTO{evt.ActiveRun, evt.BesideRun} {
+		if run != nil && MatchesMethod(run.Method, method) {
+			return run
+		}
+	}
+	return nil
+}
+
 type waiter struct {
 	method   string
 	previous *apidto.ReturnDTO
@@ -76,7 +88,7 @@ type waiter struct {
 }
 
 func (w *waiter) terminal(evt apidto.ArrowRuntimeDTO) (Result, bool) {
-	isActive := evt.ActiveRun != nil && MatchesMethod(evt.ActiveRun.Method, w.method)
+	isActive := RunOf(evt, w.method) != nil
 	w.began = w.began || isActive
 	isBeforeOurs := evt.ActiveRun != nil && !w.began
 	if isActive || isBeforeOurs {

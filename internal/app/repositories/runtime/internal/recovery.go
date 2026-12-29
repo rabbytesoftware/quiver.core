@@ -21,7 +21,7 @@ func RecoverTransients(
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	w wizardPkg.Wizard,
 	hooks CatalogHooks,
-	tryAddDrain func(method string) (func(), bool),
+	tryAddDrain func(endsWithCore bool) (func(), bool),
 ) {
 	for _, ns := range collectRecoveryNamespaces(ctx, listArrows, listRuntimeAggregates) {
 		if preloadErr := axRuntime.Preload(ctx, ns.String()); preloadErr != nil {
@@ -103,18 +103,34 @@ func endLeftOver(
 	}
 }
 
+func endLeftBeside(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+	w wizardPkg.Wizard,
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
+) {
+	beside := rt.Execution.Beside
+	if beside == nil {
+		return
+	}
+	rt.Execution = beside
+	endLeftOver(ctx, w, rt)
+	sendEndExecution(ctx, axRuntime, rt.Ref.String(), beside.ID, domainRuntime.ExecutionOutcomeCancelled)
+}
+
 func recoverRunning(
 	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
 	hooks CatalogHooks,
 	w wizardPkg.Wizard,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	tryAddDrain func(method string) (func(), bool),
+	tryAddDrain func(endsWithCore bool) (func(), bool),
 ) {
 	if rt.Execution == nil {
 		sendRecoverInterrupted(ctx, rt.Ref, rt.State, axRuntime)
 		return
 	}
+	endLeftBeside(ctx, rt, w, axRuntime)
 	outlasting := context.WithoutCancel(ctx)
 	request := requestOf(rt)
 	exec := w.Resume(outlasting, request)
@@ -127,7 +143,7 @@ func recoverUnstopped(
 	hooks CatalogHooks,
 	w wizardPkg.Wizard,
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	tryAddDrain func(method string) (func(), bool),
+	tryAddDrain func(endsWithCore bool) (func(), bool),
 ) {
 	rt, err := axRuntime.Get(ctx, ns.String())
 	if err != nil {

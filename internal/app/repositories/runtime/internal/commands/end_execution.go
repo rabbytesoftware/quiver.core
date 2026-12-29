@@ -24,12 +24,16 @@ func (c EndExecution) ShouldSnapshot() bool {
 	return true
 }
 
-func (c EndExecution) Validate(current *domainRuntime.ArrowRuntime) error {
-	return requireCurrentExecution("end execution", current, c.ExecutionID)
+func (c EndExecution) Validate(
+	current *domainRuntime.ArrowRuntime,
+) error {
+	return requireRun("end execution", current, c.ExecutionID)
 }
 
-func (c EndExecution) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	exec := current.Execution
+func (c EndExecution) EmitEvent(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
+	exec := runOf(current, c.ExecutionID)
 
 	ret := domainRuntime.Return{
 		ExecutionID: exec.ID,
@@ -39,8 +43,14 @@ func (c EndExecution) EmitEvent(current *domainRuntime.ArrowRuntime) domainRunti
 		Variables:   exec.Variables,
 	}
 
+	if isBeside(current.Execution, c.ExecutionID) {
+		next := *current
+		next.Execution, next.LastReturn = withRun(current, c.ExecutionID, nil), &ret
+		return next
+	}
+
 	newState := stateAfterEnd(exec.Method, c.Outcome)
-	unstopped := c.unstoppedRun(exec)
+	unstopped := c.unstoppedRun(&exec)
 	if unstopped != nil {
 		newState = domain.ArrowStateRunning
 	}
@@ -61,7 +71,7 @@ func (c EndExecution) unstoppedRun(
 		return nil
 	}
 	run := *stop.Stopping
-	run.ID = stop.ID
+	run.ID, run.Beside = stop.ID, nil
 	return &run
 }
 

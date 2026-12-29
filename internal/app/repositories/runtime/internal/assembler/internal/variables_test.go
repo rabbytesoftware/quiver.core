@@ -1404,3 +1404,41 @@ func TestResolveVariables_SocketPathTooLongIsAConfigError(t *testing.T) {
 	require.ErrorIs(t, err, surface.ErrPathTooLong)
 	require.Contains(t, err.Error(), "108 bytes")
 }
+
+type runningVarsCommand struct {
+	setStoredVarsCommand
+	running map[string]string
+}
+
+func (c *runningVarsCommand) EmitEvent(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
+	row := c.setStoredVarsCommand.EmitEvent(current)
+	row.State = domain.ArrowStateRunning
+	row.Execution = &domainRuntime.Execution{ID: "own", Variables: c.running}
+	return row
+}
+
+func TestResolveVariables_WhileTheArrowRuns_TheValuesOfItsRunCount(
+	t *testing.T,
+) {
+	ns := testNsForVars()
+	arrow := &domain.Arrow{
+		Namespace: ns,
+		Netbridge: []netbridge.PortDef{{Name: "API_PORT", Protocol: netbridge.ProtocolTCP, Default: 8080, Required: true}},
+	}
+	axRuntime := newTestAsynxRuntimeForVars(t)
+	_, err := axRuntime.Send(context.Background(), &runningVarsCommand{
+		setStoredVarsCommand: setStoredVarsCommand{ns: ns, storedVars: map[string]string{"OTHER": "of the install"}},
+		running:              map[string]string{"API_PORT": "9000"},
+	})
+	require.NoError(t, err)
+	nb := &mocks.Netbridge{AllocatePort: 7000}
+
+	vars, err := assemblerinternal.ResolveVariables(context.Background(), ns, arrow, domain.Target{}, domain.OSDarwinARM64,
+		testGetArrow(arrow), axRuntime, nil, nb, nil, nil, stepsUnderTest(arrow))
+
+	require.NoError(t, err)
+	assert.Equal(t, "9000", vars["API_PORT"])
+	assert.Zero(t, nb.AllocateCalls)
+}

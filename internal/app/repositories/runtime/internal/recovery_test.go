@@ -60,7 +60,7 @@ func recoverAll(
 	var drains sync.WaitGroup
 	runtimeinternal.RecoverTransients(
 		context.Background(), listArrows, listRuntimeAggregates, ax, w, hooks,
-		func(string) (func(), bool) {
+		func(bool) (func(), bool) {
 			drains.Add(1)
 			return drains.Done, true
 		},

@@ -54,3 +54,22 @@ func TestOnRuntimeEnded_TheStopFailed_LeavesTheDependenciesRunning(
 
 	assert.False(t, resolved)
 }
+
+func TestStopIfRunning_ARunBesideTheArrowEndsFirst_WaitsForTheStop(
+	t *testing.T,
+) {
+	ended := make(chan domainRuntime.ArrowRuntime, 2)
+	ended <- domainRuntime.ArrowRuntime{State: domain.ArrowStateRunning, LastReturn: &domainRuntime.Return{Method: "reload"}}
+	ended <- domainRuntime.ArrowRuntime{State: domain.ArrowStateReady, LastReturn: &domainRuntime.Return{Method: domain.MethodStop}}
+	rt := &mocks.MockRuntime{
+		GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) {
+			return domain.ArrowStateRunning, nil
+		},
+		ListenEndedFn: func(context.Context, domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+			return ended, func() {}, nil
+		},
+	}
+
+	require.NoError(t, newUC(&mocks.MockArrow{}, rt, &mocks.MockGraph{}).deps.StopIfRunning(context.Background(), "test/app@v1"))
+	assert.Empty(t, ended)
+}

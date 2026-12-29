@@ -25,6 +25,10 @@ func superviseExecution(
 ) {
 	ns := req.Namespace.String()
 	report := drainEvents(ctx, exec, ns, executionID, hooks, axRuntime)
+	if req.Beside != "" {
+		sendEndExecution(ctx, axRuntime, ns, executionID, exec.Outcome())
+		return
+	}
 	if retried, ok := retryOnChecksumMismatch(ctx, exec, report, req, executionID, hooks, w, axRuntime); ok {
 		exec = retried
 		report = drainEvents(ctx, exec, ns, executionID, hooks, axRuntime)

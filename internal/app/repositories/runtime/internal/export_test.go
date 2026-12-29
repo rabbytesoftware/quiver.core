@@ -55,7 +55,7 @@ func RecoverRunning(
 	w wizardPkg.Wizard,
 ) {
 	drained := make(chan struct{})
-	recoverRunning(ctx, rt, CatalogHooks{}, w, axRuntime, func(string) (func(), bool) {
+	recoverRunning(ctx, rt, CatalogHooks{}, w, axRuntime, func(bool) (func(), bool) {
 		return func() { close(drained) }, true
 	})
 	<-drained

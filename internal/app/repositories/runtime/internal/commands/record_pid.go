@@ -29,23 +29,22 @@ func (c RecordPID) ShouldSnapshot() bool {
 	return true
 }
 
-func (c RecordPID) Validate(current *domainRuntime.ArrowRuntime) error {
-	return requireCurrentExecution("record pid", current, c.ExecutionID)
+func (c RecordPID) Validate(
+	current *domainRuntime.ArrowRuntime,
+) error {
+	return requireRun("record pid", current, c.ExecutionID)
 }
 
-func (c RecordPID) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	var exec *domainRuntime.Execution
-	if current.Execution != nil {
-		copy := *current.Execution
-		copy.PID = c.PID
-		copy.StartedAt = c.StartedAt
-		copy.Stopping = c.stopped(copy.Stopping)
-		exec = &copy
-	}
+func (c RecordPID) EmitEvent(
+	current *domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
+	run := runOf(current, c.ExecutionID)
+	run.PID, run.StartedAt = c.PID, c.StartedAt
+	run.Stopping = c.stopped(run.Stopping)
 	return domainRuntime.ArrowRuntime{
 		Ref:            current.Ref,
 		State:          current.State,
-		Execution:      exec,
+		Execution:      withRun(current, c.ExecutionID, &run),
 		LastReturn:     current.LastReturn,
 		PendingDepSync: current.PendingDepSync,
 	}

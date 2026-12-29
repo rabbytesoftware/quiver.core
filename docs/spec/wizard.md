@@ -89,6 +89,7 @@ The first argument is the dependency-step executor function. Passing `nil` makes
 |-------|---------|
 | `ID` | The id of the execution, under which a `_stop` finds it while it runs |
 | `Stops` | For a `_stop`: the id of the execution it stops |
+| `Beside` | For a method beside a running arrow: the id of the arrow's own execution. `PID` and `StartedAt` are its program, for signal steps |
 | `Namespace` | Arrow namespace (used as the `NSKey` in step requests) |
 | `Method` | Lifecycle method name (carried through but not interpreted) |
 | `Variables` | Fully resolved environment variables; passed verbatim to handlers |
@@ -364,6 +365,10 @@ A saved pid can be missing, because a stop came before it was recorded, or be th
 
 A run this Core didn't start isn't known here. Its program is the one of `req.PID` and `req.StartedAt`. A stop that `Shutdown` cancels while it waits emits `still_running`.
 
+### A run beside a running arrow
+
+A request with `Beside` runs only while the arrow's own run does (`internal/supervision/internal/beside`). When that one ends, by a stop, by itself, or after this Core took it back, the run beside is cancelled, which ends its program, and waited for. A stop does this before its own first step. It is cancelled at `Shutdown` like a one-shot method.
+
 ### Waiting for the program
 
 After the steps of `_stop` the wizard waits until the program has ended (on macOS and Linux its whole process group), up to the `timeout` of the last signal step that has one, else 30 seconds. If the program goes on, the last step fails with a message that names the pid. Nothing is ended by force that the manifest didn't ask for.
@@ -456,7 +461,7 @@ sequenceDiagram
 
 After the first `Shutdown`, the `shutting` flag short-circuits new `Start` calls — they receive an `Execution` already finished with `Cancelled`, no goroutine is spawned, and no handler runs.
 
-Only `_install`, `_uninstall`, `_update` and `_stop` are cancelled and waited for. `_execute` and every custom method outlive the daemon: a program that still runs when it comes back is what `Resume` is for. An execution whose steps open an interface is the exception and ends with the daemon, because the interface is reached only through this daemon's proxy and can't be handed to the next one.
+Only `_install`, `_uninstall`, `_update`, `_stop` and a method beside a running arrow are cancelled and waited for. `_execute` and every other custom method outlive the daemon: a program that still runs when it comes back is what `Resume` is for. An execution whose steps open an interface is the exception and ends with the daemon, because the interface is reached only through this daemon's proxy and can't be handed to the next one.
 
 ---
 

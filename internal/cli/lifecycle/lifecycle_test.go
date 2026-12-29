@@ -232,3 +232,18 @@ func TestWait_AFailedStopThatGivesTheRunBack_IsTheEnd(
 	assert.Equal(t, "failed", res.Outcome)
 	assert.Equal(t, "running", res.State)
 }
+
+func TestWait_AMethodBesideTheRunningArrow_IsFollowedToItsEnd(
+	t *testing.T,
+) {
+	own := &apidto.RunRecordDTO{Method: "_execute"}
+	begun := rt("running", own, nil)
+	begun.BesideRun = &apidto.RunRecordDTO{Method: "reload"}
+	events := feed(rt("running", own, nil), begun, rt("running", own, &apidto.ReturnDTO{Method: "reload", Outcome: "failed", ExecutionID: "2"}))
+
+	res, err := lifecycle.Wait(context.Background(), events, "reload", nil, nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, "failed", res.Outcome)
+	assert.Equal(t, "running", res.State)
+}

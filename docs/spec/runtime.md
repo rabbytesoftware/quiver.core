@@ -298,7 +298,7 @@ sequenceDiagram
 
 | Saved state | What happens |
 |-------------|--------------|
-| `running` | `Wizard.Resume` takes the program back, and its execution is drained like any other |
+| `running` | The program of a method that ran beside the arrow is ended, and that run is `cancelled`. Then `Wizard.Resume` takes the arrow's program back, and its execution is drained like any other |
 | `stopping` | `RecoverInterrupted` puts the run that was being stopped back (`running`), then as above; `ready` when no program was saved |
 | `installing`, `uninstalling`, `updating` | The saved program is ended first, when it is still the same one by its start time (`runtime/internal/program`), then `RecoverInterrupted`: `absent`. One that can't be ended, or was saved without a start time, is named in the log |
 | `draining` | `RecoverInterrupted`: `ready` |

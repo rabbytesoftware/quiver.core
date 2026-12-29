@@ -29,3 +29,44 @@ func requireCurrentExecution(
 	}
 	return nil
 }
+
+func requireRun(
+	op string,
+	current *domainRuntime.ArrowRuntime,
+	executionID string,
+) error {
+	if current != nil && isBeside(current.Execution, executionID) {
+		return nil
+	}
+	return requireCurrentExecution(op, current, executionID)
+}
+
+func isBeside(
+	run *domainRuntime.Execution,
+	executionID string,
+) bool {
+	return run != nil && run.ID != executionID && run.Beside != nil && run.Beside.ID == executionID
+}
+
+func runOf(
+	current *domainRuntime.ArrowRuntime,
+	executionID string,
+) domainRuntime.Execution {
+	if isBeside(current.Execution, executionID) {
+		return *current.Execution.Beside
+	}
+	return *current.Execution
+}
+
+func withRun(
+	current *domainRuntime.ArrowRuntime,
+	executionID string,
+	run *domainRuntime.Execution,
+) *domainRuntime.Execution {
+	if !isBeside(current.Execution, executionID) {
+		return run
+	}
+	updated := *current.Execution
+	updated.Beside = run
+	return &updated
+}

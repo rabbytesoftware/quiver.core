@@ -249,23 +249,15 @@ func (s *runtimeRepository) Start(ctx context.Context) {
 	runtimeinternal.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, s.axRuntime, s.wizard, s.hooks, s.tryAddDrain)
 }
 
-// tryAddDrain registers one drain goroutine, if Shutdown should wait for it.
-// Returns (nil, false) if Shutdown has already closed the gate — the caller
-// must not start the goroutine. Otherwise it returns (done, true): done must
-// be called when the goroutine exits, but is only wired into s.drainWg for a
-// one-shot method (_install, _uninstall, _update, _stop). A drain for
-// _execute or a custom method — a supervised process that survives the
-// daemon's own shutdown, per wizard.Shutdown's own contract — gets a no-op
-// done instead, so waitDrains never waits on a goroutine that only returns
-// once that survivor's Events() channel closes, which during shutdown it
-// correctly never does.
-func (s *runtimeRepository) tryAddDrain(method string) (func(), bool) {
+func (s *runtimeRepository) tryAddDrain(
+	endsWithCore bool,
+) (func(), bool) {
 	s.drainMu.Lock()
 	defer s.drainMu.Unlock()
 	if s.drainClosed {
 		return nil, false
 	}
-	if !wizardPkg.IsOneShotMethod(method) {
+	if !endsWithCore {
 		return func() {}, true
 	}
 	s.drainWg.Add(1)

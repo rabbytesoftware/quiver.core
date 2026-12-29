@@ -203,7 +203,7 @@ func (w *wizard) Start(
 		return exec
 	}
 	exec := w.supervision.Begin(req)
-	oneShot := IsOneShotMethod(req.Method) || opensSurface(req.Steps)
+	oneShot := IsOneShotMethod(req.Method) || opensSurface(req.Steps) || req.Beside != ""
 	if oneShot {
 		w.wg.Add(1)
 	}

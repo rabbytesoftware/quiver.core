@@ -288,3 +288,42 @@ func TestRun_AStopOfAProgramWithoutAStartTime_FailsAndLeavesItDetached(
 	assert.Equal(t, domainRuntime.ExecutionOutcomeFailed, still.Outcome)
 	assert.Equal(t, []models.EventKind{models.EventKindDetached, models.EventKindEnded}, kindsOf(exec))
 }
+
+func TestRun_BesideARun(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name        string
+		arrow       string
+		runtime     fakeRuntime
+		want        domainRuntime.ExecutionOutcome
+		wantProgram bool
+	}{
+		{name: "it gets the arrow's program", arrow: "arrow", runtime: fakeRuntime{program: &fakeProgram{}}, want: domainRuntime.ExecutionOutcomeSuccess, wantProgram: true},
+		{name: "without its start time it gets none", arrow: "arrow", runtime: fakeRuntime{err: wizrt.ErrStartUnknown}, want: domainRuntime.ExecutionOutcomeSuccess},
+		{name: "the arrow's run is over", arrow: "over", want: domainRuntime.ExecutionOutcomeCancelled},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			s := New(tc.runtime)
+			s.Begin(models.RunRequest{ID: "arrow"})
+			req := models.RunRequest{ID: "beside", Beside: tc.arrow, PID: 42}
+			hadProgram := false
+
+			got := s.Run(context.Background(), req, s.Begin(req), func(
+				_ context.Context,
+				_ models.RunRequest,
+				program wizrt.Program,
+				_ *models.ExecutionImpl,
+			) domainRuntime.ExecutionOutcome {
+				hadProgram = program != nil
+				return domainRuntime.ExecutionOutcomeSuccess
+			})
+
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, tc.wantProgram, hadProgram)
+		})
+	}
+}

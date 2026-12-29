@@ -11,6 +11,7 @@ import (
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
 	wizrt "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/supervision/internal/beside"
 )
 
 type StepRunner func(
@@ -41,19 +42,24 @@ type supervision struct {
 	runtime wizrt.Runtime
 	mu      sync.Mutex
 	runs    map[string]*models.ExecutionImpl
+	beside  beside.Runs
 }
 
 func New(
 	runtime wizrt.Runtime,
 ) Supervision {
-	return &supervision{runtime: runtime, runs: map[string]*models.ExecutionImpl{}}
+	return &supervision{runtime: runtime, runs: map[string]*models.ExecutionImpl{}, beside: beside.New()}
 }
 
 func (s *supervision) Begin(
 	req models.RunRequest,
 ) *models.ExecutionImpl {
 	exec := models.NewExecution()
-	if req.ID == "" || req.Stops != "" {
+	if req.ID == "" || req.Beside != "" {
+		return exec
+	}
+	s.beside.Open(req.ID)
+	if req.Stops != "" {
 		return exec
 	}
 	s.mu.Lock()
@@ -98,8 +104,11 @@ func (s *supervision) Resume(
 		return exec
 	}
 
+	s.beside.Open(req.ID)
 	go func() {
-		exec.Finish(program.AwaitEnd(ctx))
+		outcome := program.AwaitEnd(ctx)
+		s.beside.Close(req.ID)
+		exec.Finish(outcome)
 	}()
 	return exec
 }
@@ -110,7 +119,12 @@ func (s *supervision) Run(
 	exec *models.ExecutionImpl,
 	runSteps StepRunner,
 ) domainRuntime.ExecutionOutcome {
+	if req.Beside != "" {
+		return s.runBeside(ctx, req, exec, runSteps)
+	}
+	defer s.beside.Close(req.ID)
 	defer s.forget(req, exec)
+	s.beside.Close(req.Stops)
 	req, err := s.halt(ctx, req, exec)
 	if err != nil {
 		slog.WarnContext(ctx, "wizard: cancelled before the program to stop was known", "ns", req.Namespace, "err", err)
@@ -126,6 +140,25 @@ func (s *supervision) Run(
 		return outcome
 	}
 	return settleStop(ctx, req, program, outcome, exec)
+}
+
+func (s *supervision) runBeside(
+	ctx context.Context,
+	req models.RunRequest,
+	exec *models.ExecutionImpl,
+	runSteps StepRunner,
+) domainRuntime.ExecutionOutcome {
+	outcome := domainRuntime.ExecutionOutcomeCancelled
+	s.beside.Run(ctx, req.Beside, func(
+		ctx context.Context,
+	) {
+		program, err := s.programToStop(ctx, req)
+		if err != nil {
+			slog.WarnContext(ctx, "wizard: a run beside an arrow can't signal its program", "ns", req.Namespace, "err", err)
+		}
+		outcome = runSteps(ctx, req, program, exec)
+	})
+	return outcome
 }
 
 func (s *supervision) halt(

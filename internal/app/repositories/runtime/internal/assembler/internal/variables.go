@@ -130,8 +130,8 @@ func ResolveVariables( //nolint:gocyclo
 	// long as its runtime lives: allocating another would leak the first and
 	// hand a method run beside a live server a port that server is not on.
 	var stored map[string]string
-	if runtime, err := axRuntime.Get(ctx, ns.String()); err == nil && runtime.LastReturn != nil {
-		stored = carryForward(arrow, runtime.LastReturn.Variables)
+	if runtime, err := axRuntime.Get(ctx, ns.String()); err == nil {
+		stored = carryForward(arrow, latestVariables(runtime))
 	}
 
 	// Layer 4: netbridge ports
@@ -150,6 +150,18 @@ func ResolveVariables( //nolint:gocyclo
 	}
 
 	return vars, nil
+}
+
+func latestVariables(
+	runtime domainRuntime.ArrowRuntime,
+) map[string]string {
+	if runtime.State == domain.ArrowStateRunning && runtime.Execution != nil {
+		return runtime.Execution.Variables
+	}
+	if runtime.LastReturn == nil {
+		return nil
+	}
+	return runtime.LastReturn.Variables
 }
 
 // allocatePorts asks Netbridge for every declared port the arrow does not hold
