@@ -9,6 +9,7 @@ import (
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/exposure"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/stopping"
 	"github.com/rabbytesoftware/quiver.core/internal/core/turn"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
@@ -47,12 +48,14 @@ func NewTestable(
 		turns:                 turn.New[domain.Namespace](),
 	}
 	repo.exposure = exposure.New(repo.nb, repo.GetRuntime)
+	repo.stopping = stopping.New(repo.GetState)
 
 	hooks := runtimeinternal.CatalogHooks{
 		MarkInstalled:   markInstalled,
 		MarkUninstalled: markUninstalled,
 		MarkLastUsed:    markLastUsed,
 		FollowPorts:     repo.exposure.Follow,
+		StateChanged:    repo.stopping.Changed,
 	}
 	if len(reconcileVersionBadge) > 0 {
 		hooks.ReconcileVersionBadge = reconcileVersionBadge[0]

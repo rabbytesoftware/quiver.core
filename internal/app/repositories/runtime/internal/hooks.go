@@ -50,6 +50,7 @@ type CatalogHooks struct {
 	// socket file).
 	CloseSurface func(ns domain.Namespace)
 	FollowPorts  func(ctx context.Context, ns domain.Namespace)
+	StateChanged func(ns domain.Namespace)
 }
 
 func (h CatalogHooks) portsMayChange(
@@ -58,6 +59,14 @@ func (h CatalogHooks) portsMayChange(
 ) {
 	if h.FollowPorts != nil {
 		h.FollowPorts(ctx, ns)
+	}
+}
+
+func (h CatalogHooks) stateChanged(
+	ns domain.Namespace,
+) {
+	if h.StateChanged != nil {
+		h.StateChanged(ns)
 	}
 }
 

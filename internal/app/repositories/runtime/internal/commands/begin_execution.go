@@ -23,6 +23,7 @@ type BeginExecution struct {
 	Variables   map[string]string
 	WorkDir     string
 	Ports       []string
+	Service     bool
 }
 
 func (c BeginExecution) AggregateID() string {
@@ -67,7 +68,7 @@ func (c BeginExecution) Validate(current *domainRuntime.ArrowRuntime) error {
 // the lifecycle's dependency sync needs the aggregate to still be Outdated to consume
 // it, so starting from there would strand the sync at Ready.
 func isVersionDriftOutdated(current *domainRuntime.ArrowRuntime) bool {
-	return current.State == domain.ArrowStateOutdated && current.PendingDepSync == nil
+	return current.State == domain.ArrowStateOutdated && !current.NeedsDependencies()
 }
 
 func (c BeginExecution) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
@@ -81,6 +82,7 @@ func (c BeginExecution) EmitEvent(current *domainRuntime.ArrowRuntime) domainRun
 			Variables: c.Variables,
 			WorkDir:   c.WorkDir,
 			Ports:     c.Ports,
+			Service:   c.Service,
 		},
 		LastReturn: preserveLastReturn(current),
 	}

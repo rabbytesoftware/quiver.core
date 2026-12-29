@@ -17,6 +17,10 @@ func (r ArrowRuntime) Ports() []string {
 	return r.Execution.Ports
 }
 
+func (r *ArrowRuntime) NeedsDependencies() bool {
+	return r.PendingDepSync != nil
+}
+
 type DepSyncInfo struct {
 	AddedDeps   []domain.Namespace
 	RemovedDeps []domain.Namespace

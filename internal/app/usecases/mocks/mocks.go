@@ -1316,6 +1316,8 @@ type MockLifecycle struct {
 	UpdateTargetFn func(ns domain.Namespace) (domain.Available, bool)
 	DrainFn        func(ctx context.Context) error
 	StartFn        func() error
+	MethodsFn      func(ctx context.Context, arrow domain.Arrow) ([]domain.MethodEntry, error)
+	StopUnneededFn func(ctx context.Context)
 }
 
 func (m *MockLifecycle) Install(ctx context.Context, ns domain.Namespace, vars map[string]string) (bool, error) {

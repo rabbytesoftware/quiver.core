@@ -19,6 +19,8 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/exposure"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/methodlist"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/openport"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/runlist"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/stopping"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
 	"github.com/rabbytesoftware/quiver.core/internal/core/turn"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -30,6 +32,8 @@ import (
 )
 
 type Runtime interface {
+	runlist.RunList
+
 	BeginInstall(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -40,6 +44,16 @@ type Runtime interface {
 		ns domain.Namespace,
 		method string,
 		vars map[string]string,
+	) error
+	ReserveExecution(
+		ctx context.Context,
+		ns domain.Namespace,
+		method string,
+		vars map[string]string,
+	) error
+	BeginService(
+		ctx context.Context,
+		ns domain.Namespace,
 	) error
 	BeginStop(
 		ctx context.Context,
@@ -140,6 +154,10 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) (<-chan domainRuntime.ArrowRuntime, func(), error)
+	AwaitStopped(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	MarkOutdated(
 		ctx context.Context,
 		ns domain.Namespace,
@@ -180,6 +198,8 @@ type Runtime interface {
 }
 
 type runtimeRepository struct {
+	runlist.RunList
+
 	axRuntime             asynx.Asynx[domainRuntime.ArrowRuntime]
 	reconcileBadge        func(ctx context.Context, ns domain.Namespace) error
 	wizard                wizardPkg.Wizard
@@ -191,6 +211,7 @@ type runtimeRepository struct {
 	nb                    Ports
 	exposure              exposure.Exposure
 	turns                 turn.Turn[domain.Namespace]
+	stopping              stopping.Stopping
 	opens                 func(
 		arrow domain.Arrow,
 		target domain.Target,
@@ -237,6 +258,8 @@ func New(
 		reconcileBadge:        ReconcileVersionBadge(getArrow, axRuntime),
 	}
 	repo.exposure = exposure.New(nb, repo.GetRuntime)
+	repo.RunList = runlist.New(listRuntimeAggregates, repo.GetRuntime)
+	repo.stopping = stopping.New(repo.GetState)
 	if surfaces != nil {
 		repo.closeSurface = surfaces.Cleanup
 	}
@@ -249,6 +272,7 @@ func New(
 		RefreshManifest:       refreshManifest,
 		Reassemble:            repo.reassemble,
 		FollowPorts:           repo.exposure.Follow,
+		StateChanged:          repo.stopping.Changed,
 	}
 
 	if err := runtimeinternal.RegisterReactions(
@@ -484,11 +508,67 @@ func (s *runtimeRepository) execute(
 	method string,
 	vars map[string]string,
 ) error {
-	resolved, err := s.assembler.Assemble(ctx, ns, method, vars)
+	run, err := s.execution(ctx, ns, method, vars)
 	if err != nil {
 		return fmt.Errorf("begin execution: %w", err)
 	}
-	_, err = s.axRuntime.Send(ctx, runtimecmds.BeginExecution{
+	_, err = s.axRuntime.Send(ctx, run)
+	return s.answerSendError(ctx, ns, "begin execution", methodOp(method), err)
+}
+
+func (s *runtimeRepository) ReserveExecution(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	vars map[string]string,
+) error {
+	return s.inTurn(ctx, ns, "reserve execution", func() error { return s.reserveExecution(ctx, ns, method, vars) })
+}
+
+func (s *runtimeRepository) reserveExecution(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	vars map[string]string,
+) error {
+	_, err := s.assembler.Assemble(ctx, ns, method, vars)
+	if err != nil {
+		return fmt.Errorf("reserve execution: %w", err)
+	}
+	return nil
+}
+
+func (s *runtimeRepository) BeginService(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	return s.inTurn(ctx, ns, "begin service", func() error { return s.serve(ctx, ns) })
+}
+
+func (s *runtimeRepository) serve(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	run, err := s.execution(ctx, ns, domain.MethodExecute, nil)
+	if err != nil {
+		return fmt.Errorf("begin service: %w", err)
+	}
+	run.Service = true
+	_, err = s.axRuntime.Send(ctx, run)
+	return s.answerSendError(ctx, ns, "begin service", methodOp(domain.MethodExecute), err)
+}
+
+func (s *runtimeRepository) execution(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	vars map[string]string,
+) (runtimecmds.BeginExecution, error) {
+	resolved, err := s.assembler.Assemble(ctx, ns, method, vars)
+	if err != nil {
+		return runtimecmds.BeginExecution{}, err
+	}
+	return runtimecmds.BeginExecution{
 		Namespace:   ns,
 		ExecutionID: uuid.NewString(),
 		Method:      method,
@@ -497,14 +577,23 @@ func (s *runtimeRepository) execute(
 		AvailableIn: resolved.AvailableIn,
 		WorkDir:     resolved.WorkDir,
 		Ports:       resolved.Opens,
-	})
-	if err != nil {
-		if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
-			return s.stateViolation(ctx, methodOp(method), ns)
-		}
-		return fmt.Errorf("begin execution: %w", err)
+	}, nil
+}
+
+func (s *runtimeRepository) answerSendError(
+	ctx context.Context,
+	ns domain.Namespace,
+	stage string,
+	op string,
+	err error,
+) error {
+	if err == nil {
+		return nil
 	}
-	return nil
+	if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
+		return s.stateViolation(ctx, op, ns)
+	}
+	return fmt.Errorf("%s: %w", stage, err)
 }
 
 func (s *runtimeRepository) BeginStop(
@@ -859,6 +948,13 @@ func (s *runtimeRepository) ListenEnded(
 	return resultCh, unsub, nil
 }
 
+func (s *runtimeRepository) AwaitStopped(
+	ctx context.Context,
+	ns domain.Namespace,
+) error {
+	return s.stopping.Await(ctx, ns)
+}
+
 func (s *runtimeRepository) MarkOutdated(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -925,7 +1021,11 @@ func (s *runtimeRepository) Forget(ctx context.Context, ns domain.Namespace) err
 	if !exists {
 		return nil
 	}
-	return apperrors.FromForget(s.axRuntime.Forget(ctx, ns.String()))
+	if err := apperrors.FromForget(s.axRuntime.Forget(ctx, ns.String())); err != nil {
+		return err
+	}
+	s.stopping.Changed(ns)
+	return nil
 }
 
 func (s *runtimeRepository) Methods(

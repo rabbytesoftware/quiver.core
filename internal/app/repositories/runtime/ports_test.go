@@ -342,17 +342,43 @@ func opensGamePort() *runtimeMocks.MockAssembler {
 	}
 }
 
-func TestBeginExecution_RecordsThePortsItOpens(
+func TestBegin_RecordsThePortsItOpensAndWhoStartedIt(
 	t *testing.T,
 ) {
-	runtimes := newTestAsynxRuntime(t)
-	seedReadyRuntime(t, runtimes, testNs())
+	testCases := []struct {
+		name  string
+		begin func(ctx context.Context, repo runtime.Runtime) error
+		want  domainRuntime.Execution
+	}{
+		{
+			name: "a person",
+			begin: func(ctx context.Context, repo runtime.Runtime) error {
+				return repo.BeginExecution(ctx, testNs(), "backup", nil)
+			},
+			want: domainRuntime.Execution{Method: "backup", Ports: []string{"GAME_PORT"}},
+		},
+		{
+			name:  "Core, for another arrow",
+			begin: func(ctx context.Context, repo runtime.Runtime) error { return repo.BeginService(ctx, testNs()) },
+			want:  domainRuntime.Execution{Method: domain.MethodExecute, Ports: []string{"GAME_PORT"}, Service: true},
+		},
+	}
 
-	require.NoError(t, newRepoWithAssembler(t, runtimes, opensGamePort()).BeginExecution(t.Context(), testNs(), "backup", nil))
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			runtimes := newTestAsynxRuntime(t)
+			seedReadyRuntime(t, runtimes, testNs())
 
-	got, err := runtimes.Get(t.Context(), testNs().String())
-	require.NoError(t, err)
-	assert.Equal(t, []string{"GAME_PORT"}, got.Execution.Ports)
+			require.NoError(t, tc.begin(t.Context(), newRepoWithAssembler(t, runtimes, opensGamePort())))
+
+			got, err := runtimes.Get(t.Context(), testNs().String())
+			require.NoError(t, err)
+			tc.want.ID = got.Execution.ID
+			tc.want.WorkDir = "/arrows/game"
+			tc.want.Steps = []domainRuntime.StepProgress{}
+			assert.Equal(t, &tc.want, got.Execution)
+		})
+	}
 }
 
 func TestBegin_OneRunIsAssembledAndBegunBeforeTheNext(
@@ -402,6 +428,8 @@ func TestBegin_GivesUpWithItsCallerBeforeItsTurn(
 	testCases := map[string]func() error{
 		"install":   func() error { return repo.BeginInstall(over, testNs(), nil) },
 		"execution": func() error { return repo.BeginExecution(over, testNs(), domain.MethodExecute, nil) },
+		"reserve":   func() error { return repo.ReserveExecution(over, testNs(), domain.MethodExecute, nil) },
+		"service":   func() error { return repo.BeginService(over, testNs()) },
 		"stop":      func() error { return repo.BeginStop(over, testNs()) },
 		"uninstall": func() error { return repo.BeginUninstall(over, testNs(), nil) },
 		"update":    func() error { return repo.BeginUpdate(over, testNs(), nil, "") },
