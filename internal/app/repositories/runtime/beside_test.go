@@ -181,3 +181,34 @@ func TestBeside_CoreWasKilled_TheNextOneEndsItAndTakesTheArrowBack(
 	}
 	assert.False(t, isAlive(again.PID), "a run beside an arrow that was taken back ends with it")
 }
+
+func TestListenEnded_ARunBesideTheArrowEndsFirst_HearsTheStop(
+	t *testing.T,
+) {
+	ctx := context.Background()
+	core, _ := startWithMethod(t, t.TempDir(), runStep("echo done"))
+	heard, unsubscribe, err := core.ListenEnded(ctx, testNs())
+	require.NoError(t, err)
+	defer unsubscribe()
+	require.NoError(t, core.BeginExecution(ctx, testNs(), reload, nil))
+	require.Equal(t, reload, (<-core.ended).LastReturn.Method)
+
+	require.NoError(t, core.BeginStop(ctx, testNs()))
+
+	assert.Equal(t, domain.MethodStop, (<-heard).LastReturn.Method)
+}
+
+func TestBeside_ItsBegin_IsTold(
+	t *testing.T,
+) {
+	core, _ := startWithMethod(t, t.TempDir(), runStep("echo done"))
+	begun := make(chan domainRuntime.ArrowRuntime, 4)
+	require.NoError(t, core.OnRuntimeBegun(func(_ context.Context, rt domainRuntime.ArrowRuntime) { begun <- rt }))
+
+	require.NoError(t, core.BeginExecution(context.Background(), testNs(), reload, nil))
+	<-core.ended
+
+	told := <-begun
+	require.NotNil(t, told.Execution.Beside)
+	assert.Equal(t, reload, told.Execution.Beside.Method)
+}

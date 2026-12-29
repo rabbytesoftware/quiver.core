@@ -161,6 +161,8 @@ type Runtime interface {
 	) error
 }
 
+const endedBuffer = 4
+
 type runtimeRepository struct {
 	launch.Launch
 	runtimeinternal.Hooks
@@ -332,17 +334,26 @@ func (s *runtimeRepository) ListenEnded(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (<-chan domainRuntime.ArrowRuntime, func(), error) {
-	ch, unsub, err := s.axRuntime.Listen("runtime.ended."+ns.String(), 1)
+	ch, unsub, err := s.axRuntime.Listen("runtime.ended."+ns.String(), endedBuffer)
 	if err != nil {
 		return nil, nil, err
 	}
 	resultCh := make(chan domainRuntime.ArrowRuntime, 1)
 	go func() {
-		if evt, ok := <-ch; ok {
-			resultCh <- evt.Aggregate
+		for evt := range ch {
+			if !hasEndedBeside(evt.Aggregate) {
+				resultCh <- evt.Aggregate
+				return
+			}
 		}
 	}()
 	return resultCh, unsub, nil
+}
+
+func hasEndedBeside(
+	rt domainRuntime.ArrowRuntime,
+) bool {
+	return rt.State == domain.ArrowStateRunning && rt.LastReturn != nil && rt.LastReturn.Method != domain.MethodStop
 }
 
 func (s *runtimeRepository) ReconcileVersionBadge(

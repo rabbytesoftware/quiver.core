@@ -363,6 +363,9 @@ func (h *hooks) OnRuntimeEndedDurable(
 func (h *hooks) OnRuntimeBegun(
 	fn func(ctx context.Context, rt domainRuntime.ArrowRuntime),
 ) error {
+	if err := h.onDurable("runtime.begun_beside.*", fn); err != nil {
+		return err
+	}
 	return h.onDurable("runtime.begun.*", fn)
 }
 

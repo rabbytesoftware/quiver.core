@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 // Result is the terminal outcome of one method execution.
@@ -84,10 +85,28 @@ type waiter struct {
 	// began records an event showing a run of method active. It tells this
 	// run's return apart from the previous one on a daemon whose returns
 	// carry no execution ID.
-	began bool
+	began    bool
+	isBeside bool
 }
 
-func (w *waiter) terminal(evt apidto.ArrowRuntimeDTO) (Result, bool) {
+func (w *waiter) terminal(
+	evt apidto.ArrowRuntimeDTO,
+) (Result, bool) {
+	res, isOver := w.returned(evt)
+	if isOver {
+		return res, true
+	}
+	wasBeside := w.isBeside
+	w.isBeside = evt.BesideRun != nil && MatchesMethod(evt.BesideRun.Method, w.method)
+	if wasBeside && !w.isBeside {
+		return Result{Outcome: string(domainRuntime.ExecutionOutcomeCancelled), State: evt.State}, true
+	}
+	return Result{}, false
+}
+
+func (w *waiter) returned(
+	evt apidto.ArrowRuntimeDTO,
+) (Result, bool) {
 	isActive := RunOf(evt, w.method) != nil
 	w.began = w.began || isActive
 	isBeforeOurs := evt.ActiveRun != nil && !w.began

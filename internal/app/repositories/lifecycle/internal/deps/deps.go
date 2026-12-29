@@ -193,21 +193,10 @@ func (d *deps) StopIfRunning(
 		return fmt.Errorf("begin stop: %w", err)
 	}
 
-	for {
-		select {
-		case ended := <-ch:
-			if isStop(ended) {
-				return refuseIfRunning(ended)
-			}
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+	select {
+	case ended := <-ch:
+		return refuseIfRunning(ended)
+	case <-ctx.Done():
+		return ctx.Err()
 	}
-}
-
-func isStop(
-	ended domainRuntime.ArrowRuntime,
-) bool {
-	isBeside := ended.State == domain.ArrowStateRunning && ended.LastReturn != nil && ended.LastReturn.Method != domain.MethodStop
-	return !isBeside
 }

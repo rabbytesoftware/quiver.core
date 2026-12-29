@@ -182,7 +182,7 @@ Clients should branch on `event` first. For `"upserted"`, upsert the payload int
 | Namespace | `namespace` | `string` | Mapped from `ArrowRuntime.Ref` (the runtime aggregate's identity is `Ref`, which holds the same namespace string). |
 | State | `state` | `string` | One of: `absent`, `installing`, `updating`, `ready`, `running`, `stopping`, `draining`, `detached`, `uninstalling`, `removed`, `outdated` (see [domain.md § ArrowState](domain.md#3-arrowstate-and-the-runtime-state-machine)). |
 | ActiveRun | `active_run` | `RunRecordDTO \| null` | `omitempty` — `null` when no execution is in progress. |
-| BesideRun | `beside_run` | `RunRecordDTO \| null` | `omitempty` — a method that runs beside the running arrow. When it ends, `last_return` is its return and the state stays `running`. |
+| BesideRun | `beside_run` | `RunRecordDTO \| null` | `omitempty` — a method that runs beside the running arrow. When it ends, `last_return` is its return and the state stays `running`. When the arrow ends first, it is cancelled with it: the field is gone, and there is no return of it. |
 | LastReturn | `last_return` | `ReturnDTO \| null` | `omitempty` — `null` when no execution has completed yet. |
 
 `settling` (an update that has not committed yet) is a REST-only field of `GET /v0/runtime[/{ns}]`: WebSocket events do not carry it, so idle decisions must use the REST runtime read ([http-api.md](http-api.md)).

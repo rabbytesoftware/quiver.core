@@ -247,3 +247,17 @@ func TestWait_AMethodBesideTheRunningArrow_IsFollowedToItsEnd(
 	assert.Equal(t, "failed", res.Outcome)
 	assert.Equal(t, "running", res.State)
 }
+
+func TestWait_TheArrowEndsBeforeTheMethodBesideIt_IsCancelled(
+	t *testing.T,
+) {
+	own := &apidto.RunRecordDTO{Method: "_execute"}
+	begun := rt("running", own, nil)
+	begun.BesideRun = &apidto.RunRecordDTO{Method: "reload"}
+	events := feed(begun, rt("stopping", &apidto.RunRecordDTO{Method: "_stop"}, nil), rt("ready", nil, &apidto.ReturnDTO{Method: "_stop", Outcome: "success"}))
+
+	res, err := lifecycle.Wait(context.Background(), events, "reload", nil, nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, "cancelled", res.Outcome)
+}
