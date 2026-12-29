@@ -102,11 +102,16 @@ func (s *switcher) Switch(
 	if !installed {
 		return next.Namespace, false, nil
 	}
-	target := domain.Available{Ref: next.Resolved.Ref, Commit: next.Resolved.Commit}
-	if err := s.updater.UpdateTo(ctx, next.Namespace, target, vars); err != nil {
+	if err := s.updater.UpdateTo(ctx, next.Namespace, *targetOf(next), vars); err != nil {
 		return next.Namespace, false, fmt.Errorf("switch %s: %w", from, err)
 	}
 	return next.Namespace, true, nil
+}
+
+func targetOf(
+	next *domain.Arrow,
+) *domain.Available {
+	return &domain.Available{Ref: next.Resolved.Ref, Commit: next.Resolved.Commit}
 }
 
 func (s *switcher) follow(
@@ -213,7 +218,7 @@ func (s *switcher) rename(
 		return err
 	}
 	row := old
-	row.Namespace, row.SelectorKind = to, next.SelectorKind
+	row.Namespace, row.SelectorKind, row.Available = to, next.SelectorKind, targetOf(next)
 	if installed {
 		err = s.arrow.Save(ctx, row)
 	} else {

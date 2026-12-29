@@ -201,6 +201,18 @@ func (s *SwitchingSuite) waitSettled(
 	})
 }
 
+func (s *SwitchingSuite) waitOutdated(
+	tc *kit.TypedClient,
+	ns string,
+) {
+	detail := kit.WaitForDetail(s.T(), tc, ns, "an update is there", wait, func(d dto.ArrowDetailDTO, _ int) bool {
+		return d.State == string(domain.ArrowStateOutdated)
+	})
+	s.Equal("v1.0.0", detail.ResolvedRef)
+	s.Require().NotNil(detail.Available)
+	s.Equal("v2.0.0-beta.1", detail.Available.Ref)
+}
+
 func (s *SwitchingSuite) command(
 	env *kit.Env,
 ) string {
@@ -215,7 +227,7 @@ func (s *SwitchingSuite) assertOldVersionWorks(
 	stable string,
 	beta string,
 ) {
-	s.waitSettled(tc, beta, "v1.0.0")
+	s.waitOutdated(tc, beta)
 	s.assertGone(tc, env, stable)
 	s.assertFile(filepath.Join(s.folder(env, beta), "save"), "kept")
 	s.assertFile(s.command(env), "v1.0.0\n")
@@ -280,7 +292,7 @@ func (s *SwitchingSuite) TestSwitch_AValueThatIsMissing_CanBeGivenTheNextTime() 
 	row, refused := tc.Switch(stable, "beta", nil)
 	s.Equal(http.StatusUnprocessableEntity, refused)
 	s.Equal(beta, row)
-	s.waitSettled(tc, beta, "v1.0.0")
+	s.waitOutdated(tc, beta)
 	s.assertFile(s.command(env), "v1.0.0\n")
 	_, again := tc.Switch(beta, "beta", map[string]string{"KEY": "given"})
 	s.Require().Equal(http.StatusAccepted, again)

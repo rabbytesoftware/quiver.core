@@ -26,6 +26,7 @@ type AddArrow struct {
 	InstalledAt    time.Time
 	Usage          *diskusage.Usage
 	LastUsedAt     time.Time
+	Available      *domain.Available
 	Replaces       bool
 }
 
@@ -68,5 +69,6 @@ func (c AddArrow) EmitEvent(
 		InstalledAt:    c.InstalledAt,
 		Usage:          c.Usage,
 		LastUsedAt:     c.LastUsedAt,
+		Available:      c.Available,
 	}
 }

@@ -556,7 +556,7 @@ func TestSave_WritesOverWhatIsThere(
 
 	for _, readme := range []string{"one", "two"} {
 		at := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
-		want := domain.Arrow{Namespace: testNs(), Readme: readme, UserInstalled: true, InstalledAt: at, LastUsedAt: at.Add(time.Hour)}
+		want := domain.Arrow{Namespace: testNs(), Readme: readme, UserInstalled: true, InstalledAt: at, LastUsedAt: at.Add(time.Hour), Available: &domain.Available{Ref: "v2.0.0", Commit: "c2"}}
 		require.NoError(t, cat.Save(t.Context(), want))
 		got, err := axArrow.Get(t.Context(), testNs().String())
 		require.NoError(t, err)

@@ -26,7 +26,7 @@ func TestSwitcher_Switch_Installed_TheNameThenTheUpdate(
 				"remove stable", "update nightly to nightly",
 			}, w.calls)
 			want := installedRow()
-			want.Namespace, want.SelectorKind = nightly, domain.SelectorPointerChannel
+			want.Namespace, want.SelectorKind, want.Available = nightly, domain.SelectorPointerChannel, &newRelease
 			assert.Equal(t, map[domain.Namespace]domain.Arrow{nightly: want}, w.rows)
 			assert.Equal(t, map[domain.Namespace]string{nightly: "mine"}, w.files)
 			assert.Equal(t, map[string]string{"PLACE": "sea"}, w.asked)

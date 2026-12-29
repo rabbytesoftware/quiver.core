@@ -64,7 +64,7 @@ func (a *advancer) Save(
 	row domain.Arrow,
 ) error {
 	command := a.addOf(ctx, row.Namespace, &row)
-	command.LastUsedAt, command.Replaces = row.LastUsedAt, true
+	command.LastUsedAt, command.Available, command.Replaces = row.LastUsedAt, row.Available, true
 	return mapSendErr("save", row.Namespace, a.sendRetryingConflicts(ctx, command))
 }
 
