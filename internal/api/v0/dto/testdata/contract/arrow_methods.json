@@ -1,0 +1,37 @@
+[
+  {
+    "name": "install",
+    "kind": "lifecycle",
+    "consent": {
+      "required": false,
+      "permissions": []
+    }
+  },
+  {
+    "name": "execute",
+    "kind": "lifecycle",
+    "consent": {
+      "required": true,
+      "permissions": [
+        {
+          "type": "internet",
+          "arrow": "github.com/acme/game@stable",
+          "ports": [
+            "GAME_PORT"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "backup",
+    "kind": "custom",
+    "available_in": [
+      "running"
+    ],
+    "consent": {
+      "required": false,
+      "permissions": []
+    }
+  }
+]

@@ -425,6 +425,10 @@ definitions:
         type: string
       license:
         type: string
+      methods:
+        items:
+          $ref: '#/definitions/method.DTO'
+        type: array
       name:
         type: string
       namespace:
@@ -1099,6 +1103,44 @@ definitions:
       data: {}
       success:
         type: boolean
+    type: object
+  method.ConsentDTO:
+    properties:
+      permissions:
+        items:
+          $ref: '#/definitions/method.ConsentPermissionDTO'
+        type: array
+      required:
+        type: boolean
+    type: object
+  method.ConsentPermissionDTO:
+    properties:
+      arrow:
+        type: string
+      ports:
+        items:
+          type: string
+        type: array
+      type:
+        enum:
+        - internet
+        type: string
+    type: object
+  method.DTO:
+    properties:
+      available_in:
+        items:
+          type: string
+        type: array
+      consent:
+        $ref: '#/definitions/method.ConsentDTO'
+      kind:
+        enum:
+        - lifecycle
+        - custom
+        type: string
+      name:
+        type: string
     type: object
   netbridge.PortDef:
     properties:
@@ -2327,8 +2369,8 @@ paths:
           schema:
             $ref: '#/definitions/libs.ErrResponse'
         "422":
-          description: State violation, e.g. an update while the previous one is still
-            settling
+          description: State violation, a service of the arrow could not be started,
+            or a port number that was asked for is already in use
           schema:
             $ref: '#/definitions/libs.ErrResponse'
         "500":

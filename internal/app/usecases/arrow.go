@@ -220,7 +220,12 @@ func (u *arrowUsecase) GetDetail(
 		view.ActiveRun = rt.Execution
 		view.LastReturn = rt.LastReturn
 	}
-	return mappers.ArrowDetailDTOFrom(view), nil
+	detail := mappers.ArrowDetailDTOFrom(view)
+	detail.Methods, err = u.lifecycle.Methods(ctx, view.Metadata)
+	if err != nil {
+		return nil, fmt.Errorf("get detail: %w", err)
+	}
+	return detail, nil
 }
 
 func (u *arrowUsecase) GetManifest(
