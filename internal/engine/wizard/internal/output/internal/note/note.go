@@ -12,6 +12,7 @@ const mode = 0o600
 type Note struct {
 	File    string   `json:"file"`
 	Start   int64    `json:"start"`
+	Freed   int64    `json:"freed"`
 	Secrets []string `json:"secrets"`
 }
 

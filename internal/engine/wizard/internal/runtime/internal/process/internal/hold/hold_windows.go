@@ -3,7 +3,9 @@ package hold
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
+	"path/filepath"
 	"time"
 
 	"golang.org/x/sys/windows"
@@ -12,6 +14,19 @@ import (
 )
 
 const askEvery = 250 * time.Millisecond
+
+func openToPrint(
+	path string,
+) (*os.File, error) {
+	output, err := os.OpenFile(filepath.Clean(path), os.O_WRONLY, 0)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := output.Seek(0, io.SeekEnd); err != nil {
+		return nil, errors.Join(err, output.Close())
+	}
+	return output, nil
+}
 
 func watch(
 	_ *os.File,

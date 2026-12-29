@@ -215,7 +215,7 @@ Beside it lies a note, `<namespace>.<method>.json`: which file is the newest run
 
 Files are 0600 in a folder of 0700: what a program prints is kept as it is, and `events.db` holds the same values.
 
-**A step lasts as long as anybody holds its output** (`process/internal/hold`). So `server &` keeps the step open until the server ends, and `server >/dev/null 2>&1 &` doesn't. How that is known:
+**A step lasts as long as anybody holds its output** (`process/internal/hold`). So `server &` keeps the step open until the server ends, and `server >/dev/null 2>&1 &` doesn't. On Windows a program that is left behind holds it in either case, as it would a pipe: it inherits what its shell had, wherever it prints itself. How that is known:
 
 | System | How |
 |---|---|
@@ -224,7 +224,7 @@ Files are 0600 in a folder of 0700: what a program prints is kept as it is, and 
 
 Who only reads the file holds nothing.
 
-**The limit** (`limit`, 8 MB). While a run is on, also one that was taken back after a restart, the wizard looks every second (`lookEvery`) and cuts a file above the limit in place down to its last 1 MB (`tail`), from the start of a line on. A program that prints a lot within a second is over the limit for that long. A line that is printed in the very moment of the cut may be lost or come before older ones. Nobody looks while Core is down, or at a program Core couldn't take back (`detached`).
+**The limit** (`limit`, 8 MB). While a run is on, also one that was taken back after a restart, the wizard looks every second (`lookEvery`) and cuts a file above the limit in place down to its last 1 MB (`tail`), from the start of a line on. A program that prints a lot within a second is over the limit for that long. What is kept counts, not the size of the file. On Linux and macOS the program appends, so the file is emptied and the tail put back at its end; a line that is printed in the very moment of the cut may be lost or come before older ones. On Windows the old part of the file is freed where it is (a sparse file, `FSCTL_SET_ZERO_DATA`), and the note says how much (`freed`): a program can't be given append access there, since those of Git and MSYS fail with it, so each one writes on at its own position. The size the file shows only grows then; what it takes on disk doesn't, except on a file system without sparse files. The reader begins where the kept part does. Nobody looks while Core is down, or at a program Core couldn't take back (`detached`).
 
 **Reading** (`wizard.ReadOutput`) opens the file anew each time, from an offset on, and holds nothing in between. A caller may let it wait: it then looks four times a second, until there is something new, the run ended or the caller left. The secrets of the run are taken out here, also where a part begins or ends within one. The contract is in [http-api.md](http-api.md).
 

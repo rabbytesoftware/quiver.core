@@ -241,7 +241,9 @@ func TestLimit_CutsOnlyWhatIsTooLongAndOffsetsStayTrue(
 				say(t, path, "last\n")
 				end := int64(tc.lines) << 10
 				assert.Equal(t, domainRuntime.Output{Text: "last\n", Next: end + 5, Running: true}, read(t, o, since(end)))
-				assert.Equal(t, tc.early, read(t, o, since(1<<10)).Reset)
+				first := read(t, o, since(1<<10))
+				assert.Equal(t, tc.early, first.Reset)
+				assert.Equal(t, string(bytes.Repeat(line, 256)), first.Text)
 				close(ended)
 				synctest.Wait()
 			})

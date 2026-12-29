@@ -10,6 +10,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func openToPrint(
+	path string,
+) (*os.File, error) {
+	return os.OpenFile(filepath.Clean(path), os.O_WRONLY|os.O_APPEND, 0)
+}
+
 func watch(
 	output *os.File,
 	path string,

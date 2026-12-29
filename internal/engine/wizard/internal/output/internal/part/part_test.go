@@ -42,7 +42,7 @@ func TestRead(
 			path := filepath.Join(t.TempDir(), "output.log")
 			require.NoError(t, os.WriteFile(path, []byte(tc.printed), 0o600))
 
-			got, err := part.Read(path, tc.from, 10, tc.mayGrow, tc.secrets)
+			got, err := part.Read(path, 0, tc.from, 10, tc.mayGrow, tc.secrets)
 
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
@@ -60,12 +60,36 @@ func TestRead_NoCutShowsAnythingOfASecret(
 	for size := int64(1); size <= int64(len(printed)); size++ {
 		shown, next := "", int64(0)
 		for next < int64(len(printed)) {
-			got, err := part.Read(path, next, size, false, []string{"hunter22"})
+			got, err := part.Read(path, 0, next, size, false, []string{"hunter22"})
 			require.NoError(t, err)
 			require.Greater(t, got.Next, next)
 			shown, next = shown+got.Text, got.Next
 		}
 		assert.Equal(t, "aaaaaaaa[redacted]bbbbbbbbbbbbb[redacted]cc", shown, size)
+	}
+}
+
+func TestRead_TheFreedBeginningIsNeverShown(
+	t *testing.T,
+) {
+	path := filepath.Join(t.TempDir(), "output.log")
+	require.NoError(t, os.WriteFile(path, append(make([]byte, 100), "one\ntwo\n"...), 0o600))
+	testCases := []struct {
+		name string
+		from int64
+		want part.Part
+	}{
+		{name: "from the start", want: part.Part{Text: "one\ntwo\n", Next: 8}},
+		{name: "the newest", from: part.Newest, want: part.Part{Text: "one\ntwo\n", Next: 8}},
+		{name: "from an offset on", from: 4, want: part.Part{Text: "two\n", Next: 8}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := part.Read(path, 100, tc.from, 10, false, []string{"hunter22"})
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
 	}
 }
 
@@ -75,7 +99,7 @@ func TestRead_AProgramEmptiedItMeanwhile(
 	path := filepath.Join(t.TempDir(), "output.log")
 	require.NoError(t, os.WriteFile(path, []byte("new\n"), 0o600))
 
-	got, err := part.Read(path, 20, 10, true, []string{"hunter22"})
+	got, err := part.Read(path, 0, 20, 10, true, []string{"hunter22"})
 
 	require.NoError(t, err)
 	assert.Empty(t, got.Text)
@@ -86,8 +110,8 @@ func TestRead_WhatCannotBeRead(
 ) {
 	folder := t.TempDir()
 
-	_, gone := part.Read(filepath.Join(folder, "gone"), 0, 10, false, nil)
-	_, unreadable := part.Read(folder, 0, 10, false, nil)
+	_, gone := part.Read(filepath.Join(folder, "gone"), 0, 0, 10, false, nil)
+	_, unreadable := part.Read(folder, 0, 0, 10, false, nil)
 
 	require.ErrorIs(t, gone, os.ErrNotExist)
 	require.Error(t, unreadable)

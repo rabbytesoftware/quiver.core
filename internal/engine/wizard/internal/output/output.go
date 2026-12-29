@@ -140,7 +140,7 @@ func (o *output) begin(
 	defer o.mu.Unlock()
 	notePath, start := notePathIn(folder, req.Namespace, req.Method), int64(0)
 	if before, err := note.Load(notePath); err == nil {
-		start = before.Start + sizeOf(before.File) + 1
+		start = before.Start + keptOf(before) + 1
 	}
 	base := strings.TrimSuffix(notePath, noteSuffix)
 	file := base + "." + strconv.FormatInt(start, 10) + ".log"
@@ -196,11 +196,11 @@ func (o *output) trim(
 	if err != nil || known.File != file {
 		return err
 	}
-	removed, err := trim.ToTail(file, limit, tail)
+	removed, freed, err := trim.ToTail(file, known.Freed, limit, tail)
 	if removed == 0 {
 		return err
 	}
-	known.Start += removed
+	known.Start, known.Freed = known.Start+removed, freed
 	return errors.Join(err, note.Save(notePath, known))
 }
 
@@ -221,11 +221,11 @@ func (o *output) read(
 	from, isGone := query.Since-known.Start, false
 	if query.Since == models.NewestOutput {
 		from = part.Newest
-	} else if from < 0 || from > sizeOf(known.File) {
+	} else if from < 0 || from > keptOf(known) {
 		from, isGone = 0, true
 	}
 	isRunning := isOpen(o.running[known.File])
-	printed, err := part.Read(known.File, from, partSize, isRunning, known.Secrets)
+	printed, err := part.Read(known.File, known.Freed, from, partSize, isRunning, known.Secrets)
 	if err != nil {
 		return domainRuntime.Output{}, err
 	}
@@ -306,14 +306,14 @@ func sweepUnnoted(
 	}
 }
 
-func sizeOf(
-	file string,
+func keptOf(
+	known note.Note,
 ) int64 {
-	info, err := os.Stat(file)
+	info, err := os.Stat(known.File)
 	if err != nil {
 		return 0
 	}
-	return info.Size()
+	return max(0, info.Size()-known.Freed)
 }
 
 func isNews(

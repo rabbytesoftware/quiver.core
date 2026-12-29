@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"os"
 	"os/exec"
 	"path/filepath"
 )
@@ -18,7 +17,7 @@ func Start(
 		return func() {}, cmd.Start()
 	}
 	outputPath = filepath.Clean(outputPath)
-	output, err := os.OpenFile(outputPath, os.O_WRONLY|os.O_APPEND, 0)
+	output, err := openToPrint(outputPath)
 	if err != nil {
 		slog.WarnContext(ctx, "runtime: what the program prints is thrown away", "err", err)
 		return func() {}, cmd.Start()

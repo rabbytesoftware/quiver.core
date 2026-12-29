@@ -21,6 +21,7 @@ type Part struct {
 
 func Read(
 	path string,
+	freed int64,
 	from int64,
 	size int64,
 	mayGrow bool,
@@ -31,6 +32,8 @@ func Read(
 		return Part{}, fmt.Errorf("read output: %w", err)
 	}
 	end, err := file.Seek(0, io.SeekEnd)
+	end = max(0, end-freed)
+	kept := io.NewSectionReader(file, freed, end)
 	isNewest := from == Newest
 	if isNewest {
 		from = max(0, end-size)
@@ -39,7 +42,7 @@ func Read(
 	pieces := redact.Pieces(secrets)
 	margin := marginOf(pieces)
 	start := max(0, from-margin)
-	window, readErr := io.ReadAll(io.NewSectionReader(file, start, from-start+size+margin))
+	window, readErr := io.ReadAll(io.NewSectionReader(kept, start, from-start+size+margin))
 	if err := errors.Join(err, readErr, file.Close()); err != nil {
 		return Part{}, fmt.Errorf("read output: %w", err)
 	}

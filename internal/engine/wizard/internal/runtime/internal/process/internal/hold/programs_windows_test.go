@@ -1,7 +1,6 @@
 package hold
 
 import (
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,26 +24,23 @@ func TestPrograms_PrintIntoWhatTheyAreGiven(
 		"python":     {"python", "-c", "print('hello')"},
 		"node":       {"node", "-e", "console.log('hello')"},
 	}
-	accesses := map[string]int{"append": os.O_WRONLY | os.O_APPEND, "write": os.O_WRONLY}
 	for name, line := range programs {
-		for access, flags := range accesses {
-			t.Run(name+" "+access, func(t *testing.T) {
-				path := filepath.Join(t.TempDir(), "output.log")
-				require.NoError(t, os.WriteFile(path, []byte("before\n"), 0o600))
-				output, err := os.OpenFile(path, flags, 0)
-				require.NoError(t, err)
-				_, err = output.Seek(0, io.SeekEnd)
-				require.NoError(t, err)
-				program := exec.Command(line[0], line[1:]...)
-				program.Stdout, program.Stderr = output, output
-				ran := program.Run()
-				require.NoError(t, output.Close())
-				printed, err := os.ReadFile(path)
-				require.NoError(t, err)
-				t.Logf("ran: %v, printed: %q", ran, printed)
-				assert.Contains(t, string(printed), "before\nhello")
-			})
-		}
+		t.Run(name, func(t *testing.T) {
+			if _, err := exec.LookPath(line[0]); err != nil {
+				t.Skipf("not installed: %v", err)
+			}
+			path := filepath.Join(t.TempDir(), "output.log")
+			require.NoError(t, os.WriteFile(path, []byte("before\n"), 0o600))
+			program := exec.Command(line[0], line[1:]...)
+
+			_, err := Start(t.Context(), program, path)
+
+			require.NoError(t, err)
+			require.NoError(t, program.Wait())
+			printed, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Contains(t, string(printed), "before\nhello")
+		})
 	}
 }
 

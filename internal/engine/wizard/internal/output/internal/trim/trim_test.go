@@ -29,11 +29,9 @@ func TestToTail(
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "output.log")
 			require.NoError(t, os.WriteFile(path, []byte(tc.printed), 0o600))
-			program, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = program.Close() })
+			program := printingInto(t, path)
 
-			removed, err := trim.ToTail(path, 10, 8)
+			removed, freed, err := trim.ToTail(path, 0, 10, 8)
 			require.NoError(t, err)
 			assert.Equal(t, int64(len(tc.printed)-len(tc.want)), removed)
 			_, err = program.WriteString("next\n")
@@ -41,15 +39,37 @@ func TestToTail(
 
 			left, err := os.ReadFile(path)
 			require.NoError(t, err)
-			assert.Equal(t, tc.want+"next\n", string(left))
+			assert.Equal(t, tc.want+"next\n", string(left[freed:]))
 		})
 	}
+}
+
+func TestToTail_AgainAndAgain(
+	t *testing.T,
+) {
+	path := filepath.Join(t.TempDir(), "output.log")
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+	program := printingInto(t, path)
+
+	start, freed := int64(0), int64(0)
+	for _, line := range []string{"one\n", "two\n", "three\n", "four\n", "five\n", "six\n"} {
+		_, err := program.WriteString(line)
+		require.NoError(t, err)
+		removed, nowFreed, err := trim.ToTail(path, freed, 10, 8)
+		require.NoError(t, err)
+		start, freed = start+removed, nowFreed
+	}
+
+	left, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "six\n", string(left[freed:]))
+	assert.Equal(t, int64(len("one\ntwo\nthree\nfour\nfive\n")), start)
 }
 
 func TestToTail_AFileThatIsGone(
 	t *testing.T,
 ) {
-	_, err := trim.ToTail(filepath.Join(t.TempDir(), "gone"), 1, 1)
+	_, _, err := trim.ToTail(filepath.Join(t.TempDir(), "gone"), 0, 1, 1)
 
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
@@ -60,7 +80,7 @@ func TestToTail_WhatCannotBeCut(
 	folder := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(folder, "file"), nil, 0o600))
 
-	_, err := trim.ToTail(folder, -1, 0)
+	_, _, err := trim.ToTail(folder, 0, -1, 0)
 
 	require.Error(t, err)
 }
