@@ -27,7 +27,7 @@ internal/api/        ← HTTP + WebSocket delivery (Gin)
 internal/app/        ← Orchestration: usecases, repositories, hub
 internal/engine/     ← Stateless business engines
 internal/adapter/    ← Storage backends (SQLite via Asynx + GORM)
-internal/core/       ← Process singletons: config, paths, logger, logring, fns
+internal/core/       ← Process singletons: config, paths, logger, logring, fns, shutdown, turn
 internal/domain/     ← Pure types and state machines (no I/O, no internal imports)
 ```
 
@@ -36,7 +36,7 @@ internal/domain/     ← Pure types and state machines (no I/O, no internal impo
 | Layer | Key rule |
 |-------|----------|
 | `domain/` | No I/O. No imports from other internal packages. Pure types + state machines. |
-| `core/` | Config, embedded metadata, path resolution, logger, `logring` (the log ring the logger tees into), FetchNShare I/O. |
+| `core/` | Config, embedded metadata, path resolution, logger, `logring` (the log ring the logger tees into), FetchNShare I/O, `shutdown` (background work that is ended with Core), `turn` (one at a time for each key). |
 | `adapter/` | Asynx event store (SQLite) + generic `Store[T,K]` (sqlite/memory). |
 | `engine/` | Manifold, Vault, Wizard, DepTree, Netbridge, Surface. Each is independent — no engine imports another; manifold (and its Fletcher subengine) reaches `engine/provider` only through the `hosts.Host` interface wired in `engine/container.go`. |
 | `app/` | Owns Asynx aggregates, composes engines + adapters into usecases, owns `WebSocketHub`. |
@@ -217,9 +217,11 @@ Read `internal/app/` for current code.
 
 ### 5.1 Sentinel errors
 
-All app-layer sentinel errors live in `internal/app/errors/errors.go`. The available sentinels are: `ErrNotFound`, `ErrAlreadyExists`, `ErrStateViolation`, `ErrMethodNotFound`, `ErrFetchFailed`, `ErrInvalidNamespace`, `ErrDependentsExist`, `ErrInvalidManifest`, `ErrPlatformNotSupported`, `ErrMissingVariable`.
+All app-layer sentinel errors live in `internal/app/errors/errors.go`. The available sentinels are: `ErrNotFound`, `ErrAlreadyExists`, `ErrStateViolation`, `ErrMethodNotFound`, `ErrFetchFailed`, `ErrInvalidNamespace`, `ErrDependentsExist`, `ErrInvalidManifest`, `ErrPlatformNotSupported`, `ErrMissingVariable`, `ErrServiceFailed`, `ErrPortTaken`.
 
 Always wrap with context: `fmt.Errorf("operation name: %w", apperrors.ErrXxx)`. Never create new sentinel errors in usecases or handlers — add to `errors.go` if a new one is truly needed.
+
+A sentinel whose answer carries a code has one row in the table in `describe.go` beside it; the codes are the constants in `codes.go`, which the table and `apierr` both use. `apperrors.Describe(err)` gives the code, the sentence and the detail. The table's order is the only order: the first row that matches wins. An error about particular arrows is `apperrors.NewAffectedArrows(sentinel, namespaces)`. Any error with a `Detail() map[string]any` method puts that map in the answer's `detail`.
 
 ### 5.2 Usecase interface pattern
 
@@ -307,7 +309,9 @@ repositories/<name>/
     mocks/               ← test doubles for this repository
 ```
 
-`repositories/lifecycle/` owns no aggregate: it orchestrates the runtime verbs over the arrow, runtime and graph repositories. `lifecycle.go` holds the interface, the consumer-side `Arrow`/`Runtime`/`Graph` interfaces it is handed and the constructor; `internal/bracket/` the per-row bracket (remembered targets, the update bracket, the catalog advance), `internal/commits/` the detached update commits a shutdown drains, `internal/settle/` the settling of an ended update (commit or restore, badge holds), `internal/deps/` installs with their dependencies, dependency sync and the stop/uninstall cascades. In the arrow repository, `internal/advance/` holds advancing, adoption and `Available` records, and `internal/watch/` the periodic version check.
+`repositories/lifecycle/` owns no aggregate: it orchestrates the runtime verbs over the arrow, runtime and graph repositories. `lifecycle.go` holds the interface, the consumer-side `Arrow`/`Runtime`/`Graph` interfaces it is handed and the constructor; `internal/bracket/` the per-row bracket (remembered targets, the update bracket, the catalog advance), `internal/commits/` the detached update commits a shutdown drains, `internal/settle/` the settling of an ended update (commit or restore, badge holds), `internal/deps/` installs with their dependencies, dependency sync and the stop/uninstall cascades, `internal/service/` the services that run with an arrow. In the arrow repository, `internal/advance/` holds advancing, adoption and `Available` records, and `internal/watch/` the periodic version check.
+
+In the runtime repository, `internal/stopping/` holds the wait for a runtime that is stopping, `internal/assembler/` what a run is made of (a `Preview` reserves no port), `internal/exposure/` keeps an arrow's open ports equal to its run, `internal/openport/` names the ports a run opens, `internal/methodlist/` lists what an arrow can do, and `internal/runlist/` finds the services that run for another arrow.
 
 ---
 
@@ -398,7 +402,7 @@ Each engine is an interface received through DI. Read the interface definitions 
 | `Vault` | `engine/vault` | Cache manifests to disk; manage workdirs; TTL sweep |
 | `Wizard` | `engine/wizard` | Spawn and supervise processes for lifecycle steps; expose an arrow's `expose` entries on the OS (CLI commands, desktop entries) as part of its `_install`/`_update`/`_uninstall` runs; report and set up `PATH` |
 | `DepTree` | `engine/deptree` | Topological sort of dependency graphs |
-| `Netbridge` | `engine/netbridge` | Allocate/deallocate ephemeral ports |
+| `Netbridge` | `engine/netbridge` | Reserve port numbers for arrows, and open them on the router while a run needs them (see `docs/spec/netbridge.md`) |
 | `Surface` | `engine/surface` | Provision the unix socket an arrow serves its interface on, probe readiness, and build the handlers behind `/v0/ui/:ns/*path` (see `docs/spec/surface.md`) |
 
 ---
@@ -427,7 +431,7 @@ RuntimeUsecase.Install → lifecycle.Install: dependency graph resolves topologi
 
 ### Update arrow (advance)
 
-`PATCH /v0/arrow/:ns` → ArrowUsecase.Update → lifecycle.Recheck: re-resolve against a fresh snapshot, record `Available`; advance in place only if nothing is installed. `POST /v0/runtime/:ns/update` → RuntimeUsecase.Update → the lifecycle opens a per-row bracket: re-resolve + record `Available` (nothing ahead → no-op, answered 200 instead of 202, no runtime events) → stop if running → stage the target manifest (`RefreshManifest`) → sync dep changes → `BeginUpdate` (target's `update:` steps). On `runtime.ended`: re-resolve, and only if the target ref still stands at the target commit, `Advance` + clear the runtime badge; otherwise stamp nothing. quiver.core's own row settles like any other (its update ends by handing over to `quiver self-update`, §2); a rolled-back swap is corrected by the old build adopting itself on boot.
+`PATCH /v0/arrow/:ns` → ArrowUsecase.Update → lifecycle.Recheck: re-resolve against a fresh snapshot, record `Available`; advance in place only if nothing is installed. `POST /v0/runtime/:ns/update` → RuntimeUsecase.Update → the lifecycle opens a per-row bracket: re-resolve + record `Available` (nothing ahead → no-op, answered 200 instead of 202, no runtime events) → `FetchTarget` (reads the target manifest, the row untouched) → `Prepare` (refuse a missing value or a port number that can't be had) → stop if running → wait until the router closed the ports → `StageTarget` (`RefreshManifest`) → sync dep changes → `BeginUpdate` (target's `update:` steps). On `runtime.ended`: re-resolve, and only if the target ref still stands at the target commit, `Advance` + clear the runtime badge; otherwise stamp nothing. quiver.core's own row settles like any other (its update ends by handing over to `quiver self-update`, §2); a rolled-back swap is corrected by the old build adopting itself on boot.
 
 ### Runtime reaction flow
 
@@ -535,7 +539,9 @@ From usecases, always use the app-layer `graph.Graph` (not `engine/deptree` dire
 
 ### 15.10 Port allocation — `engine/netbridge`
 
-Called internally by the variable assembler when resolving port variables. You will rarely call this directly. New features needing ports should declare them as `netbridge` entries in the manifest.
+Called only by the runtime repository: the variable assembler reserves the ports a method uses (`Reserve`, `Ports`), and `runtime/internal/exposure` opens and closes them as runs begin and end (`Expose`), with the ports `runtime/internal/openport` names for a run. Which ports a method uses is `methodports.MethodPorts`, the one answer for reserving, opening and consent. New features needing ports should declare them as `netbridge` entries in the manifest.
+
+**Do NOT:** open or close a port anywhere else, wait for a router while an arrow starts or while a lock is held, tell a run another number than the one it holds, decide which ports a method uses a second time, reach a real router from a test (`internal/mocks.Netbridge`, or `WithStrategies` fakes inside the engine).
 
 ### 15.11 OS exposure + PATH — inside `engine/wizard`
 
@@ -547,21 +553,23 @@ The shelf root (`shelf.go`) only orchestrates; each OS is a strategy composed on
 
 ### 15.12 Arrow catalog — `app/repositories/arrow`
 
-Injected into usecases. Methods include: `Get`, `Exists`, `List`, `GetDetail`, `ResolveManifest`, `ResolveCatalogued`, `Add` (resolves the selector via manifold), `AddDependency`, `Adopt`, `AdoptInstalled` (declared installed state, admitted against the selector), `Remove`, `CheckAvailable`, `TargetUnmoved`, `RefreshToTarget`, `Advance`, `MarkInstalled` / `MarkUninstalled` / `MarkLastUsed`, `HoldBadgeWhile`, `CheckInstalledVersions`, `WatchVersions` / `StopWatchingVersions` (the periodic version check, `arrows.version_check_interval`, started by `app.Container.Start` and stopped first on shutdown), and event hooks (`OnArrowAdded`, `OnArrowUpdated`, `OnArrowRemoved`). Read the interface in `internal/app/repositories/arrow/arrow.go`.
+Injected into usecases. Methods include: `Get`, `Exists`, `List`, `GetDetail`, `ResolveManifest`, `ResolveCatalogued`, `Add` (resolves the selector via manifold), `AddDependency`, `Adopt`, `AdoptInstalled` (declared installed state, admitted against the selector), `Remove`, `CheckAvailable`, `TargetUnmoved`, `FetchTarget`, `StageTarget`, `RefreshToTarget`, `Advance`, `MarkInstalled` / `MarkUninstalled` / `MarkLastUsed`, `HoldBadgeWhile`, `CheckInstalledVersions`, `WatchVersions` / `StopWatchingVersions` (the periodic version check, `arrows.version_check_interval`, started by `app.Container.Start` and stopped first on shutdown), and event hooks (`OnArrowAdded`, `OnArrowUpdated`, `OnArrowRemoved`). Read the interface in `internal/app/repositories/arrow/arrow.go`.
 
 **Do NOT:** call `asynx.Send` directly from usecases, read `domain.Arrow` from Asynx directly.
 
 ### 15.13 Runtime execution state — `app/repositories/runtime`
 
-Injected into usecases. Methods include: `GetState`, `GetRuntime`, `BeginInstall`, `BeginExecution`, `BeginStop`, `BeginUninstall`, `BeginUpdate`, `MarkOutdated`, `ListenEnded`, `ReconcileVersionBadge`, and event hooks. Read the interface in `internal/app/repositories/runtime/runtime.go`.
+Injected into usecases. Methods include: `GetState`, `GetRuntime`, `Prepare` (whether an order could run: its platform, the values and the port numbers a person gave; it reserves nothing), `BeginInstall`, `BeginExecution`, `ReserveExecution` (assembles its run and takes its port numbers, without beginning it), `BeginService` (the same start, recorded as made for another arrow), `AwaitStopped`, `SettlePorts` (waits, for a bounded time, until the router answered for the ports of an arrow), `ServiceRuns`, `Methods`, `BeginStop`, `BeginUninstall`, `BeginUpdate`, `MarkOutdated`, `ListenEnded`, `ReconcileVersionBadge`, and event hooks. Read the interface in `internal/app/repositories/runtime/runtime.go`.
 
 **Do NOT:** check process state via `os.FindProcess`, subscribe to Asynx topics for runtime events from usecases.
 
 ### 15.14 Runtime verbs + update bracket — `app/repositories/lifecycle`
 
-Injected into usecases. Methods: `Install` (with dependencies), `Uninstall`, `Execute`, `Update`, `Stop`, `Reset`, `Recheck` (PATCH re-check / catalog advance), `Settling`, `HoldBadge`, `Drain`, `Start` (subscribes its `runtime.ended` reaction; called by `repositories.New` through `wireLifecycle`). Read the interface in `internal/app/repositories/lifecycle/lifecycle.go`.
+Injected into usecases. Methods: `Install` (with dependencies), `Uninstall`, `Execute`, `Update`, `Stop`, `Reset`, `Recheck` (PATCH re-check / catalog advance), `Methods` (what an arrow can do, with the consent each needs), `StopUnneededServices`, `Settling`, `HoldBadge`, `Drain`, `Start` (subscribes its `runtime.ended` reaction; called by `repositories.New` through `wireLifecycle`). Read the interface in `internal/app/repositories/lifecycle/lifecycle.go`.
 
-**Do NOT:** orchestrate runtime verbs, take per-row locks or start goroutines in usecases; import the arrow, runtime or graph repository packages from `lifecycle` (declare the interface it needs in `lifecycle.go`).
+Services start with the arrow that needs them and stop when nothing running needs them; `internal/service/services.go` is the only place that starts or stops one.
+
+**Do NOT:** start a service at install or update, stop one a person started, orchestrate runtime verbs, take per-row locks or start goroutines in usecases; import the arrow, runtime or graph repository packages from `lifecycle` (declare the interface it needs in `lifecycle.go`).
 
 ### 15.15 WebSocket broadcasts — `app/hub`
 
@@ -571,7 +579,7 @@ Injected into repositories. Fire-and-forget. Three broadcast methods, each accep
 
 ### 15.16 Error type → HTTP status — `api/libs/apierr`
 
-`apierr.StatusAndMessage(err)` maps app-layer sentinel errors to HTTP status codes. Always use this — don't hard-code status codes in handlers. Read `internal/api/libs/apierr/` for the current mapping.
+`apierr.StatusAndMessage(err)` maps app-layer sentinel errors to HTTP status codes. Always use this — don't hard-code status codes in handlers. Read `internal/api/libs/apierr/` for the current mapping. An error `apperrors.Describe` knows brings its own code, sentence and detail; clients read the code, so a code never changes once released.
 
 ### 15.17 Summary table
 

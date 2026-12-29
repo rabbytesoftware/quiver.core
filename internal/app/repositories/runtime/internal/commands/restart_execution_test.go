@@ -89,3 +89,15 @@ func TestRestartExecution_Identity(t *testing.T) {
 	assert.Equal(t, "runtime.step_advanced."+testNs().String(), cmd.EventName())
 	assert.True(t, cmd.ShouldSnapshot())
 }
+
+func TestRestartExecution_KeepsThePortsAndWhoStartedIt(
+	t *testing.T,
+) {
+	restart := commands.RestartExecution{Namespace: testNs(), ExecutionID: "run"}
+	run := domainRuntime.Execution{ID: "run", Method: domain.MethodExecute, Ports: []string{"GAME_PORT"}, Service: true}
+
+	got := restart.EmitEvent(&domainRuntime.ArrowRuntime{Ref: testNs(), State: domain.ArrowStateRunning, Execution: &run})
+
+	run.Steps = []domainRuntime.StepProgress{}
+	assert.Equal(t, domainRuntime.ArrowRuntime{Ref: testNs(), State: domain.ArrowStateRunning, Execution: &run}, got)
+}

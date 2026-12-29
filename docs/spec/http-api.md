@@ -78,6 +78,8 @@ Two endpoints break the envelope by design and are noted inline in the catalog:
 
 The HTTP layer maps app-layer sentinel errors to status codes via `apierr.StatusAndMessage`. The use case layer returns wrapped sentinels (`errors.Is`-friendly); the API layer translates them.
 
+Two of these errors carry more than a sentence. `apperrors.Describe` finds their row in one table, in `internal/app/errors/describe.go`, and gives the code, the sentence and the detail; both name a code by its constant in `internal/app/errors/codes.go`. The error envelope then has `code` and `detail`. Clients read `code`. It never changes once released. `error` is for people and may change.
+
 | Sentinel | HTTP Status | `error` field |
 |---|---|---|
 | `ErrNotFound` | 404 | `"not found"` |
@@ -90,6 +92,8 @@ The HTTP layer maps app-layer sentinel errors to status codes via `apierr.Status
 | `ErrPlatformNotSupported` | 422 | `"no target for the current platform"` |
 | `ErrMissingVariable` | 422 | `"required variable not provided"` |
 | `ErrInvalidManifest` | 422 | `"invalid manifest"` |
+| `ErrServiceFailed` | 422 | `"a service of the arrow could not be started"`, with `code` `service_failed` |
+| `ErrPortTaken` | 422 | names the port, as `"port 25565 is already in use"`, or `"this arrow's earlier opening of port 25565 isn't closed on the router yet"` when nobody else has it, with `code` `port_taken` |
 | `deptree.ErrCyclicDependency` | 409 | `"cyclic dependency"` |
 | anything else | 500 | `"internal error"` |
 
@@ -190,7 +194,21 @@ Response shape (query envelope, `data` is a list):
 
 Returns full detail for a single arrow including current state, the active run (if any), and the most recent completed return. Supports WS upgrade — same dispatch as `GET /arrow`.
 
-The DTO (`ArrowDetailDTO`) carries: `namespace`, `name`, `description`, `license`, `state`, `tags`, `installed_at` (omitted while the arrow is not on disk), `last_used_at` (omitted while the arrow has never been run), `user_installed`, `selector_kind` (`pin`, `channel`, `constraint` or `commit`), `resolved_ref`, `installed_commit`, `available` (`{ref, commit}`, omitted when current), `outdated` (true exactly when `available` is set), `origin`, `inference` (omitted unless inferred), `active_run` (nullable), `last_return` (nullable). `active_run` and `last_return` each contain a method name, variables map, and step list. `last_return` additionally carries an `outcome` (`success` | `failed` | `cancelled`) and the `execution_id` of the run it ended; `active_run` carries a `pid` for service-style executions.
+The DTO (`ArrowDetailDTO`) carries: `namespace`, `name`, `description`, `license`, `state`, `tags`, `installed_at` (omitted while the arrow is not on disk), `last_used_at` (omitted while the arrow has never been run), `user_installed`, `selector_kind` (`pin`, `channel`, `constraint` or `commit`), `resolved_ref`, `installed_commit`, `available` (`{ref, commit}`, omitted when current), `outdated` (true exactly when `available` is set), `origin`, `inference` (omitted unless inferred), `active_run` (nullable), `last_return` (nullable), `methods`. `active_run` and `last_return` each contain a method name, variables map, and step list. `last_return` additionally carries an `outcome` (`success` | `failed` | `cancelled`) and the `execution_id` of the run it ended; `active_run` carries a `pid` for service-style executions.
+
+**Methods.** `methods` is what the arrow can do on this computer, in the order to show it: `install`, `update`, `execute`, `stop` and `uninstall` as far as it has them, then its custom methods in the manifest's order. It is `[]` when there is nothing to run here, never null.
+
+| Field | Meaning |
+|---|---|
+| `name` | What to put in `POST /runtime/{ns}/{method}` |
+| `kind` | `lifecycle` or `custom` |
+| `available_in` | States a custom method can run in. Omitted when the manifest names none, and for lifecycle methods. |
+| `consent.required` | Whether to ask the person before running it |
+| `consent.permissions` | What for: `type` (`internet`), `arrow` (whose ports) and `ports` (their names). `[]` when nothing is asked. |
+
+`execute` also names the ports of the services that start with the arrow, each with its own `arrow`. A client that meets a `type` it doesn't know still asks. With `netbridge.enabled` off nothing opens, so nothing is required.
+
+**Names without an underscore.** Runs are stored with the reserved names `_install`, `_update`, `_execute`, `_stop` and `_uninstall`, and `active_run.method` and `last_return.method` keep showing them. In `methods` a client sees them without the underscore, with `kind` telling them from a custom method. The translation happens in one place, `internal/api/v0/dto/method`; nothing below the API knows the other spelling. A custom method keeps its name as the author wrote it.
 
 **Origin and inference.** `origin` is `declared` (the repository ships an `ARROW.md` / `arrow.yaml`) or `inferred` (Fletcher synthesized the manifest). An inferred arrow also carries `inference`:
 
@@ -294,12 +312,12 @@ Triggers a lifecycle method. The optional JSON body is `{"variables": {"KEY": "v
 |---|---|
 | `install` | `Install(ns, vars)` — full dependency-resolved install |
 | `uninstall` | `Uninstall(ns, vars)` — reverse-deps check + cascade cleanup |
-| `execute` | `Execute(ns, MethodExecute, vars)` — run the manifest's `_execute` |
+| `execute` | `Execute(ns, MethodExecute, vars)` — start the services it names, then run the manifest's `_execute` |
 | `stop` | `Stop(ns)` — stop a running execution; ignores body variables |
-| `update` / `_update` | `Update(ns, vars)` — the update bracket: re-resolve the selector, stop if running, stage the target manifest, sync dependency changes, run the target's `update` steps, and advance the row in place only if the target is unmoved when they succeed. A row with nothing ahead begins nothing and the response is **200** (idempotent no-op; no runtime event follows). A row whose previous update has not settled — still updating, or its steps ended and its commit has not landed (`settling: true`) — is refused with **422** (state violation) and runs nothing. The only route that runs update steps; see [manifests/v0/versioning.md §8](manifests/v0/versioning.md) |
+| `update` / `_update` | `Update(ns, vars)` — the update bracket: re-resolve the selector, read the target manifest and refuse, while the arrow runs on, a platform it has no target for, a missing value or a port number that can't be had, stop if running, stage the target manifest, sync dependency changes, run the target's `update` steps, and advance the row in place only if the target is unmoved when they succeed. A row with nothing ahead begins nothing and the response is **200** (idempotent no-op; no runtime event follows). A row whose previous update has not settled — still updating, or its steps ended and its commit has not landed (`settling: true`) — is refused with **422** (state violation) and runs nothing. The only route that runs update steps; see [manifests/v0/versioning.md §8](manifests/v0/versioning.md) |
 | anything else | `Execute(ns, method, vars)` — custom user-defined method |
 
-Returns **202 Accepted** with the mutation envelope as soon as the use case layer accepts the command. The exceptions are idempotent no-ops, answered **200** with the same envelope and followed by no runtime event: `install` of an arrow that is already installed, and `update` of an arrow with nothing newer. Progress is streamed exclusively via the `/runtime` WS endpoints — no polling endpoint exists. Errors: 404 (arrow not found, method not found), 422 (state violation, missing required variable, no platform target, dependents block uninstall), 409 (already running, cyclic dependency, or another identity's workdir occupies this identity's path (a directory an earlier layout created under a spelling that differs only by case): remove that identity first — no step runs, and removing the arrow still succeeds), 502 (fetch failed during install), 500.
+Returns **202 Accepted** with the mutation envelope as soon as the use case layer accepts the command. The exceptions are idempotent no-ops, answered **200** with the same envelope and followed by no runtime event: `install` of an arrow that is already installed, and `update` of an arrow with nothing newer. Progress is streamed exclusively via the `/runtime` WS endpoints — no polling endpoint exists. Errors: 404 (arrow not found, method not found), 422 (state violation, missing required variable, no platform target, dependents block uninstall, or `service_failed`: a service of the arrow could not be started, so the arrow wasn't either; `detail.namespaces` names it, or `port_taken`: a port number in `variables` that another arrow holds or on which a program listens, or the number the arrow already has when another program listens on it now while the arrow is idle; `detail` is `{"name": "GAME_PORT", "port": 25565}` and nothing was started. A value for a port that is no port number is 422 too), 409 (already running, cyclic dependency, or another identity's workdir occupies this identity's path (a directory an earlier layout created under a spelling that differs only by case): remove that identity first — no step runs, and removing the arrow still succeeds), 502 (fetch failed during install), 500.
 
 #### GET /runtime, GET /runtime/{ns} — WebSocket subscriptions
 
