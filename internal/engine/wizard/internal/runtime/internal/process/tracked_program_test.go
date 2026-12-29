@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 )
@@ -42,4 +43,21 @@ func TestTrackedProgram_Signal_OnlyAChildIsStillKnown_ReachesTheGroup(
 	require.NoError(t, program.Signal(ctx, domainstep.SignalKindKill))
 
 	<-proc.Done()
+}
+
+func TestTrackedProgram_AwaitEnd_SaysWhetherTheEndWasSeen(
+	t *testing.T,
+) {
+	proc := startTestProcess(t, "sleep 300")
+	program, err := Take(context.Background(), proc.PID(), proc.StartedAt())
+	require.NoError(t, err)
+	unfollowed, unfollow := context.WithCancel(context.Background())
+	unfollow()
+
+	assert.False(t, program.HasEnded(context.Background()))
+	assert.Equal(t, domainRuntime.ExecutionOutcomeCancelled, program.AwaitEnd(unfollowed))
+
+	require.NoError(t, proc.Kill(context.Background()))
+	assert.True(t, program.HasEnded(context.Background()))
+	assert.Equal(t, domainRuntime.ExecutionOutcomeUnknown, program.AwaitEnd(context.Background()))
 }

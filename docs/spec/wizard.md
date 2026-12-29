@@ -10,7 +10,8 @@ The package layout under `internal/engine/wizard/`:
 
 | Path | Role |
 |------|------|
-| `wizard.go` | Public `Wizard` interface, `New` + `WithSandboxHome`, `Start`, `Resume`, `Probe`, `Shutdown`, `PathStatus`, `SetupPath`, and the `Plan` function |
+| `wizard.go` | Public `Wizard` interface, `New` + `WithSandboxHome`, `Start`, `Probe`, `Shutdown`, `PathStatus`, `SetupPath`, and the `Plan` function |
+| `program.go` | `Resume`, and what a `_stop` does about its program: takes it, waits for it, reports when it goes on |
 | `internal/models/` | `RunRequest`, `Event`, `EventKind`, `Execution`, `ExecutionImpl` |
 | `internal/step/` | `Handler[S]` generic interface, `Request` carrier |
 | `internal/step/run/` | `RunStep` handler — spawns OS processes |

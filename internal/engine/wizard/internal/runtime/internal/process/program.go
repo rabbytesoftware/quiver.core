@@ -7,14 +7,15 @@ import (
 	"log/slog"
 	"time"
 
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 )
 
 type Program interface {
-	IsAlive(
+	HasEnded(
 		ctx context.Context,
-	) (bool, error)
+	) bool
 	Signal(
 		ctx context.Context,
 		kind domainstep.SignalKind,
@@ -27,7 +28,7 @@ type Program interface {
 	) error
 	AwaitEnd(
 		ctx context.Context,
-	) error
+	) domainRuntime.ExecutionOutcome
 }
 
 func Take(

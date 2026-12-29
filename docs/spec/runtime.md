@@ -159,11 +159,11 @@ The Wizard's run-step handler always sets `ShellWrap = true` so that `&&`, redir
 
 | Method | Behavior |
 |--------|----------|
-| `IsAlive(ctx)` | Whether the program goes on: on Unix whether any member of its process group runs, on Windows whether the process itself runs. A zombie doesn't count. |
+| `HasEnded(ctx)` | Whether the program has ended: on Unix once no member of its process group runs, on Windows once the process itself has ended. A zombie doesn't count as running. When the system can't be read, it hasn't ended. |
 | `Signal(ctx, kind)` | Signals the program after checking that it is still the same one; `ErrProgramGone` otherwise. |
 | `StopWithin(limit)` | Replaces the 30 seconds `AwaitStop` waits. The signal step passes its `timeout`. |
 | `AwaitStop(ctx)` | Waits until the program has ended, looking every 100 ms; `ErrStillRunning` with the pid when the limit is over. |
-| `AwaitEnd(ctx)` | Waits without a limit, looking once a second, also for a program that isn't Quiver's child. |
+| `AwaitEnd(ctx)` | Waits without a limit, looking once a second, also for a program that isn't Quiver's child. Returns the outcome `unknown` once it has ended, `cancelled` when `ctx` ended first. |
 
 ### Is it still the same program?
 
@@ -196,7 +196,7 @@ Windows has no SIGTERM equivalent. All three kinds (`Graceful`, `Kill`, `Interru
 
 ## isAlive
 
-Whether a pid is in use, without saying by whom. `Take` asks it only for a pid saved without a start time; on Windows `Program.IsAlive` uses it too.
+Whether a pid is in use, without saying by whom. `Take` asks it only for a pid saved without a start time; on Windows `Program.HasEnded` uses it too.
 
 | Build tag | Implementation |
 |-----------|----------------|
@@ -251,7 +251,7 @@ Sentinel errors are defined in `runtime/internal/models/errors.go` and re-export
 | `ErrInvalidSignal` | `signalPID` (Unix) | Unknown `SignalKind`. |
 | `ErrProgramGone` | `Take`, `Program.Signal` | The program has ended, or its pid belongs to another program. |
 | `ErrStartUnknown` | `Take` | The pid is alive but was saved without a start time. |
-| `ErrStillRunning` | `Program.AwaitStop`, `AwaitEnd` | The program was still running when the wait was over. |
+| `ErrStillRunning` | `Program.AwaitStop` | The program was still running when the wait was over. |
 | `ErrUnsupportedOS` | facade `New` | `runtime.GOOS` not in `{darwin, linux, windows}`. |
 
 Windows `signalPID` returns a free-form error for unknown kinds rather than `ErrInvalidSignal` — callers should not rely on `errors.Is` for that path on Windows.

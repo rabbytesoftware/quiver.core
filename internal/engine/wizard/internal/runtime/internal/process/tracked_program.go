@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"time"
 
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 )
@@ -48,10 +50,21 @@ func (p *trackedProgram) AwaitStop(
 	return p.lookUntilGone(limited, stopLookInterval)
 }
 
+func (p *trackedProgram) HasEnded(
+	ctx context.Context,
+) bool {
+	alive, err := p.isAlive(ctx)
+	return err == nil && !alive
+}
+
 func (p *trackedProgram) AwaitEnd(
 	ctx context.Context,
-) error {
-	return p.lookUntilGone(ctx, followLookInterval)
+) domainRuntime.ExecutionOutcome {
+	if err := p.lookUntilGone(ctx, followLookInterval); err != nil {
+		slog.InfoContext(ctx, "runtime: program no longer followed", "err", err)
+		return domainRuntime.ExecutionOutcomeCancelled
+	}
+	return domainRuntime.ExecutionOutcomeUnknown
 }
 
 func (p *trackedProgram) lookUntilGone(
@@ -62,7 +75,7 @@ func (p *trackedProgram) lookUntilGone(
 	defer looks.Stop()
 
 	for {
-		alive, err := p.IsAlive(ctx)
+		alive, err := p.isAlive(ctx)
 		if err == nil && !alive {
 			return nil
 		}
@@ -87,7 +100,7 @@ func isTimeToLook(
 func (p *trackedProgram) requireAlive(
 	ctx context.Context,
 ) error {
-	alive, err := p.IsAlive(ctx)
+	alive, err := p.isAlive(ctx)
 	if err != nil {
 		return err
 	}
@@ -97,7 +110,7 @@ func (p *trackedProgram) requireAlive(
 	return nil
 }
 
-func (p *trackedProgram) IsAlive(
+func (p *trackedProgram) isAlive(
 	ctx context.Context,
 ) (bool, error) {
 	if p.pid <= 0 {
