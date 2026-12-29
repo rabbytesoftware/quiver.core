@@ -247,6 +247,7 @@ func (w *runtimes) GetRuntime(
 
 func (w *runtimes) TakeOver(
 	_ context.Context,
+	_ domain.Namespace,
 	row *domain.Arrow,
 	lastRun *domainRuntime.Return,
 ) error {

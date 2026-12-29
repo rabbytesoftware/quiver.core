@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"sync"
 
 	"github.com/char2cs/asynx"
@@ -14,13 +13,12 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
-	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/progress"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/readfault"
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
-	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/netbridge"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/surface"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
@@ -168,6 +166,7 @@ type Runtime interface {
 	) error
 	TakeOver(
 		ctx context.Context,
+		from domain.Namespace,
 		row *domain.Arrow,
 		lastRun *domainRuntime.Return,
 	) error
@@ -175,6 +174,13 @@ type Runtime interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) error
+	ReadOutput(
+		ctx context.Context,
+		ns domain.Namespace,
+		method string,
+		since int64,
+		wait bool,
+	) (domainRuntime.Output, error)
 }
 
 const endedBuffer = 4
@@ -243,6 +249,7 @@ func New(
 		Reassemble:            repo.Reassemble,
 		SurfaceReady:          surfaceReady,
 		CloseSurface:          closeSurface,
+		IsSensitive:           sensitivityOf(getArrow),
 		Progressed:            repo.progressed,
 	}
 
@@ -351,6 +358,23 @@ func (s *runtimeRepository) GetRuntime(
 	return &got, nil
 }
 
+func (s *runtimeRepository) ReadOutput(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	since int64,
+	wait bool,
+) (domainRuntime.Output, error) {
+	output, err := s.wizard.ReadOutput(ctx, wizardPkg.OutputQuery{Namespace: ns, Method: method, Since: since, Wait: wait})
+	if errors.Is(err, wizardPkg.ErrNoOutput) {
+		return domainRuntime.Output{}, fmt.Errorf("%w: %w", apperrors.ErrOutputNotFound, err)
+	}
+	if err != nil {
+		return domainRuntime.Output{}, fmt.Errorf("read output of %s: %w", ns, err)
+	}
+	return output, nil
+}
+
 func (s *runtimeRepository) ListenEnded(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -395,37 +419,6 @@ func (s *runtimeRepository) MarkReady(ctx context.Context, ns domain.Namespace) 
 	return s.markReady(ctx, ns, nil)
 }
 
-func (s *runtimeRepository) markReady(
-	ctx context.Context,
-	ns domain.Namespace,
-	lastRun *domainRuntime.Return,
-) error {
-	_, err := s.axRuntime.SendWait(ctx, runtimecmds.RecordPreinstalled{Namespace: ns, LastReturn: lastRun})
-	if err == nil {
-		return nil
-	}
-	if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
-		return fmt.Errorf("mark ready %s: %w", ns, apperrors.ErrStateViolation)
-	}
-	return fmt.Errorf("mark ready %s: %w", ns, err)
-}
-
-func (s *runtimeRepository) TakeOver(
-	ctx context.Context,
-	row *domain.Arrow,
-	lastRun *domainRuntime.Return,
-) error {
-	if err := s.markReady(ctx, row.Namespace, lastRun); err != nil {
-		return err
-	}
-	folder, err := s.vault.WorkDir(ctx, row.Namespace)
-	if err != nil {
-		return fmt.Errorf("take over %s: %w", row.Namespace, err)
-	}
-	s.wizard.PlaceEntries(ctx, row, folder)
-	return nil
-}
-
 func (s *runtimeRepository) OnRuntimeProgressed(
 	fn func(
 		ctx context.Context,
@@ -455,41 +448,9 @@ func (s *runtimeRepository) showDownload(
 	if s.wizard == nil || rt.Execution == nil {
 		return
 	}
-	turn, isInLine := s.wizard.Downloads().TurnOf(rt.Ref.String())
-	if !isInLine {
-		return
+	if turn, isInLine := s.wizard.Downloads().TurnOf(rt.Ref.String()); isInLine {
+		rt.Execution = progress.WithDownload(rt.Execution, turn)
 	}
-	rt.Execution = withDownload(rt.Execution, &domainRuntime.Download{
-		State:    string(turn.State),
-		Place:    turn.Place,
-		Received: turn.Received,
-		Total:    turn.Total,
-	})
-}
-
-func withDownload(
-	run *domainRuntime.Execution,
-	download *domainRuntime.Download,
-) *domainRuntime.Execution {
-	if run == nil {
-		return nil
-	}
-	shown := *run
-	fetching := slices.IndexFunc(run.Steps, isFetching)
-	if fetching < 0 {
-		shown.Beside = withDownload(run.Beside, download)
-		return &shown
-	}
-	shown.Steps = slices.Clone(run.Steps)
-	shown.Steps[fetching].Download = download
-	return &shown
-}
-
-func isFetching(
-	step domainRuntime.StepProgress,
-) bool {
-	_, isFetch := step.Step.(domainStep.FetchStep)
-	return isFetch && step.Status == domainRuntime.StepStatusRunning
 }
 
 func (s *runtimeRepository) ChangeDownload(

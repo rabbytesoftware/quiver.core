@@ -342,3 +342,13 @@ func TestArrow_HostConfidence(
 		})
 	}
 }
+
+func TestArrow_IsSensitive(
+	t *testing.T,
+) {
+	arrow := Arrow{Variables: []Variable{{Name: "KEY", Sensitive: true}, {Name: "PORT"}}}
+
+	assert.True(t, arrow.IsSensitive("KEY"))
+	assert.False(t, arrow.IsSensitive("PORT"))
+	assert.False(t, arrow.IsSensitive("UNKNOWN"))
+}

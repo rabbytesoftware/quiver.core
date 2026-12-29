@@ -510,8 +510,10 @@ func (m *MockArrow) OnArrowRemoved(
 }
 
 type MockRuntime struct {
-	TakeOverFn func(
+	ReadOutputFn func(ctx context.Context, ns domain.Namespace, method string, since int64, wait bool) (domainRuntime.Output, error)
+	TakeOverFn   func(
 		ctx context.Context,
+		from domain.Namespace,
 		row *domain.Arrow,
 		lastRun *domainRuntime.Return,
 	) error
@@ -638,6 +640,19 @@ type MockRuntime struct {
 	) error
 	ForgottenNamespaces []domain.Namespace
 	ForgetErr           error
+}
+
+func (m *MockRuntime) ReadOutput(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	since int64,
+	wait bool,
+) (domainRuntime.Output, error) {
+	if m.ReadOutputFn != nil {
+		return m.ReadOutputFn(ctx, ns, method, since, wait)
+	}
+	return domainRuntime.Output{}, nil
 }
 
 func (m *MockRuntime) BeginInstall(ctx context.Context, ns domain.Namespace, vars map[string]string) error {
@@ -1527,11 +1542,12 @@ func (m *MockArrow) Save(
 
 func (m *MockRuntime) TakeOver(
 	ctx context.Context,
+	from domain.Namespace,
 	row *domain.Arrow,
 	lastRun *domainRuntime.Return,
 ) error {
 	if m.TakeOverFn != nil {
-		return m.TakeOverFn(ctx, row, lastRun)
+		return m.TakeOverFn(ctx, from, row, lastRun)
 	}
 	return nil
 }

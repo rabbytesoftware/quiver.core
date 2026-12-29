@@ -147,3 +147,11 @@ func (s ArrowState) IsActive() bool {
 		s == ArrowStateInstalling ||
 		s == ArrowStateUpdating
 }
+
+func (a *Arrow) IsSensitive(
+	variable string,
+) bool {
+	return slices.ContainsFunc(a.Variables, func(declared Variable) bool {
+		return declared.Name == variable && declared.Sensitive
+	})
+}

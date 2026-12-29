@@ -47,6 +47,7 @@ The `{namespace}` placeholder in all endpoint definitions below refers to the **
 | `ws://host/v0/arrow/{namespace}` | `ArrowEventDTO` | Single arrow (or glob) — catalog changes |
 | `ws://host/v0/runtime` | `ArrowRuntimeDTO` | All arrows — runtime/execution events |
 | `ws://host/v0/runtime/{namespace}` | `ArrowRuntimeDTO` | Single arrow (or glob) — runtime/execution events |
+| `ws://host/v0/runtime/{namespace}/output` | `output.EventDTO` | One method of one arrow — what it prints |
 | `ws://host/v0/collection` | `collectionEventDTO` | All collections — follow/unfollow events |
 | `ws://host/v0/collection/{namespace}` | `collectionEventDTO` | Single collection (or glob) — follow/unfollow events |
 | `ws://host/v0/search/discover/{job}` | `SearchResultDTO` | One discovery job — verified search results |
@@ -150,6 +151,22 @@ Streams the verified results of one discovery pass (`POST /v0/search/discover` r
 **Backpressure.** Each subscriber has a 64-frame send buffer. Results are delivered once and cannot be recovered from the wire, so a subscriber that lets the buffer fill is disconnected with close code `1013` (`slow consumer`) instead of silently losing frames; reconnecting replays what it missed. (Replay itself waits for buffer space, so a backlog longer than the buffer is delivered whole.)
 
 **Lifetime.** The pass keeps running while at least one subscriber is attached. After the last subscriber disconnects it is cancelled following a 5-second grace, which lets a dropped client reconnect and resume. A pass that never had a subscriber runs to completion.
+
+### 3.5 Output Channel — `/v0/runtime/{namespace}/output`
+
+What one method of one arrow prints. The query is that of the [GET](http-api.md). The namespace is one arrow here and not a glob. What the GET refuses is refused before the upgrade, with the same status and code.
+
+```json
+{ "event": "output", "text": "Listening on 8080\n", "next": 18 }
+{ "event": "output", "next": 19, "reset": true }
+{ "event": "ended" }
+```
+
+- The first `output` is what is there from `since` on, and comes also when that is nothing. Then one comes whenever something was printed, up to 250 ms later. `text`, `next` and `reset` are left out when they are empty, 0 and false.
+- After `reset` the text starts anew.
+- `ended` comes once, when the run is over and all of its output was sent, and the connection closes. A connection that closes without it was cut off: connect again with `since` set to the last `next`.
+- It doesn't go through the hub. Each connection reads the file by itself, so a slow client holds nobody up. One that is slower than the limit of the file gets a `reset`.
+- It begins with what is there, and a closed connection can be taken up without a gap: the two differ from the other channels (§1) in that. Core pings every 30 seconds and gives a client up that hasn't answered for 60.
 
 ---
 

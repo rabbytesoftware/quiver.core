@@ -62,3 +62,36 @@ func forgetPreinstalled(
 	}
 	return nil
 }
+
+func (s *runtimeRepository) markReady(
+	ctx context.Context,
+	ns domain.Namespace,
+	lastRun *domainRuntime.Return,
+) error {
+	_, err := s.axRuntime.SendWait(ctx, runtimecmds.RecordPreinstalled{Namespace: ns, LastReturn: lastRun})
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, asynxModels.ErrValidation) || errors.Is(err, asynxModels.ErrPipelineFailed) {
+		return fmt.Errorf("mark ready %s: %w", ns, apperrors.ErrStateViolation)
+	}
+	return fmt.Errorf("mark ready %s: %w", ns, err)
+}
+
+func (s *runtimeRepository) TakeOver(
+	ctx context.Context,
+	from domain.Namespace,
+	row *domain.Arrow,
+	lastRun *domainRuntime.Return,
+) error {
+	s.wizard.MoveOutput(ctx, from, row.Namespace)
+	if err := s.markReady(ctx, row.Namespace, lastRun); err != nil {
+		return err
+	}
+	folder, err := s.vault.WorkDir(ctx, row.Namespace)
+	if err != nil {
+		return fmt.Errorf("take over %s: %w", row.Namespace, err)
+	}
+	s.wizard.PlaceEntries(ctx, row, folder)
+	return nil
+}

@@ -5,6 +5,8 @@ package crash_test
 import (
 	"bufio"
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -17,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	dto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/output"
 	"github.com/rabbytesoftware/quiver.core/internal/cli/client"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/tests/kit"
@@ -118,6 +121,69 @@ func (c *killableCore) begin(
 	require.NoError(t, err)
 }
 
+const printingArrow = `schema: "arrow@v0"
+metadata:
+  name: quiver-test.printing
+  description: Prints before and after Core is killed
+targets:
+  "*":
+    lifecycle:
+      execute:
+        - type: run
+          command: "exec 3> %[1]s/said; echo begun; read go < %[1]s/go; echo one; echo two >&2; echo three; echo alive >&3; sleep 300"
+          title: Execute
+          timeout: 310s
+          exit_on_failure: true
+      stop:
+        - type: signal
+          signal: graceful
+          title: Stop
+          timeout: 5s
+          exit_on_failure: false
+`
+
+func openToSay(
+	t *testing.T,
+	path string,
+) *os.File {
+	t.Helper()
+	require.NoError(t, syscall.Mkfifo(path, 0o600))
+	pipe, err := os.OpenFile(path, os.O_RDWR, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = pipe.Close() })
+	return pipe
+}
+
+func openToHear(
+	t *testing.T,
+	path string,
+) *os.File {
+	t.Helper()
+	require.NoError(t, syscall.Mkfifo(path, 0o600))
+	pipe, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	require.NoError(t, err)
+	require.NoError(t, syscall.SetNonblock(pipe, false))
+	heard := os.NewFile(uintptr(pipe), path)
+	t.Cleanup(func() { _ = heard.Close() })
+	return heard
+}
+
+func (c *killableCore) waitPrinted(
+	t *testing.T,
+	want string,
+) {
+	t.Helper()
+	conn, err := kit.NewClient(t, "http://localhost", filepath.Join(c.home, "quiver.sock")).FollowOutput(killedNS, "?since=0")
+	require.NoError(t, err)
+	defer conn.Close()
+	var event output.EventDTO
+	for event.Text == "" {
+		require.NoError(t, conn.ReadJSON(&event))
+		require.NotEqual(t, output.EventEnded, event.Event, "the program ended before it printed")
+	}
+	require.Equal(t, want, event.Text)
+}
+
 func isReady(
 	rt dto.ArrowRuntimeDTO,
 ) bool {
@@ -163,6 +229,41 @@ func TestKilledCore_ItsArrowRunsOnAndCanBeStopped(
 	_, err = core.Shutdown(ctx)
 	require.NoError(t, err)
 	require.NoError(t, core.daemon.Wait())
+}
+
+func TestKilledCore_AProgramThatPrintsRunsOn(
+	t *testing.T,
+) {
+	ctx := context.Background()
+	core := newKillableCore(t)
+	core.boot(t)
+	pipes := t.TempDir()
+	letGo, said := openToSay(t, filepath.Join(pipes, "go")), openToHear(t, filepath.Join(pipes, "said"))
+	require.NoError(t, core.SeedArrowManifest(ctx, killedNS, fmt.Appendf(nil, printingArrow, pipes)))
+	core.begin(t, "install")
+	core.waitFor(t, isReady)
+	core.begin(t, "execute")
+	pid := core.waitFor(t, hasProgram).ActiveRun.PID
+	t.Cleanup(func() { _ = syscall.Kill(-pid, syscall.SIGKILL) })
+
+	core.waitPrinted(t, "begun\n")
+	core.kill(t)
+	_, err := letGo.WriteString("go\n")
+	require.NoError(t, err)
+
+	word := make([]byte, len("alive\n"))
+	_, err = io.ReadFull(said, word)
+	require.NoError(t, err, "the program ended when it printed")
+	assert.Equal(t, "alive\n", string(word))
+
+	core.boot(t)
+	resp := kit.NewClient(t, "http://localhost", filepath.Join(core.home, "quiver.sock")).ReadOutput(killedNS, "")
+	defer resp.Body.Close()
+	var answer struct {
+		Data output.DTO `json:"data"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&answer))
+	assert.Equal(t, output.DTO{Method: "execute", Text: "begun\none\ntwo\nthree\n", Next: 20, Running: true}, answer.Data)
 }
 
 func TestKilledCore_DuringAnInstall_TheNextOneEndsItsProgram(

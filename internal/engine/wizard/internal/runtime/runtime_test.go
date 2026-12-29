@@ -3,6 +3,9 @@ package runtime
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -65,7 +68,6 @@ func TestRuntime_Start(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
 	}
-	defer proc.Close()
 
 	if proc.ID() == "" {
 		t.Error("Start() returned process with empty ID")
@@ -182,7 +184,6 @@ func TestRuntime_Start_WithShellWrap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start() with ShellWrap error = %v", err)
 	}
-	defer proc.Close()
 
 	proc.Wait(ctx)
 
@@ -199,18 +200,21 @@ func TestRuntime_Start_OutputCapture(t *testing.T) {
 
 	ctx := context.Background()
 	config := NewConfig([]string{"echo", "hello"})
+	config.OutputPath = filepath.Join(t.TempDir(), "output.log")
+	if err := os.WriteFile(config.OutputPath, nil, 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
 
 	proc, err := rt.Start(ctx, config)
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
 	}
-	defer proc.Close()
 
 	proc.Wait(ctx)
 
-	output := proc.Output()
-	if output == "" {
-		t.Error("Output() should not be empty after process completes")
+	printed, err := os.ReadFile(config.OutputPath)
+	if err != nil || strings.TrimSpace(string(printed)) != "hello" {
+		t.Errorf("printed %q, %v, want hello", printed, err)
 	}
 }
 

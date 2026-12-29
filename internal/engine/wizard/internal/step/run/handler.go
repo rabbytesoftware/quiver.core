@@ -58,6 +58,7 @@ func (h *handler) Execute(
 	config := runtime.NewConfig([]string{command})
 	config.ShellWrap = true
 	config.WorkDir = req.WorkDir
+	config.OutputPath = req.OutputPath
 
 	proc, err := h.rt.Start(stepCtx, config)
 	if err != nil {
