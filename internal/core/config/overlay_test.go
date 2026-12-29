@@ -147,7 +147,6 @@ func TestSaveAt_EveryFieldRoundTrips(t *testing.T) {
 		},
 		Vault: Vault{SweepInterval: "10m", TTL: "48h", IndexTTL: "360h"},
 		Arrows: Arrows{
-			AutoRetry:            ArrowAutoRetry{Enabled: false, Retries: 7},
 			VersionCheckTTL:      "2h",
 			VersionCheckInterval: "3h",
 			ExtractMaxBytes:      1073741824,
@@ -253,6 +252,56 @@ func TestSaveAt_EveryTableFieldPersists(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, corrected)
 			assert.NotContains(t, Differing(got, data), key, "%s did not survive the round trip", key)
+		})
+	}
+}
+
+func TestConfiguredAt_ASettingThatIsGone_IsPassedOver(
+	t *testing.T,
+) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	written := "config:\n  arrows:\n    auto_retry:\n      enabled: true\n      retries: 5\n    version_check_ttl: 2h\n"
+	require.NoError(t, os.WriteFile(path, []byte(written), 0o600))
+	want := Defaults()
+	want.Arrows.VersionCheckTTL = "2h"
+
+	got, corrected, err := configuredAt(path)
+
+	require.NoError(t, err)
+	assert.Empty(t, corrected)
+	assert.Equal(t, want, got)
+}
+
+func TestConfiguredAt_Fletcher_IsOnUnlessThePersonSaysNo(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name    string
+		written string
+		want    bool
+	}{
+		{name: "nothing written", written: "", want: true},
+		{name: "another setting of the manifold", written: "config:\n  manifold:\n    fetch_timeout: 10s\n", want: true},
+		{name: "written as on", written: "config:\n  manifold:\n    fletcher:\n      enabled: true\n", want: true},
+		{name: "written as off", written: "config:\n  manifold:\n    fletcher:\n      enabled: false\n", want: false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(
+			t *testing.T,
+		) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			require.NoError(t, os.WriteFile(path, []byte(tc.written), 0o600))
+
+			read, corrected, err := ConfiguredAt(path)
+			require.NoError(t, err)
+			require.NoError(t, SaveAt(path, read))
+			readAgain, _, err := ConfiguredAt(path)
+
+			require.NoError(t, err)
+			assert.Empty(t, corrected)
+			assert.Equal(t, tc.want, read.Manifold.Fletcher.Enabled)
+			assert.Equal(t, read, readAgain)
 		})
 	}
 }

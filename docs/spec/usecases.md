@@ -257,9 +257,9 @@ Lightweight catalog of curated arrow lists. Composes `collection` repository, `a
 
 | Method | Behaviour | Errors |
 |--------|-----------|--------|
-| `Follow(ctx, ns)` | Resolves the collection manifest, then for each member arrow pre-warms the vault cache with `arrow.ResolveManifest`, which never writes the catalog. Caching uses `withRetry` driven by `config.GetArrows().AutoRetry`. Failed members are recorded in `coll.FailedArrows`. Finally sends `FollowCollection`. | `ErrNotFound`, `ErrAlreadyExists`. |
+| `Follow(ctx, ns)` | Resolves the collection manifest, then reads each member once, which warms the vault cache and never writes the catalog: a local member with `arrow.ResolveManifest`, since it lives in the repository the person named, any other with `arrow.ResolveFoundManifest`. A member that fails is recorded in `coll.FailedArrows` and leaves the rest. Finally sends `FollowCollection`. | `ErrNotFound`, `ErrAlreadyExists`. |
 | `Unfollow(ctx, ns)` | `collection.Unfollow` (Forget + Vault delete). | `ErrNotFound`. |
-| `Get(ctx, ns)` | Resolves via `collection.Get` (Asynx → Vault → Manifold). For each non-failed member, calls `arrow.ResolveManifest` to populate name/description in the DTO; the member's ref rides on its namespace and needs no lookup. | `ErrNotFound`. |
+| `Get(ctx, ns)` | Resolves via `collection.Get` (Asynx → Vault → Manifold). Reads every member as `Follow` does, those in `FailedArrows` too, to populate name/description in the DTO; the member's ref rides on its namespace and needs no lookup. | `ErrNotFound`. |
 | `List(ctx, followed)` | Returns followed collections from the Bolt store; when `followed == nil` or `false`, also lists unfollowed-but-cached collections via `vault.ListCachedCollections`. | — |
 | `Seed(ctx, ns, data)` | Parses the collection manifest with `manifold.ParseCollection` and writes to Vault. | `ErrInvalidManifest`. |
 | `GetManifest(ctx, ns)` | Returns a JSON-serialised view of namespace + meta + arrow namespaces. | `ErrNotFound`. |
@@ -503,7 +503,7 @@ sequenceDiagram
             UC->>M: ResolveArrowAt(arrow.NS, path)
             UC->>AR: Adopt(arrow.NS, pin, bytes)
         else
-            UC->>AR: ResolveManifest(arrow.NS)
+            UC->>AR: ResolveFoundManifest(arrow.NS)
         end
     end
     UC->>CR: Follow(ns, coll, failedArrows)

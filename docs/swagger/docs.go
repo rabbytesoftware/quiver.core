@@ -2215,24 +2215,9 @@ const docTemplate = `{
                 }
             }
         },
-        "config.ArrowAutoRetry": {
-            "type": "object",
-            "properties": {
-                "enabled": {
-                    "type": "boolean"
-                },
-                "retries": {
-                    "type": "integer",
-                    "minimum": 0
-                }
-            }
-        },
         "config.Arrows": {
             "type": "object",
             "properties": {
-                "auto_retry": {
-                    "$ref": "#/definitions/config.ArrowAutoRetry"
-                },
                 "extract_max_bytes": {
                     "type": "integer",
                     "minimum": 1
@@ -3020,7 +3005,13 @@ const docTemplate = `{
         "dto.CollectionArrowDTO": {
             "type": "object",
             "properties": {
+                "confidence": {
+                    "type": "string"
+                },
                 "description": {
+                    "type": "string"
+                },
+                "host_confidence": {
                     "type": "string"
                 },
                 "media": {
@@ -3030,6 +3021,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "namespace": {
+                    "type": "string"
+                },
+                "origin": {
                     "type": "string"
                 },
                 "resolved": {
