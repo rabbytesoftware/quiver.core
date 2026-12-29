@@ -225,7 +225,7 @@ The DTO (`ArrowDetailDTO`) carries: `namespace`, `name`, `description`, `license
 
 | Field | Meaning |
 |---|---|
-| `generator` | Heuristics that produced the manifest, e.g. `fletcher/1` |
+| `generator` | Heuristics that produced the manifest, e.g. `fletcher/2` |
 | `confidence` | `high` \| `medium` \| `low` |
 | `warnings` | Omitted when empty; any of `assumed_arch`, `emulated`, `windows_exe_unverified`, `name_mismatch`, `unpinned_rolling_tag` |
 | `platforms` | By `os/arch`: the `confidence` on that platform and its own `warnings`, always a list. Omitted for a manifest made before platforms were kept apart |

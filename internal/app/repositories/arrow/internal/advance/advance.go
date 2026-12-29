@@ -82,6 +82,10 @@ type Advancer interface {
 		ctx context.Context,
 		row domain.Arrow,
 	) error
+	RenewDraft(
+		ctx context.Context,
+		ns domain.Namespace,
+	) error
 	// AddDependency catalogues the row a dependency declaration installs, if
 	// it is not catalogued yet, and returns its identity.
 	AddDependency(
