@@ -39,29 +39,27 @@ func NewTestable(
 ) (Runtime, error) {
 	repo := &runtimeRepository{
 		Hooks:                 runtimeinternal.NewHooks(axRuntime),
-		drains:                shutdown.NewGroup(),
 		axRuntime:             axRuntime,
 		wizard:                w,
 		hasDependents:         hasDependents,
 		listArrows:            listArrows,
 		listRuntimeAggregates: listRuntimeAggregates,
+		drains:                shutdown.NewGroup(),
 	}
-
 	repo.Launch = launch.New(axRuntime, asm, repo.GetRuntime)
-	hooks := runtimeinternal.CatalogHooks{
+	repo.reactions = runtimeinternal.CatalogHooks{
 		MarkInstalled:   markInstalled,
 		MarkUninstalled: markUninstalled,
 		MarkLastUsed:    markLastUsed,
 		Drains:          repo.drains,
 	}
 	if len(reconcileVersionBadge) > 0 {
-		hooks.ReconcileVersionBadge = reconcileVersionBadge[0]
+		repo.reactions.ReconcileVersionBadge = reconcileVersionBadge[0]
 		repo.reconcileBadge = reconcileVersionBadge[0]
 	}
 
-	if err := runtimeinternal.RegisterReactions(
-		axRuntime, hooks, w,
-	); err != nil {
+	repo.recovery = runtimeinternal.NewRecovery(axRuntime, w, repo.reactions)
+	if err := repo.react(); err != nil {
 		return nil, fmt.Errorf("runtime: register reactions: %w", err)
 	}
 

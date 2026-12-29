@@ -40,6 +40,11 @@ func onBegun(
 	}
 	ctx = context.WithoutCancel(ctx)
 	run := *rt.Execution
+	if run.IsIdentified() && run.Method != domain.MethodStop {
+		follow(ctx, rt, *processOf(&run), hooks, axRuntime, w)
+		return
+	}
+
 	request := wizardPkg.RunRequest{
 		ID:        run.ID,
 		Namespace: rt.Ref,
@@ -82,4 +87,25 @@ func toItsEnd(
 	ctx context.Context,
 ) {
 	return func(ctx context.Context) { run(context.WithoutCancel(ctx)) }
+}
+
+func follow(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+	process domainRuntime.Process,
+	hooks CatalogHooks,
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
+	w attacher,
+) {
+	run := *rt.Execution
+	exec := w.Attach(ctx, process)
+	d := drain{
+		axRuntime:   axRuntime,
+		hooks:       hooks,
+		ns:          rt.Ref,
+		executionID: run.ID,
+		method:      run.Method,
+		attacher:    w,
+	}
+	hooks.Drains.Go(ctx, func(context.Context) { d.execution(ctx, exec) })
 }

@@ -29,6 +29,7 @@ func superviseExecution(
 		ns:          req.Namespace,
 		executionID: executionID,
 		method:      req.Method,
+		attacher:    w,
 	}
 	d.events(ctx, exec)
 	if retried, ok := retryOnChecksumMismatch(ctx, exec, d.report, req, executionID, hooks, w, axRuntime); ok {

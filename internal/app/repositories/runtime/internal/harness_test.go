@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	sqlite "github.com/rabbytesoftware/quiver.core/internal/adapter/eventstore/sqlite"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/core/shutdown"
@@ -19,6 +20,7 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
+	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
 func program(
@@ -101,6 +103,27 @@ func (l lingering) Linger(
 	return isStarted
 }
 
+func (m *machine) wizard() *mocks.Wizard {
+	return &mocks.Wizard{
+		IsTakenFn: func(
+			pid int,
+		) bool {
+			return m.alive[pid]
+		},
+		LivingFn:     m.living,
+		EndProcessFn: m.end,
+		AttachFn: func(
+			_ context.Context,
+			process domainRuntime.Process,
+		) wizard.Execution {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			m.runs[process.PID] = newFakeExecution(domainRuntime.ExecutionOutcomeUnknown)
+			return m.runs[process.PID]
+		},
+	}
+}
+
 func (m *machine) living(
 	process domainRuntime.Process,
 ) *domainRuntime.Process {
@@ -153,6 +176,68 @@ func rowOf(
 		State:     state,
 		Execution: &domainRuntime.Execution{ID: "run-1", Method: method, Steps: steps, Family: domainRuntime.Family{ProcessID: program(pid)}},
 	}
+}
+
+func withProcess(
+	rt domainRuntime.ArrowRuntime,
+	hasInterface bool,
+) domainRuntime.ArrowRuntime {
+	rt.Process = &domainRuntime.Process{Family: domainRuntime.Family{ProcessID: program(arrowPID)}, HasInterface: hasInterface}
+	return rt
+}
+
+func withSide(
+	rt domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
+	rt.SideRun = &domainRuntime.Execution{ID: "side-1", Method: "backup", Family: domainRuntime.Family{ProcessID: program(sidePID)}}
+	return rt
+}
+
+func recoverRow(
+	t *testing.T,
+	m *machine,
+	rt domainRuntime.ArrowRuntime,
+) (asynx.Asynx[domainRuntime.ArrowRuntime], domainRuntime.ArrowRuntime) {
+	t.Helper()
+	ax := newTestAsynxRuntime(t)
+	m.runs = map[int]*fakeExecution{}
+	m.drains = lingering{Group: shutdown.NewGroup(), left: &sync.WaitGroup{}}
+	if m.closing {
+		require.NoError(t, m.drains.Stop(t.Context()))
+	}
+	w := m.wizard()
+	hooks := runtimeinternal.CatalogHooks{
+		CloseSurface: func(
+			ns domain.Namespace,
+		) {
+			m.closed = append(m.closed, ns)
+		},
+		Drains: m.drains,
+	}
+	require.NoError(t, runtimeinternal.RegisterReactions(ax, hooks, w))
+	_, err := ax.SendWait(t.Context(), seededRow{row: rt})
+	require.NoError(t, err)
+
+	recoverTransients(t.Context(),
+		func(
+			context.Context,
+		) ([]models.ArrowView, error) {
+			return nil, nil
+		},
+		func(
+			context.Context,
+		) ([]domain.Namespace, error) {
+			return []domain.Namespace{testNs()}, nil
+		},
+		ax, w, withHooks(hooks),
+	)
+	if m.asked == nil {
+		m.drains.left.Wait()
+	}
+	ax.WaitPublish()
+	got, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	return ax, got
 }
 
 type fakeExecution struct {
@@ -326,4 +411,21 @@ func withHooks(
 	hooks runtimeinternal.CatalogHooks,
 ) func(*recoverySetup) {
 	return func(s *recoverySetup) { s.hooks = hooks }
+}
+
+func recoverTransients(
+	ctx context.Context,
+	listArrows func(ctx context.Context) ([]models.ArrowView, error),
+	listRuntimeAggregates func(ctx context.Context) ([]domain.Namespace, error),
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
+	w wizard.Wizard,
+	changes ...func(*recoverySetup),
+) runtimeinternal.Recovery {
+	setup := &recoverySetup{}
+	for _, change := range changes {
+		change(setup)
+	}
+	recovery := runtimeinternal.NewRecovery(axRuntime, w, setup.hooks)
+	recovery.RecoverTransients(ctx, listArrows, listRuntimeAggregates)
+	return recovery
 }

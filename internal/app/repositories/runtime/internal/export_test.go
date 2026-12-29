@@ -100,24 +100,3 @@ func ProbeSurface(
 
 // ConflictRetryAttempts exposes conflictRetryAttempts for tests.
 const ConflictRetryAttempts = conflictRetryAttempts
-
-// SendRecoverInterrupted exposes sendRecoverInterrupted for tests.
-func SendRecoverInterrupted(
-	ctx context.Context,
-	ns domain.Namespace,
-	from domain.ArrowState,
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-) {
-	sendRecoverInterrupted(ctx, ns, domainRuntime.ArrowRuntime{State: from}, axRuntime)
-}
-
-// RecoverRunning exposes recoverRunning for tests.
-func RecoverRunning(
-	ctx context.Context,
-	ns domain.Namespace,
-	rt domainRuntime.ArrowRuntime,
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
-	w wizardPkg.Wizard,
-) {
-	recoverRunning(ctx, ns, rt, axRuntime, w, nil)
-}

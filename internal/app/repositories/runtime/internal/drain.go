@@ -3,10 +3,12 @@ package runtimeinternal
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/char2cs/asynx"
+	asynxModels "github.com/char2cs/asynx/models"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
@@ -22,6 +24,7 @@ type drain struct {
 	ns          domain.Namespace
 	executionID string
 	method      string
+	attacher    attacher
 	report      drainReport
 }
 
@@ -242,6 +245,7 @@ func (d *drain) closeRun(
 		return
 	}
 	if left != nil {
+		d.followLeft(ctx)
 		return
 	}
 	d.tidyUp(ctx)
@@ -280,6 +284,37 @@ func (d *drain) releaseSurface() {
 		return
 	}
 	d.hooks.CloseSurface(d.ns)
+}
+
+func (d *drain) concludeCutOff(
+	ctx context.Context,
+) error {
+	err := d.stamp(ctx, time.Now().UTC())
+	isRefused := errors.Is(err, asynxModels.ErrValidation)
+	if err != nil && !isRefused {
+		return fmt.Errorf("stamp the catalog: %w", err)
+	}
+	if isRefused {
+		slog.WarnContext(ctx, "runtime: the catalog has nothing to stamp", "ns", d.ns, "method", d.method, "err", err)
+	}
+	err = SendRetryingConflicts(ctx, d.axRuntime, runtimecmds.EndExecution{
+		Namespace: d.ns, ExecutionID: d.executionID, Outcome: domainRuntime.ExecutionOutcomeSuccess,
+	})
+	if err != nil {
+		return fmt.Errorf("write the end: %w", err)
+	}
+	d.tidyUp(ctx)
+	return nil
+}
+
+func (d *drain) followLeft(
+	ctx context.Context,
+) {
+	rt, err := d.axRuntime.Get(ctx, d.ns.String())
+	if err != nil || rt.State != domain.ArrowStateRunning || rt.Execution == nil || !rt.Execution.IsOver {
+		return
+	}
+	follow(ctx, rt, *rt.Process, d.hooks, d.axRuntime, d.attacher)
 }
 
 func (d *drain) reconcileVersionBadge(

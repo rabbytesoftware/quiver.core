@@ -237,6 +237,37 @@ func TestDrain_TheStopLeavesTheProgram_ItsRunGoesOn(
 	assert.Equal(t, 1, closed)
 }
 
+func TestDrain_TheStopLeavesAProgramNobodyRuns_FollowsIt(
+	t *testing.T,
+) {
+	ax := newTestAsynxRuntime(t)
+	runID, stopID := seedStoppedOverRun(t, ax, testNs())
+	over := newFakeExecution(domainRuntime.ExecutionOutcomeFailed)
+	over.close()
+	drains := shutdown.NewGroup()
+	hooks := runtimeinternal.CatalogHooks{Drains: drains}
+	runtimeinternal.DrainExecutionWithHooks(t.Context(), over, testNs().String(), runID, domain.MethodExecute, hooks, ax)
+	followed := newFakeExecution(domainRuntime.ExecutionOutcomeUnknown)
+	left := &domainRuntime.Process{Family: domainRuntime.Family{ProcessID: program(4822), Group: 4821}}
+	w := &mocks.Wizard{AttachFn: func(
+		_ context.Context,
+		process domainRuntime.Process,
+	) wizard.Execution {
+		assert.Equal(t, *left, process)
+		return followed
+	}}
+
+	got := stoppedAndGoingOn(t, ax, stopID, left, hooks, w)
+	assert.Equal(t, domain.ArrowStateRunning, got.State)
+	followed.close()
+
+	require.NoError(t, drains.Stop(t.Context()))
+	got, err := ax.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, domain.ArrowStateReady, got.State)
+	assert.Equal(t, domainRuntime.ExecutionOutcomeUnknown, got.LastReturn.Outcome)
+}
+
 func TestDrain_ANumber_IsAnsweredOnceTheRowHasIt(
 	t *testing.T,
 ) {

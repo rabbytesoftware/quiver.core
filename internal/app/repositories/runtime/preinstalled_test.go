@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/char2cs/asynx"
 	asynxModels "github.com/char2cs/asynx/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,9 +18,27 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-// TestMarkPreinstalled_CreatesReadyRuntime covers the reason this is a function
-// over the aggregate rather than a method: the arrow repository calls it before
-// runtime.New can exist, so it has to work with nothing but axRuntime.
+func TestMarkPreinstalled_FiresOnRuntimePreinstalled(t *testing.T) {
+	axRuntime := newTestAsynxRuntime(t)
+	ns := testNs()
+
+	called := make(chan domainRuntime.ArrowRuntime, 1)
+	_, err := axRuntime.Subscribe(asynx.Topic("runtime.preinstalled.*"), func(
+		_ context.Context,
+		evt asynxModels.Event[domainRuntime.ArrowRuntime],
+	) {
+		called <- evt.Aggregate
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, runtime.MarkPreinstalled(axRuntime)(context.Background(), ns))
+	axRuntime.WaitPublish()
+
+	rt := <-called
+	assert.Equal(t, domain.ArrowStateReady, rt.State)
+	assert.Equal(t, ns, rt.Ref)
+}
+
 func TestMarkPreinstalled_CreatesReadyRuntime(t *testing.T) {
 	ctx := context.Background()
 	ax := newTestAsynxRuntime(t)
@@ -34,8 +53,6 @@ func TestMarkPreinstalled_CreatesReadyRuntime(t *testing.T) {
 	assert.Nil(t, got.Execution)
 }
 
-// TestMarkPreinstalled_IsIdempotent: Add writes the runtime before the catalog
-// row, so a retried Add must converge rather than fail on what it left behind.
 func TestMarkPreinstalled_IsIdempotent(t *testing.T) {
 	ctx := context.Background()
 	ax := newTestAsynxRuntime(t)
@@ -50,9 +67,6 @@ func TestMarkPreinstalled_IsIdempotent(t *testing.T) {
 	assert.Equal(t, domain.ArrowStateReady, got.State)
 }
 
-// TestMarkPreinstalled_MidInstall_ReturnsStateViolation maps the aggregate's
-// refusal onto an app sentinel, per CLAUDE.md 16.10, rather than leaking an
-// asynx error up to Add's caller.
 func TestMarkPreinstalled_MidInstall_ReturnsStateViolation(t *testing.T) {
 	ctx := context.Background()
 	ax := newTestAsynxRuntime(t)
@@ -71,9 +85,6 @@ func TestMarkPreinstalled_MidInstall_ReturnsStateViolation(t *testing.T) {
 	assert.ErrorIs(t, markErr, apperrors.ErrStateViolation)
 }
 
-// TestMarkPreinstalled_TransportError_IsWrappedNotSwallowed keeps a failure to
-// reach the runtime store distinguishable from the aggregate refusing the
-// transition: only the latter is a state violation.
 func TestMarkPreinstalled_TransportError_IsWrappedNotSwallowed(t *testing.T) {
 	sendErr := errors.New("runtime store unavailable")
 	ax := &appMocks.AsynxRuntime{
@@ -88,9 +99,6 @@ func TestMarkPreinstalled_TransportError_IsWrappedNotSwallowed(t *testing.T) {
 	assert.NotErrorIs(t, err, apperrors.ErrStateViolation)
 }
 
-// TestForgetPreinstalled_NoAggregate_DoesNothing is the common case: an
-// ordinary negative probe on a namespace no prior attempt ever touched must
-// not error, and must not create anything.
 func TestForgetPreinstalled_NoAggregate_DoesNothing(t *testing.T) {
 	ctx := context.Background()
 	ax := newTestAsynxRuntime(t)
@@ -103,10 +111,6 @@ func TestForgetPreinstalled_NoAggregate_DoesNothing(t *testing.T) {
 	assert.False(t, exists)
 }
 
-// TestForgetPreinstalled_ClearsExistingReadyAggregate is the case this
-// function exists for: an orphan Ready runtime a prior, incomplete Add left
-// behind (MarkPreinstalled succeeded, the catalog write never happened) must
-// actually be gone afterwards, not merely unread.
 func TestForgetPreinstalled_ClearsExistingReadyAggregate(t *testing.T) {
 	ctx := context.Background()
 	ax := newTestAsynxRuntime(t)
@@ -124,10 +128,6 @@ func TestForgetPreinstalled_ClearsExistingReadyAggregate(t *testing.T) {
 	assert.False(t, exists, "the orphan Ready aggregate must be gone, not merely stale")
 }
 
-// TestForgetPreinstalled_ExistsCheckFails_IsWrappedNotSwallowed keeps a
-// failure to reach the runtime store distinguishable from "nothing to
-// clear" — the arrow repository's own Add must fail rather than silently
-// proceed on an answer it could not get.
 func TestForgetPreinstalled_ExistsCheckFails_IsWrappedNotSwallowed(t *testing.T) {
 	existsErr := errors.New("runtime store unavailable")
 	ax := &appMocks.AsynxRuntime{
@@ -141,8 +141,6 @@ func TestForgetPreinstalled_ExistsCheckFails_IsWrappedNotSwallowed(t *testing.T)
 	require.ErrorIs(t, err, existsErr)
 }
 
-// TestForgetPreinstalled_ForgetCallFails_IsWrappedNotSwallowed: same
-// reasoning, for the write half rather than the read half.
 func TestForgetPreinstalled_ForgetCallFails_IsWrappedNotSwallowed(t *testing.T) {
 	forgetErr := errors.New("runtime store unavailable")
 	ax := &appMocks.AsynxRuntime{

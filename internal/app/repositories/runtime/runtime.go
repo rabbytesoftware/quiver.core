@@ -176,9 +176,10 @@ type runtimeRepository struct {
 	hasDependents         HasDependentsFn
 	listArrows            ListArrowsFn
 	listRuntimeAggregates ListRuntimeAggregatesFn
-	closeSurface          func(ns domain.Namespace)
 	netbridge             netbridge.Netbridge
 	drains                shutdown.Group
+	reactions             runtimeinternal.CatalogHooks
+	recovery              runtimeinternal.Recovery
 }
 
 func New(
@@ -201,7 +202,6 @@ func New(
 	planned := plannedAssembler{assembler.New(assembler.GetArrowFn(getArrow), assembler.GetArrowFn(getDepArrow), axRuntime, v, nb, surfaces, os), getArrow, os}
 	repo := &runtimeRepository{
 		Hooks:                 runtimeinternal.NewHooks(axRuntime),
-		drains:                shutdown.NewGroup(),
 		axRuntime:             axRuntime,
 		wizard:                w,
 		netbridge:             nb,
@@ -209,13 +209,10 @@ func New(
 		listArrows:            listArrows,
 		listRuntimeAggregates: listRuntimeAggregates,
 		reconcileBadge:        ReconcileVersionBadge(getArrow, axRuntime),
+		drains:                shutdown.NewGroup(),
 	}
 	repo.Launch = launch.New(axRuntime, planned, repo.GetRuntime)
-	if surfaces != nil {
-		repo.closeSurface = surfaces.Cleanup
-	}
-
-	hooks := runtimeinternal.CatalogHooks{
+	repo.reactions = withSurface(runtimeinternal.CatalogHooks{
 		MarkInstalled:         markInstalled,
 		MarkUninstalled:       markUninstalled,
 		MarkLastUsed:          markLastUsed,
@@ -223,15 +220,17 @@ func New(
 		RefreshManifest:       refreshManifest,
 		Reassemble:            repo.Reassemble,
 		Drains:                repo.drains,
-	}
-
-	if err := runtimeinternal.RegisterReactions(
-		axRuntime, withSurface(hooks, surfaces), w,
-	); err != nil {
+	}, surfaces)
+	repo.recovery = runtimeinternal.NewRecovery(axRuntime, w, repo.reactions)
+	if err := repo.react(); err != nil {
 		return nil, fmt.Errorf("runtime: register reactions: %w", err)
 	}
 
 	return repo, nil
+}
+
+func (s *runtimeRepository) react() error {
+	return runtimeinternal.RegisterReactions(s.axRuntime, s.reactions, s.wizard)
 }
 
 // withSurface lets the drain probe and release the surfaces executions open.
@@ -291,11 +290,7 @@ func (s *runtimeRepository) RuntimeExists(
 }
 
 func (s *runtimeRepository) Start(ctx context.Context) {
-	var opts []runtimeinternal.RecoveryOption
-	if s.closeSurface != nil {
-		opts = append(opts, runtimeinternal.WithCloseSurface(s.closeSurface))
-	}
-	runtimeinternal.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, s.axRuntime, s.wizard, opts...)
+	s.recovery.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates)
 }
 
 func (s *runtimeRepository) Shutdown(ctx context.Context) error {
