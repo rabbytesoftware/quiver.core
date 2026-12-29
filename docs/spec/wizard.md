@@ -60,7 +60,7 @@ The wizard exposes no cancel verb. Cancellation is delivered through one of two 
 | `ctx` passed to `Start(ctx, req)` | When the caller cancels its context, `Start` derives a `runCtx` from it; cancellation propagates through every step handler (timeouts, `proc.Wait`, HTTP download, signal dispatch) |
 | `Shutdown(ctx)` | Cancels the wizard-level `shutdownCtx`; via `context.AfterFunc` this also cancels every active `runCtx`, abandoning all in-flight executions |
 
-To stop a running `_execute`, the app layer cancels the per-execution context (or invokes `Shutdown` for a wholesale teardown). The actual graceful-stop semantics — sending `SIGTERM`/`SIGKILL` in a sequence — live in the arrow's `_stop` lifecycle steps, which the app layer dispatches as a separate `Start` call with its own `RunRequest` containing `SignalStep`s targeting the previously recorded PID.
+To stop a running `_execute`, the app layer cancels the per-execution context (or invokes `Shutdown` for a wholesale teardown). The actual graceful-stop semantics — sending `SIGTERM`/`SIGKILL` in a sequence — live in the arrow's `_stop` lifecycle steps, which the app layer dispatches as a separate `Start` call with its own `RunRequest`, whose `SignalStep`s signal the program of the run it stops.
 
 ---
 
@@ -88,6 +88,8 @@ The first argument is the dependency-step executor function. Passing `nil` makes
 
 | Field | Meaning |
 |-------|---------|
+| `ID` | The id of the execution, under which a `_stop` finds it while it runs |
+| `Stops` | For a `_stop`: the id of the execution it stops |
 | `Namespace` | Arrow namespace (used as the `NSKey` in step requests) |
 | `Method` | Lifecycle method name (carried through but not interpreted) |
 | `Variables` | Fully resolved environment variables; passed verbatim to handlers |
@@ -120,7 +122,7 @@ Nine event kinds, all carried in a single `Event` struct.
 | `step.started` | `StepIndex` | Before each step's handler runs |
 | `step.completed` | `StepIndex` | After a step's handler returns `nil` |
 | `step.failed` | `StepIndex`, `Err` | After a step's handler returns a non-nil error and the context is not yet cancelled |
-| `pid` | `PID`, `StartedAt` | Emitted by the run handler immediately after `runtime.Start` returns a process |
+| `pid` | `PID`, `StartedAt`, `OfStopped` | Emitted by the run handler immediately after `runtime.Start` returns a process. With `OfStopped` it comes from a `_stop`, is never dropped, and names the program of the run it stops, when the request had another one or none |
 | `still_running` | `Outcome` | Never dropped, unlike the other events. A `_stop` ended with `Outcome` and its program goes on. The execution doesn't end here: it follows the program and ends with it |
 | `detached` | none | `Resume` found a living program that it can't follow |
 | `surface` | `Surface` | Emitted by the `run` handler before it starts a process whose step has a `ui` node, with the interface it opens (`title`, `mode`, `path`, and `dir` for static) |
@@ -134,7 +136,7 @@ The app layer subscribes to these via `drainExecution` in `internal/app/reposito
 | `step.started` | `AdvanceStep{ToStatus: running}` |
 | `step.completed` | `AdvanceStep{ToStatus: completed}` |
 | `step.failed` | `AdvanceStep{ToStatus: failed, Error: …}` |
-| `pid` | `RecordPID{PID: …, StartedAt: …}` |
+| `pid` | `RecordPID{PID: …, StartedAt: …, OfStopped: …}` |
 | `still_running` | `EndExecution{Outcome: …, StillRuns: true}`: the stop is the last return, the run it was stopping goes on |
 | `detached` | `RecordDetached` |
 | `surface` | `SetSurface{Namespace, ExecutionID, Surface}`, then a readiness probe records `ready` (see [surface.md](surface.md)) |
@@ -346,12 +348,22 @@ sequenceDiagram
   WizExec-->>App: Execution drains, outcome=Cancelled
   App->>App: send EndExecution{Cancelled}
   App->>App: assemble _stop steps (SignalSteps + cleanup)
-  App->>WizStop: Start(ctx, RunRequest{Method:"_stop", PID: lastPID, Steps:[...]})
+  App->>WizStop: Start(ctx, RunRequest{Method:"_stop", Stops: runID, PID: lastPID, Steps:[...]})
   WizStop->>Proc: SignalStep → SIGTERM/SIGKILL/SIGINT
   WizStop-->>App: Execution drains, outcome=Success
 ```
 
-`SignalStep` does not consult any registry — it signals the program the wizard took with `req.PID` and `req.StartedAt`, which the app layer carries forward from the previous `_execute`'s `RecordPID` event. This is what makes the wizard truly stateless across executions.
+`SignalStep` signals the program the wizard took before the steps of the stop began.
+
+### Which program a stop takes
+
+A saved pid can be missing, because a stop came before it was recorded, or be the one of an earlier step. So a `_stop` first asks the run itself (`internal/supervision`, by `req.Stops`):
+
+1. The run is halted: it starts no further step. This is for good, also when the stop fails, since the row then follows the one program that goes on.
+2. The stop waits until the program of the step that runs is known, or the run has ended. A step without a program, such as a download, ends first. Then nothing is left to signal.
+3. A program the row doesn't have yet is reported with `pid` and `OfStopped`, so a failed stop, or a Core that ends during it, still leaves the row with its program.
+
+A run this Core didn't start isn't known here. Its program is the one of `req.PID` and `req.StartedAt`. A stop that `Shutdown` cancels while it waits emits `still_running`.
 
 ### Waiting for the program
 
@@ -361,7 +373,7 @@ A stop that fails or is cancelled while the program goes on emits `still_running
 
 ### Process registry — none
 
-There is no `processKeys` or `executions` map. The runtime sub-engine signals through the OS, after checking the start time. The "process registry" of the original PR #114 spec was removed by PR #155.
+`internal/supervision` knows the runs that go on, by id and only for a stop to find them. There is no registry of processes: the runtime sub-engine signals through the OS, after checking the start time.
 
 ---
 

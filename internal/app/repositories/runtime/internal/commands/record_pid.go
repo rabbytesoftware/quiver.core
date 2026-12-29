@@ -10,6 +10,7 @@ type RecordPID struct {
 	ExecutionID string
 	PID         int
 	StartedAt   string
+	OfStopped   bool
 }
 
 func (c RecordPID) AggregateID() string {
@@ -38,6 +39,7 @@ func (c RecordPID) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.
 		copy := *current.Execution
 		copy.PID = c.PID
 		copy.StartedAt = c.StartedAt
+		copy.Stopping = c.stopped(copy.Stopping)
 		exec = &copy
 	}
 	return domainRuntime.ArrowRuntime{
@@ -47,4 +49,15 @@ func (c RecordPID) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.
 		LastReturn:     current.LastReturn,
 		PendingDepSync: current.PendingDepSync,
 	}
+}
+
+func (c RecordPID) stopped(
+	run *domainRuntime.Execution,
+) *domainRuntime.Execution {
+	if !c.OfStopped || run == nil {
+		return run
+	}
+	found := *run
+	found.PID, found.StartedAt = c.PID, c.StartedAt
+	return &found
 }
