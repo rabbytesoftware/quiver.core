@@ -53,7 +53,7 @@ func TestUnixProcess_Stop_OwnSession_TakesTheGrandchild(t *testing.T) {
 		_ = syscall.Kill(-proc.PID(), syscall.SIGKILL)
 	})
 
-	line := said.next(t)
+	line := said.next(t, proc)
 	grandchild, err := strconv.Atoi(strings.TrimSpace(line))
 	if err != nil {
 		t.Fatalf("grandchild PID %q: %v", line, err)

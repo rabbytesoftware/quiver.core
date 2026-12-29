@@ -446,7 +446,7 @@ func startForkingShellProcess(
 		_ = syscall.Kill(-pid, syscall.SIGKILL)
 	})
 
-	line := said.next(t)
+	line := said.next(t, proc)
 
 	childPID, err := strconv.Atoi(strings.TrimSpace(line))
 	if err != nil {
