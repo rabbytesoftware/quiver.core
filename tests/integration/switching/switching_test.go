@@ -3,6 +3,9 @@
 package switching_test
 
 import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +20,7 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	dto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/output"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/tests/kit"
@@ -266,6 +270,37 @@ func (s *SwitchingSuite) TestSwitch_AnInstalledArrow_KeepsWhatIsThePersons() {
 			env.Close()
 		})
 	}
+}
+
+func (s *SwitchingSuite) TestSwitch_WhatTheLastRunPrintedGoesAlong() {
+	stable, beta := s.released(withUpdate(updating))
+	env := s.NewEnv()
+	tc, client := env.TypedClient(s.T()), env.Client(s.T())
+	s.install(env, tc, stable, nil)
+	s.Require().Equal(http.StatusAccepted, tc.Execute(stable, "execute", nil))
+	kit.WaitForDetail(s.T(), tc, stable, "it was executed", wait, func(d dto.ArrowDetailDTO, _ int) bool {
+		return d.State == string(domain.ArrowStateReady) && d.LastReturn != nil && d.LastReturn.Method == domain.MethodExecute
+	})
+
+	_, status := tc.Switch(stable, "beta", nil)
+
+	s.Require().Equal(http.StatusAccepted, status)
+	s.waitSettled(tc, beta, "v2.0.0-beta.1")
+	resp := client.ReadOutput(beta, "")
+	defer resp.Body.Close()
+	var answer struct {
+		Data output.DTO `json:"data"`
+	}
+	s.Require().NoError(json.NewDecoder(resp.Body).Decode(&answer))
+	s.Equal(output.DTO{Method: "execute", Text: "executed\n", Next: 9}, answer.Data)
+	old := client.ReadOutput(stable, "")
+	defer old.Body.Close()
+	s.Equal(http.StatusNotFound, old.StatusCode)
+	logs, err := paths.LogsAt(env.Home)
+	s.Require().NoError(err)
+	files, err := filepath.Glob(filepath.Join(logs, "output", fmt.Sprintf("%x", sha256.Sum256([]byte(stable)))[:12]+"*"))
+	s.Require().NoError(err)
+	s.Empty(files)
 }
 
 func (s *SwitchingSuite) TestSwitch_ADownloadThatFails_LeavesTheOldVersionWorking() {

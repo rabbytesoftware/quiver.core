@@ -16,4 +16,16 @@ type RunRequest struct {
 	WorkDir   string
 	PID       int
 	StartedAt string
+
+	Secrets    []string
+	OutputPath string
+}
+
+const NewestOutput = -1
+
+type OutputQuery struct {
+	Namespace domain.Namespace
+	Method    string
+	Since     int64
+	Wait      bool
 }

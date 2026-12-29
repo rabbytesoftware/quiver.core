@@ -3,6 +3,7 @@
 package opened_test
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	dto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/output"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/tests/kit"
@@ -124,6 +126,7 @@ func (s *OpenedSuite) SetupTest() {
 func (s *OpenedSuite) start(
 	home string,
 ) {
+	s.T().Setenv(asApp, "1")
 	s.env = s.NewEnvWithHome(home)
 	s.client = s.env.TypedClient(s.T())
 }
@@ -140,7 +143,6 @@ func (s *OpenedSuite) executable() string {
 
 func (s *OpenedSuite) open() app {
 	opened := app{command: exec.Command(s.executable()), ended: make(chan struct{})}
-	opened.command.Env = append(os.Environ(), asApp+"=1")
 	input, err := opened.command.StdinPipe()
 	s.Require().NoError(err)
 	opened.input = input
@@ -267,4 +269,34 @@ func (s *OpenedSuite) TestOpened_CanBeUninstalled() {
 
 	s.env.WaitForState(s.T(), s.stable, domain.ArrowStateAbsent, wait)
 	s.assertStillOpen(opened)
+}
+
+func (s *OpenedSuite) readOutput() (int, output.DTO) {
+	response := s.env.Client(s.T()).ReadOutput(s.stable, "")
+	defer response.Body.Close()
+	var answer struct {
+		Data output.DTO `json:"data"`
+	}
+	s.Require().NoError(json.NewDecoder(response.Body).Decode(&answer))
+	return response.StatusCode, answer.Data
+}
+
+func (s *OpenedSuite) TestOpened_HasNoOutputOfItsOwn() {
+	opened := s.open()
+	s.assertShown(s.stable, opened)
+	status, _ := s.readOutput()
+	s.Equal(http.StatusNotFound, status, "nothing was run by Core")
+	s.Require().NoError(opened.input.Close())
+	s.env.WaitForState(s.T(), s.stable, domain.ArrowStateReady, wait)
+
+	s.Require().Equal(http.StatusAccepted, s.client.Execute(s.stable, "execute", nil))
+	kit.WaitForDetail(s.T(), s.client, s.stable, "a run of Core that is over", wait, func(detail dto.ArrowDetailDTO, _ int) bool {
+		return detail.State == string(domain.ArrowStateReady) && detail.LastReturn != nil && len(detail.LastReturn.Steps) == 1
+	})
+	s.assertShown(s.stable, s.open())
+
+	status, printed := s.readOutput()
+	s.Equal(http.StatusOK, status)
+	s.Equal("open", printed.Text, "what the last run of Core printed")
+	s.False(printed.Running)
 }

@@ -33,6 +33,9 @@ func (c BeginBeside) Validate(
 	if !isRunning || current.Execution.ID == "" || current.Execution.Beside != nil {
 		return fmt.Errorf("begin beside: %w", asynxModels.ErrValidation)
 	}
+	if c.Method == current.Execution.Method {
+		return fmt.Errorf("begin beside: %w", asynxModels.ErrValidation)
+	}
 	if !slices.Contains(c.AvailableIn, domain.ArrowStateRunning) || slices.ContainsFunc(c.Steps, HasSurface) {
 		return fmt.Errorf("begin beside: %w", asynxModels.ErrValidation)
 	}

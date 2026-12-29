@@ -40,8 +40,10 @@ func TestUnixProcess_RunsInItsOwnSession(t *testing.T) {
 }
 
 func TestUnixProcess_Stop_OwnSession_TakesTheGrandchild(t *testing.T) {
-	config := models.NewConfig([]string{"sleep 300 & echo $!; wait"})
+	said := newWordPipe(t)
+	config := models.NewConfig([]string{"sleep 300 & echo $! > " + said.path + "; wait"})
 	config.ShellWrap = true
+	config.OutputPath = newOutput(t)
 	config.StopTimeout = 5 * time.Second
 	proc, err := newProcess(context.Background(), config)
 	if err != nil {
@@ -49,15 +51,9 @@ func TestUnixProcess_Stop_OwnSession_TakesTheGrandchild(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_ = syscall.Kill(-proc.PID(), syscall.SIGKILL)
-		_ = proc.Close()
 	})
 
-	var line string
-	select {
-	case line = <-proc.StreamOutput():
-	case <-time.After(5 * time.Second):
-		t.Fatal("shell never reported its background child's PID")
-	}
+	line := said.next(t)
 	grandchild, err := strconv.Atoi(strings.TrimSpace(line))
 	if err != nil {
 		t.Fatalf("grandchild PID %q: %v", line, err)

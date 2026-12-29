@@ -111,7 +111,7 @@ Lifecycle methods are constants in the `domain` package: `MethodInstall`, `Metho
 | `BeginInstall` | `runtime.begun.<ns>` | yes | `current == nil` OR `Execution == nil` AND state is `absent`/`removed` |
 | `BeginUninstall` | `runtime.begun.<ns>` | yes | state is `ready`, `Execution == nil` |
 | `BeginExecution` | `runtime.begun.<ns>` | yes | `Execution == nil`; state matches `AvailableIn` (default `ready` when empty). For a custom method an app opened without Quiver counts as `ready` |
-| `BeginBeside` | `runtime.begun_beside.<ns>` | yes | state is `running` with an `Execution` that has no run beside it; `AvailableIn` contains `running`; no step has an interface |
+| `BeginBeside` | `runtime.begun_beside.<ns>` | yes | state is `running` with an `Execution` that has no run beside it and is of another method; `AvailableIn` contains `running`; no step has an interface |
 | `BeginStop` | `runtime.begun.<ns>` | yes | state is `running` or `detached`; not already stopping |
 | `BeginUpdate` | `runtime.begun.<ns>` | yes | state is `outdated` or `ready` |
 | `EndExecution` | `runtime.ended.<ns>` | yes | `Execution != nil` |
@@ -136,7 +136,7 @@ Starts a custom or built-in `_execute`-style method from `ready` (or another whi
 
 ### `BeginBeside` (`runtime.begun_beside`)
 
-Starts a method beside the running arrow. The state and the arrow's own run stay, and the new run is kept in `Execution.Beside`. `AdvanceStep`, `RecordPID` and `EndExecution` find it by its execution id. The own run takes over the variables it lacks, so a port that only this method uses keeps its number when the arrow ends. Its end empties `Execution.Beside` and is the last return. There is one at a time.
+Starts a method beside the running arrow. The state and the arrow's own run stay, and the new run is kept in `Execution.Beside`. `AdvanceStep`, `RecordPID` and `EndExecution` find it by its execution id. The own run takes over the variables it lacks, so a port that only this method uses keeps its number when the arrow ends. Its end empties `Execution.Beside` and is the last return. There is one at a time, and the method the arrow runs doesn't run beside itself.
 
 ### `BeginStop` (`runtime.begun`)
 

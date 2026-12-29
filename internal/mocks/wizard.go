@@ -24,6 +24,9 @@ type Wizard struct {
 	ShutdownFn   func(ctx context.Context) error
 	PathStatusFn func(ctx context.Context) (wizard.PathStatus, error)
 	SetupPathFn  func(ctx context.Context) (wizard.PathStatus, error)
+	ReadOutputFn func(ctx context.Context, query wizard.OutputQuery) (domainRuntime.Output, error)
+	MoveOutputFn func(ctx context.Context, from, to domain.Namespace)
+	DropOutputFn func(ctx context.Context, ns domain.Namespace)
 	BlockStart   chan struct{}
 	PlacedIn     []string
 
@@ -104,6 +107,35 @@ func (m *Wizard) LookForApps(
 ) {
 	if m.LookForAppsFn != nil {
 		m.LookForAppsFn(ctx)
+	}
+}
+
+func (m *Wizard) ReadOutput(
+	ctx context.Context,
+	query wizard.OutputQuery,
+) (domainRuntime.Output, error) {
+	if m.ReadOutputFn != nil {
+		return m.ReadOutputFn(ctx, query)
+	}
+	return domainRuntime.Output{}, nil
+}
+
+func (m *Wizard) MoveOutput(
+	ctx context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+) {
+	if m.MoveOutputFn != nil {
+		m.MoveOutputFn(ctx, from, to)
+	}
+}
+
+func (m *Wizard) DropOutput(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	if m.DropOutputFn != nil {
+		m.DropOutputFn(ctx, ns)
 	}
 }
 

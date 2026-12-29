@@ -13,7 +13,7 @@ The internal layers under `internal/engine/wizard/internal/runtime/`:
 | Layer | Path | Role |
 |-------|------|------|
 | Facade | `runtime.go` | Public `Runtime` interface — `Start`, `Take` |
-| Process | `internal/process/` | Per-process lifecycle: pipes, output capture, Stop/Kill/Interrupt, Wait. `process.go` is the only way in, also to `Program` |
+| Process | `internal/process/` | Per-process lifecycle: Stop/Kill/Interrupt, Wait, and in `internal/hold` the file a program prints into. `process.go` is the only way in, also to `Program` |
 | Program | `internal/process/internal/program/` | A program known by its pid and start time: signal it, wait for it, follow it. Is handed the signalling by `process.go` |
 | Start | `internal/process/internal/program/internal/start/` | Reads start times and compares them |
 | Group | `internal/process/internal/program/internal/group/` | The members of a program's process group, and whether any of them runs |
@@ -53,7 +53,7 @@ There is no `Get` builder, no `GetByKey`, no `Shutdown`. The Wizard owns its own
 | `Timeout` | `time.Duration` | `0` (none) | Reserved; not enforced inside Runtime — the Wizard wraps `ctx` with `context.WithTimeout` before calling `Start`. |
 | `KillTimeout` | `time.Duration` | `30s` | Bound on `Kill`'s wait for `<-Done()`. |
 | `StopTimeout` | `time.Duration` | `30s` | Bound on `Stop` and `Interrupt`'s wait. |
-| `BufferSize` | `int` | `200` (out) / `100` (err) | Channel sizes for `StreamOutput`/`StreamError`. |
+| `OutputPath` | `string` | empty | The file the program prints into, normal and error output alike. Empty throws it away. |
 | `ShellWrap` | `bool` | `false` | When true, command is wrapped in the platform shell — see [Shell Wrapping](#shell-wrapping). |
 
 `Validate()` returns `ErrEmptyCommand` for an empty argv and `ErrInvalidTimeout` for any negative duration.
@@ -75,10 +75,7 @@ Returned by `Runtime.Start` already in the `running` state — the constructor (
 | `Kill(ctx)` | `error` | SIGKILL (Unix) / `Process.Kill` (Windows). |
 | `Interrupt(ctx)` | `error` | SIGINT (Unix) / falls back to `Kill` (Windows). |
 | `Wait(ctx)` | `error` | Blocks on `Done()` or `ctx.Err()`. |
-| `Close()` | `error` | Closes the output handler's channels (idempotent). |
 | `ExitCode()` | `int` | `-1` until the wait goroutine sets it from `cmd.ProcessState`. |
-| `Output()` / `Error()` | `string` | Accumulated stdout / stderr. |
-| `StreamOutput()` / `StreamError()` | `<-chan string` | Per-line streaming channels. |
 
 ### Status Values
 
@@ -100,16 +97,16 @@ Returned by `Runtime.Start` already in the `running` state — the constructor (
 stateDiagram-v2
     [*] --> prepared: newBaseProcess
     prepared --> running: cmd.Start succeeds
-    prepared --> [*]: pipe or Start error
+    prepared --> [*]: Start error
     running --> stopping: Stop / Interrupt
     running --> killing: Kill
     running --> finished: process exits naturally
     stopping --> finished: SIGTERM honored / timeout
     killing --> finished: SIGKILL honored / timeout
-    finished --> [*]: Close
+    finished --> [*]
 ```
 
-The wait goroutine launched by `startCommon` is the single source of the `finished` transition. It calls `cmd.Wait()`, joins the stdout/stderr scanner goroutines, then under lock sets `exitCode` from `cmd.ProcessState.ExitCode()`, sets status to `finished`, closes the output handler, and closes the `done` channel.
+The wait goroutine launched by `startCommon` is the single source of the `finished` transition. It waits until nobody holds the output any more, calls `cmd.Wait()`, then under lock sets `exitCode` from `cmd.ProcessState.ExitCode()`, sets status to `finished`, and closes the `done` channel. The shell of a step is only reaped then, so its pid can't be given to a stranger while a signal may still go to its group.
 
 ### Stop / Kill / Interrupt — Internal Pattern
 
@@ -201,6 +198,8 @@ On Unix a look lists the members of the process group with their start times. Th
 
 `Runtime.OpenedFrom(ctx, executables)` answers which of these files a program runs from, with the pid and start time `Take` needs. It is how the wizard finds an app that was opened without Quiver ([wizard.md](wizard.md#an-app-opened-without-quiver)).
 
+What such a program prints isn't Quiver's to read. `Resume` takes up the output of the run before only for a run that has steps, so an open app never makes old output look live.
+
 A program that Quiver starts leads a process group of its own. One that something else started may be a member of a group it doesn't lead, such as that of a script or a desktop session. Then only the pid is signalled and looked at, never the group (`group.AddressOf`).
 
 ### Unix mapping (`unix.go`)
@@ -232,19 +231,34 @@ Whether a pid is in use, without saying by whom. `Take` asks it only for a pid s
 
 ---
 
-## Output Capture
+## What a Program Prints
 
-`outputHandler` (in `base_process.go`) owns:
+A program prints into a file, both kinds of output alike, and Core holds no end of it. With a pipe of Core's, a program that prints would be ended by its next line once Core is gone, and couldn't be taken back after a restart.
 
-- A `bytes.Buffer` for accumulated stdout, another for stderr.
-- A bounded `chan string` for live stdout lines, another for stderr.
-- A close gate (`closed` + `closeMu`) so concurrent writes after `close()` are dropped silently.
+**The file** is the wizard's (`wizard/internal/output`), in `<logs dir>/output`. Every run of a method has one of its own, `<12 hex of the namespace>.<12 hex of the method>.<offset>.log`, the hash as in the socket names of [surface.md](surface.md), and all steps of the run print into it. The file of the run before is removed then. On Windows that is refused while a program that was left behind still has it open; the two don't meet, and the file goes with the next run or with the arrow. Forgetting the runtime removes all files of the arrow. A switch to another version moves them to the new name before that, and goes on with it when it is done again; what can't be noted or renamed then (a full disk, or on Windows a file that somebody has open) is lost with the old name; of an arrow that isn't installed they are removed, like its last run.
 
-Buffer sizes default to 200 (out) / 100 (err); `Config.BufferSize`, when positive, overrides to `BufferSize` and `BufferSize / 2` respectively. When a channel is full, the line is dropped and a `slog.Warn` is logged — backpressure is never applied to the OS process.
+Beside it lies a note, `<namespace>.<method>.json`: which file is the newest run's, the offset it begins at, and the values that are secret in it. The offset goes on from run to run and over a cut, so an offset a client has means one place or none. The secrets are the run's own, so they are known as long as its text is, whatever the row says by then: a stop or a crash of Core changes nothing. If the manifest can't be read when a run begins, the values of all its variables are taken for secrets.
 
-The two scanner goroutines use `bufio.Scanner` with a 10 MiB max-token buffer, sufficient for long log lines without unbounded growth.
+A method that runs beside its arrow has an output of its own, with the secrets of both runs.
 
-`Close()` closes the channels exactly once. The wait goroutine also calls `close()` on the handler when the process exits, so external `Close()` calls are usually redundant but always safe.
+Files are 0600 in a folder of 0700: what a program prints is kept as it is, and `events.db` holds the same values.
+
+**A step lasts as long as anybody holds its output** (`process/internal/hold`). So `server &` keeps the step open until the server ends, and `server >/dev/null 2>&1 &` doesn't. On Windows a program that is left behind holds it in either case, as it would a pipe: it inherits what its shell had, wherever it prints itself. How that is known:
+
+| System | How |
+|---|---|
+| Linux, macOS | The file is locked with `flock` before the program gets it. Such a lock belongs to the opening, and everybody who inherited it shares it. Core closes its own and waits for the lock on a second opening. When the lock can't be had, it is printed all the same and the step ends with its shell |
+| Windows | Core asks every 250 ms to open the file without allowing others to write, which Windows refuses while somebody has it open for writing |
+
+Who only reads the file holds nothing.
+
+**The limit** (`limit`, 8 MB). While a run is on, also one that was taken back after a restart, the wizard looks every second (`lookEvery`) and cuts a file above the limit in place down to its last 1 MB (`tail`), from the start of a line on, and never from within a secret on. A program that prints a lot within a second is over the limit for that long. What is kept counts, not the size of the file. On Linux and macOS the program appends, so the file is emptied and the tail put back at its end; a line that is printed in the very moment of the cut may be lost or come before older ones. On Windows the old part of the file is freed where it is (a sparse file, `FSCTL_SET_ZERO_DATA`), and the note says how much (`freed`): a program can't be given append access there, since those of Git and MSYS fail with it, so each one writes on at its own position. The size the file shows only grows then; what it takes on disk doesn't, except on a file system without sparse files. The reader begins where the kept part does. The note is written before the file is cut and never put back: should Core be killed in between, or the cut fail, the old text is still there, but the note doesn't turn an offset back and no zeros are read. Only a cut that is broken off between the emptying and the putting back, on Linux and macOS, loses the tail and gives its offsets out again. Nobody looks while Core is down, or at a program Core couldn't take back (`detached`).
+
+**Reading** (`wizard.ReadOutput`) opens the file anew each time, from an offset on, and holds nothing in between. A caller may let it wait: it then looks four times a second, until there is something new, the run ended or the caller left. The secrets of the run are taken out here, also where a part begins or ends within one. The contract is in [http-api.md](http-api.md).
+
+**Without the file the program runs all the same.** When it can't be made or opened (no rights, a full disk), what is printed is thrown away, Core's log says so, and the step ends with its shell. A probe (`preinstalled`) has no file at all.
+
+On Linux a script that writes to `/dev/stderr` or `/dev/stdout` by path opens the file anew and empties it. `>&2` doesn't.
 
 ---
 
@@ -382,7 +396,7 @@ The app layer's SIGTERM/SIGINT handler — which routes to `runtimeRepository.Sh
 
 | Aspect | Reality |
 |--------|---------|
-| **Role** | Wizard submodule — process spawn, output capture, signal delivery. |
+| **Role** | Wizard submodule — process spawn, signal delivery. |
 | **Domain awareness** | None. |
 | **In-memory tracking** | None. No process table; the caller owns every handle. |
 | **Process identity** | Random UUID v4 (`ID()`); outside the handle the OS pid with the start time. |
@@ -392,4 +406,4 @@ The app layer's SIGTERM/SIGINT handler — which routes to `runtimeRepository.Sh
 | **Signal API** | Per-handle `Stop`/`Kill`/`Interrupt`; `Program.Signal` for a program known by pid and start time. |
 | **Graceful shutdown** | Not built into Runtime. Step handlers receive context cancellation; orderly stop is achieved via an explicit Stop step in the arrow's `_stop` method. |
 | **Shell wrapping** | `Config.ShellWrap` flag → `sh -c` (Unix) or `cmd.exe /C` (Windows) chosen by build tag. |
-| **Output** | Buffered + per-line streaming channels with drop-on-full back-off. |
+| **Output** | A file for each method, which the program holds itself. |

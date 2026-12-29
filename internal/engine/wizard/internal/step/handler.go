@@ -14,7 +14,9 @@ type Request struct {
 	Vars    map[string]string
 	OSArch  domain.OS
 	Program runtime.Program
-	Emit    func(models.Event)
+
+	OutputPath string
+	Emit       func(models.Event)
 }
 
 type Handler[S any] interface {

@@ -8,6 +8,7 @@ import (
 )
 
 type RuntimeService struct {
+	ReadOutputFn    func(ctx context.Context, ns domain.Namespace, method string, since int64, wait bool) (domainRuntime.Output, error)
 	DownloadChanges []domainRuntime.DownloadChange
 	DownloadErr     error
 
@@ -120,4 +121,17 @@ func (m *RuntimeService) Settling(ns domain.Namespace) bool {
 
 func (m *RuntimeService) Drain(_ context.Context) error {
 	return m.DrainErr
+}
+
+func (m *RuntimeService) ReadOutput(
+	ctx context.Context,
+	ns domain.Namespace,
+	method string,
+	since int64,
+	wait bool,
+) (domainRuntime.Output, error) {
+	if m.ReadOutputFn != nil {
+		return m.ReadOutputFn(ctx, ns, method, since, wait)
+	}
+	return domainRuntime.Output{}, nil
 }

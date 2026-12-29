@@ -1256,7 +1256,7 @@ in its list returns an error to the caller.
 In `ready` a method is the arrow's own run: the state is `running` until it ends. In `running` it
 runs beside the arrow:
 
-- One at a time. A second one is refused.
+- One at a time. A second one is refused, and so is the method the arrow runs already.
 - It gets the variables of the arrow's own run, with the same ports. A port that only it
   uses is asked for, and the arrow keeps that number.
 - A `signal` step reaches the program of the arrow and doesn't wait for its end.

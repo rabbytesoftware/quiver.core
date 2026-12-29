@@ -12,11 +12,13 @@ import (
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
+	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/appwatch"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/output"
 	wizrt "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf"
 	wizstep "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step"
@@ -29,6 +31,8 @@ import (
 	stepsignal "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/signal"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/supervision"
 )
+
+const NewestOutput = models.NewestOutput
 
 // maxProbeDuration bounds every Probe call regardless of what its steps'
 // manifest declares, or fails to declare. A probe runs synchronously on
@@ -43,13 +47,14 @@ const maxProbeDuration = 30 * time.Second
 
 // Re-exports from internal/models — public API of the wizard package.
 type (
-	Event      = models.Event
-	EventKind  = models.EventKind
-	Execution  = models.Execution
-	RunRequest = models.RunRequest
-	PathStatus = shelf.PathStatus
-	Library    = appwatch.Library
-	Program    = wizrt.Identity
+	Event       = models.Event
+	EventKind   = models.EventKind
+	Execution   = models.Execution
+	RunRequest  = models.RunRequest
+	OutputQuery = models.OutputQuery
+	PathStatus  = shelf.PathStatus
+	Library     = appwatch.Library
+	Program     = wizrt.Identity
 )
 
 const (
@@ -69,6 +74,7 @@ var (
 	ErrUnknownStepType = models.ErrUnknownStepType
 	ErrShuttingDown    = models.ErrShuttingDown
 	ErrVacuousProbe    = models.ErrVacuousProbe
+	ErrNoOutput        = models.ErrNoOutput
 
 	// ErrChecksumMismatch is what a failed fetch step's event carries when the
 	// downloaded content did not match the checksum its manifest declares.
@@ -127,6 +133,19 @@ type Wizard interface {
 		ctx context.Context,
 	) error
 
+	ReadOutput(
+		ctx context.Context,
+		query OutputQuery,
+	) (domainRuntime.Output, error)
+	MoveOutput(
+		ctx context.Context,
+		from domain.Namespace,
+		to domain.Namespace,
+	)
+	DropOutput(
+		ctx context.Context,
+		ns domain.Namespace,
+	)
 	PlaceEntries(
 		ctx context.Context,
 		arrow *domain.Arrow,
@@ -150,6 +169,7 @@ type wizard struct {
 	supervision  supervision.Supervision
 	shelf        shelf.Shelf
 	exposer      stepexpose.Handler
+	output       output.Output
 	fetcher      stepdownload.Handler
 	downloads    fns.Line
 	shutdownCtx  context.Context
@@ -163,6 +183,7 @@ type wizard struct {
 
 type options struct {
 	shelf []shelf.Option
+	logs  func() (string, error)
 }
 
 type Option func(*options)
@@ -172,7 +193,10 @@ type Option func(*options)
 func WithSandboxHome(
 	home string,
 ) Option {
-	return func(o *options) { o.shelf = append(o.shelf, shelf.WithSandboxHome(home)) }
+	return func(o *options) {
+		o.shelf = append(o.shelf, shelf.WithSandboxHome(home))
+		o.logs = func() (string, error) { return paths.LogsAt(home) }
+	}
 }
 
 // depExec is the app-layer function that resolves DependenciesSteps;
@@ -187,7 +211,7 @@ func New(
 		return nil, err
 	}
 
-	cfg := options{}
+	cfg := options{logs: paths.Logs}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
@@ -201,6 +225,7 @@ func New(
 		AppWatch:    appwatch.New(sh.OwnApp, rt.OpenedFrom),
 		shelf:       sh,
 		exposer:     stepexpose.NewHandler(sh),
+		output:      output.New(cfg.logs),
 		fetcher:     stepdownload.NewHandler(downloads),
 		downloads:   downloads,
 		shutdownCtx: shutdownCtx,
@@ -236,6 +261,7 @@ func (w *wizard) Start(
 	if oneShot {
 		w.wg.Add(1)
 	}
+	req.OutputPath = w.output.Begin(context.WithoutCancel(ctx), req, exec.Done())
 	go func() {
 		if oneShot {
 			defer w.wg.Done()
@@ -432,7 +458,33 @@ func (w *wizard) Resume(
 	ctx context.Context,
 	req RunRequest,
 ) Execution {
-	return w.supervision.Resume(ctx, req, opensSurface)
+	exec := w.supervision.Resume(ctx, req, opensSurface)
+	if len(req.Steps) > 0 {
+		w.output.TakeUp(context.WithoutCancel(ctx), req, exec.Done())
+	}
+	return exec
+}
+
+func (w *wizard) ReadOutput(
+	ctx context.Context,
+	query OutputQuery,
+) (domainRuntime.Output, error) {
+	return w.output.Read(ctx, query)
+}
+
+func (w *wizard) MoveOutput(
+	ctx context.Context,
+	from domain.Namespace,
+	to domain.Namespace,
+) {
+	w.output.Move(ctx, from, to)
+}
+
+func (w *wizard) DropOutput(
+	ctx context.Context,
+	ns domain.Namespace,
+) {
+	w.output.Drop(ctx, ns)
 }
 
 func (w *wizard) EndProgram(
@@ -549,6 +601,8 @@ func stepRequest(
 		Vars:    req.Variables,
 		OSArch:  currentOSArch(),
 		Emit:    emit,
+
+		OutputPath: req.OutputPath,
 	}
 }
 

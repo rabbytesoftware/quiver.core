@@ -54,7 +54,7 @@ switched this way, and nothing is uninstalled. The order is in `lifecycle/intern
 | 1 | Admit it, resolve the selector and read its manifest. Nothing is written | Nothing changed |
 | 2 | `vault.MoveWorkDir` renames the folder | The old row says installed, its folder has the new name. Switch again |
 | 3 | `Arrow.Save` writes the new row: the old one with the new selector, its kind, and the release it goes to as `Available` | Both rows, the old one installed. Switch again |
-| 4 | `Runtime.TakeOver` marks the new row ready with the last run, and places its commands and shortcuts for the new folder | Both rows read installed. Switch again |
+| 4 | `Runtime.TakeOver` moves what the old one's methods printed, marks the new row ready with the last run, and places its commands and shortcuts for the new folder | Both rows read installed. Switch again |
 | 5 | The old runtime is forgotten, which frees its ports, and the old row removed | The old version, installed and working under the new name |
 | 6 | The update (§8.2, `Updater.UpdateTo`): stage the manifest, sync the dependencies, run the steps, settle | As for any update that is cut off |
 
@@ -83,7 +83,8 @@ was only started from the folder doesn't stop the rename. The rename is the firs
 these leave everything as it was.
 
 **What goes along.** The folder with everything in it, when the arrow was installed and last used,
-whether the user asked for it, and its last run. So the values a person set go along by the rule of
+whether the user asked for it, its last run, and what its methods printed
+([runtime.md](../../runtime.md#what-a-program-prints)). So the values a person set go along by the rule of
 every update, and what the request brings wins. Port numbers don't: ports are held by the full
 name, so the old ones are freed and the new row asks for the defaults of its manifest.
 

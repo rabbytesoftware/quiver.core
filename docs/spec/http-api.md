@@ -102,6 +102,7 @@ Clients read `code`. It never changes once released. `error` is for people and m
 | `ErrUnauthorized` | 401 | `unauthorized` | `"unauthorized"` |
 | `ErrFolderInUse` | 422 | `folder_in_use` | `"the folder of this arrow can't be moved; close every program that uses it and try again"` |
 | `ErrNoSurface` | 503 | `no_surface` | `"arrow has no open surface"` |
+| `ErrOutputNotFound` | 404 | `output_not_found` | `"method has no output"` |
 | `ErrExecutionSuperseded` | 500 | `execution_superseded` | `"internal error"` |
 | `ErrStateUnreadable` | 500 | `state_unreadable` | `"the state of this arrow can't be read; remove the arrow and add it again"`; `detail.namespaces` names it |
 | anything else | 500 | `internal` | `"internal error"` |
@@ -334,13 +335,14 @@ Validates a raw collection manifest. Same response convention as the arrow manif
 
 ### 6.3 Runtime
 
-The Runtime resource invokes lifecycle methods on installed arrows and streams execution progress over WebSocket. There is exactly one REST endpoint plus two WS endpoints; lifecycle methods are **always asynchronous** at the HTTP layer.
+The Runtime resource invokes lifecycle methods on installed arrows and streams execution progress over WebSocket. There is one endpoint that invokes, one that reads what was printed, and two for events; lifecycle methods are **always asynchronous** at the HTTP layer.
 
 | Method | Path | Summary | Async? |
 |---|---|---|---|
 | POST | `/runtime/{ns}/{method}` | Trigger a lifecycle method on an arrow | Async (202; 200 for an idempotent no-op) |
 | GET | `/runtime` | WebSocket — runtime events for all arrows | n/a |
 | GET | `/runtime/{ns}` | WebSocket — runtime events for one arrow | n/a |
+| GET | `/runtime/{ns}/output` | What a method printed; with an upgrade, followed live | Sync (or WS) |
 
 #### POST /runtime/{ns}/{method} — Execute
 
@@ -364,6 +366,27 @@ Core downloads one file at a time, and the others wait in a line. `PATCH` takes 
 #### GET /runtime, GET /runtime/{ns} — WebSocket subscriptions
 
 Pure WebSocket endpoints — `dispatch` is not used because there is no REST equivalent. The handler upgrades unconditionally and pushes `ArrowRuntimeDTO` for matching events. The namespace path acts as a **glob filter** — `*` and `?` patterns are honoured by the broadcaster's filter system (see `internal/api/ws/filter.go`). The DTO carries `namespace`, `state`, `active_run`, and `last_return`. A plain (non-upgraded) `GET` answers the same DTO as a snapshot, and adds `settling: true` for a row whose update has not committed yet ([manifests/v0/versioning.md §8](manifests/v0/versioning.md)). `settling` is a REST-only field: WebSocket events never carry it, so an idle decision (such as the CLI stopping a daemon it booted) must use the REST runtime read. See [websocket.md](websocket.md) for connection semantics, ping/pong, and DTO field details.
+
+#### GET /runtime/{ns}/output — What a method printed
+
+`method` names the method as in the POST above (`execute` when it isn't given), `since` the offset to read from.
+
+```json
+{ "method": "execute", "text": "Listening on 8080\n", "next": 18, "reset": false, "running": true }
+```
+
+- `text` is what the newest run of the method printed from `since` on, normal and error output together, at most 256 KB at a time. Without `since` it is the newest 256 KB. While the run goes on or more follows, only whole lines are given; a line that alone fills the 256 KB is the exception.
+- `next` is what to send as `since` to go on. It stays right over a restart of Core, and it isn't a length: the first run of a method begins at 0, a later one where the one before ended.
+- `reset` is true when what `since` meant is gone, because the output was cut to its limit or another run began. The oldest text that is there is given then, and what was read before doesn't belong to it.
+- `running` says whether the run still goes on. It is false for a program Core couldn't take back (`detached`). All of the output was read when it is false and `text` is empty.
+
+An app that was opened without Quiver prints to nobody, so it has no output, although the arrow is `running` and `active_run` has a `pid` (and no steps). The answer is then that of the last run Quiver started, with `running: false`, or `output_not_found` when there was none.
+
+Any other run has its output from the moment on at which `active_run` shows a `pid`. Between the 202 of the POST and that, the output of the run before is still there, or none. An `_install` or `_update` that is repeated after a checksum mismatch is two runs here.
+
+**Secrets.** The values of the variables the manifest declares `sensitive` become `[redacted]`, each line of a longer one by itself, wherever `since` points. A secret that begins before `since` isn't shown from there on. Values of fewer than 4 characters stay, and so does what a program prints in another form (encoded, or broken over two lines), what a dependency exports, and a value this run doesn't know: one that was given to an earlier run and isn't carried on, or to a method that began beside this run later, and is printed from a file of the app's own, for example.
+
+Errors: 400 (`since` is invalid), 404 (`not_found`: no such arrow; `output_not_found`: the method never ran, or its output was removed), 500. With `Upgrade: websocket` it is followed: [websocket.md §3.5](websocket.md#35-output-channel--v0runtimenamespaceoutput).
 
 ### 6.3.1 UI
 
@@ -529,6 +552,7 @@ Returns **200 OK** with `{"platform": "linux/amd64"}`, the operating system and 
 | `DELETE /v0/runtime/{ns}/download` | Sync | 204 |
 | `GET /v0/runtime` | WS only | 101 (Switching Protocols) |
 | `GET /v0/runtime/{ns}` | WS only | 101 |
+| `GET /v0/runtime/{ns}/output` | Sync (or WS) | 200 / 101 |
 | `ANY /v0/ui/{ns}/*path` | Proxy | the arrow's own status; 404 / 502 / 503 as in §6.3.1 |
 | `GET /v0/health` | Sync | 200, or 503 while Core is starting |
 | `GET /v0/system/path` | Sync | 200 |

@@ -15,6 +15,7 @@ import (
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	appMocks "github.com/rabbytesoftware/quiver.core/internal/app/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime"
+	runtimeMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
@@ -178,4 +179,37 @@ func TestForget_ARowThatCannotBeErased_IsAnError(
 	err := newRepoWithAssembler(t, ax, successAssembler()).Forget(t.Context(), testNs())
 
 	require.ErrorIs(t, err, bind.ErrNotBound)
+}
+
+func TestForget_DropsTheOutputOnceTheRowIsGone(
+	t *testing.T,
+) {
+	refused := errors.New("store down")
+	testCases := []struct {
+		name string
+		err  error
+		want []domain.Namespace
+	}{
+		{name: "forgotten", want: []domain.Namespace{testNs()}},
+		{name: "still there", err: refused},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var dropped []domain.Namespace
+			ax := &appMocks.AsynxRuntime{
+				ExistsFn: func(context.Context, string) (bool, error) { return true, nil },
+				ForgetFn: func(context.Context, string) error { return tc.err },
+			}
+			w := &mocks.Wizard{DropOutputFn: func(_ context.Context, ns domain.Namespace) { dropped = append(dropped, ns) }}
+
+			f := catToFuncs(&runtimeMocks.MockArrow{})
+			repo, err := runtime.NewTestable(ax, w, successAssembler(), f.markInstalled, f.markUninstalled, f.markLastUsed, f.hasDependents, f.listArrows, nil)
+			require.NoError(t, err)
+
+			err = repo.Forget(t.Context(), testNs())
+
+			require.ErrorIs(t, err, tc.err)
+			assert.Equal(t, tc.want, dropped)
+		})
+	}
 }

@@ -22,7 +22,7 @@ func newWizard(
 	t *testing.T,
 ) Wizard {
 	t.Helper()
-	w, err := New(nil, testExtractMaxBytes)
+	w, err := New(nil, testExtractMaxBytes, WithSandboxHome(t.TempDir()))
 	require.NoError(t, err)
 	return w
 }

@@ -76,7 +76,7 @@ const testExtractMaxBytes = int64(1 << 20)
 
 func newTestWizard(t *testing.T) Wizard {
 	t.Helper()
-	w, err := New(nil, testExtractMaxBytes)
+	w, err := New(nil, testExtractMaxBytes, WithSandboxHome(t.TempDir()))
 	require.NoError(t, err)
 	return w
 }
@@ -92,7 +92,7 @@ func newTestReq(steps ...domainstep.Step) RunRequest {
 }
 
 func TestNew(t *testing.T) {
-	w, err := New(nil, testExtractMaxBytes)
+	w, err := New(nil, testExtractMaxBytes, WithSandboxHome(t.TempDir()))
 	require.NoError(t, err)
 	require.NotNil(t, w)
 	assert.Implements(t, (*Wizard)(nil), w)
@@ -168,7 +168,7 @@ func TestStart_ExtractAndPortableSteps_Dispatched(t *testing.T) {
 	for _, kind := range kinds {
 		for _, ceiling := range ceilings {
 			t.Run(kind.name+" "+ceiling.name, func(t *testing.T) {
-				w, err := New(nil, ceiling.maxBytes)
+				w, err := New(nil, ceiling.maxBytes, WithSandboxHome(t.TempDir()))
 				require.NoError(t, err)
 				dir := t.TempDir()
 				require.NoError(t, os.WriteFile(filepath.Join(dir, kind.file), kind.data, 0o600))
@@ -263,7 +263,7 @@ func TestStart_CtxCancelledBetweenSteps_StopsEarly(t *testing.T) {
 		executed++
 		cancel()
 		return nil
-	}, testExtractMaxBytes)
+	}, testExtractMaxBytes, WithSandboxHome(t.TempDir()))
 	require.NoError(t, err)
 
 	s1 := domainstep.NewDependenciesStep("a")
@@ -286,7 +286,7 @@ func TestStart_RunStep_EmitsPIDEvent(t *testing.T) {
 }
 
 func TestWizard_Shutdown_Empty(t *testing.T) {
-	w, err := New(nil, testExtractMaxBytes)
+	w, err := New(nil, testExtractMaxBytes, WithSandboxHome(t.TempDir()))
 	require.NoError(t, err)
 
 	err = w.Shutdown(context.Background())
@@ -294,7 +294,7 @@ func TestWizard_Shutdown_Empty(t *testing.T) {
 }
 
 func TestWizard_Shutdown_CancelledContext(t *testing.T) {
-	w, err := New(nil, testExtractMaxBytes)
+	w, err := New(nil, testExtractMaxBytes, WithSandboxHome(t.TempDir()))
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -303,7 +303,7 @@ func TestWizard_Shutdown_CancelledContext(t *testing.T) {
 }
 
 func TestWizard_Shutdown_CancelsActiveExecution(t *testing.T) {
-	w, err := New(nil, testExtractMaxBytes)
+	w, err := New(nil, testExtractMaxBytes, WithSandboxHome(t.TempDir()))
 	require.NoError(t, err)
 
 	long := domainstep.NewRunStep("sleep", "sleep 10", false, "30s", true)
@@ -321,7 +321,7 @@ func TestWizard_Shutdown_CancelsActiveExecution(t *testing.T) {
 }
 
 func TestWizard_Shutdown_DoesNotCancelExecuteMethodExecution(t *testing.T) {
-	w, err := New(nil, testExtractMaxBytes)
+	w, err := New(nil, testExtractMaxBytes, WithSandboxHome(t.TempDir()))
 	require.NoError(t, err)
 
 	long := domainstep.NewRunStep("sleep", "sleep 2", false, "30s", true)
@@ -353,7 +353,7 @@ func TestWizard_Shutdown_DoesNotCancelExecuteMethodExecution(t *testing.T) {
 }
 
 func TestWizard_Shutdown_CancelsAnExecutionThatHoldsASurface(t *testing.T) {
-	w, err := New(nil, testExtractMaxBytes)
+	w, err := New(nil, testExtractMaxBytes, WithSandboxHome(t.TempDir()))
 	require.NoError(t, err)
 
 	long := domainstep.NewRunStep("sleep", "sleep 30", false, "60s", true).
@@ -377,7 +377,7 @@ func TestWizard_Shutdown_CancelsAnExecutionThatHoldsASurface(t *testing.T) {
 }
 
 func TestWizard_Shutdown_DoesNotCancelCustomMethodExecution(t *testing.T) {
-	w, err := New(nil, testExtractMaxBytes)
+	w, err := New(nil, testExtractMaxBytes, WithSandboxHome(t.TempDir()))
 	require.NoError(t, err)
 
 	long := domainstep.NewRunStep("sleep", "sleep 2", false, "30s", true)
@@ -405,7 +405,7 @@ func TestWizard_Shutdown_DoesNotCancelCustomMethodExecution(t *testing.T) {
 }
 
 func TestWizard_Shutdown_DoesNotWaitForSurvivingExecution(t *testing.T) {
-	w, err := New(nil, testExtractMaxBytes)
+	w, err := New(nil, testExtractMaxBytes, WithSandboxHome(t.TempDir()))
 	require.NoError(t, err)
 
 	long := domainstep.NewRunStep("sleep", "sleep 2", false, "30s", true)
@@ -416,7 +416,12 @@ func TestWizard_Shutdown_DoesNotWaitForSurvivingExecution(t *testing.T) {
 		Steps:     []domainstep.Step{long},
 		WorkDir:   os.TempDir(),
 	}
-	exec := w.Start(context.Background(), req)
+	ctx, end := context.WithCancel(context.Background())
+	exec := w.Start(ctx, req)
+	t.Cleanup(func() {
+		end()
+		<-exec.Done()
+	})
 
 	for ev := range exec.Events() {
 		if ev.Kind == EventKindPID {
@@ -429,9 +434,9 @@ func TestWizard_Shutdown_DoesNotWaitForSurvivingExecution(t *testing.T) {
 	// DeadlineExceeded. Before splitting w.wg to exclude survivors, Shutdown
 	// blocked on every active execution regardless of method, so this would
 	// have timed out here.
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	soon, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	require.NoError(t, w.Shutdown(ctx))
+	require.NoError(t, w.Shutdown(soon))
 }
 
 func TestStart_CtxCancelledDuringLastStep_ReturnsCancelled(t *testing.T) {
@@ -440,7 +445,7 @@ func TestStart_CtxCancelledDuringLastStep_ReturnsCancelled(t *testing.T) {
 	w, err := New(func(_ context.Context, _ wizstep.Request, _ domainstep.DependenciesStep) error {
 		cancel() // step succeeds but context is cancelled mid-execution
 		return nil
-	}, testExtractMaxBytes)
+	}, testExtractMaxBytes, WithSandboxHome(t.TempDir()))
 	require.NoError(t, err)
 
 	rec := runSync(ctx, w, newTestReq(domainstep.NewDependenciesStep("last")))
@@ -452,7 +457,7 @@ func TestNew_WithDepExecutor_InvokedOnDependenciesStep(t *testing.T) {
 	w, err := New(func(_ context.Context, _ wizstep.Request, _ domainstep.DependenciesStep) error {
 		called = true
 		return nil
-	}, testExtractMaxBytes)
+	}, testExtractMaxBytes, WithSandboxHome(t.TempDir()))
 	require.NoError(t, err)
 
 	dep := domainstep.NewDependenciesStep("test")
@@ -467,7 +472,7 @@ func TestNew_WithDepExecutor_InvokedOnDependenciesStep(t *testing.T) {
 }
 
 func TestWizard_New_CreatesNonNilWizard(t *testing.T) {
-	w, err := New(nil, testExtractMaxBytes)
+	w, err := New(nil, testExtractMaxBytes, WithSandboxHome(t.TempDir()))
 	require.NoError(t, err)
 	require.NotNil(t, w)
 }
