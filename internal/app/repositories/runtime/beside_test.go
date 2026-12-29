@@ -16,6 +16,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
+	"github.com/rabbytesoftware/quiver.core/tests/liveness"
 )
 
 const reload = "reload"
@@ -64,7 +65,7 @@ func TestBeside_ItEnds_TheArrowRunsOn(
 	assert.Equal(t, domainRuntime.StepStatusCompleted, ended.LastReturn.Steps[0].Status)
 	assert.Nil(t, ended.Execution.Beside)
 	assert.Equal(t, run.PID, ended.Execution.PID)
-	assert.True(t, isAlive(run.PID))
+	assert.True(t, liveness.IsAlive(t, run.PID))
 }
 
 func TestBeside_ASecondOne_IsRefused(
@@ -87,8 +88,8 @@ func TestBeside_AStop_EndsBoth(
 
 	assert.Equal(t, domain.MethodStop, stopped.LastReturn.Method)
 	assert.Equal(t, domain.ArrowStateReady, stopped.State)
-	assert.False(t, isAlive(run.PID))
-	assert.False(t, isAlive(beside.PID))
+	assert.False(t, liveness.IsAlive(t, run.PID))
+	assert.False(t, liveness.IsAlive(t, beside.PID))
 }
 
 func TestBeside_TheArrowEnds_EndsItToo(
@@ -104,7 +105,7 @@ func TestBeside_TheArrowEnds_EndsItToo(
 		}
 	}
 
-	assert.False(t, isAlive(beside.PID))
+	assert.False(t, liveness.IsAlive(t, beside.PID))
 }
 
 func TestBeside_ItsSignal_ReachesTheArrowsProgram(
@@ -129,7 +130,7 @@ func TestBeside_ItsSignal_ReachesTheArrowsProgram(
 	assert.Equal(t, "asked\n", string(said))
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, ended.LastReturn.Outcome)
 	assert.Equal(t, domain.ArrowStateRunning, ended.State)
-	assert.True(t, isAlive(run.PID))
+	assert.True(t, liveness.IsAlive(t, run.PID))
 }
 
 func TestBeside_CoreShutsDown_EndsItAndLeavesTheArrow(
@@ -141,8 +142,8 @@ func TestBeside_CoreShutsDown_EndsItAndLeavesTheArrow(
 
 	require.NoError(t, core.Shutdown(context.Background()))
 
-	assert.False(t, isAlive(beside.PID))
-	assert.True(t, isAlive(run.PID))
+	assert.False(t, liveness.IsAlive(t, beside.PID))
+	assert.True(t, liveness.IsAlive(t, run.PID))
 	next := startProgramCore(t, home, nil)
 	saved, err := next.GetRuntime(context.Background(), testNs())
 	require.NoError(t, err)
@@ -163,9 +164,9 @@ func TestBeside_CoreWasKilled_TheNextOneEndsItAndTakesTheArrowBack(
 
 	core.Start(ctx)
 
-	assert.False(t, isAlive(beside.PID))
-	assert.True(t, isAlive(run.PID))
-	assert.True(t, isAlive(own.PID))
+	assert.False(t, liveness.IsAlive(t, beside.PID))
+	assert.True(t, liveness.IsAlive(t, run.PID))
+	assert.True(t, liveness.IsAlive(t, own.PID))
 	saved, err := core.GetRuntime(ctx, testNs())
 	require.NoError(t, err)
 	assert.Equal(t, domain.ArrowStateRunning, saved.State)
@@ -179,7 +180,7 @@ func TestBeside_CoreWasKilled_TheNextOneEndsItAndTakesTheArrowBack(
 			break
 		}
 	}
-	assert.False(t, isAlive(again.PID), "a run beside an arrow that was taken back ends with it")
+	assert.False(t, liveness.IsAlive(t, again.PID), "a run beside an arrow that was taken back ends with it")
 }
 
 func TestListenEnded_ARunBesideTheArrowEndsFirst_HearsTheStop(

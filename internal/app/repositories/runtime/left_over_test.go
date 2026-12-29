@@ -13,6 +13,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
+	"github.com/rabbytesoftware/quiver.core/tests/liveness"
 )
 
 func startLeftOver(
@@ -48,7 +49,7 @@ func TestLeftOver_StopOfADetachedArrow_EndsItsProgram(
 
 	assert.Equal(t, domain.ArrowStateReady, stopped.State)
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, stopped.LastReturn.Outcome)
-	assert.False(t, isAlive(run.PID))
+	assert.False(t, liveness.IsAlive(t, run.PID))
 }
 
 func TestLeftOver_StopWithoutAStartTime_FailsAndStaysDetached(
@@ -73,7 +74,7 @@ func TestLeftOver_StopWithoutAStartTime_FailsAndStaysDetached(
 	left := <-detached
 	assert.Equal(t, domain.ArrowStateDetached, left.State)
 	assert.Equal(t, run.PID, left.Execution.PID)
-	assert.True(t, isAlive(run.PID))
+	assert.True(t, liveness.IsAlive(t, run.PID))
 }
 
 func TestLeftOver_CoreWasKilledDuringALifecycle_EndsTheProgramFirst(
@@ -95,7 +96,7 @@ func TestLeftOver_CoreWasKilledDuringALifecycle_EndsTheProgramFirst(
 
 			core.Start(context.Background())
 
-			assert.False(t, isAlive(run.PID))
+			assert.False(t, liveness.IsAlive(t, run.PID))
 			recovered, err := core.GetRuntime(context.Background(), testNs())
 			require.NoError(t, err)
 			assert.Equal(t, domain.ArrowStateAbsent, recovered.State)
@@ -117,7 +118,7 @@ func TestLeftOver_ALifecycleWithAStrangersPID_SignalsNothing(
 
 			core.Start(context.Background())
 
-			assert.True(t, isAlive(run.PID))
+			assert.True(t, liveness.IsAlive(t, run.PID))
 			state, err := core.GetState(context.Background(), testNs())
 			require.NoError(t, err)
 			assert.Equal(t, domain.ArrowStateAbsent, state)

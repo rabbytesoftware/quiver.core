@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -21,6 +20,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/cli/client"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/tests/kit"
+	"github.com/rabbytesoftware/quiver.core/tests/liveness"
 )
 
 const killedNS = "github.com/quiver-test/self-update-fixture@v1"
@@ -158,20 +158,11 @@ func TestKilledCore_ItsArrowRunsOnAndCanBeStopped(
 	require.NotNil(t, stopped.LastReturn)
 	assert.Equal(t, domain.MethodStop, stopped.LastReturn.Method)
 	assert.Equal(t, "success", stopped.LastReturn.Outcome)
-	status, _ := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
-	assert.Empty(t, strings.Trim(string(status), "Zs+<N \n"))
+	assert.False(t, liveness.IsAlive(t, pid))
 
 	_, err = core.Shutdown(ctx)
 	require.NoError(t, err)
 	require.NoError(t, core.daemon.Wait())
-}
-
-func isAlive(
-	pid int,
-) bool {
-	status, _ := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
-	said := strings.TrimSpace(string(status))
-	return said != "" && !strings.HasPrefix(said, "Z")
 }
 
 func TestKilledCore_DuringAnInstall_TheNextOneEndsItsProgram(
@@ -189,10 +180,10 @@ func TestKilledCore_DuringAnInstall_TheNextOneEndsItsProgram(
 	held.WaitBegun(t)
 
 	core.kill(t)
-	require.True(t, isAlive(pid), "the installer outlives a killed Core")
+	require.True(t, liveness.IsAlive(t, pid), "the installer outlives a killed Core")
 	core.boot(t)
 
-	assert.False(t, isAlive(pid))
+	assert.False(t, liveness.IsAlive(t, pid))
 	recovered, err := core.GetRuntime(ctx, killedNS)
 	require.NoError(t, err)
 	assert.Equal(t, string(domain.ArrowStateAbsent), recovered.State)
