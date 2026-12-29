@@ -2,25 +2,42 @@ package resolvers
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"io"
+	"log/slog"
+	pathpkg "path"
 	"time"
 
-	billy "github.com/go-git/go-billy/v5"
-	"github.com/go-git/go-billy/v5/memfs"
 	gogit "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/cache"
+	"github.com/go-git/go-git/v5/plumbing/filemode"
+	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/plumbing/transport"
-	"github.com/go-git/go-git/v5/storage"
-	"github.com/go-git/go-git/v5/storage/memory"
+	"github.com/go-git/go-git/v5/storage/filesystem"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
-type gitFetcher struct{}
+const (
+	repositoryLimit = 256 << 20
+	unpackedLimit   = 128 << 20
+	manifestLimit   = 4 << 20
+	mostLinks       = 40
+	clonedRef       = "refs/heads/manifest"
+)
 
-func NewGit() Fetcher {
-	return &gitFetcher{}
+type gitFetcher struct {
+	folder   string
+	limit    int64
+	unpacked uint64
+}
+
+func NewGit(
+	folder string,
+) Fetcher {
+	return &gitFetcher{folder: folder, limit: repositoryLimit, unpacked: unpackedLimit}
 }
 
 func (g *gitFetcher) CanResolve(
@@ -35,123 +52,125 @@ func (g *gitFetcher) Fetch(
 	filePaths []string,
 	timeout time.Duration,
 ) ([]byte, string, error) {
-	return fetchFile(
-		ctx,
-		namespace.BareNamespace().CloneURL(),
-		filePaths,
-		timeout,
-		namespace.Ref(),
-		cloneRepo,
-	)
-}
-
-// cloneFn matches gogit.CloneContext's signature. fetchFile takes it as a
-// parameter, rather than calling gogit.CloneContext directly, purely so a
-// test can inject a counting or fake clone without a real network clone —
-// production always passes cloneRepo.
-type cloneFn func(
-	ctx context.Context,
-	storer storage.Storer,
-	worktree billy.Filesystem,
-	o *gogit.CloneOptions,
-) (*gogit.Repository, error)
-
-// cloneRepo is cloneFn's real implementation.
-func cloneRepo(
-	ctx context.Context,
-	storer storage.Storer,
-	worktree billy.Filesystem,
-	o *gogit.CloneOptions,
-) (*gogit.Repository, error) {
-	return gogit.CloneContext(ctx, storer, worktree, o)
-}
-
-// fetchFile clones cloneURL exactly once, then checks every candidate in
-// filePaths against that same clone, in order, returning the first one that
-// opens. Trying every candidate against one already-cloned worktree, rather
-// than cloning once per candidate, is the whole point: a git clone is the
-// expensive part of manifest resolution, and a ref carrying none of the
-// candidates (an old tag cut before the manifest convention existed, say)
-// must not pay for a clone once per candidate name just to find that out.
-func fetchFile(
-	ctx context.Context,
-	cloneURL string,
-	filePaths []string,
-	timeout time.Duration,
-	ref string,
-	clone cloneFn,
-) ([]byte, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	fs := memfs.New()
-	storer := memory.NewStorage()
-
-	opts := &gogit.CloneOptions{
-		URL:   cloneURL,
-		Depth: 1,
-	}
-
-	if ref != "" {
-		opts.ReferenceName = plumbing.NewTagReferenceName(ref)
-		opts.SingleBranch = true
-	}
-
-	repo, err := clone(ctx, storer, fs, opts)
-	if err != nil && ref != "" {
-		// retry as branch ref
-		fs = memfs.New()
-		storer = memory.NewStorage()
-		opts.ReferenceName = plumbing.NewBranchReferenceName(ref)
-		repo, err = clone(ctx, storer, fs, opts)
-	}
+	url := namespace.BareNamespace().CloneURL()
+	content, path, err := g.fetchFile(ctx, url, namespace.Ref(), filePaths)
 	if err != nil {
-		return nil, "", wrapFetchErr(err, cloneURL)
+		return nil, "", wrapFetchErr(err, url)
 	}
-
-	wt, err := repo.Worktree()
-	if err != nil {
-		return nil, "", fmt.Errorf("%w: worktree: %v", ErrFetchFailed, err)
-	}
-
-	return openFirstMatch(wt.Filesystem, filePaths)
+	return content, path, nil
 }
 
-// openFirstMatch tries each candidate in filePaths, in order, against fs,
-// returning the first one that opens. The not-found error names every
-// candidate tried, since no single one of them "not found" tells the whole
-// story of what was attempted.
-func openFirstMatch(
-	fs billy.Filesystem,
+func (g *gitFetcher) fetchFile(
+	ctx context.Context,
+	url string,
+	ref string,
 	filePaths []string,
 ) ([]byte, string, error) {
-	for _, filePath := range filePaths {
-		f, err := fs.Open(filePath)
-		if err != nil {
-			continue
-		}
-
-		data, readErr := io.ReadAll(f)
-		closeErr := f.Close()
-		if readErr != nil {
-			return nil, "", fmt.Errorf("%w: read %s: %v", ErrFetchFailed, filePath, readErr)
-		}
-		if closeErr != nil {
-			return nil, "", fmt.Errorf("%w: close %s: %v", ErrFetchFailed, filePath, closeErr)
-		}
-		return data, filePath, nil
+	folder, err := newCloneFolder(g.folder, g.limit, ctx.Err)
+	if err != nil {
+		return nil, "", err
 	}
+	defer removeClone(ctx, folder)
 
+	objects := filesystem.NewStorage(folder, cache.NewObjectLRUDefault())
+	tree, err := cloneTree(ctx, &cloneStorage{Storage: objects, folder: folder, limit: g.unpacked}, url, ref)
+	if err != nil {
+		return nil, "", err
+	}
+	for _, filePath := range filePaths {
+		content, err := readFile(tree, filePath)
+		if !isNoFile(err) {
+			return content, filePath, err
+		}
+	}
 	return nil, "", fmt.Errorf("%w: none of %v found", ErrNotFound, filePaths)
+}
+
+func removeClone(
+	ctx context.Context,
+	folder *cloneFolder,
+) {
+	if err := folder.remove(); err != nil {
+		slog.WarnContext(ctx, "resolver: remove a clone", "err", err)
+	}
+}
+
+func cloneTree(
+	ctx context.Context,
+	storage *cloneStorage,
+	url string,
+	ref string,
+) (*object.Tree, error) {
+	repo, err := gogit.Init(storage, nil)
+	if err != nil {
+		return nil, err
+	}
+	remote, err := repo.CreateRemoteAnonymous(&config.RemoteConfig{Name: "anonymous", URLs: []string{url}})
+	if err != nil {
+		return nil, err
+	}
+	if ref == "" {
+		ref = "HEAD"
+	}
+	wanted := []config.RefSpec{config.RefSpec(ref + ":" + clonedRef)}
+	if err := remote.FetchContext(ctx, &gogit.FetchOptions{RefSpecs: wanted, Depth: 1, Tags: gogit.NoTags}); err != nil {
+		return nil, err
+	}
+	hash, err := repo.ResolveRevision(clonedRef)
+	if err != nil {
+		return nil, err
+	}
+	commit, err := repo.CommitObject(*hash)
+	if err != nil {
+		return nil, err
+	}
+	return commit.Tree()
+}
+
+func readFile(
+	tree *object.Tree,
+	filePath string,
+) ([]byte, error) {
+	for range mostLinks {
+		size, err := tree.Size(filePath)
+		if err != nil {
+			return nil, err
+		}
+		if size > manifestLimit {
+			return nil, fmt.Errorf("%w: %s: %d bytes", ErrManifestTooLarge, filePath, size)
+		}
+		file, err := tree.File(filePath)
+		if err != nil {
+			return nil, err
+		}
+		content, err := file.Contents()
+		if err != nil || file.Mode != filemode.Symlink {
+			return []byte(content), err
+		}
+		if pathpkg.IsAbs(content) {
+			return nil, fmt.Errorf("%w: a link leads out of the repository", object.ErrFileNotFound)
+		}
+		filePath = pathpkg.Join(pathpkg.Dir(filePath), content)
+	}
+	return nil, fmt.Errorf("%w: links lead in a circle", object.ErrFileNotFound)
+}
+
+func isNoFile(
+	err error,
+) bool {
+	return errors.Is(err, object.ErrEntryNotFound) || errors.Is(err, object.ErrFileNotFound) ||
+		errors.Is(err, plumbing.ErrObjectNotFound)
 }
 
 func wrapFetchErr(
 	err error,
 	cloneURL string,
 ) error {
-	if err == transport.ErrRepositoryNotFound {
-		return fmt.Errorf("%w: repository not found: %s", ErrNotFound, cloneURL)
+	if errors.Is(err, ErrNotFound) || errors.Is(err, transport.ErrRepositoryNotFound) {
+		return fmt.Errorf("%w: %s: %w", ErrNotFound, cloneURL, err)
 	}
-
-	return fmt.Errorf("%w: clone %s: %v", ErrFetchFailed, cloneURL, err)
+	return fmt.Errorf("%w: clone %s: %w", ErrFetchFailed, cloneURL, gitRefusal(err))
 }

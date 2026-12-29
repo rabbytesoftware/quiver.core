@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -36,7 +37,7 @@ func TestProbeIcon_Cases(
 		t.Run(tc.name, func(t *testing.T) {
 			host := &stubHost{tagged: tc.tagged, branch: tc.branch}
 
-			got := ProbeIcon(context.Background(), host.fetch, host, testNS, testRef)
+			got := ProbeIcon(context.Background(), host.fetch, host, testNS, []string{testRef, testBranch})
 
 			assert.Equal(t, tc.want, got)
 		})
@@ -48,9 +49,42 @@ func TestProbeIcon_HostWithoutRawURLsProbesNothing(
 ) {
 	host := &stubHost{tagged: map[string][]byte{"logo.svg": []byte(squareSVG)}, noTemplates: true}
 
-	got := ProbeIcon(context.Background(), host.fetch, host, testNS, testRef)
+	got := ProbeIcon(context.Background(), host.fetch, host, testNS, []string{testRef, testBranch})
 
 	assert.Empty(t, got)
+}
+
+func TestProbeIcon_AsksForAFewAtATimeInTheOrderOfTheTable(
+	t *testing.T,
+) {
+	synctest.Test(t, func(
+		t *testing.T,
+	) {
+		host := &stubHost{}
+		asked := make(chan string, len(iconProbePaths()))
+		answer := make(chan struct{})
+		found := make(chan string, 1)
+		fetch := func(
+			_ context.Context,
+			url string,
+		) ([]byte, error) {
+			asked <- strings.TrimPrefix(url, githubRawPrefix)
+			<-answer
+			return encodePNG(t, 256, 256), nil
+		}
+
+		go func() { found <- ProbeIcon(context.Background(), fetch, host, testNS, []string{testRef}) }()
+		synctest.Wait()
+		first := len(asked)
+		close(answer)
+
+		assert.Equal(t, githubRawPrefix+iconProbePaths()[0], <-found)
+		assert.Equal(t, iconProbeWorkers, first)
+		assert.LessOrEqual(t, len(asked), 2*iconProbeWorkers)
+		for range first {
+			assert.Contains(t, iconProbePaths()[:first], <-asked)
+		}
+	})
 }
 
 func TestIconProbePaths_AreUniqueAndCoverTheTable(
@@ -121,7 +155,7 @@ func TestProbeIcon_RefEqualToADefaultBranchIsProbedOnce(
 		return nil, errMissing
 	}
 
-	got := ProbeIcon(context.Background(), fetch, host, testNS, testBranch)
+	got := ProbeIcon(context.Background(), fetch, host, testNS, []string{testBranch, testBranch})
 
 	assert.Empty(t, got)
 	assert.Equal(t, int64(len(iconProbePaths())), fetched.Load())

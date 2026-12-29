@@ -20,6 +20,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine"
+	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
 // testAddArrowCmd is a minimal Command[domain.Arrow] used to drive newAsynx's
@@ -267,6 +268,7 @@ func newContainer(t *testing.T) *Container {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = adapters.Close() })
 
+	engines.Manifold = &mocks.HostlessManifold{Manifold: engines.Manifold}
 	c, err := New(engines, adapters, WithHomeDir(home))
 	require.NoError(t, err)
 	release(t, c)

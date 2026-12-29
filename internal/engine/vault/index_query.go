@@ -39,7 +39,7 @@ func searchSQL(
 
 	sql += `SELECT a.namespace, a.ref, a.name, a.description, a.license, a.url,
 		       a.icon, a.banner, a.stars, a.source, a.branch, a.seen_at,
-		       a.generator, a.confidence
+		       a.generator, a.confidence, a.host_confidence
 		FROM vault_arrows a` + join
 
 	sql += ` WHERE a.row_expire_at > ?`

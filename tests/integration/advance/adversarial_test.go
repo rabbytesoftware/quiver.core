@@ -107,10 +107,6 @@ targets:
 `, recipe, update))
 }
 
-// A newer release published and recorded while an update runs toward an
-// older one must still be offered once that update commits: the commit
-// advances to the older target and must not erase what a check found ahead
-// of it (spec §8.2 step 7: "never ... a missed one"; §7.1).
 func (s *AdvanceSuite) TestAdversarial_NewerReleaseRecordedDuringUpdate_StaysOffered() {
 	manifest := s.stableManifest()
 	f := s.newFixture("stable-tool", "v1.2.0", manifest)
@@ -121,8 +117,7 @@ func (s *AdvanceSuite) TestAdversarial_NewerReleaseRecordedDuringUpdate_StaysOff
 	s.install(env, tc, ns)
 	v130 := s.publish(f, "v1.3.0", manifest)
 
-	s.touchWorkFile(env, ns, holdFile)
-	s.update(tc, ns)
+	held := s.updateHeld(tc, ns)
 	env.WaitForState(s.T(), ns, domain.ArrowStateUpdating, wait)
 
 	v140 := s.publish(f, "v1.4.0", manifest)
@@ -130,7 +125,7 @@ func (s *AdvanceSuite) TestAdversarial_NewerReleaseRecordedDuringUpdate_StaysOff
 	s.Require().NotNil(during)
 	s.Require().Equal(dto.AvailableDTO{Ref: "v1.4.0", Commit: v140}, *during, "the check during the update sees v1.4.0")
 
-	s.touchWorkFile(env, ns, releaseFile)
+	held.LetGo(s.T())
 	s.runtimeSettled(env, ns)
 
 	after := s.detail(tc, ns)

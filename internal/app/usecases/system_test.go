@@ -10,6 +10,7 @@ import (
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
 func TestSystemUsecase_Shutdown_StopsAndReportsProcess(
@@ -36,4 +37,12 @@ func TestSystemUsecase_Shutdown_NoStopFuncIsStateViolation(
 	_, err := uc.Shutdown(context.Background())
 
 	require.ErrorIs(t, err, apperrors.ErrStateViolation)
+}
+
+func TestSystemUsecase_Platform(
+	t *testing.T,
+) {
+	uc := usecases.NewSystemUsecase(nil)
+
+	assert.Equal(t, domain.CurrentOS(), uc.Platform(context.Background()))
 }

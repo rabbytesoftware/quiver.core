@@ -60,14 +60,16 @@ func TestConfigDTOFrom_NilRestartRequiredBecomesEmptyArray(t *testing.T) {
 	assert.Contains(t, string(raw), `"restart_required":[]`)
 }
 
-func TestConfigDTOFrom_MapsEverySection(t *testing.T) {
+func TestConfigDTOFrom_MapsEverySection(
+	t *testing.T,
+) {
 	configured := config.ConfigData{
 		Netbridge: config.Netbridge{Enabled: false, EphemeralPortStart: 1, EphemeralPortEnd: 2},
 		API:       config.API{Host: "unix://"},
 		Logger:    config.Logger{Enabled: false, Level: "debug"},
 		Manifold:  config.Manifold{FetchTimeout: "45s"},
 		Vault:     config.Vault{SweepInterval: "10m", TTL: "48h", IndexTTL: "360h"},
-		Arrows:    config.Arrows{AutoRetry: config.ArrowAutoRetry{Enabled: false, Retries: 7}},
+		Arrows:    config.Arrows{VersionCheckTTL: "7h"},
 		Search: config.Search{
 			PerProviderLimit: 10,
 			FetchConcurrency: 4,
@@ -90,14 +92,13 @@ func TestConfigDTOFrom_MapsEverySection(t *testing.T) {
 	assert.Equal(t, 25, got.Configured.Search.Unmarked.MinStars)
 	assert.Equal(t, "10m", got.Configured.Vault.SweepInterval)
 	assert.Equal(t, "360h", got.Configured.Vault.IndexTTL)
-	assert.Equal(t, 7, got.Configured.Arrows.AutoRetry.Retries)
+	assert.Equal(t, "7h", got.Configured.Arrows.VersionCheckTTL)
 	assert.Equal(t, 10, got.Configured.Search.PerProviderLimit)
 	assert.Equal(t, "20s", got.Configured.Search.ProviderTimeout)
 
-	assert.Equal(t, 7, got.Defaults.Arrows.AutoRetry.Retries)
+	assert.Equal(t, "7h", got.Defaults.Arrows.VersionCheckTTL)
 	assert.Equal(t, 4, got.Running.Search.FetchConcurrency)
 	assert.Equal(t, "360h", got.Running.Vault.IndexTTL)
-	assert.False(t, got.Running.Arrows.AutoRetry.Enabled)
 	assert.False(t, got.Running.Logger.Enabled)
 	assert.Equal(t, "45s", got.Running.Manifold.FetchTimeout)
 	assert.Equal(t, 5, got.Running.Search.Unmarked.ProbeLimit)

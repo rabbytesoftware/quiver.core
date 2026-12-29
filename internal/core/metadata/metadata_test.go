@@ -449,3 +449,11 @@ func TestGetRunPathAt_UsesProvidedHome(t *testing.T) {
 	home := t.TempDir()
 	assert.Equal(t, filepath.Join(home, "run"), GetRunPathAt(home))
 }
+
+func TestGetClonesPathAt_UsesProvidedHome(
+	t *testing.T,
+) {
+	home := t.TempDir()
+
+	assert.Equal(t, filepath.Join(home, "clones"), GetClonesPathAt(home))
+}
