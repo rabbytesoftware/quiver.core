@@ -111,7 +111,7 @@ func TestRun_SettlesAStopByWhatBecameOfItsProgram(
 			exec := models.NewExecution()
 			req := models.RunRequest{PID: tc.pid, Steps: []domainstep.Step{domainstep.SignalStep{}}}
 
-			got := New(tc.runtime, hasSteps).Run(context.Background(), req, exec, func(
+			got := Run(context.Background(), tc.runtime, req, exec, func(
 				_ context.Context,
 				_ models.RunRequest,
 				_ wizrt.Program,
@@ -150,7 +150,7 @@ func TestResume_ReportsWhatBecameOfTheProgram(
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			exec := New(tc.runtime, hasSteps).Resume(context.Background(), models.RunRequest{Steps: tc.steps})
+			exec := Resume(context.Background(), tc.runtime, models.RunRequest{Steps: tc.steps}, hasSteps)
 
 			assert.Equal(t, tc.wantKinds, kindsOf(exec))
 			assert.Equal(t, domainRuntime.ExecutionOutcomeUnknown, exec.Outcome())

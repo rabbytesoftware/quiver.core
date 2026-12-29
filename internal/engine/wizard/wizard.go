@@ -124,7 +124,7 @@ type DispatchFn = func(context.Context, wizstep.Request, domainstep.Step) error
 
 type wizard struct {
 	dispatch     map[domainstep.StepType]DispatchFn
-	supervision  supervision.Supervision
+	runtime      wizrt.Runtime
 	shelf        shelf.Shelf
 	exposer      stepexpose.Handler
 	shutdownCtx  context.Context
@@ -171,7 +171,7 @@ func New(
 	shutdownCtx, cancel := context.WithCancel(context.Background()) // #nosec G118 -- cancel is stored in w.cancel and called in Shutdown
 
 	w := &wizard{
-		supervision: supervision.New(rt, opensSurface),
+		runtime:     rt,
 		shelf:       sh,
 		exposer:     stepexpose.NewHandler(sh),
 		shutdownCtx: shutdownCtx,
@@ -220,7 +220,7 @@ func (w *wizard) Start(
 			defer stop()
 		}
 
-		outcome := w.supervision.Run(runCtx, req, exec, w.runSteps)
+		outcome := supervision.Run(runCtx, w.runtime, req, exec, w.runSteps)
 		exec.Finish(outcome)
 	}()
 	w.mu.Unlock()
@@ -395,7 +395,7 @@ func (w *wizard) Resume(
 	ctx context.Context,
 	req RunRequest,
 ) Execution {
-	return w.supervision.Resume(ctx, req)
+	return supervision.Resume(ctx, w.runtime, req, opensSurface)
 }
 
 func (w *wizard) runSteps(
