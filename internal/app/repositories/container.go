@@ -296,6 +296,15 @@ func (c *Container) shutdownRecommendation(
 	return c.Recommendation.Shutdown(ctx)
 }
 
+func (c *Container) shutdownUsage(
+	ctx context.Context,
+) error {
+	if c.usage == nil {
+		return nil
+	}
+	return c.usage.Shutdown(ctx)
+}
+
 // StartRecommendation launches the home refresh loop. It returns at once and the
 // loop ends when ctx is cancelled. A container without recommendation does
 // nothing.
@@ -357,6 +366,20 @@ func (c *Container) wireLifecycle() error {
 		return fmt.Errorf("repositories: wire lifecycle: %w", err)
 	}
 
+	return nil
+}
+
+func (c *Container) wireUsage() error {
+	c.usage = repoarrow.NewKeepUsage(c.Arrow)
+	if err := c.Runtime.OnRuntimeEnded(c.usage.AfterRun); err != nil {
+		return fmt.Errorf("repositories: wire usage: %w", err)
+	}
+	if err := c.Arrow.OnArrowAdded(c.usage.AfterAdding); err != nil {
+		return fmt.Errorf("repositories: wire usage: %w", err)
+	}
+	if err := c.Arrow.OnArrowUpdated(c.usage.AfterAdvancing); err != nil {
+		return fmt.Errorf("repositories: wire usage: %w", err)
+	}
 	return nil
 }
 
