@@ -75,10 +75,11 @@ type waiter struct {
 	began bool
 }
 
-// terminal checks whether an event carries this run's return.
 func (w *waiter) terminal(evt apidto.ArrowRuntimeDTO) (Result, bool) {
-	if evt.ActiveRun != nil {
-		w.began = w.began || MatchesMethod(evt.ActiveRun.Method, w.method)
+	isActive := evt.ActiveRun != nil && MatchesMethod(evt.ActiveRun.Method, w.method)
+	w.began = w.began || isActive
+	isBeforeOurs := evt.ActiveRun != nil && !w.began
+	if isActive || isBeforeOurs {
 		return Result{}, false
 	}
 	if evt.LastReturn == nil || !MatchesMethod(evt.LastReturn.Method, w.method) {

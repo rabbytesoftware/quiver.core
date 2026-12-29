@@ -11,6 +11,7 @@ import (
 
 type (
 	Process = process.Process
+	Program = process.Program
 	Status  = models.Status
 	Config  = models.Config
 )
@@ -29,13 +30,11 @@ type Runtime interface {
 		config *Config,
 	) (Process, error)
 
-	SignalPID(
+	Take(
 		ctx context.Context,
 		pid int,
-		sig domainstep.SignalKind,
-	) error
-
-	ProcessAlive(pid int) bool
+		startedAt string,
+	) (Program, error)
 }
 
 func NewConfig(
@@ -68,8 +67,6 @@ func (r *runtime) Start(
 	return process.New(ctx, config)
 }
 
-// signal dispatches a SignalKind to a live Process handle.
-// Used internally by tests; production code uses SignalPID with a known PID.
 func (r *runtime) signal(
 	ctx context.Context,
 	proc Process,
@@ -87,16 +84,12 @@ func (r *runtime) signal(
 	}
 }
 
-func (r *runtime) SignalPID(
+func (r *runtime) Take(
 	ctx context.Context,
 	pid int,
-	sig domainstep.SignalKind,
-) error {
-	return process.SignalPID(ctx, pid, sig)
-}
-
-func (r *runtime) ProcessAlive(pid int) bool {
-	return process.IsAlive(pid)
+	startedAt string,
+) (Program, error) {
+	return process.Take(ctx, pid, startedAt)
 }
 
 func isSupportedOS(os string) bool {

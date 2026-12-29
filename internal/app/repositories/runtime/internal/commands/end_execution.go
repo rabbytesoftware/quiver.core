@@ -9,6 +9,7 @@ type EndExecution struct {
 	Namespace   domain.Namespace
 	ExecutionID string
 	Outcome     domainRuntime.ExecutionOutcome
+	StillRuns   bool
 }
 
 func (c EndExecution) AggregateID() string {
@@ -39,14 +40,29 @@ func (c EndExecution) EmitEvent(current *domainRuntime.ArrowRuntime) domainRunti
 	}
 
 	newState := stateAfterEnd(exec.Method, c.Outcome)
+	unstopped := c.unstoppedRun(exec)
+	if unstopped != nil {
+		newState = domain.ArrowStateRunning
+	}
 
 	return domainRuntime.ArrowRuntime{
 		Ref:            c.Namespace,
 		State:          newState,
-		Execution:      nil,
+		Execution:      unstopped,
 		LastReturn:     &ret,
 		PendingDepSync: current.PendingDepSync,
 	}
+}
+
+func (c EndExecution) unstoppedRun(
+	stop *domainRuntime.Execution,
+) *domainRuntime.Execution {
+	if !c.StillRuns || stop.Stopping == nil {
+		return nil
+	}
+	run := *stop.Stopping
+	run.ID = stop.ID
+	return &run
 }
 
 func stateAfterEnd(method string, outcome domainRuntime.ExecutionOutcome) domain.ArrowState {

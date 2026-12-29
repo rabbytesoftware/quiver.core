@@ -13,36 +13,15 @@ import (
 	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
-// RecoveryOption adjusts what RecoverTransients does beyond the runtime store.
-type RecoveryOption func(*recoveryOptions)
-
-type recoveryOptions struct {
-	closeSurface func(ns domain.Namespace)
-}
-
-// WithCloseSurface releases what a surface held (its socket file) for a run
-// recovery finds dead. Nothing else would: the execution that opened it ended
-// with the daemon that ran it.
-func WithCloseSurface(
-	closeSurface func(ns domain.Namespace),
-) RecoveryOption {
-	return func(o *recoveryOptions) {
-		o.closeSurface = closeSurface
-	}
-}
-
 func RecoverTransients(
 	ctx context.Context,
 	listArrows func(ctx context.Context) ([]models.ArrowView, error),
 	listRuntimeAggregates func(ctx context.Context) ([]domain.Namespace, error),
 	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
 	w wizardPkg.Wizard,
-	opts ...RecoveryOption,
+	hooks CatalogHooks,
+	tryAddDrain func(method string) (func(), bool),
 ) {
-	var o recoveryOptions
-	for _, opt := range opts {
-		opt(&o)
-	}
 	for _, ns := range collectRecoveryNamespaces(ctx, listArrows, listRuntimeAggregates) {
 		if preloadErr := axRuntime.Preload(ctx, ns.String()); preloadErr != nil {
 			continue
@@ -53,11 +32,13 @@ func RecoverTransients(
 		}
 		switch rt.State {
 		case domain.ArrowStateRunning:
-			recoverRunning(ctx, ns, rt, axRuntime, w, o.closeSurface)
+			recoverRunning(ctx, rt, hooks, w, axRuntime, tryAddDrain)
+		case domain.ArrowStateStopping:
+			sendRecoverInterrupted(ctx, ns, rt.State, axRuntime)
+			recoverUnstopped(ctx, ns, hooks, w, axRuntime, tryAddDrain)
 		case domain.ArrowStateInstalling,
 			domain.ArrowStateUninstalling,
 			domain.ArrowStateUpdating,
-			domain.ArrowStateStopping,
 			domain.ArrowStateDraining:
 			sendRecoverInterrupted(ctx, ns, rt.State, axRuntime)
 		case domain.ArrowStateAbsent,
@@ -111,50 +92,47 @@ func collectRecoveryNamespaces(
 
 func recoverRunning(
 	ctx context.Context,
-	ns domain.Namespace,
 	rt domainRuntime.ArrowRuntime,
-	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
+	hooks CatalogHooks,
 	w wizardPkg.Wizard,
-	closeSurface func(ns domain.Namespace),
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
+	tryAddDrain func(method string) (func(), bool),
 ) {
-	pid := 0
-	if rt.Execution != nil {
-		pid = rt.Execution.PID
-	}
-
-	if pid > 0 && w.ProcessAlive(pid) {
-		cmd := runtimecmds.RecordDetached{Namespace: ns}
-		if _, err := axRuntime.SendWait(ctx, cmd); err != nil {
-			slog.WarnContext(
-				ctx,
-				"crash recovery: failed to recover live process",
-				"ns", ns,
-				"pid", pid,
-				"event", cmd.EventName(),
-				"err", err,
-			)
-			return
-		}
-
-		slog.InfoContext(
-			ctx,
-			"crash recovery: recovered live process",
-			"ns", ns,
-			"pid", pid,
-			"event", cmd.EventName(),
-		)
-
+	if rt.Execution == nil {
+		sendRecoverInterrupted(ctx, rt.Ref, rt.State, axRuntime)
 		return
 	}
+	outlasting := context.WithoutCancel(ctx)
+	request := requestOf(rt)
+	exec := w.Resume(outlasting, request)
+	superviseInBackground(outlasting, exec, request, rt.Execution.ID, hooks, w, axRuntime, tryAddDrain)
+}
 
-	sendRecoverInterrupted(
-		ctx,
-		ns,
-		domain.ArrowStateRunning,
-		axRuntime,
-	)
-	if closeSurface != nil && rt.Execution != nil && rt.Execution.Surface != nil {
-		closeSurface(ns)
+func recoverUnstopped(
+	ctx context.Context,
+	ns domain.Namespace,
+	hooks CatalogHooks,
+	w wizardPkg.Wizard,
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
+	tryAddDrain func(method string) (func(), bool),
+) {
+	rt, err := axRuntime.Get(ctx, ns.String())
+	if err != nil {
+		slog.WarnContext(ctx, "crash recovery: read an arrow whose stop was cut off", "ns", ns, "err", err)
+		return
+	}
+	if rt.State == domain.ArrowStateRunning {
+		recoverRunning(ctx, rt, hooks, w, axRuntime, tryAddDrain)
+	}
+}
+
+func sendDetached(
+	ctx context.Context,
+	axRuntime asynx.Asynx[domainRuntime.ArrowRuntime],
+	ns string,
+) {
+	if err := sendRetryingConflicts(ctx, axRuntime, runtimecmds.RecordDetached{Namespace: domain.Namespace(ns)}); err != nil {
+		slog.WarnContext(ctx, "runtime: living program not recorded as detached", "ns", ns, "err", err)
 	}
 }
 

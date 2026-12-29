@@ -9,21 +9,6 @@ import (
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
-// RecoverInterrupted resets an arrow stuck in a transient state to a safe stable
-// state after a crash or unexpected shutdown.
-//
-// Recovery mapping:
-//
-//	installing   → absent  (install didn't finish; binaries not guaranteed)
-//	uninstalling → absent  (partial uninstall = treat as not installed)
-//	updating     → absent  (partial update = unsafe; needs reinstall)
-//	running      → ready   (dead-PID path; alive-PID path uses RecordDetached instead)
-//	stopping     → ready   (stop interrupted; process is gone after crash)
-//	draining     → ready   (drain cascade interrupted; deps already cleaned up by their own recovery)
-//
-// ArrowStateDetached is intentionally excluded: arrows already in detached are
-// stable and idempotent (Validate rejects them). Their process survived the crash
-// and is handled separately via RecordDetached on startup.
 type RecoverInterrupted struct {
 	Namespace domain.Namespace
 }
@@ -62,12 +47,29 @@ func (c RecoverInterrupted) Validate(current *domainRuntime.ArrowRuntime) error 
 }
 
 func (c RecoverInterrupted) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
+	if unstopped := stoppingRun(current.Execution); unstopped != nil {
+		return domainRuntime.ArrowRuntime{
+			Ref:        c.Namespace,
+			State:      domain.ArrowStateRunning,
+			Execution:  unstopped,
+			LastReturn: current.LastReturn,
+		}
+	}
 	return domainRuntime.ArrowRuntime{
 		Ref:        c.Namespace,
 		State:      stableStateFor(current.State),
 		Execution:  nil,
 		LastReturn: current.LastReturn,
 	}
+}
+
+func stoppingRun(
+	stop *domainRuntime.Execution,
+) *domainRuntime.Execution {
+	if stop == nil || stop.Stopping == nil || stop.Stopping.PID == 0 {
+		return nil
+	}
+	return stop.Stopping
 }
 
 func stableStateFor(s domain.ArrowState) domain.ArrowState {

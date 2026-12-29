@@ -2,14 +2,18 @@ package process
 
 import (
 	"context"
+	"fmt"
 
-	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/process/internal/program"
 )
+
+type Program = program.Program
 
 type Process interface {
 	ID() string
 	PID() int
+	StartedAt() string
 	Status() models.Status
 	Done() <-chan struct{}
 
@@ -34,16 +38,13 @@ func New(
 	return newProcess(ctx, config)
 }
 
-func SignalPID(
+func Take(
 	ctx context.Context,
 	pid int,
-	sig domainstep.SignalKind,
-) error {
-	return signalPID(ctx, pid, sig)
-}
-
-// IsAlive reports whether a process with the given PID is currently running.
-// Returns false on Windows (safe default: treat as dead, trigger recovery).
-func IsAlive(pid int) bool {
-	return isAlive(pid)
+	startedAt string,
+) (Program, error) {
+	if startedAt == "" && isAlive(pid) {
+		return nil, fmt.Errorf("take program %d: %w", pid, models.ErrStartUnknown)
+	}
+	return program.Take(ctx, pid, startedAt, signalPID)
 }

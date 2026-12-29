@@ -18,7 +18,7 @@ func newTestSetup(t *testing.T) (*handler, runtime.Runtime) {
 	t.Helper()
 	rt, err := runtime.New()
 	require.NoError(t, err)
-	return NewHandler(rt).(*handler), rt
+	return NewHandler().(*handler), rt
 }
 
 func testNSKey() string {
@@ -34,6 +34,17 @@ func startProcess(t *testing.T, rt runtime.Runtime, command string) runtime.Proc
 	return proc
 }
 
+func takeProgram(
+	t *testing.T,
+	rt runtime.Runtime,
+	proc runtime.Process,
+) runtime.Program {
+	t.Helper()
+	program, err := rt.Take(context.Background(), proc.PID(), proc.StartedAt())
+	require.NoError(t, err)
+	return program
+}
+
 func TestHandler_Execute_Success(t *testing.T) {
 	h, rt := newTestSetup(t)
 
@@ -41,7 +52,7 @@ func TestHandler_Execute_Success(t *testing.T) {
 	defer proc.Kill(context.Background())
 
 	sig := domainstep.NewSignalStep("stop", domainstep.SignalKindGraceful, "5s", true)
-	err := h.Execute(context.Background(), wizstep.Request{NSKey: testNSKey(), PID: proc.PID()}, sig)
+	err := h.Execute(context.Background(), wizstep.Request{NSKey: testNSKey(), Program: takeProgram(t, rt, proc)}, sig)
 
 	assert.NoError(t, err)
 }
@@ -62,7 +73,7 @@ func TestHandler_Execute_InvalidSignal(t *testing.T) {
 	defer proc.Kill(context.Background())
 
 	sig := domainstep.NewSignalStep("bad", domainstep.SignalKind("invalid"), "5s", true)
-	err := h.Execute(context.Background(), wizstep.Request{NSKey: testNSKey(), PID: proc.PID()}, sig)
+	err := h.Execute(context.Background(), wizstep.Request{NSKey: testNSKey(), Program: takeProgram(t, rt, proc)}, sig)
 
 	assert.ErrorIs(t, err, ErrInvalidSignal)
 }
@@ -74,7 +85,7 @@ func TestHandler_Execute_InvalidTimeout_ReturnsError(t *testing.T) {
 	defer proc.Kill(context.Background())
 
 	sig := domainstep.NewSignalStep("stop", domainstep.SignalKindGraceful, "not-a-duration", true)
-	err := h.Execute(context.Background(), wizstep.Request{NSKey: testNSKey(), PID: proc.PID()}, sig)
+	err := h.Execute(context.Background(), wizstep.Request{NSKey: testNSKey(), Program: takeProgram(t, rt, proc)}, sig)
 
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid timeout")

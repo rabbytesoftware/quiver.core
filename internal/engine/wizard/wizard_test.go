@@ -57,7 +57,7 @@ func collectEvents(
 			rec.Surfaces = append(rec.Surfaces, e.Surface)
 		case EventKindSurfaceClosed:
 			rec.SurfacesClosed++
-		case EventKindEnded:
+		case EventKindEnded, EventKindStillRunning, EventKindDetached:
 		}
 	}
 	rec.Outcome = exec.Outcome()
@@ -464,16 +464,6 @@ func TestNew_WithDepExecutor_InvokedOnDependenciesStep(t *testing.T) {
 
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, rec.Outcome)
 	assert.True(t, called)
-}
-
-func TestWizard_ProcessAlive_ZeroPID(t *testing.T) {
-	w, err := New(nil, testExtractMaxBytes)
-	require.NoError(t, err)
-
-	// PID 0 is never a valid process; ProcessAlive should return false.
-	if w.ProcessAlive(0) {
-		t.Error("ProcessAlive(0) should return false")
-	}
 }
 
 func TestWizard_New_CreatesNonNilWizard(t *testing.T) {

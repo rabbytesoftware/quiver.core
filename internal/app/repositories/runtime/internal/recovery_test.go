@@ -2,6 +2,7 @@ package runtimeinternal_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 
 	"github.com/char2cs/asynx"
@@ -15,6 +16,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 	"github.com/rabbytesoftware/quiver.core/internal/mocks"
 )
 
@@ -46,6 +48,34 @@ func newTestAsynxRuntime(t *testing.T) asynx.Asynx[domainRuntime.ArrowRuntime] {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ax.Shutdown(context.Background()) })
 	return ax
+}
+
+func recoverAll(
+	listArrows func(ctx context.Context) ([]models.ArrowView, error),
+	listRuntimeAggregates func(ctx context.Context) ([]domain.Namespace, error),
+	ax asynx.Asynx[domainRuntime.ArrowRuntime],
+	w *mocks.Wizard,
+	hooks runtimeinternal.CatalogHooks,
+) {
+	var drains sync.WaitGroup
+	runtimeinternal.RecoverTransients(
+		context.Background(), listArrows, listRuntimeAggregates, ax, w, hooks,
+		func(string) (func(), bool) {
+			drains.Add(1)
+			return drains.Done, true
+		},
+	)
+	drains.Wait()
+}
+
+func resumesDetached(
+	context.Context,
+	wizardPkg.RunRequest,
+) wizardPkg.Execution {
+	exec := newFakeExecution(domainRuntime.ExecutionOutcomeUnknown)
+	exec.events <- wizardPkg.Event{Kind: wizardPkg.EventKindDetached}
+	close(exec.events)
+	return exec
 }
 
 func testNs() domain.Namespace {
@@ -110,7 +140,7 @@ func TestRecoverTransients_ListError_ReturnsEarly(t *testing.T) {
 	w := &mocks.Wizard{}
 
 	// Should not panic; list error returns early
-	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
+	recoverAll(cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w, runtimeinternal.CatalogHooks{})
 }
 
 func TestRecoverTransients_NoItems_Noop(t *testing.T) {
@@ -118,7 +148,7 @@ func TestRecoverTransients_NoItems_Noop(t *testing.T) {
 	axRuntime := newTestAsynxRuntime(t)
 	w := &mocks.Wizard{}
 
-	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
+	recoverAll(cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w, runtimeinternal.CatalogHooks{})
 	// Nothing should crash
 }
 
@@ -138,7 +168,7 @@ func TestRecoverTransients_StableState_Nothing(t *testing.T) {
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
 	w := &mocks.Wizard{}
 
-	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
+	recoverAll(cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w, runtimeinternal.CatalogHooks{})
 
 	// State should remain ready
 	got, err := axRuntime.Get(context.Background(), ns.String())
@@ -154,7 +184,7 @@ func TestRecoverTransients_InstallingState_RecoverInterrupted(t *testing.T) {
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
 	w := &mocks.Wizard{}
 
-	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
+	recoverAll(cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w, runtimeinternal.CatalogHooks{})
 
 	// Must eventually settle — give goroutines time to complete
 	axRuntime.WaitPublish()
@@ -172,10 +202,10 @@ func TestRecoverTransients_RunningWithLivePID_Detach(t *testing.T) {
 
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
 	w := &mocks.Wizard{
-		ProcessAliveFn: func(pid int) bool { return true },
+		ResumeFn: resumesDetached,
 	}
 
-	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
+	recoverAll(cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w, runtimeinternal.CatalogHooks{})
 	axRuntime.WaitPublish()
 
 	got, err := axRuntime.Get(context.Background(), ns.String())
@@ -189,11 +219,9 @@ func TestRecoverTransients_RunningWithDeadPID_RecoverInterrupted(t *testing.T) {
 	seedRunningRuntime(t, axRuntime, ns, 99999)
 
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
-	w := &mocks.Wizard{
-		ProcessAliveFn: func(pid int) bool { return false },
-	}
+	w := &mocks.Wizard{}
 
-	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
+	recoverAll(cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w, runtimeinternal.CatalogHooks{})
 	axRuntime.WaitPublish()
 
 	got, err := axRuntime.Get(context.Background(), ns.String())
@@ -210,7 +238,7 @@ func TestRecoverTransients_RunningWithNoPID_RecoverInterrupted(t *testing.T) {
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
 	w := &mocks.Wizard{}
 
-	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
+	recoverAll(cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w, runtimeinternal.CatalogHooks{})
 	axRuntime.WaitPublish()
 
 	got, err := axRuntime.Get(context.Background(), ns.String())
@@ -229,7 +257,7 @@ func TestRecoverTransients_PreloadError_SkipsItem(t *testing.T) {
 	w := &mocks.Wizard{}
 
 	// Should not crash; namespace with no runtime state is just skipped
-	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
+	recoverAll(cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w, runtimeinternal.CatalogHooks{})
 }
 
 func TestRecoverTransients_RuntimeGetError_SkipsItem(t *testing.T) {
@@ -240,7 +268,7 @@ func TestRecoverTransients_RuntimeGetError_SkipsItem(t *testing.T) {
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
 	w := &mocks.Wizard{}
 
-	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
+	recoverAll(cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w, runtimeinternal.CatalogHooks{})
 	// No panic expected
 }
 
@@ -256,7 +284,7 @@ func TestRecoverTransients_AsynxGetNotFound_SkipsItem(t *testing.T) {
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
 	w := &mocks.Wizard{}
 
-	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
+	recoverAll(cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w, runtimeinternal.CatalogHooks{})
 
 	// Should not have changed anything
 	_, err := axRuntime.Get(context.Background(), ns.String())
@@ -274,10 +302,10 @@ func TestRecoverTransients_LivePID_Detaches(t *testing.T) {
 
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
 	w := &mocks.Wizard{
-		ProcessAliveFn: func(pid int) bool { return true },
+		ResumeFn: resumesDetached,
 	}
 
-	runtimeinternal.RecoverTransients(context.Background(), cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w)
+	recoverAll(cat.listFn(), func(context.Context) ([]domain.Namespace, error) { return nil, nil }, axRuntime, w, runtimeinternal.CatalogHooks{})
 	axRuntime.WaitPublish()
 
 	got, err := axRuntime.Get(context.Background(), ns.String())
@@ -342,13 +370,12 @@ func TestRecoverRunning_SendWaitDetachError_LogsAndReturns(t *testing.T) {
 	_ = axRuntime.Shutdown(context.Background())
 
 	w := &mocks.Wizard{
-		ProcessAliveFn: func(pid int) bool { return true },
+		ResumeFn: resumesDetached,
 	}
 
 	// Should not panic — error is logged.
 	runtimeinternal.RecoverRunning(
 		context.Background(),
-		ns,
 		rt,
 		axRuntime,
 		w,
@@ -377,7 +404,7 @@ func TestRecoverTransients_OrphanNotInCatalog_Recovers(t *testing.T) {
 	}
 
 	w := &mocks.Wizard{}
-	runtimeinternal.RecoverTransients(context.Background(), listArrows, listAgg, axRuntime, w)
+	recoverAll(listArrows, listAgg, axRuntime, w, runtimeinternal.CatalogHooks{})
 	axRuntime.WaitPublish()
 
 	got, err := axRuntime.Get(context.Background(), orphan.String())
@@ -400,7 +427,7 @@ func TestRecoverTransients_UnionDeduplicates(t *testing.T) {
 	}
 
 	w := &mocks.Wizard{}
-	runtimeinternal.RecoverTransients(context.Background(), listArrows, listAgg, axRuntime, w)
+	recoverAll(listArrows, listAgg, axRuntime, w, runtimeinternal.CatalogHooks{})
 	axRuntime.WaitPublish()
 
 	got, err := axRuntime.Get(context.Background(), ns.String())
@@ -430,19 +457,17 @@ func recoverWithCloseSurface(
 	t *testing.T,
 	ax asynx.Asynx[domainRuntime.ArrowRuntime],
 	ns domain.Namespace,
-	alive bool,
+	w *mocks.Wizard,
 ) []domain.Namespace {
 	t.Helper()
 	var closed []domain.Namespace
 	cat := &mockCatalog{listResult: []models.ArrowView{makeArrowView(ns)}}
-	w := &mocks.Wizard{ProcessAliveFn: func(int) bool { return alive }}
-	runtimeinternal.RecoverTransients(
-		context.Background(),
+	recoverAll(
 		cat.listFn(),
 		func(context.Context) ([]domain.Namespace, error) { return nil, nil },
 		ax,
 		w,
-		runtimeinternal.WithCloseSurface(func(ns domain.Namespace) { closed = append(closed, ns) }),
+		runtimeinternal.CatalogHooks{CloseSurface: func(ns domain.Namespace) { closed = append(closed, ns) }},
 	)
 	ax.WaitPublish()
 	return closed
@@ -454,7 +479,7 @@ func TestRecoverTransients_DeadRunWithSurface_ClosesTheSurface(t *testing.T) {
 	seedRunningRuntime(t, axRuntime, ns, 99999)
 	seedSurface(t, axRuntime, ns)
 
-	closed := recoverWithCloseSurface(t, axRuntime, ns, false)
+	closed := recoverWithCloseSurface(t, axRuntime, ns, &mocks.Wizard{})
 
 	assert.Equal(t, []domain.Namespace{ns}, closed)
 	got, err := axRuntime.Get(context.Background(), ns.String())
@@ -468,17 +493,7 @@ func TestRecoverTransients_LiveRunWithSurface_LeavesTheSurface(t *testing.T) {
 	seedRunningRuntime(t, axRuntime, ns, 99999)
 	seedSurface(t, axRuntime, ns)
 
-	closed := recoverWithCloseSurface(t, axRuntime, ns, true)
-
-	assert.Empty(t, closed)
-}
-
-func TestRecoverTransients_DeadRunWithoutSurface_ClosesNothing(t *testing.T) {
-	ns := testNs()
-	axRuntime := newTestAsynxRuntime(t)
-	seedRunningRuntime(t, axRuntime, ns, 99999)
-
-	closed := recoverWithCloseSurface(t, axRuntime, ns, false)
+	closed := recoverWithCloseSurface(t, axRuntime, ns, &mocks.Wizard{ResumeFn: resumesDetached})
 
 	assert.Empty(t, closed)
 }

@@ -36,7 +36,7 @@ func TestNew_ValidCommand(t *testing.T) {
 func TestSignalPID_InvalidPID(t *testing.T) {
 	cases := []int{0, -1, -100}
 	for _, pid := range cases {
-		err := SignalPID(context.Background(), pid, domainstep.SignalKindGraceful)
+		err := signalPID(context.Background(), pid, domainstep.SignalKindGraceful)
 		if err == nil {
 			t.Errorf("SignalPID(%d) expected error, got nil", pid)
 		}
@@ -44,20 +44,20 @@ func TestSignalPID_InvalidPID(t *testing.T) {
 }
 
 func TestSignalPID_UnsupportedSignal(t *testing.T) {
-	err := SignalPID(context.Background(), 1, domainstep.SignalKind("bogus"))
+	err := signalPID(context.Background(), 1, domainstep.SignalKind("bogus"))
 	if err == nil {
 		t.Error("SignalPID with bogus signal expected error, got nil")
 	}
 }
 
 func TestIsAlive_ZeroPID_ReturnsFalse(t *testing.T) {
-	if IsAlive(0) {
+	if isAlive(0) {
 		t.Error("IsAlive(0) should return false")
 	}
 }
 
 func TestIsAlive_NegativePID_ReturnsFalse(t *testing.T) {
-	if IsAlive(-1) {
+	if isAlive(-1) {
 		t.Error("IsAlive(-1) should return false")
 	}
 }
@@ -76,7 +76,7 @@ func TestIsAlive_RunningProcess_ReturnsTrue(t *testing.T) {
 		t.Fatalf("PID() = %d, want positive", pid)
 	}
 
-	if !IsAlive(pid) {
+	if !isAlive(pid) {
 		t.Errorf("IsAlive(%d) should return true for running process", pid)
 	}
 }
@@ -96,7 +96,32 @@ func TestIsAlive_DeadProcess_ReturnsFalse(t *testing.T) {
 	}
 
 	// After process completes, it should not be alive.
-	if IsAlive(pid) {
+	if isAlive(pid) {
 		t.Logf("IsAlive(%d) still true after exit — may be a zombie, which is acceptable", pid)
+	}
+}
+
+func TestTake_ByPIDAndStartTime(
+	t *testing.T,
+) {
+	proc := startTestProcess(t, "sleep 300")
+	t.Cleanup(func() { _ = proc.Kill(context.Background()) })
+	testCases := []struct {
+		name      string
+		startedAt string
+		want      error
+	}{
+		{name: "the start time it reported", startedAt: proc.StartedAt()},
+		{name: "another start time", startedAt: "1/1", want: models.ErrProgramGone},
+		{name: "no start time", want: models.ErrStartUnknown},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Take(context.Background(), proc.PID(), tc.startedAt)
+			if !errors.Is(err, tc.want) {
+				t.Errorf("Take() error = %v, want %v", err, tc.want)
+			}
+		})
 	}
 }

@@ -43,6 +43,12 @@ func (e *ExecutionImpl) Emit(
 	}
 }
 
+func (e *ExecutionImpl) Deliver(
+	ev Event,
+) {
+	e.events <- ev
+}
+
 // Finish sets the outcome, emits EventKindEnded (best-effort), then closes
 // the Events and Done channels. Outcome() is always valid after Finish returns
 // regardless of whether EventKindEnded was delivered — use it as the authoritative

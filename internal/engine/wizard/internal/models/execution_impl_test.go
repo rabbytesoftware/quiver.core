@@ -72,3 +72,25 @@ func TestExecution_OutcomeBeforeFinish(t *testing.T) {
 		t.Errorf("Outcome() before Finish = %q, want empty", exec.Outcome())
 	}
 }
+
+func TestExecution_Deliver_AFullChannel_WaitsForTheReader(
+	t *testing.T,
+) {
+	exec := NewExecution()
+	for range cap(exec.events) + 1 {
+		exec.Emit(Event{Kind: EventKindStepStarted})
+	}
+	go func() {
+		exec.Deliver(Event{Kind: EventKindStillRunning})
+		exec.Finish(domainRuntime.ExecutionOutcomeUnknown)
+	}()
+
+	delivered := false
+	for ev := range exec.Events() {
+		delivered = delivered || ev.Kind == EventKindStillRunning
+	}
+
+	if !delivered {
+		t.Error("Deliver() lost its event")
+	}
+}
