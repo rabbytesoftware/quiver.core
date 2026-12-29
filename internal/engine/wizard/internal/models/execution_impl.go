@@ -14,7 +14,8 @@ type ExecutionImpl struct {
 	mu      sync.RWMutex
 	program Event
 	known   chan struct{}
-	halted  bool
+	halted  chan struct{}
+	halt    sync.Once
 }
 
 func NewExecution() *ExecutionImpl {
@@ -22,6 +23,7 @@ func NewExecution() *ExecutionImpl {
 		events: make(chan Event, 16),
 		done:   make(chan struct{}),
 		known:  make(chan struct{}),
+		halted: make(chan struct{}),
 	}
 }
 
@@ -42,6 +44,9 @@ func (e *ExecutionImpl) Outcome() domainRuntime.ExecutionOutcome {
 func (e *ExecutionImpl) Emit(
 	ev Event,
 ) {
+	if ev.Kind == EventKindStepProgress && len(e.events) >= cap(e.events)/2 {
+		return
+	}
 	e.track(ev)
 	select {
 	case e.events <- ev:
@@ -73,15 +78,30 @@ func (e *ExecutionImpl) track(
 }
 
 func (e *ExecutionImpl) Halt() {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.halted = true
+	e.halt.Do(func() { close(e.halted) })
 }
 
 func (e *ExecutionImpl) IsHalted() bool {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	return e.halted
+	select {
+	case <-e.halted:
+		return true
+	default:
+		return false
+	}
+}
+
+func (e *ExecutionImpl) UntilHalted(
+	ctx context.Context,
+) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	go func() {
+		select {
+		case <-e.halted:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
 }
 
 func (e *ExecutionImpl) AwaitProgram(

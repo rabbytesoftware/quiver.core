@@ -382,6 +382,29 @@ definitions:
     - VariableTypeNumber
     - VariableTypeBoolean
     - VariableTypeSelect
+  download.ChangeDTO:
+    properties:
+      paused:
+        type: boolean
+      place:
+        minimum: 0
+        type: integer
+    type: object
+  download.DTO:
+    properties:
+      place:
+        type: integer
+      received:
+        type: integer
+      state:
+        enum:
+        - waiting
+        - loading
+        - paused
+        type: string
+      total:
+        type: integer
+    type: object
   dto.AdoptRequestDTO:
     properties:
       resolved_ref:
@@ -992,6 +1015,8 @@ definitions:
     type: object
   dto.StepProgressDTO:
     properties:
+      download:
+        $ref: '#/definitions/download.DTO'
       error:
         type: string
       index:
@@ -2459,6 +2484,53 @@ paths:
           schema:
             $ref: '#/definitions/libs.ErrResponse'
       summary: Execute method
+      tags:
+      - runtime
+  /runtime/{ns}/download:
+    delete:
+      parameters:
+      - description: Arrow namespace
+        in: path
+        name: ns
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "404":
+          description: The arrow downloads nothing
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Cancel a download
+      tags:
+      - runtime
+    patch:
+      consumes:
+      - application/json
+      parameters:
+      - description: Arrow namespace
+        in: path
+        name: ns
+        required: true
+        type: string
+      - description: What changes; at least one of the two
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/download.ChangeDTO'
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Neither paused nor place, or a place below 0
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+        "404":
+          description: The arrow downloads nothing
+          schema:
+            $ref: '#/definitions/libs.ErrResponse'
+      summary: Pause, resume or move a download
       tags:
       - runtime
   /runtime/{ns}/output:

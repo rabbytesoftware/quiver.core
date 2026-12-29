@@ -8,8 +8,34 @@ import (
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns/config"
+	"github.com/rabbytesoftware/quiver.core/internal/core/fns/internal/line"
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns/strategies"
 )
+
+type (
+	Line        = line.Line
+	LineControl = line.Control
+	Turn        = line.Turn
+	Change      = line.Change
+)
+
+var (
+	ErrNotInLine = line.ErrNotInLine
+	ErrCancelled = line.ErrCancelled
+)
+
+func NewLine() Line {
+	return line.New()
+}
+
+func InLine(
+	l Line,
+	owner string,
+) config.Option {
+	return func(c *config.Config) {
+		c.Line, c.Owner = l, owner
+	}
+}
 
 func getStrategy(path string, opts ...config.Option) FNSInterface {
 	cfg := config.Default()

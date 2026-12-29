@@ -22,6 +22,8 @@ type StepProgress struct {
 	Error  *string
 	Note   *string
 	Step   step.Step
+
+	Download *Download
 }
 
 type stepProgressJSON struct {

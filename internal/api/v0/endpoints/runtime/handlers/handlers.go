@@ -12,6 +12,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/api/libs"
 	"github.com/rabbytesoftware/quiver.core/internal/api/middleware"
 	apidto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/download"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/output"
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/usecases"
@@ -90,6 +91,48 @@ func (h *Handlers) Execute(
 		status = http.StatusOK
 	}
 	libs.WriteMutationOK(c, status, string(ns))
+}
+
+// @Summary      Pause, resume or move a download
+// @Tags         runtime
+// @Accept       json
+// @Param        ns    path  string              true  "Arrow namespace"
+// @Param        body  body  download.ChangeDTO  true  "What changes; at least one of the two"
+// @Success      204
+// @Failure      400   {object}  libs.ErrResponse  "Neither paused nor place, or a place below 0"
+// @Failure      404   {object}  libs.ErrResponse  "The arrow downloads nothing"
+// @Router       /runtime/{ns}/download [patch]
+func (h *Handlers) ChangeDownload(
+	c *gin.Context,
+) {
+	ns := domain.Namespace(c.Param("ns"))
+	var change download.ChangeDTO
+	if err := c.ShouldBindJSON(&change); err != nil || !change.IsUsable() {
+		libs.WriteErr(c, http.StatusBadRequest, "body must be a json object with paused, a place of 0 or more, or both", string(ns))
+		return
+	}
+	if err := h.svc.ChangeDownload(c.Request.Context(), ns, domainRuntime.DownloadChange(change)); err != nil {
+		libs.WriteFailure(c, err, string(ns))
+		return
+	}
+	libs.WriteMutationOK(c, http.StatusNoContent, string(ns))
+}
+
+// @Summary      Cancel a download
+// @Tags         runtime
+// @Param        ns   path  string  true  "Arrow namespace"
+// @Success      204
+// @Failure      404  {object}  libs.ErrResponse  "The arrow downloads nothing"
+// @Router       /runtime/{ns}/download [delete]
+func (h *Handlers) CancelDownload(
+	c *gin.Context,
+) {
+	ns := domain.Namespace(c.Param("ns"))
+	if err := h.svc.CancelDownload(c.Request.Context(), ns); err != nil {
+		libs.WriteFailure(c, err, string(ns))
+		return
+	}
+	libs.WriteMutationOK(c, http.StatusNoContent, string(ns))
 }
 
 // @Summary      Get runtime

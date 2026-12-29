@@ -1820,6 +1820,78 @@ const docTemplate = `{
                 }
             }
         },
+        "/runtime/{ns}/download": {
+            "delete": {
+                "tags": [
+                    "runtime"
+                ],
+                "summary": "Cancel a download",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Arrow namespace",
+                        "name": "ns",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "description": "The arrow downloads nothing",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "runtime"
+                ],
+                "summary": "Pause, resume or move a download",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Arrow namespace",
+                        "name": "ns",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "What changes; at least one of the two",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/download.ChangeDTO"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Neither paused nor place, or a place below 0",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "The arrow downloads nothing",
+                        "schema": {
+                            "$ref": "#/definitions/libs.ErrResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/runtime/{ns}/output": {
             "get": {
                 "description": "Answers what the newest run of a method printed, normal and error output together, from the offset since on, or without since the newest 256 KB. next is the offset to go on from. reset is true when what since meant is gone, because the output was cut or another run began: the oldest text that is there is answered then. running says whether that run still goes on. Values of variables the manifest declares sensitive are replaced. With a WebSocket upgrade the output is followed: ` + "`" + `output` + "`" + ` messages, then one ` + "`" + `ended` + "`" + `.",
@@ -2931,6 +3003,40 @@ const docTemplate = `{
                 "VariableTypeSelect"
             ]
         },
+        "download.ChangeDTO": {
+            "type": "object",
+            "properties": {
+                "paused": {
+                    "type": "boolean"
+                },
+                "place": {
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "download.DTO": {
+            "type": "object",
+            "properties": {
+                "place": {
+                    "type": "integer"
+                },
+                "received": {
+                    "type": "integer"
+                },
+                "state": {
+                    "type": "string",
+                    "enum": [
+                        "waiting",
+                        "loading",
+                        "paused"
+                    ]
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
         "dto.AdoptRequestDTO": {
             "type": "object",
             "properties": {
@@ -3838,6 +3944,9 @@ const docTemplate = `{
         "dto.StepProgressDTO": {
             "type": "object",
             "properties": {
+                "download": {
+                    "$ref": "#/definitions/download.DTO"
+                },
                 "error": {
                     "type": "string"
                 },

@@ -57,7 +57,7 @@ func collectEvents(
 			rec.Surfaces = append(rec.Surfaces, e.Surface)
 		case EventKindSurfaceClosed:
 			rec.SurfacesClosed++
-		case EventKindEnded, EventKindStillRunning, EventKindDetached:
+		case EventKindEnded, EventKindStillRunning, EventKindDetached, EventKindStepProgress:
 		}
 	}
 	rec.Outcome = exec.Outcome()

@@ -1876,50 +1876,17 @@ func newSequencedRemote(
 	return NewRemote(config.Config{HTTPClient: client, BufferSize: 1024})
 }
 
-func TestRemote_Download_ContentRequestError(t *testing.T) {
-	r := newSequencedRemote(
-		&http.Response{
-			StatusCode:    http.StatusOK,
-			Header:        http.Header{},
-			ContentLength: 4,
-			Body:          io.NopCloser(strings.NewReader("data")),
-		},
-		func(req *http.Request) (*http.Response, error) {
-			return nil, errors.New("network unreachable")
-		},
-	)
+func TestRemote_Download_RequestError(
+	t *testing.T,
+) {
+	unreachable := errors.New("network unreachable")
+	dst := filepath.Join(t.TempDir(), "out.txt")
+	r := NewRemote(config.Config{HTTPClient: mocks.NewCustomErrorClient(unreachable), BufferSize: 1024})
 
-	err := r.Download(
-		context.Background(),
-		"https://example.com/x",
-		filepath.Join(t.TempDir(), "out.txt"),
-		nil,
-	)
+	err := r.Download(context.Background(), "https://example.com/x", dst, nil)
 
-	require.Error(t, err)
-}
-
-func TestRemote_Download_LargeFileStreamError(t *testing.T) {
-	r := newSequencedRemote(
-		&http.Response{
-			StatusCode:    http.StatusOK,
-			Header:        http.Header{},
-			ContentLength: config.DefaultMaxMemorySize + 1,
-			Body:          io.NopCloser(strings.NewReader("")),
-		},
-		func(req *http.Request) (*http.Response, error) {
-			return nil, errors.New("stream unavailable")
-		},
-	)
-
-	err := r.Download(
-		context.Background(),
-		"https://example.com/x",
-		filepath.Join(t.TempDir(), "out.txt"),
-		nil,
-	)
-
-	require.Error(t, err)
+	require.ErrorIs(t, err, unreachable)
+	assert.NoFileExists(t, dst)
 }
 
 func TestRemote_Download_ContextCancelledInWriteLoop(t *testing.T) {

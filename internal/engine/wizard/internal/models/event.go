@@ -8,6 +8,7 @@ const (
 	EventKindStepStarted   EventKind = "step.started"
 	EventKindStepCompleted EventKind = "step.completed"
 	EventKindStepFailed    EventKind = "step.failed"
+	EventKindStepProgress  EventKind = "step.progress"
 	EventKindPID           EventKind = "pid"
 	EventKindEnded         EventKind = "ended"
 	EventKindStillRunning  EventKind = "still_running"
