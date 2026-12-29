@@ -6,10 +6,10 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+
+	store "github.com/rabbytesoftware/quiver.core/internal/adapter/store/sqlite"
 )
 
-// Open opens the SQLite file at path with the settings every store shares:
-// silent logging and driver errors translated to gorm's.
 func Open(
 	path string,
 ) (*gorm.DB, error) {
@@ -18,6 +18,9 @@ func Open(
 		TranslateError: true,
 	})
 	if err != nil {
+		return nil, fmt.Errorf("conn: open: %w", err)
+	}
+	if err := store.NameCancellations(db); err != nil {
 		return nil, fmt.Errorf("conn: open: %w", err)
 	}
 	return db, nil
