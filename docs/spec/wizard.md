@@ -155,7 +155,7 @@ The dispatch table is fixed at construction time. Eight step types map to eight 
 | Step type | Handler | Description |
 |-----------|---------|-------------|
 | `run` | `internal/step/run` | Spawns a shell-wrapped command; emits `EventKindPID` after start; blocks on `Wait`; non-zero exit returns `ErrNonZeroExit`. When the step has a `ui` node, the handler validates it and emits `EventKindSurface` before starting the process, and defers `EventKindSurfaceClosed` so every way out closes it; it serves nothing. A listening ui requires `ARROW_UI_LISTEN` in `req.Vars` (else `run.ErrNoSocket`, and nothing starts); a `static` ui resolves its directory inside the workdir with symlinks followed, refusing an escape or a non-directory (`run.ErrBadStaticDir`), and is reported ready |
-| `fetch` | `internal/step/download` | Downloads URL → `WorkDir`-relative or absolute destination via `internal/core/fns`; expands `${VAR}` references using `req.Vars` |
+| `fetch` | `internal/step/download` | Downloads URL → `WorkDir`-relative or absolute destination via `internal/core/fns`; expands `${VAR}` references using `req.Vars`; a half download stays beside the destination for the next try, and `Sweep` removes what is left once a run succeeded ([arrow.md](manifests/v0/arrow.md)). Every `fetch` of the wizard stands in one line (`fns.Line`), with its namespace as the owner: one downloads, the others wait. `Wizard.Downloads()` hands out its control: `TurnOf`, `Change` and `Cancel`. A cancelled download ends the run as `cancelled`, whatever the step's `exit_on_failure` says |
 | `signal` | `internal/step/signal` | Sends a `SignalKind` (graceful/kill/interrupt) directly to `req.PID`; returns `ErrNoProcess` if `PID <= 0` |
 | `dependencies` | `internal/step/dependencies` | Calls the `Executor` injected at `New`; if `nil`, a no-op |
 | `extract` | `internal/step/extract` | Unpacks a tar (plain or `.gz`/`.xz`/`.bz2`/`.zst`), zip or single compressed file into a `WorkDir`-anchored directory through `internal/unpack`; refuses an AppImage or `.dmg` with `ErrPortableFormat`, pointing at `portable` |
@@ -359,7 +359,7 @@ sequenceDiagram
 A saved pid can be missing, because a stop came before it was recorded, or be the one of an earlier step. So a `_stop` first asks the run itself (`internal/supervision`, by `req.Stops`):
 
 1. The run is halted: it starts no further step. This is for good, also when the stop fails, since the row then follows the one program that goes on.
-2. The stop waits until the program of the step that runs is known, or the run has ended. A step without a program, such as a download, ends first. Then nothing is left to signal.
+2. The stop waits until the program of the step that runs is known, or the run has ended. A step without a program ends first, and then nothing is left to signal. The halt ends a download at once, whether it waits, is paused or loads, and its half stays for the next try; the run ends as `cancelled`. Only the hash of a file that is already here is taken to its end.
 3. A program the row doesn't have yet is reported with `pid` and `OfStopped`, so a failed stop, or a Core that ends during it, still leaves the row with its program.
 
 A run this Core didn't start isn't known here. Its program is the one of `req.PID` and `req.StartedAt`. A stop that `Shutdown` cancels while it waits emits `still_running`.

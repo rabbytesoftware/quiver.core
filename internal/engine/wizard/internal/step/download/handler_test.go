@@ -18,13 +18,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	wizstep "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step"
 	stepdownload "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/step/download"
 )
 
 func newTestHandler() wizstep.Handler[domainstep.FetchStep] {
-	return stepdownload.NewHandler()
+	return stepdownload.NewHandler(fns.NewLine())
 }
 
 func TestHandler_Execute_Success(t *testing.T) {

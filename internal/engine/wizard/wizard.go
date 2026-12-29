@@ -2,6 +2,7 @@ package wizard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
@@ -51,6 +53,7 @@ const (
 	EventKindStepStarted   = models.EventKindStepStarted
 	EventKindStepCompleted = models.EventKindStepCompleted
 	EventKindStepFailed    = models.EventKindStepFailed
+	EventKindStepProgress  = models.EventKindStepProgress
 	EventKindPID           = models.EventKindPID
 	EventKindEnded         = models.EventKindEnded
 	EventKindStillRunning  = models.EventKindStillRunning
@@ -70,6 +73,8 @@ var (
 )
 
 type Wizard interface {
+	Downloads() fns.LineControl
+
 	// Start executes req.Steps in a background goroutine and returns immediately.
 	// Events are delivered on the returned Execution; the goroutine exits when all
 	// steps finish or ctx is cancelled.
@@ -127,6 +132,8 @@ type wizard struct {
 	supervision  supervision.Supervision
 	shelf        shelf.Shelf
 	exposer      stepexpose.Handler
+	fetcher      stepdownload.Handler
+	downloads    fns.Line
 	shutdownCtx  context.Context
 	cancel       context.CancelFunc
 	wg           sync.WaitGroup // tracks one-shot executions and probes; see IsOneShotMethod
@@ -170,10 +177,13 @@ func New(
 
 	shutdownCtx, cancel := context.WithCancel(context.Background()) // #nosec G118 -- cancel is stored in w.cancel and called in Shutdown
 
+	downloads := fns.NewLine()
 	w := &wizard{
 		supervision: supervision.New(rt),
 		shelf:       sh,
 		exposer:     stepexpose.NewHandler(sh),
+		fetcher:     stepdownload.NewHandler(downloads),
+		downloads:   downloads,
 		shutdownCtx: shutdownCtx,
 		cancel:      cancel,
 		dispatch:    make(map[domainstep.StepType]DispatchFn),
@@ -181,7 +191,7 @@ func New(
 	}
 
 	adapt(w.dispatch, domainstep.StepTypeRun, steprun.NewHandler(rt))
-	adapt(w.dispatch, domainstep.StepTypeFetch, stepdownload.NewHandler())
+	adapt(w.dispatch, domainstep.StepTypeFetch, wizstep.Handler[domainstep.FetchStep](w.fetcher))
 	adapt(w.dispatch, domainstep.StepTypeSignal, stepsignal.NewHandler())
 	adapt(w.dispatch, domainstep.StepTypeDependencies, stepdeps.NewHandler(depExec))
 	adapt(w.dispatch, domainstep.StepTypeExtract, stepextract.NewHandler(extractMaxBytes))
@@ -357,6 +367,10 @@ func Plan(
 	return stepexpose.Plan(method, arrow.Targets[os].Expose, arrow.Media.Icon, steps)
 }
 
+func (w *wizard) Downloads() fns.LineControl {
+	return w.downloads
+}
+
 func (w *wizard) PathStatus(
 	ctx context.Context,
 ) (PathStatus, error) {
@@ -420,14 +434,20 @@ func (w *wizard) runSteps(
 
 		s := req.Steps[i]
 		exec.Emit(Event{Kind: EventKindStepStarted, StepIndex: i})
-		err := w.executeStep(ctx, stepReq, s)
+		stepCtx, endStep := ctx, func() {}
+		if s.Type() == domainstep.StepTypeFetch {
+			stepCtx, endStep = exec.UntilHalted(ctx)
+		}
+		err := w.executeStep(stepCtx, stepReq, s)
+		isEnded := stepCtx.Err() != nil || errors.Is(err, fns.ErrCancelled)
+		endStep()
 
 		if err == nil {
 			exec.Emit(Event{Kind: EventKindStepCompleted, StepIndex: i})
 			continue
 		}
 
-		if ctx.Err() != nil {
+		if isEnded {
 			return domainRuntime.ExecutionOutcomeCancelled
 		}
 
@@ -442,6 +462,7 @@ func (w *wizard) runSteps(
 		return domainRuntime.ExecutionOutcomeCancelled
 	}
 
+	w.fetcher.Sweep(stepReq, req.Steps)
 	return domainRuntime.ExecutionOutcomeSuccess
 }
 

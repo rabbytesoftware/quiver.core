@@ -33,6 +33,8 @@ func TestRegister_MountsAllRoutes(t *testing.T) {
 		path   string
 	}{
 		{http.MethodPost, "/runtime/github.com%2Fuser%2Frepo/run"},
+		{http.MethodPatch, "/runtime/github.com%2Fuser%2Frepo/download"},
+		{http.MethodDelete, "/runtime/github.com%2Fuser%2Frepo/download"},
 		{http.MethodGet, "/runtime"},
 		{http.MethodGet, "/runtime/github.com%2Fuser%2Frepo"},
 	}
