@@ -89,6 +89,10 @@ type Graph interface {
 		ctx context.Context,
 		ns domain.Namespace,
 	) ([]domain.Namespace, error)
+	DependentsNaming(
+		ctx context.Context,
+		row domain.Namespace,
+	) ([]domain.Namespace, error)
 	ExtensionsOf(
 		ctx context.Context,
 		parent domain.Namespace,

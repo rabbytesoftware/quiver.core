@@ -180,7 +180,7 @@ A projection on `collection.followed` mirrors the aggregate into a Bolt store (`
 
 ### 2.4 Graph repository
 
-Public methods: `Resolve`, `Unplan`, `HasDependents`, `Orphans`, `GetDependents`, `SyncDependencies`, `RemoveDependencies`, `DiffDeps`, `PlaceExtension`, `ReleaseExtension`, `ParentOf`, `ExtensionsOf`.
+Public methods: `Resolve`, `Unplan`, `HasDependents`, `Orphans`, `GetDependents`, `DependentsNaming`, `SyncDependencies`, `RemoveDependencies`, `DiffDeps`, `PlaceExtension`, `ReleaseExtension`, `ParentOf`, `ExtensionsOf`.
 
 **Extensions in the graph.** An extension that is installed has an edge of the kind `extends` in the same table, from its row to the row of the arrow it is in, with that row's selector in `to_version`. It is a fact and not a declaration: `lifecycle/internal/parent` writes it before the install begins and deletes it when the extension is absent again, and `SyncDependencies` leaves it alone. A dependency counts for every version of its target, an `extends` edge only for the row it names. `Resolve` and `DiffDeps` don't see it, so an install never brings a parent and no clean-up takes one, while `HasDependents` and `GetDependents` do, so a parent isn't removed under its extensions.
 
@@ -199,7 +199,7 @@ Owns a `dep_edges` table keyed by (from\_namespace, from\_version, to\_namespace
 
 The result is a `Plan = []PlanEntry{Namespace, Type}` in topological order with the root excluded.
 
-`HasDependents` performs a single SQL query against `dep_edges`, optionally excluding one namespace. `Orphans` re-runs `Resolve` and filters to entries with no other dependents. `DiffDeps` compares two manifests' edge sets and returns added / removed / constraint-changed lists.
+`HasDependents` performs a single SQL query against `dep_edges`, optionally excluding one namespace. `Orphans` re-runs `Resolve` and filters to entries with no other dependents. `DependentsNaming` gives the arrows whose need names exactly that row, or, asked without a version, those that name none; an extension counts for its row. `DiffDeps` compares two manifests' edge sets and returns added / removed / constraint-changed lists.
 
 ### 2.5 Recommendation repository
 

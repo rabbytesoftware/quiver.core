@@ -774,3 +774,47 @@ func TestPlacements_StoreErrors(
 	assert.ErrorIs(t, g.PlaceExtension(ctx, "a/b/c@v1", "a/b/d@v1"), boom)
 	assert.ErrorIs(t, g.ReleaseExtension(ctx, "a/b/c@v1"), boom)
 }
+
+func TestDependentsNaming_OnlyThatRow(
+	t *testing.T,
+) {
+	const needed = domain.Namespace("github.com/user/needed")
+	g := newGraph(t, newTestStore(t), nil)
+	for dependent, need := range map[domain.Namespace]domain.Namespace{
+		"github.com/user/channel@v1": needed.WithRef("stable"),
+		"github.com/user/other@v1":   needed.WithRef("v1.*"),
+		"github.com/user/commit@v1":  needed.WithRef("ABCDEF1"),
+		"github.com/user/anyone@v1":  needed,
+	} {
+		require.NoError(t, g.SyncDependencies(t.Context(), dependent, arrowWithTools(dependent, need)))
+	}
+	require.NoError(t, g.PlaceExtension(t.Context(), "github.com/user/theme@v1", needed.WithRef("stable")))
+	testCases := []struct {
+		name string
+		row  domain.Namespace
+		want []domain.Namespace
+	}{
+		{name: "its needs and its extensions", row: needed.WithRef("stable"), want: []domain.Namespace{"github.com/user/channel@v1", "github.com/user/theme@v1"}},
+		{name: "a commit in another case", row: needed.WithRef("abcdef1"), want: []domain.Namespace{"github.com/user/commit@v1"}},
+		{name: "needs without a version", row: needed, want: []domain.Namespace{"github.com/user/anyone@v1"}},
+		{name: "a version nobody names", row: needed.WithRef("v1.2.0")},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dependents, err := g.DependentsNaming(t.Context(), tc.row)
+
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tc.want, dependents)
+		})
+	}
+}
+
+func TestDependentsNaming_TheEdgesCannotBeRead(
+	t *testing.T,
+) {
+	boom := errors.New("boom")
+
+	_, err := newGraph(t, &errStore{edgesToBareErr: boom}, nil).DependentsNaming(t.Context(), "github.com/user/needed@v1")
+
+	require.ErrorIs(t, err, boom)
+}

@@ -76,8 +76,10 @@ can't be told apart, and the switch is refused until one of the two is removed.
 
 **What refuses it.** Only an arrow at rest switches (`ready`, `outdated`, or not installed), and not
 while an update or another switch of it settles: a switch waits for that as an update does (§8.2)
-and is refused only when it takes longer. An arrow others depend on is refused as its removal is; its
-own extensions don't count for that, but each of them must be at rest too, because their steps use
+and is refused only when it takes longer. An arrow is refused with `dependents_exist` when another one in
+the library, installed or not, needs exactly the selector it leaves (`graph.DependentsNaming`). A
+need without a version finds the arrow under its new name, and a need that names another selector
+isn't about this row, so neither refuses. Its own extensions don't count for that, but each of them must be at rest too, because their steps use
 the folder that is renamed. So is a new version that is installed. One that is only in the library is used, unless its folder and the old
 one both have files. The new version must have a target for this computer. A folder that can't be
 renamed, on Windows because a program uses it as its current directory, is refused. A program that
@@ -237,7 +239,8 @@ A dependency edge carries the selector the dependent **declared** (`DependencyEd
 falling back to the edge namespace's own ref), never the ref it resolves to today. The row a
 declared dependency installs is `bare@<declared selector>`; a bare declaration is catalogued
 through the same refless resolution as a top-level add (§6) the first time it is installed.
-See `graph.dependencyIdentity` and `arrow.AddDependency`.
+See `graph.dependencyIdentity` and `arrow.AddDependency`. When a row of that repository is
+installed already, a bare declaration takes that one and nothing is added.
 
 ---
 

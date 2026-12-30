@@ -273,7 +273,7 @@ func (w *runtimes) Forget(
 	return nil
 }
 
-func (w *dependents) GetDependents(
+func (w *dependents) DependentsNaming(
 	context.Context,
 	domain.Namespace,
 ) ([]domain.Namespace, error) {

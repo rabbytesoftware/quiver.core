@@ -146,19 +146,13 @@ func (d *deps) installPlan(
 	return nil
 }
 
-// ensureDependency returns the catalogued row a dependency declaration
-// installs, adding it when missing. A declaration with a selector is its own
-// identity; a bare one is decided when it is first added.
 func (d *deps) ensureDependency(
 	ctx context.Context,
 	declared domain.Namespace,
 ) (domain.Namespace, error) {
-	catalogued, err := d.isCatalogued(ctx, declared)
-	if err != nil {
-		return "", err
-	}
-	if catalogued {
-		return declared, nil
+	row, isThere, err := d.catalogued(ctx, declared)
+	if err != nil || isThere {
+		return row, err
 	}
 
 	identity, err := d.arrow.AddDependency(ctx, declared)
@@ -195,18 +189,34 @@ func (d *deps) installOneDep(ctx context.Context, depNs domain.Namespace) error 
 	}
 }
 
-// isCatalogued reports whether declared is already a row; a bare
-// declaration never is, since no row is keyed without a selector.
-func (d *deps) isCatalogued(
+func (d *deps) catalogued(
 	ctx context.Context,
 	declared domain.Namespace,
-) (bool, error) {
+) (row domain.Namespace, isThere bool, err error) {
 	if declared.Ref() == "" {
-		return false, nil
+		return d.installedOf(ctx, declared)
 	}
 	exists, err := d.arrow.Exists(ctx, declared)
 	if err != nil {
-		return false, fmt.Errorf("check dep %s: %w", declared, err)
+		return "", false, fmt.Errorf("check dep %s: %w", declared, err)
 	}
-	return exists, nil
+	return declared, exists, nil
+}
+
+func (d *deps) installedOf(
+	ctx context.Context,
+	repository domain.Namespace,
+) (row domain.Namespace, isInstalled bool, err error) {
+	row, err = d.arrow.ResolveCatalogued(ctx, repository)
+	if errors.Is(err, apperrors.ErrNotFound) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("check dep %s: %w", repository, err)
+	}
+	state, err := d.runtime.GetState(ctx, row)
+	if err != nil {
+		return "", false, fmt.Errorf("get state of %s: %w", row, err)
+	}
+	return row, !state.IsGone(), nil
 }

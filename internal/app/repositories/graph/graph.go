@@ -3,6 +3,7 @@ package graph
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"gorm.io/gorm"
 
@@ -56,6 +57,11 @@ type Graph interface {
 	GetDependents(
 		ctx context.Context,
 		ns domain.Namespace,
+	) ([]domain.Namespace, error)
+
+	DependentsNaming(
+		ctx context.Context,
+		row domain.Namespace,
 	) ([]domain.Namespace, error)
 
 	SyncDependencies(
@@ -251,6 +257,24 @@ func (g *graphService) GetDependents(
 		dependents = append(dependents, domain.Namespace(row.FromNamespace).WithRef(row.FromVersion))
 	}
 
+	return dependents, nil
+}
+
+func (g *graphService) DependentsNaming(
+	ctx context.Context,
+	row domain.Namespace,
+) ([]domain.Namespace, error) {
+	edges, err := g.edgeStore.EdgesTo(ctx, row.BareNamespace().String(), row.Ref())
+	if err != nil {
+		return nil, fmt.Errorf("dependents naming %s: %w", row, err)
+	}
+	var dependents []domain.Namespace
+	for _, edge := range edges {
+		if !strings.EqualFold(edge.ToVersion, row.Ref()) {
+			continue
+		}
+		dependents = append(dependents, domain.Namespace(edge.FromNamespace).WithRef(edge.FromVersion))
+	}
 	return dependents, nil
 }
 

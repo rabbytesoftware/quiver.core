@@ -186,7 +186,7 @@ func (s *switcher) admitLeaving(
 	if from == to {
 		return nil
 	}
-	dependents, err := s.graph.GetDependents(ctx, from)
+	dependents, err := s.graph.DependentsNaming(ctx, from)
 	if err != nil {
 		return fmt.Errorf("name dependents: %w", err)
 	}
