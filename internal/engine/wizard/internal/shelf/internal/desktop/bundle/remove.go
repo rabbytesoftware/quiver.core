@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/workfs"
 )
 
 func (e *exposer) Remove(
@@ -47,9 +48,16 @@ func (e *exposer) removeAppsIn(
 		if !e.bundles.Owner(path).ClaimedBy(claim) {
 			continue
 		}
-		if err := os.RemoveAll(path); err != nil {
-			errs = append(errs, fmt.Errorf("remove %s: %w", path, err))
-		}
+		errs = append(errs, removeAll(path), removeAll(path+workfs.AsideSuffix))
 	}
 	return errors.Join(errs...)
+}
+
+func removeAll(
+	path string,
+) error {
+	if err := os.RemoveAll(path); err != nil {
+		return fmt.Errorf("remove %s: %w", path, err)
+	}
+	return nil
 }
