@@ -170,26 +170,41 @@ func TestLifecycle_Switch_ExchangesTheRow(
 	assert.Equal(t, []domain.Namespace{row, next}, moved)
 }
 
-func TestLifecycle_Execute_LooksForTheAppFirst(
+func TestLifecycle_LooksForTheApp_WhereItCouldBeLostOrOpenedTwice(
 	t *testing.T,
 ) {
-	for method, want := range map[string][]string{
-		domain.MethodExecute: {"look", "begin"},
-		"backup":             {"begin"},
-	} {
-		t.Run(method, func(t *testing.T) {
+	testCases := []struct {
+		name string
+		ask  func(ctx context.Context, verbs lifecycle.Lifecycle) error
+		want []string
+	}{
+		{name: "execute", ask: func(ctx context.Context, verbs lifecycle.Lifecycle) error {
+			return verbs.Execute(ctx, row, domain.MethodExecute, nil)
+		}, want: []string{"look", "resolve"}},
+		{name: "another method", ask: func(ctx context.Context, verbs lifecycle.Lifecycle) error {
+			return verbs.Execute(ctx, row, "backup", nil)
+		}, want: []string{"resolve"}},
+		{name: "update", ask: func(ctx context.Context, verbs lifecycle.Lifecycle) error {
+			_, err := verbs.Update(ctx, row, nil)
+			return err
+		}, want: []string{"look", "resolve"}},
+		{name: "switch", ask: func(ctx context.Context, verbs lifecycle.Lifecycle) error {
+			_, _, err := verbs.Switch(ctx, row, "beta", nil)
+			return err
+		}, want: []string{"look", "resolve"}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
 			var calls []string
-			runtime := &mocks.MockRuntime{
-				LookForAppsFn: func(context.Context) { calls = append(calls, "look") },
-				BeginExecutionFn: func(context.Context, domain.Namespace, string, map[string]string) error {
-					calls = append(calls, "begin")
-					return nil
-				},
-			}
+			runtime := &mocks.MockRuntime{LookForAppsFn: func(context.Context) { calls = append(calls, "look") }}
+			arrow := &mocks.MockArrow{ResolveCataloguedFn: func(context.Context, domain.Namespace) (domain.Namespace, error) {
+				calls = append(calls, "resolve")
+				return "", apperrors.ErrNotFound
+			}}
 
-			require.NoError(t, lifecycle.New(&mocks.MockArrow{}, runtime, &mocks.MockGraph{}).Execute(t.Context(), row, method, nil))
+			require.ErrorIs(t, tc.ask(t.Context(), lifecycle.New(arrow, runtime, &mocks.MockGraph{})), apperrors.ErrNotFound)
 
-			assert.Equal(t, want, calls)
+			assert.Equal(t, tc.want, calls)
 		})
 	}
 }

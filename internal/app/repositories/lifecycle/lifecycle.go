@@ -192,6 +192,7 @@ func (l *lifecycle) Update(
 	ns domain.Namespace,
 	vars map[string]string,
 ) (bool, error) {
+	l.runtime.LookForApps(ctx)
 	return l.updater.Update(ctx, ns, vars)
 }
 
@@ -201,6 +202,7 @@ func (l *lifecycle) Switch(
 	selector string,
 	vars map[string]string,
 ) (row domain.Namespace, updating bool, err error) {
+	l.runtime.LookForApps(ctx)
 	return l.switcher.Switch(ctx, ns, selector, vars)
 }
 

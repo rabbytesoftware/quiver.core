@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,6 +26,36 @@ import (
 )
 
 const (
+	settingAside = `schema: "arrow@v0"
+metadata:
+  name: Editor
+  description: An app whose update puts its folder aside
+targets:
+  "%OS%/*":
+    lifecycle:
+      install: &replacing
+        - type: fetch
+          title: Download
+          url: '%URL%'
+          to: ${INSTALL_PATH}/download
+          timeout: 60s
+        - type: portable
+          title: Install
+          from: ${INSTALL_PATH}/download
+          to: ${INSTALL_PATH}/app
+          name: %NAME%
+          timeout: 60s
+      update: *replacing
+      uninstall:
+        - type: run
+          title: Uninstall
+          command: echo uninstalled
+    expose:
+      desktop:
+        - name: Editor
+          path: '${INSTALL_PATH}/%APP%'
+`
+
 	asApp = "QUIVER_TEST_AS_APP"
 	key   = "quiver-test/editor"
 	wait  = 60 * time.Second
@@ -119,6 +150,10 @@ func (s *OpenedSuite) SetupTest() {
 	s.Repos.Set(key, storer)
 	s.stable, s.beta = kit.NSFor(key, "stable"), kit.NSFor(key, "beta")
 	s.start(s.T().TempDir())
+	s.install()
+}
+
+func (s *OpenedSuite) install() {
 	s.Require().Equal(http.StatusCreated, s.client.Add(s.stable))
 	s.Require().Equal(http.StatusAccepted, s.client.Install(s.stable, nil))
 	s.env.WaitForState(s.T(), s.stable, domain.ArrowStateReady, wait)
@@ -313,4 +348,30 @@ func (s *OpenedSuite) statesAfterTheUpdate(
 	began := slices.Index(history, string(domain.ArrowStateUpdating))
 	s.Require().GreaterOrEqual(began, 0)
 	return history[began:]
+}
+
+func (s *OpenedSuite) TestOpened_AsksForItsUpdateAtOnce_AndIsShownWhenItsFolderIsPutAside() {
+	if goruntime.GOOS == "darwin" {
+		s.T().Skip("an app there is a bundle, not a single program")
+	}
+	own, err := os.Executable()
+	s.Require().NoError(err)
+	download := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, own) }))
+	defer download.Close()
+	exposed, _ := placed()
+	content := strings.NewReplacer("%OS%", goruntime.GOOS, "%URL%", download.URL, "%APP%", exposed, "%NAME%", filepath.Base(exposed)).Replace(settingAside)
+	const key = "quiver-test/setting-aside"
+	s.Repos.Set(key, kit.BuildTaggedRepo(s.T(), "v1.0.0", []byte(content)))
+	s.stable = kit.NSFor(key, "stable")
+	s.install()
+	next := kit.BuildTaggedRepo(s.T(), "v1.0.0", []byte(content))
+	kit.AddTaggedCommitToRepo(s.T(), next, "v1.1.0", []byte(content+"# next\n"))
+	s.Repos.Set(key, next)
+	opened := s.open()
+
+	s.Require().Equal(http.StatusAccepted, s.client.Execute(s.stable, "update", nil))
+
+	s.waitInstalled(s.stable, "v1.1.0")
+	s.assertStillOpen(opened)
+	s.assertShown(s.stable, opened)
 }
