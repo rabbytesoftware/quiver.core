@@ -28,9 +28,25 @@ func Name(
 		}
 	}
 	if !isGeneric(repo) || isGeneric(owner) {
-		return repo
+		return spelled(repo, products)
 	}
 	return capitalised(owner)
+}
+
+func spelled(
+	repo string,
+	files []string,
+) string {
+	for _, file := range files {
+		for end, next := range file {
+			isName := isSeparator(next) && keyOf(file[:end]) == keyOf(repo)
+			addsCapital := repo == strings.ToLower(repo) && file[:end] != strings.ToLower(file[:end])
+			if isName && addsCapital {
+				return file[:end]
+			}
+		}
+	}
+	return repo
 }
 
 func isSeparator(

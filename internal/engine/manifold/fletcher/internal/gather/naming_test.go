@@ -60,3 +60,18 @@ func TestDrafter_Draft_AReleaseFileConfirmsTheTitle(
 	assert.Equal(t, "Search Things", parse(t, []byte(named)).Name)
 	assert.Equal(t, "tool", parse(t, []byte(unnamed)).Name)
 }
+
+func TestDrafter_Draft_AReleaseFileGivesTheNameItsCapitals(
+	t *testing.T,
+) {
+	released := []domain.ReleaseAsset{
+		{Name: "TOOL-1.0-arm64.dmg", URL: "https://example.test/t.dmg", Digest: digestA},
+		{Name: "Tool-1.0-x86_64.AppImage", URL: "https://example.test/t.AppImage", Digest: digestB},
+	}
+
+	manifest, _ := draftWith(t, "", released)
+
+	drafted := parse(t, []byte(manifest))
+	assert.Equal(t, "Tool", drafted.Name, "the first platform's file is asked first")
+	assert.Equal(t, "tool", drafted.Targets[domain.OSLinuxAMD64].Expose.Desktop[0].Name, "the entry keeps the repository's name")
+}

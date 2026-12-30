@@ -316,7 +316,11 @@ URL templates live in `internal/core/metadata/metadata.yaml`.
    words at its end, so `Nextcloud Desktop Client` is `Nextcloud`.
 2. The owner with capitals, when the repository's name is made of generic words only (`desktop`,
    `app`, a platform): `zen-browser/desktop` without a README is `Zen Browser`.
-3. The repository's name as it is.
+3. The repository's name as it is. When it has no capital, it is spelled as the first picked release
+   file that begins with exactly that name, compared without case and separators, and has a capital
+   in it: `learnharness` with `LearnHarness-0.9.3-arm64.dmg` is `LearnHarness`. The files are asked in
+   the order of the platforms (`domain.AllOS`), and one the picker left out (checksums, signatures,
+   sources) is not asked.
 
 The title (`readme.Title`) is the first heading of the first three levels, in Markdown or HTML, without
 pictures, links, emoji and marks, and none when it is longer than 40 characters. A heading that is a

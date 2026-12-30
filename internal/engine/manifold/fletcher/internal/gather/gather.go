@@ -59,9 +59,9 @@ func (d *drafter) iconRefs(
 }
 
 func (s sources) products() []string {
-	products := make([]string, 0, len(s.picks))
-	for _, pick := range s.picks {
-		products = append(products, pick.Product)
+	products := []string{}
+	for _, platform := range domain.AllOS() {
+		products = append(products, s.picks[platform].Product, s.picks[platform].Asset.Name)
 	}
 	return products
 }
