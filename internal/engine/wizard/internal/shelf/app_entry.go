@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -55,10 +56,40 @@ func (s *shelf) OwnApp(
 		return "", err
 	}
 	owner := s.bundles.Enclosing(executable).Target
-	if owner != "" && filepath.Clean(owner) != filepath.Clean(workdir) {
+	if owner == "" || filepath.Clean(owner) == filepath.Clean(workdir) {
+		return executable, nil
+	}
+	moved, err := s.MovedApps(ctx, workdir)
+	if err != nil {
+		return "", err
+	}
+	isOurs := slices.ContainsFunc(moved, func(app string) bool { return workfs.Inside(app, executable) })
+	if !isOurs {
 		return "", fmt.Errorf("%w: %s belongs to %s", ErrNoApp, executable, owner)
 	}
 	return executable, nil
+}
+
+func (s *shelf) MovedApps(
+	_ context.Context,
+	workdir string,
+) (moved []string, err error) {
+	l, err := s.host.Layout()
+	if err != nil {
+		return nil, fmt.Errorf("moved apps of %s: %w", workdir, err)
+	}
+	bare := ownership.WorkdirOwner(l.Namespaces, workdir)
+	if bare == "" {
+		return nil, nil
+	}
+	for _, dir := range l.Apps {
+		claimed, err := s.bundles.Claimed(dir, models.WorkdirClaim(bare, workdir))
+		if err != nil {
+			return nil, fmt.Errorf("moved apps of %s: %w", workdir, err)
+		}
+		moved = append(moved, claimed...)
+	}
+	return moved, nil
 }
 
 func (s *shelf) recordApp(

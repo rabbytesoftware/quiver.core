@@ -36,12 +36,14 @@ type store struct {
 	closed         bool
 	mu             sync.RWMutex
 	locks          map[string]*sync.Mutex
+	movedOut       []footprint.MovedOut
 }
 
 func New(
 	vaultPath string,
 	namespacesPath string,
 	ttl time.Duration,
+	movedOut ...footprint.MovedOut,
 ) (Vault, error) {
 	if vaultPath == "" {
 		vaultPath = metadata.GetVaultPath()
@@ -59,7 +61,7 @@ func New(
 	if d, err := time.ParseDuration(config.GetVault().SweepInterval); err == nil && d > 0 {
 		sweepInterval = d
 	}
-	return newStore(vaultPath, namespacesPath, ttl, sweepInterval, time.Now)
+	return newStore(vaultPath, namespacesPath, ttl, sweepInterval, time.Now, movedOut...)
 }
 
 func NewWithClock(
@@ -77,8 +79,8 @@ func newStore(
 	ttl time.Duration,
 	sweepInterval time.Duration,
 	clock func() time.Time,
+	movedOut ...footprint.MovedOut,
 ) (Vault, error) {
-	// The vault directory must exist before SQLite can create a file in it.
 	if err := os.MkdirAll(vaultPath, 0o700); err != nil {
 		return nil, fmt.Errorf("vault: create dir: %w", err)
 	}
@@ -97,6 +99,7 @@ func newStore(
 		clock:          clock,
 		idx:            idx,
 		locks:          make(map[string]*sync.Mutex),
+		movedOut:       movedOut,
 	}, nil
 }
 
@@ -235,9 +238,9 @@ func (s *store) Usage(
 		return diskusage.Usage{}, err
 	}
 	begun := s.clock().UTC()
-	bytes, files, err := footprint.Count(ctx, dir)
+	bytes, files, err := footprint.Total(ctx, dir, s.movedOut)
 	if err != nil {
-		return diskusage.Usage{}, fmt.Errorf("workdir usage %s: %w", ns, err)
+		return diskusage.Usage{}, fmt.Errorf("usage %s: %w", ns, err)
 	}
 	return diskusage.Usage{Bytes: bytes, Files: files, MeasuredAt: begun}, nil
 }

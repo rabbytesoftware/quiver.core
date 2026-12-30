@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	dto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/disk"
 	"github.com/rabbytesoftware/quiver.core/internal/api/v0/dto/output"
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -309,6 +310,36 @@ func (s *OpenedSuite) TestOpened_CanBeUninstalled() {
 
 	s.env.WaitForState(s.T(), s.stable, domain.ArrowStateAbsent, wait)
 	s.assertStillOpen(opened)
+}
+
+func (s *OpenedSuite) measured() disk.UsageDTO {
+	status, body := s.client.GetSub(s.stable, "usage")
+	s.Require().Equal(http.StatusOK, status)
+	var answer struct {
+		Data disk.UsageDTO `json:"data"`
+	}
+	s.Require().NoError(json.Unmarshal(body, &answer))
+	return answer.Data
+}
+
+func (s *OpenedSuite) TestOpened_ItsProgramBelongsToItsUsage_UntilItIsRemovedByHand() {
+	program, err := os.Stat(s.executable())
+	s.Require().NoError(err)
+	stored := kit.WaitForDetail(s.T(), s.client, s.stable, "the usage after an install", wait,
+		func(
+			detail dto.ArrowDetailDTO,
+			_ int,
+		) bool {
+			return detail.Usage != nil
+		}).Usage
+
+	whole := s.measured()
+	s.Require().NoError(os.Remove(s.executable()))
+	rest := s.measured()
+
+	s.GreaterOrEqual(whole.Bytes, program.Size())
+	s.Equal(disk.UsageDTO{Bytes: stored.Bytes, Files: stored.Files, MeasuredAt: whole.MeasuredAt}, whole)
+	s.Equal(disk.UsageDTO{Bytes: whole.Bytes - program.Size(), Files: whole.Files - 1, MeasuredAt: rest.MeasuredAt}, rest)
 }
 
 func (s *OpenedSuite) readOutput() (int, output.DTO) {

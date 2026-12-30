@@ -61,9 +61,6 @@ func (e *exposer) Place(
 		return models.Placement{}, err
 	}
 	if reason == models.ReasonNotFound && owned != "" {
-		if err := e.bundles.Tag(owned, req.Bare, req.Workdir, owned); err != nil {
-			return models.Placement{}, fmt.Errorf("tag %s: %w", owned, err)
-		}
 		req.Moved[c.Target] = owned
 		return models.Placement{Location: owned}, nil
 	}

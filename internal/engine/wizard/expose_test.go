@@ -237,3 +237,14 @@ func TestPlaceEntries_ARenamedFolder_HasItsLinksAgain(
 
 	assert.Equal(t, filepath.Join(renamed, "tool"), s.link(t, "tool"))
 }
+
+func TestMovedApps_AnArrowWithoutAnAppHasNone(
+	t *testing.T,
+) {
+	s := newExposeSandbox(t)
+
+	moved, err := s.w.MovedApps(t.Context(), s.workdir(t, "github.com/acme/tool@v1"))
+
+	require.NoError(t, err)
+	assert.Empty(t, moved)
+}

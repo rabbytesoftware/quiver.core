@@ -160,7 +160,7 @@ The Arrow resource manages catalog entries: registration, version checks, manife
 | GET | `/arrow/{ns}/dependents` | List arrows that depend on this one | Sync |
 | GET | `/arrow/{ns}/dependencies` | Get the resolved dependency plan | Sync |
 | GET | `/arrow/{ns}/channels` | List the channels the repository publishes | Sync |
-| GET | `/arrow/{ns}/usage` | Measure the arrow's folder now | Sync |
+| GET | `/arrow/{ns}/usage` | Measure the arrow's folder and its moved apps now | Sync |
 | POST | `/arrow/{ns}/manifest` | Adopt a raw manifest as a pin of `{ns}`'s own ref | Sync |
 | POST | `/arrow/{ns}/adopt` | Register `{ns}` as already installed at a declared ref | Sync |
 | POST | `/arrow/{ns}/switch` | Make the arrow follow another selector, keeping its folder | **Async** |
@@ -215,9 +215,9 @@ Response shape (query envelope, `data` is a list):
 
 #### GET /arrow/{ns}/usage — Disk usage
 
-Counts the arrow's own folder now and answers with `{bytes, files, measured_at}`. Its dependencies have their own numbers, and what the app wrote elsewhere isn't counted. A link counts as itself. On macOS an arrow that offers a desktop app has it moved to Applications, so its folder is nearly empty and the number is small.
+Counts the arrow's own folder now, together with the apps that were moved from it to Applications on macOS, and answers with `{bytes, files, measured_at}`. An app counts as long as it is this arrow's: one that was removed by hand, or that another arrow or another version of this one took over, counts nothing and is no error. Its dependencies have their own numbers, and what the app wrote elsewhere isn't counted. A link counts as itself, in the app too.
 
-Asking stores nothing. `usage` on the detail changes after an install or an update that ended well and after an adoption, and a client shows it until this answer arrives. Every request counts by itself, and the count stops when its client leaves. Errors: 400 (invalid namespace), 404 (not in the library), 422 (nothing is installed), 500.
+Asking stores nothing. `usage` on the detail changes after an install or an update that ended well and after an adoption, and a client shows it until this answer arrives. A number stored by a release that didn't count moved apps stays until the next of these. Every request counts by itself, and the count stops when its client leaves. Errors: 400 (invalid namespace), 404 (not in the library), 422 (nothing is installed), 500.
 
 #### GET /arrow/{ns} — Detail
 

@@ -528,7 +528,7 @@ Injected via DI. Use `manifold.ResolveArrow(ctx, ns)` for the full fetch+parse+c
 
 ### 15.7 Manifest cache + workdirs — `engine/vault`
 
-Injected via DI. Use vault to: store resolved manifests, retrieve cached manifests, allocate workdirs for executions, delete workdirs after uninstall, list cached versions, count what an arrow's folder takes (`vault.Usage`), give it to another version of the arrow (`vault.MoveWorkDir`). `vault.Start(ctx)` must be called (done by `engine.Container.Start`). Read the interface in `internal/engine/vault/` for current method signatures.
+Injected via DI. Use vault to: store resolved manifests, retrieve cached manifests, allocate workdirs for executions, delete workdirs after uninstall, list cached versions, count what an arrow's folder and the apps moved from it take (`vault.Usage`), give it to another version of the arrow (`vault.MoveWorkDir`). `vault.Start(ctx)` must be called (done by `engine.Container.Start`). Read the interface in `internal/engine/vault/` for current method signatures.
 
 **Do NOT:** write files to `~/.quiver/vault/` directly, create workdirs manually.
 
@@ -558,7 +558,7 @@ The shelf root (`shelf.go`) only orchestrates; each OS is a strategy composed on
 
 ### 15.12 Arrow catalog — `app/repositories/arrow`
 
-Injected into usecases. Methods include: `Get`, `Exists`, `List`, `GetDetail`, `ResolveManifest`, `ResolveFoundManifest` (for a member of a collection, never clones), `ResolveCatalogued`, `Add` (resolves the selector via manifold), `AddDependency`, `ResolveRelease`, `Save` (a whole row, for a switch), `Adopt`, `AdoptInstalled` (declared installed state, admitted against the selector), `Remove`, `CheckAvailable`, `TargetUnmoved`, `RefreshToTarget`, `Advance`, `MarkInstalled` / `MarkUninstalled` / `MarkLastUsed`, `MeasureUsage` (the vault's count of an installed row's folder, stores nothing), `MoveWorkDir` (the folder to another version), `HoldBadgeWhile`, `CheckInstalledVersions`, `WatchVersions` / `StopWatchingVersions` (the periodic version check, `arrows.version_check_interval`, started by `app.Container.Start` and stopped first on shutdown), and event hooks (`OnArrowAdded`, `OnArrowUpdated`, `OnArrowRemoved`). Read the interface in `internal/app/repositories/arrow/arrow.go`.
+Injected into usecases. Methods include: `Get`, `Exists`, `List`, `GetDetail`, `ResolveManifest`, `ResolveFoundManifest` (for a member of a collection, never clones), `ResolveCatalogued`, `Add` (resolves the selector via manifold), `AddDependency`, `ResolveRelease`, `Save` (a whole row, for a switch), `Adopt`, `AdoptInstalled` (declared installed state, admitted against the selector), `Remove`, `CheckAvailable`, `TargetUnmoved`, `RefreshToTarget`, `Advance`, `MarkInstalled` / `MarkUninstalled` / `MarkLastUsed`, `MeasureUsage` (the vault's count of an installed row's folder and moved apps, stores nothing), `MoveWorkDir` (the folder to another version), `HoldBadgeWhile`, `CheckInstalledVersions`, `WatchVersions` / `StopWatchingVersions` (the periodic version check, `arrows.version_check_interval`, started by `app.Container.Start` and stopped first on shutdown), and event hooks (`OnArrowAdded`, `OnArrowUpdated`, `OnArrowRemoved`). Read the interface in `internal/app/repositories/arrow/arrow.go`.
 
 **Do NOT:** call `asynx.Send` directly from usecases, read `domain.Arrow` from Asynx directly.
 

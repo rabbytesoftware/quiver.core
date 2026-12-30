@@ -275,6 +275,51 @@ func TestName(
 			want:   "tool",
 		},
 		{
+			name: "a release file spells the repository with capitals", owner: "amosblomqvist", repo: "learnharness",
+			readme: "![LearnHarness](banner.png)\n\n## How it works\n",
+			files:  []string{"LearnHarness-0.9.3-arm64.dmg"},
+			want:   "LearnHarness",
+		},
+		{
+			name: "a repository with a capital keeps its own", owner: "acme", repo: "Learnharness",
+			files: []string{"LearnHarness-0.9.3-arm64.dmg"},
+			want:  "Learnharness",
+		},
+		{
+			name: "the first file with a capital", owner: "acme", repo: "learnharness",
+			files: []string{"learnharness-1.0-linux-x64.zip", "LearnHarness-1.0.dmg", "LEARNHARNESS-1.0.msi"},
+			want:  "LearnHarness",
+		},
+		{
+			name: "capitals and separators", owner: "obsproject", repo: "obs-studio",
+			files: []string{"OBS-Studio-31.0.0-macOS-Apple.dmg"},
+			want:  "OBS-Studio",
+		},
+		{
+			name: "a file with the name and more words", owner: "acme", repo: "learnharness",
+			files: []string{"LearnHarness-Desktop-1.0.dmg"},
+			want:  "LearnHarness",
+		},
+		{
+			name: "a file of a longer word", owner: "acme", repo: "learnharness",
+			files: []string{"LearnHarnessd-0.9.3-arm64.dmg", "learnharnessd-0.9.3-linux-x64.zip"},
+			want:  "learnharness",
+		},
+		{
+			name: "files that are no program", owner: "acme", repo: "learnharness",
+			files: []string{"LearnHarness-1.0-linux-x64.zip.sha256", "LearnHarness-1.0.dmg.sig", "LearnHarness-src-1.0.zip"},
+			want:  "learnharness",
+		},
+		{
+			name: "a confirmed title before the file", owner: "acme", repo: "learnharness",
+			readme: "# Learn Harness\n", files: []string{"LearnHarness-1.0.dmg"},
+			want: "Learn Harness",
+		},
+		{
+			name: "no capital and no files", owner: "acme", repo: "learnharness",
+			want: "learnharness",
+		},
+		{
 			name: "names of signs alone", owner: "--", repo: "__",
 			readme: "# ***\n",
 			want:   "__",
@@ -300,7 +345,7 @@ func productsOf(
 		asset := domain.ReleaseAsset{Name: file, Digest: "sha256:0"}
 		for _, platform := range domain.AllOS() {
 			pick, _ := picker.New().Pick("", []domain.ReleaseAsset{asset}, platform)
-			products = append(products, pick.Product)
+			products = append(products, pick.Product, pick.Asset.Name)
 		}
 	}
 	return products

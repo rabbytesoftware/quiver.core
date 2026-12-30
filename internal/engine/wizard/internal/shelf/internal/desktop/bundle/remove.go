@@ -4,10 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
-	"path/filepath"
-	"strings"
 
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf/internal/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/workfs"
@@ -31,21 +28,14 @@ func (e *exposer) removeAppsIn(
 	claim models.Claim,
 	keep map[string]bool,
 ) error {
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
+	claimed, err := e.bundles.Claimed(dir, claim)
 	if err != nil {
-		return fmt.Errorf("list %s: %w", dir, err)
+		return err
 	}
 
 	var errs []error
-	for _, d := range entries {
-		path := filepath.Join(dir, d.Name())
-		if keep[path] || !d.IsDir() || !strings.HasSuffix(d.Name(), models.BundleExt) {
-			continue
-		}
-		if !e.bundles.Owner(path).ClaimedBy(claim) {
+	for _, path := range claimed {
+		if keep[path] {
 			continue
 		}
 		errs = append(errs, removeAll(path), removeAll(path+workfs.AsideSuffix))

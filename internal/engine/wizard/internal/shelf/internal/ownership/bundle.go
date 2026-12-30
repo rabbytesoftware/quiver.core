@@ -32,6 +32,10 @@ type Bundles interface {
 	Enclosing(
 		target string,
 	) Holder
+	Claimed(
+		dir string,
+		claim models.Claim,
+	) ([]string, error)
 	Tag(
 		path string,
 		bare domain.Namespace,
@@ -57,7 +61,11 @@ func (b *bundles) Owner(
 	if err != nil {
 		return Holder{}
 	}
-	return bundleTagHolder(tag, path)
+	h := bundleTagHolder(tag, path)
+	if files, err := os.ReadDir(h.Target); err == nil && len(files) == 0 {
+		h.Target = ""
+	}
+	return h
 }
 
 func (b *bundles) Holder(
@@ -90,6 +98,27 @@ func (b *bundles) Enclosing(
 		}
 	}
 	return Holder{}
+}
+
+func (b *bundles) Claimed(
+	dir string,
+	claim models.Claim,
+) (claimed []string, err error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list %s: %w", dir, err)
+	}
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		isBundle := entry.IsDir() && strings.HasSuffix(path, models.BundleExt)
+		if isBundle && b.Owner(path).ClaimedBy(claim) {
+			claimed = append(claimed, path)
+		}
+	}
+	return claimed, nil
 }
 
 func (b *bundles) Tag(

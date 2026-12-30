@@ -244,7 +244,7 @@ func (h *Handlers) GetDetail(
 }
 
 // @Summary      Measure an arrow's folder
-// @Description  Counts the bytes and files of the arrow's own folder now and answers with the result. Nothing is stored: the usage on the arrow detail changes after an install, an update or an adoption.
+// @Description  Counts the bytes and files of the arrow's own folder and of the apps moved from it to Applications now and answers with the result. Nothing is stored: the usage on the arrow detail changes after an install, an update or an adoption.
 // @Tags         arrows
 // @Produce      json
 // @Param        ns   path  string  true  "Arrow namespace"

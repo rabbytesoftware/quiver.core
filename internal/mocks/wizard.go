@@ -139,6 +139,13 @@ func (m *Wizard) DropOutput(
 	}
 }
 
+func (m *Wizard) MovedApps(
+	context.Context,
+	string,
+) ([]string, error) {
+	return nil, nil
+}
+
 func (m *Wizard) PathStatus(
 	ctx context.Context,
 ) (wizard.PathStatus, error) {

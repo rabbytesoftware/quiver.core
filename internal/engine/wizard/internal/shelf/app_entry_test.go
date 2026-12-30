@@ -2,6 +2,8 @@ package shelf
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -173,4 +175,236 @@ func TestShelf_OwnApp_TheBundleOfAnotherVersion_IsNotOurs(
 	assert.ErrorIs(t, err, ErrNoApp)
 	_, err = f.shelf.OwnApp(ctx, t.TempDir())
 	assert.ErrorIs(t, err, ErrNotAWorkdir)
+}
+
+func (f *fixture) install(
+	t *testing.T,
+	ns domain.Namespace,
+	names ...string,
+) string {
+	t.Helper()
+	wd := f.Workdir(t, ns)
+	expose := domain.Expose{}
+	for _, name := range names {
+		mocks.WriteBundle(t, filepath.Join(wd, name+".app"), "v1")
+		expose.Desktop = append(expose.Desktop, domain.ExposeEntry{Name: name, Path: name + ".app"})
+	}
+	_, err := f.shelf.Apply(context.Background(), ns, wd, expose, domain.ArrowMedia{})
+	require.NoError(t, err)
+	return wd
+}
+
+func TestShelf_MovedApps(
+	t *testing.T,
+) {
+	inApplications := func(
+		f *fixture,
+		name string,
+	) string {
+		return filepath.Join(f.Apps[0], name+".app")
+	}
+	testCases := []struct {
+		name      string
+		installed []string
+		since     func(
+			t *testing.T,
+			f *fixture,
+		)
+		want []string
+	}{
+		{name: "an arrow without an app"},
+		{name: "the app that was moved", installed: []string{"Tool"}, want: []string{"Tool"}},
+		{name: "every app that was moved", installed: []string{"Editor", "Tool"}, want: []string{"Editor", "Tool"}},
+		{
+			name:      "an app removed by hand",
+			installed: []string{"Editor", "Tool"},
+			since: func(
+				t *testing.T,
+				f *fixture,
+			) {
+				require.NoError(t, os.RemoveAll(inApplications(f, "Tool")))
+			},
+			want: []string{"Editor"},
+		},
+		{
+			name:      "an app another version took over",
+			installed: []string{"Tool"},
+			since: func(
+				t *testing.T,
+				f *fixture,
+			) {
+				f.install(t, mocks.NsA2, "Tool")
+			},
+		},
+		{
+			name:      "an app that is another arrow's now",
+			installed: []string{"Tool"},
+			since: func(
+				t *testing.T,
+				f *fixture,
+			) {
+				require.NoError(t, os.RemoveAll(inApplications(f, "Tool")))
+				f.install(t, mocks.NsB, "Tool")
+			},
+		},
+		{
+			name:      "a copy the person put there instead",
+			installed: []string{"Tool"},
+			since: func(
+				t *testing.T,
+				f *fixture,
+			) {
+				require.NoError(t, os.RemoveAll(inApplications(f, "Tool")))
+				mocks.WriteBundle(t, inApplications(f, "Tool"), "their own")
+			},
+		},
+		{
+			name:      "a link put in its place",
+			installed: []string{"Tool"},
+			since: func(
+				t *testing.T,
+				f *fixture,
+			) {
+				mocks.RequireUnixHost(t)
+				elsewhere := filepath.Join(t.TempDir(), "Tool.app")
+				require.NoError(t, os.Rename(inApplications(f, "Tool"), elsewhere))
+				require.NoError(t, os.Symlink(elsewhere, inApplications(f, "Tool")))
+			},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, "darwin")
+			wd := f.install(t, mocks.NsA, tc.installed...)
+			if tc.since != nil {
+				tc.since(t, f)
+			}
+
+			got, err := f.shelf.MovedApps(context.Background(), wd)
+
+			require.NoError(t, err)
+			want := []string{}
+			for _, name := range tc.want {
+				want = append(want, inApplications(f, name))
+			}
+			assert.ElementsMatch(t, want, got)
+		})
+	}
+}
+
+func TestShelf_MovedApps_AVendorsProgramIsNotMoved(
+	t *testing.T,
+) {
+	f := newFixture(t, "windows")
+	f.Env["PROGRAMFILES"] = t.TempDir()
+	mocks.WriteFile(t, filepath.Join(f.Env["PROGRAMFILES"], "vendor.exe"), "x", 0o755)
+	wd := f.Workdir(t, mocks.NsA)
+	applied, err := f.shelf.Apply(context.Background(), mocks.NsA, wd, desktopExpose("${PROGRAMFILES}/vendor.exe"), domain.ArrowMedia{})
+	require.NoError(t, err)
+	require.Len(t, applied.Entries, 1)
+
+	got, err := f.shelf.MovedApps(context.Background(), wd)
+
+	require.NoError(t, err)
+	assert.Empty(t, got)
+}
+
+func TestShelf_MovedApps_AFolderOfNoArrowHasNone(
+	t *testing.T,
+) {
+	f := newFixture(t, "darwin")
+	mocks.WriteBundle(t, filepath.Join(f.Apps[0], "Untagged.app"), "their own")
+
+	got, err := f.shelf.MovedApps(context.Background(), t.TempDir())
+
+	require.NoError(t, err)
+	assert.Empty(t, got)
+}
+
+func TestShelf_MovedApps_Errors(
+	t *testing.T,
+) {
+	file := filepath.Join(t.TempDir(), "file")
+	mocks.WriteFile(t, file, "", 0o600)
+	unlistable := newFixture(t, "darwin")
+	unlistable.shelf.host.AppsDirs = []string{mocks.Unlistable(t)}
+
+	_, noLayout := homeAt(file).MovedApps(context.Background(), file)
+	_, noList := unlistable.shelf.MovedApps(context.Background(), unlistable.Workdir(t, mocks.NsA))
+
+	assert.Error(t, noLayout)
+	assert.Error(t, noList)
+}
+
+func TestShelf_AfterASwitch_TheAppIsStillFoundWithoutAWriteIntoIt(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name  string
+		since func(
+			t *testing.T,
+			f *fixture,
+		)
+	}{
+		{name: "the old name is gone", since: func(
+			*testing.T,
+			*fixture,
+		) {
+		}},
+		{name: "the old name was added again", since: func(
+			t *testing.T,
+			f *fixture,
+		) {
+			f.Workdir(t, mocks.NsA)
+		}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			mocks.RequireUnixHost(t)
+			ctx := context.Background()
+			f := newFixture(t, "darwin")
+			before := f.install(t, mocks.NsA, "Editor", "Tool")
+			editor, app := filepath.Join(f.Apps[0], "Editor.app"), filepath.Join(f.Apps[0], "Tool.app")
+			mocks.WriteFile(t, filepath.Join(editor, "Contents", "MacOS", "Editor"), "x", 0o755)
+			mocks.WriteFile(t, filepath.Join(app, "Contents", "MacOS", "Tool"), "x", 0o755)
+			after := f.Workdir(t, mocks.NsA2)
+			require.NoError(t, os.Remove(after))
+			require.NoError(t, os.Rename(before, after))
+			f.Tagger.WriteErr = errors.New("operation not permitted")
+
+			placed, err := f.shelf.Apply(ctx, mocks.NsA2, after, domain.Expose{
+				Desktop: []domain.ExposeEntry{{Name: "Editor", Path: "Editor.app"}, {Name: "Tool", Path: "Tool.app"}},
+				CLI:     []domain.ExposeEntry{{Name: "tool", Path: "Tool.app/Contents/MacOS/Tool"}},
+			}, domain.ArrowMedia{})
+			require.NoError(t, err)
+			tc.since(t, f)
+
+			assert.Empty(t, placed.Refused)
+			moved, err := f.shelf.MovedApps(ctx, after)
+			require.NoError(t, err)
+			assert.Equal(t, []string{editor, app}, moved)
+			opened, err := f.shelf.OwnApp(ctx, after)
+			require.NoError(t, err)
+			assert.Equal(t, filepath.Join(editor, "Contents", "MacOS", "Editor"), opened)
+			require.NoError(t, f.shelf.Remove(ctx, after))
+			assert.NoDirExists(t, editor)
+			assert.NoDirExists(t, app)
+			_, err = os.Lstat(filepath.Join(f.Bin, "tool"))
+			assert.ErrorIs(t, err, os.ErrNotExist)
+		})
+	}
+}
+
+func TestShelf_Remove_AVersionThatWasReplaced_LeavesTheAppsOfTheOther(
+	t *testing.T,
+) {
+	f := newFixture(t, "darwin")
+	replaced := f.install(t, mocks.NsA, "Tool")
+	replacing := f.install(t, mocks.NsA2, "Other", "Tool")
+
+	require.NoError(t, f.shelf.Remove(context.Background(), replaced))
+
+	moved, err := f.shelf.MovedApps(context.Background(), replacing)
+	require.NoError(t, err)
+	assert.Equal(t, []string{filepath.Join(f.Apps[0], "Other.app"), filepath.Join(f.Apps[0], "Tool.app")}, moved)
 }
