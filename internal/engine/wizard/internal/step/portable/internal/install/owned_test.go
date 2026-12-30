@@ -185,14 +185,6 @@ func TestInstall_OwnedDestinationFailuresKeepThePreviousInstall(t *testing.T) {
 			},
 			leftover: ".tool.quiver-tmp",
 		},
-		{
-			name:             "leftover aside cannot be removed",
-			needsPermissions: true,
-			setup: func(t *testing.T, workDir string) {
-				lockDir(t, filepath.Join(workDir, ".tool.quiver-old", "locked"))
-			},
-			leftover: ".tool.quiver-old",
-		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -248,6 +240,34 @@ func TestInstall_PreviousInstallThatCannotBeRemovedIsClearedOnTheNextRun(t *test
 	require.NoError(t, runPortable(t, linuxRequest(workDir), "tool.download", "tool", ""))
 	assert.ElementsMatch(t, []string{ownerMarker, "tool-v3"}, dirNames(t, filepath.Join(workDir, "tool")))
 	assert.NoDirExists(t, filepath.Join(workDir, ".tool.quiver-old"))
+}
+
+func TestInstall_PreviousInstallThatStaysInUse_DoesntStopTheNextUpdates(
+	t *testing.T,
+) {
+	requirePermissionsBlock(t)
+	workDir := t.TempDir()
+	installV1(t, workDir)
+	require.NoError(t, os.Chmod(filepath.Join(workDir, "tool", "tool-v1"), 0o500))
+	update := func(version string) {
+		mocks.WriteFile(t, filepath.Join(workDir, "tool.download"), mocks.ZipFiles(t, map[string]string{"tool-" + version + "/tool": version}))
+		require.NoError(t, runPortable(t, linuxRequest(workDir), "tool.download", "tool", ""))
+		assert.ElementsMatch(t, []string{ownerMarker, "tool-" + version}, dirNames(t, filepath.Join(workDir, "tool")))
+	}
+	stillInUse := func() []string {
+		held, err := filepath.Glob(filepath.Join(workDir, ".*.quiver-old*", "tool-v1"))
+		require.NoError(t, err)
+		return held
+	}
+
+	for _, version := range []string{"v2", "v3", "v4"} {
+		update(version)
+		assert.Len(t, stillInUse(), 1)
+	}
+
+	require.NoError(t, os.Chmod(stillInUse()[0], 0o755))
+	update("v5")
+	assert.ElementsMatch(t, []string{"tool"}, dirNames(t, workDir))
 }
 
 func TestInstall_OwnerMarkerNeverFollowsAShippedSymlink(t *testing.T) {
