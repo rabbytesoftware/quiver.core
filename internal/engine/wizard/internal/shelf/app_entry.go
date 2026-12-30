@@ -46,6 +46,21 @@ func (s *shelf) AppEntry(
 	return exe, nil
 }
 
+func (s *shelf) OwnApp(
+	ctx context.Context,
+	workdir string,
+) (string, error) {
+	executable, err := s.AppEntry(ctx, workdir)
+	if err != nil {
+		return "", err
+	}
+	owner := s.bundles.Enclosing(executable).Target
+	if owner != "" && filepath.Clean(owner) != filepath.Clean(workdir) {
+		return "", fmt.Errorf("%w: %s belongs to %s", ErrNoApp, executable, owner)
+	}
+	return executable, nil
+}
+
 func (s *shelf) recordApp(
 	workdir string,
 	out Applied,

@@ -168,7 +168,7 @@ func TestAdopt_AbsentRow_CreatesItOffline(t *testing.T) {
 	assert.Equal(t, resolved, got.Resolved)
 	assert.True(t, got.UserInstalled)
 	assert.Equal(t, []string{"delete " + ns.String(), "put " + ns.String()}, v.ArrowOps)
-	assert.Zero(t, m.ResolveArrowCalls)
+	assert.Zero(t, m.ResolveArrowCalls())
 }
 
 // The adopted manifest may be named differently from the cached one, so the

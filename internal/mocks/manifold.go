@@ -2,6 +2,7 @@ package mocks
 
 import (
 	"context"
+	"sync/atomic"
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -10,6 +11,10 @@ import (
 )
 
 type Manifold struct {
+	resolveArrowCalls  atomic.Int64
+	snapshotCalls      atomic.Int64
+	freshSnapshotCalls atomic.Int64
+
 	ResolveArrowResult      *domain.Arrow
 	ResolveArrowRaw         []byte
 	ResolveArrowFilename    string
@@ -31,10 +36,6 @@ type Manifold struct {
 	ListChannelsErr    error
 	SnapshotResult     domain.RefSnapshot
 	SnapshotErr        error
-	SnapshotCalls      int
-	// FreshSnapshotCalls counts FreshSnapshot separately, since it answers
-	// from the same SnapshotFn/SnapshotResult as Snapshot.
-	FreshSnapshotCalls int
 	// FreshSnapshotFn, when set, answers FreshSnapshot alone, so a test can
 	// give the live remote a different view than the cached Snapshot.
 	FreshSnapshotFn func(
@@ -48,11 +49,6 @@ type Manifold struct {
 	ResolveArrowAtCommitErr      error
 
 	StarsResult *int
-
-	// ResolveArrowCalls counts every ResolveArrow invocation, so a test can
-	// assert a cache hit skipped the manifold entirely rather than only
-	// checking the returned value.
-	ResolveArrowCalls int
 
 	// ResolveArrowFunc, when set, answers per namespace so a test can make one
 	// ref resolve while another misses.
@@ -90,7 +86,7 @@ func (m *Manifold) ResolveArrow(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (*domain.Arrow, []byte, string, error) {
-	m.ResolveArrowCalls++
+	m.resolveArrowCalls.Add(1)
 	if m.ResolveArrowFunc != nil {
 		return m.ResolveArrowFunc(ctx, ns)
 	}
@@ -157,7 +153,7 @@ func (m *Manifold) Snapshot(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (domain.RefSnapshot, error) {
-	m.SnapshotCalls++
+	m.snapshotCalls.Add(1)
 	if m.SnapshotFn != nil {
 		return m.SnapshotFn(ctx, ns)
 	}
@@ -168,7 +164,7 @@ func (m *Manifold) FreshSnapshot(
 	ctx context.Context,
 	ns domain.Namespace,
 ) (domain.RefSnapshot, error) {
-	m.FreshSnapshotCalls++
+	m.freshSnapshotCalls.Add(1)
 	if m.FreshSnapshotFn != nil {
 		return m.FreshSnapshotFn(ctx, ns)
 	}
@@ -200,4 +196,16 @@ func (m *Manifold) Stars(
 		return known, checkedAt, nil
 	}
 	return m.StarsResult, time.Now(), nil
+}
+
+func (m *Manifold) ResolveArrowCalls() int {
+	return int(m.resolveArrowCalls.Load())
+}
+
+func (m *Manifold) SnapshotCalls() int {
+	return int(m.snapshotCalls.Load())
+}
+
+func (m *Manifold) FreshSnapshotCalls() int {
+	return int(m.freshSnapshotCalls.Load())
 }

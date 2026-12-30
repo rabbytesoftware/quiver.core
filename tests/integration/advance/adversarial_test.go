@@ -3,13 +3,10 @@
 package advance_test
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/go-git/go-git/v5/plumbing"
 
@@ -18,28 +15,11 @@ import (
 	"github.com/rabbytesoftware/quiver.core/tests/kit"
 )
 
-// runtimeSettled waits until GET /v0/runtime/:ns reports the row settled: no
-// update bracket open and no commit in flight, so the row reads final.
-func (s *AdvanceSuite) runtimeSettled(env *kit.Env, ns string) {
-	client := env.HTTPClient(30 * time.Second)
-	target := env.URL + "/v0/runtime/" + url.PathEscape(ns)
-	deadline := time.Now().Add(wait)
-	for time.Now().Before(deadline) {
-		resp, err := client.Get(target)
-		s.Require().NoError(err)
-		var body struct {
-			Data dto.ArrowRuntimeDTO `json:"data"`
-		}
-		decodeErr := json.NewDecoder(resp.Body).Decode(&body)
-		_ = resp.Body.Close()
-		s.Require().NoError(decodeErr)
-		active := body.Data.State == string(domain.ArrowStateUpdating) || body.Data.State == string(domain.ArrowStateStopping)
-		if resp.StatusCode == http.StatusOK && !body.Data.Settling && !active {
-			return
-		}
-		time.Sleep(10 * time.Millisecond) // poll interval, not a race fix
-	}
-	s.FailNow("the row never settled", ns)
+func (s *AdvanceSuite) runtimeSettled(
+	env *kit.Env,
+	ns string,
+) {
+	kit.WaitForSettled(s.T(), env.TypedClient(s.T()), ns, wait)
 }
 
 // noUpdateStepsManifest has install steps only: an update re-runs them in

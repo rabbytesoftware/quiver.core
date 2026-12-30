@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/unpack/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/workfs"
 )
 
 const (
@@ -34,6 +36,8 @@ type Guard struct {
 	rules        HostRules
 	seen         map[string]string
 	untyped      []untypedLink
+	swept        map[string]bool
+	remove       func(name string) error
 }
 
 // HostRules are the host filesystem's quirks, chosen once per process.
@@ -88,6 +92,8 @@ func Open(
 		maxEntries: maxEntries,
 		tops:       make(map[string]struct{}),
 		seen:       make(map[string]string),
+		swept:      make(map[string]bool),
+		remove:     root.Remove,
 	}
 	for _, opt := range opts {
 		opt(g)
@@ -236,16 +242,30 @@ func (g *Guard) recordTop(
 func (g *Guard) place(
 	cleaned string,
 ) error {
-	_ = g.root.Remove(cleaned)
-
 	parent := filepath.Dir(cleaned)
-	if parent == "." {
-		return nil
-	}
-
 	if err := g.root.MkdirAll(parent, DirPerm); err != nil {
 		return fmt.Errorf("unpack: mkdir %s: %w", parent, err)
 	}
 
+	g.sweep(parent)
+	if err := workfs.Vacate(cleaned, g.remove, g.root.Rename); err != nil {
+		return fmt.Errorf("unpack: in %s: %w", g.dest, err)
+	}
 	return nil
+}
+
+func (g *Guard) sweep(
+	dir string,
+) {
+	if g.swept[dir] {
+		return
+	}
+	g.swept[dir] = true
+	workfs.SweepAsides(dir, g.list, g.root.Remove)
+}
+
+func (g *Guard) list(
+	dir string,
+) ([]fs.DirEntry, error) {
+	return fs.ReadDir(g.root.FS(), filepath.ToSlash(dir))
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/unpack/internal/models"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/workfs"
 )
 
 const (
@@ -22,6 +23,7 @@ const (
 type binary struct {
 	src      *os.File
 	maxBytes int64
+	remove   func(path string) error
 }
 
 type sizeError struct {
@@ -38,7 +40,7 @@ func New(
 			return nil, false, nil
 		}
 
-		return &binary{src: src, maxBytes: maxBytes}, true, nil
+		return &binary{src: src, maxBytes: maxBytes, remove: os.Remove}, true, nil
 	}
 }
 
@@ -72,6 +74,10 @@ func (b *binary) Unpack(
 		return models.Result{Output: from}, chmodExecutable(out)
 	}
 
+	workfs.SweepAsides(target.Dir, os.ReadDir, os.Remove)
+	if err := workfs.Vacate(out, b.remove, os.Rename); err != nil {
+		return models.Result{}, fmt.Errorf("unpack: %w", err)
+	}
 	if err := copyExecutable(b.src, info.Size(), out); err != nil {
 		return models.Result{}, fmt.Errorf("unpack: copy %s: %w", out, err)
 	}
@@ -92,8 +98,6 @@ func copyExecutable(
 	size int64,
 	out string,
 ) error {
-	_ = os.Remove(out)
-
 	dst, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 -- path is the step's own output, resolved against the workdir
 	if err != nil {
 		return err

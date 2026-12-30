@@ -46,6 +46,14 @@ func execute() models.RunRequest {
 	return runOf(game, domain.MethodExecute)
 }
 
+func executeAs(
+	id string,
+) models.RunRequest {
+	run := execute()
+	run.ID = id
+	return run
+}
+
 func since(
 	offset int64,
 ) models.OutputQuery {
@@ -221,14 +229,14 @@ func TestMove_ThereAndBackNoOffsetComesTwice(
 	t *testing.T,
 ) {
 	o := output.New(inFolder(t.TempDir()))
-	say(t, o.Begin(t.Context(), execute(), over()), "a first run\n")
+	say(t, o.Begin(t.Context(), executeAs("first"), over()), "a first run\n")
 	seen := read(t, o, since(0)).Next
-	say(t, o.Begin(t.Context(), execute(), over()), "the second run is longer\n")
+	say(t, o.Begin(t.Context(), executeAs("second"), over()), "the second run is longer\n")
 
 	o.Move(t.Context(), game, other)
 	o.Move(t.Context(), other, game)
 
-	assert.Equal(t, domainRuntime.Output{Text: "the second run is longer\n", Next: 38, Reset: true}, read(t, o, since(seen)))
+	assert.Equal(t, domainRuntime.Output{ExecutionID: "second", Text: "the second run is longer\n", Next: 38, Reset: true}, read(t, o, since(seen)))
 }
 
 func TestMove_GoesOnWhereItWasCutOff(
@@ -340,7 +348,7 @@ func TestLimit_CutsOnlyWhatIsTooLongAndOffsetsStayTrue(
 			logs := t.TempDir()
 			synctest.Test(t, func(t *testing.T) {
 				o, ended := output.New(inFolder(logs)), make(chan struct{})
-				path := o.Begin(t.Context(), execute(), ended)
+				path := o.Begin(t.Context(), executeAs("long"), ended)
 				say(t, path, string(bytes.Repeat(line, tc.lines)))
 
 				time.Sleep(1500 * time.Millisecond)
@@ -351,7 +359,7 @@ func TestLimit_CutsOnlyWhatIsTooLongAndOffsetsStayTrue(
 				assert.Equal(t, tc.left, bytes.Count(left, []byte("\n")))
 				say(t, path, "last\n")
 				end := int64(tc.lines) << 10
-				assert.Equal(t, domainRuntime.Output{Text: "last\n", Next: end + 5, Running: true}, read(t, o, since(end)))
+				assert.Equal(t, domainRuntime.Output{ExecutionID: "long", Text: "last\n", Next: end + 5, Running: true}, read(t, o, since(end)))
 				first := read(t, o, since(1<<10))
 				assert.Equal(t, tc.early, first.Reset)
 				assert.Equal(t, string(bytes.Repeat(line, 256)), first.Text)
@@ -543,4 +551,26 @@ func TestRead_Waiting(
 			})
 		})
 	}
+}
+
+func TestRead_SaysWhoseTextItIs(
+	t *testing.T,
+) {
+	logs := t.TempDir()
+	o := output.New(inFolder(logs))
+	say(t, o.Begin(t.Context(), executeAs("first"), over()), "first\n")
+	assert.Equal(t, "first", read(t, o, since(0)).ExecutionID)
+
+	path := o.Begin(t.Context(), executeAs("second"), over())
+	restarted := output.New(inFolder(logs))
+	restarted.TakeUp(t.Context(), executeAs("second"), over())
+	assert.Equal(t, domainRuntime.Output{ExecutionID: "second", Next: 7, Reset: true}, read(t, restarted, since(0)))
+
+	note := strings.TrimSuffix(path, ".7.log") + ".json"
+	noted, err := os.ReadFile(note)
+	require.NoError(t, err)
+	older := strings.Replace(string(noted), `"execution_id":"second",`, "", 1)
+	require.NotEqual(t, string(noted), older)
+	require.NoError(t, os.WriteFile(note, []byte(older), 0o600))
+	assert.Equal(t, domainRuntime.Output{Next: 7, Reset: true}, read(t, restarted, since(0)))
 }

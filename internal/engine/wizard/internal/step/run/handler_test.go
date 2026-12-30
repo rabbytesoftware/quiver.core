@@ -336,6 +336,13 @@ func (r *capturingRuntime) Start(
 	return nil, errors.New("captured")
 }
 
+func (r *capturingRuntime) OpenedFrom(
+	_ context.Context,
+	_ []string,
+) (map[string]runtime.Identity, error) {
+	return nil, nil
+}
+
 func (r *capturingRuntime) Take(
 	_ context.Context,
 	_ int,
@@ -392,6 +399,13 @@ func (r errRuntime) Start(
 	_ *runtime.Config,
 ) (runtime.Process, error) {
 	return nil, r.err
+}
+
+func (r errRuntime) OpenedFrom(
+	_ context.Context,
+	_ []string,
+) (map[string]runtime.Identity, error) {
+	return nil, nil
 }
 
 func (r errRuntime) Take(

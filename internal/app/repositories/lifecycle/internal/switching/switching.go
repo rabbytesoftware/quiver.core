@@ -42,10 +42,6 @@ type Arrow interface {
 
 type Runtime interface {
 	bracket.Runtime
-	GetRuntime(
-		ctx context.Context,
-		ns domain.Namespace,
-	) (*domainRuntime.ArrowRuntime, error)
 	TakeOver(
 		ctx context.Context,
 		from domain.Namespace,
@@ -143,10 +139,11 @@ func (s *switcher) follow(
 	if err != nil {
 		return nil, false, err
 	}
-	state, err := s.runtime.GetState(ctx, from)
+	rt, err := s.runtime.GetRuntime(ctx, from)
 	if err != nil {
 		return nil, false, err
 	}
+	state := rt.StateAtRest()
 	installed = isAtRest(state)
 	if !installed && !state.IsGone() {
 		return nil, false, apperrors.NewStateViolation("switch", string(state))
@@ -207,11 +204,11 @@ func (s *switcher) admitExtensions(
 ) error {
 	var busy []domain.Namespace
 	for _, extension := range extensions {
-		state, err := s.runtime.GetState(ctx, extension)
+		rt, err := s.runtime.GetRuntime(ctx, extension)
 		if err != nil {
 			return fmt.Errorf("get state of %s: %w", extension, err)
 		}
-		if !isAtRest(state) && !state.IsGone() {
+		if state := rt.StateAtRest(); !isAtRest(state) && !state.IsGone() {
 			busy = append(busy, extension)
 		}
 	}
@@ -233,7 +230,8 @@ func (s *switcher) admitName(
 	if err != nil {
 		return err
 	}
-	state, err := s.runtime.GetState(ctx, to)
+	rt, err := s.runtime.GetRuntime(ctx, to)
+	state := rt.StateAtRest()
 	isCopy := isAtRest(state) && !old.InstalledAt.IsZero() && known.InstalledAt.Equal(old.InstalledAt)
 	if err == nil && (to == old.Namespace || !state.IsGone() && !isCopy) {
 		err = fmt.Errorf("%s: %w", to, apperrors.ErrAlreadyExists)
@@ -310,8 +308,8 @@ func (s *switcher) takeOver(
 	old domain.Arrow,
 	row *domain.Arrow,
 ) error {
-	state, err := s.runtime.GetState(ctx, row.Namespace)
-	if err != nil || isAtRest(state) {
+	known, err := s.runtime.GetRuntime(ctx, row.Namespace)
+	if err != nil || isAtRest(known.StateAtRest()) {
 		return err
 	}
 	rt, err := s.runtime.GetRuntime(ctx, old.Namespace)

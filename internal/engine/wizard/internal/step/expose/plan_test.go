@@ -45,3 +45,11 @@ func TestPlan(t *testing.T) {
 		})
 	}
 }
+
+func TestLeadingExposeSteps(t *testing.T) {
+	expose := domainstep.NewExposeStep("cli", "tool", "tool")
+	run := domainstep.NewRunStep("r", "true", false, "", true)
+
+	assert.Empty(t, Leading([]domainstep.Step{run, expose}))
+	assert.Equal(t, []domainstep.ExposeStep{expose, expose}, Leading([]domainstep.Step{expose, expose, run, expose}))
+}

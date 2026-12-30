@@ -1225,7 +1225,10 @@ func TestRuntimeSyncDeps_RemovedDep_GetStateError_Skips(t *testing.T) {
 	depNs := domain.Namespace("test/dep@v1")
 	beginCalled := false
 	rt := &mocks.MockRuntime{
-		GetRuntimeFn: func(_ context.Context, _ domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+		GetRuntimeFn: func(_ context.Context, asked domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+			if asked == depNs {
+				return nil, errors.New("state error")
+			}
 			return &domainRuntime.ArrowRuntime{
 				Ref:   ns,
 				State: domain.ArrowStateOutdated,
@@ -1233,9 +1236,6 @@ func TestRuntimeSyncDeps_RemovedDep_GetStateError_Skips(t *testing.T) {
 					RemovedDeps: []domain.Namespace{depNs},
 				},
 			}, nil
-		},
-		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
-			return "", errors.New("state error")
 		},
 		BeginUninstallFn: func(_ context.Context, _ domain.Namespace, _ map[string]string) error {
 			beginCalled = true
@@ -1270,7 +1270,10 @@ func TestRuntimeSyncDeps_RemovedDep_Running_StopsThenUninstalls(
 	var did []string
 	ended := make(chan domainRuntime.ArrowRuntime, 1)
 	rt := &mocks.MockRuntime{
-		GetRuntimeFn: func(_ context.Context, _ domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+		GetRuntimeFn: func(_ context.Context, asked domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+			if asked == depNs {
+				return &domainRuntime.ArrowRuntime{Ref: depNs, State: state}, nil
+			}
 			return &domainRuntime.ArrowRuntime{
 				Ref:   ns,
 				State: domain.ArrowStateOutdated,
@@ -1278,9 +1281,6 @@ func TestRuntimeSyncDeps_RemovedDep_Running_StopsThenUninstalls(
 					RemovedDeps: []domain.Namespace{depNs},
 				},
 			}, nil
-		},
-		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
-			return state, nil
 		},
 		BeginStopFn: func(_ context.Context, _ domain.Namespace) error {
 			did = append(did, "stop")

@@ -67,6 +67,9 @@ func (c EndExecution) EmitEvent(
 func (c EndExecution) unstoppedRun(
 	stop *domainRuntime.Execution,
 ) *domainRuntime.Execution {
+	if stop.Method == domain.MethodUpdate {
+		return stop.Beside
+	}
 	if !c.StillRuns || stop.Stopping == nil {
 		return nil
 	}

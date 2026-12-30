@@ -16,6 +16,7 @@ import (
 	runtimeMocks "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/mocks"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
 func TestBeginStop_Success(
@@ -128,4 +129,21 @@ func TestBeginStop_PipelineFailedEveryTime_StateViolation(
 	err := repo.BeginStop(context.Background(), testNs())
 	require.Error(t, err)
 	assert.ErrorIs(t, err, apperrors.ErrStateViolation)
+}
+
+func TestBeginStop_WithoutStopSteps_AsksTheProgramToQuit(
+	t *testing.T,
+) {
+	rows := newTestAsynxRuntime(t)
+	seedRunningRuntime(t, rows, testNs())
+
+	require.NoError(t, launch.New(rows, errorAssembler(apperrors.ErrMethodNotFound), absent).BeginStop(t.Context(), testNs()))
+
+	row, err := rows.Get(t.Context(), testNs().String())
+	require.NoError(t, err)
+	assert.Equal(t, domain.ArrowStateStopping, row.State)
+	require.Len(t, row.Execution.Steps, 1)
+	quit, isSignal := row.Execution.Steps[0].Step.(domainStep.SignalStep)
+	require.True(t, isSignal)
+	assert.Equal(t, domainStep.SignalKindGraceful, quit.Signal.Resolve(""))
 }

@@ -260,6 +260,8 @@ For the full type catalog see [domain.md](domain.md). For namespaces and `namesp
 | `adapter/eventstore/sqlite` | `asynxModels.Store` — SQLite-backed Asynx event log. Used by every Asynx aggregate (`arrow.db`, `runtime.db`, `collection.db`, `netbridge.db`). |
 | `adapter/store` | Generic `Store[T, K]` interface with `sqlite/` and `memory/` implementations. Used by repositories that need a queryable read model independent of Asynx (e.g. collection store, dep-edge store). |
 
+A read whose context ends is interrupted by SQLite, whose driver answers `interrupted (9)` and says nothing of the context. Both openings (`OpenDB`, and the event store's `conn.Open`) put the reason in front of it (`NameCancellations`), so `errors.Is(err, context.Canceled)` holds and a request whose client left isn't logged as a fault of Core. An interruption without an ended context, and any other fault, stay what they are.
+
 `adapter.Container` constructs three event-store handles (arrow, runtime, collection) and tracks them as `io.Closer`s for shutdown. The netbridge event store is constructed inside `engine.New` because it is engine-private.
 
 ---

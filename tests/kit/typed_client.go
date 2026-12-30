@@ -79,6 +79,18 @@ func (tc *TypedClient) GetDetail(ns string) (dto.ArrowDetailDTO, int) {
 	return env.Data, resp.StatusCode
 }
 
+func (tc *TypedClient) GetRuntime(
+	ns string,
+) (dto.ArrowRuntimeDTO, int) {
+	resp := tc.raw.GetRuntime(ns)
+	defer resp.Body.Close()
+	var env apiEnvelope[dto.ArrowRuntimeDTO]
+	if err := json.NewDecoder(resp.Body).Decode(&env); err != nil {
+		tc.t.Fatalf("TypedClient.GetRuntime: decode: %v", err)
+	}
+	return env.Data, resp.StatusCode
+}
+
 // GetManifest returns the arrow manifest and the HTTP status code.
 func (tc *TypedClient) GetManifest(ns string) (dto.ArrowManifestDTO, int) {
 	resp := tc.raw.GetManifest(ns)

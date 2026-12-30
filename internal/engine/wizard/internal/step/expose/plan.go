@@ -41,3 +41,17 @@ func appendExposeSteps(
 	}
 	return steps
 }
+
+func Leading(
+	steps []domainstep.Step,
+) []domainstep.ExposeStep {
+	var batch []domainstep.ExposeStep
+	for _, s := range steps {
+		e, ok := s.(domainstep.ExposeStep)
+		if !ok {
+			break
+		}
+		batch = append(batch, e)
+	}
+	return batch
+}

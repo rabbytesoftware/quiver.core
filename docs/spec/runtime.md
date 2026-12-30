@@ -194,6 +194,14 @@ On Linux gopsutil adds the time of the boot to the start, and that is computed f
 
 On Unix a look lists the members of the process group with their start times. The group is ours while at least one member is one that was seen before, at first only the saved leader. So a shell that ends before the program it started doesn't lose the program, and a group that merely has the same number is a stranger. When nothing proves that it is ours, it isn't: it is not signalled and does not count as alive. After a restart of Quiver a group whose leader has already gone can't be proven.
 
+### Which programs run from a file
+
+`Runtime.OpenedFrom(ctx, executables)` answers which of these files a program runs from, with the pid and start time `Take` needs. It is how the wizard finds an app that was opened without Quiver ([wizard.md](wizard.md#an-app-opened-without-quiver)).
+
+What such a program prints isn't Quiver's to read. `Resume` takes up the output of the run before only for a run that has steps, so an open app never makes old output look live.
+
+A program that Quiver starts leads a process group of its own. One that something else started may be a member of a group it doesn't lead, such as that of a script or a desktop session. Then only the pid is signalled and looked at, never the group (`group.AddressOf`).
+
 ### Unix mapping (`unix.go`)
 
 | `SignalKind` | `syscall.Signal` |
@@ -229,7 +237,7 @@ A program prints into a file, both kinds of output alike, and Core holds no end 
 
 **The file** is the wizard's (`wizard/internal/output`), in `<logs dir>/output`. Every run of a method has one of its own, `<12 hex of the namespace>.<12 hex of the method>.<offset>.log`, the hash as in the socket names of [surface.md](surface.md), and all steps of the run print into it. The file of the run before is removed then. On Windows that is refused while a program that was left behind still has it open; the two don't meet, and the file goes with the next run or with the arrow. Forgetting the runtime removes all files of the arrow. A switch to another version moves them to the new name before that, and goes on with it when it is done again; what can't be noted or renamed then (a full disk, or on Windows a file that somebody has open) is lost with the old name; of an arrow that isn't installed they are removed, like its last run.
 
-Beside it lies a note, `<namespace>.<method>.json`: which file is the newest run's, the offset it begins at, and the values that are secret in it. The offset goes on from run to run and over a cut, so an offset a client has means one place or none. The secrets are the run's own, so they are known as long as its text is, whatever the row says by then: a stop or a crash of Core changes nothing. If the manifest can't be read when a run begins, the values of all its variables are taken for secrets.
+Beside it lies a note, `<namespace>.<method>.json`: which file is the newest run's, the id of that run (none in a note from before the id was kept), the offset it begins at, and the values that are secret in it. The offset goes on from run to run and over a cut, so an offset a client has means one place or none. The secrets are the run's own, so they are known as long as its text is, whatever the row says by then: a stop or a crash of Core changes nothing. If the manifest can't be read when a run begins, the values of all its variables are taken for secrets.
 
 A method that runs beside its arrow has an output of its own, with the secrets of both runs.
 

@@ -57,7 +57,7 @@ func TestReadOutput_WhileADownloadWaitsIsPausedAndIsEnded(
 			assert.Contains(t, waiting.Text, "before")
 			assert.True(t, waiting.Running)
 			assert.Equal(t, waiting, paused)
-			assert.Equal(t, domainRuntime.Output{Next: paused.Next}, ended)
+			assert.Equal(t, domainRuntime.Output{ExecutionID: "run-1", Next: paused.Next}, ended)
 		})
 	}
 }

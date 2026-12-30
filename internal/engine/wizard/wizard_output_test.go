@@ -1,6 +1,7 @@
 package wizard
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/core/paths"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
+	wizrt "github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime"
 )
 
 func echoStep(
@@ -66,4 +68,30 @@ func TestOutput_WithoutAFolderForItAMethodRunsAllTheSame(
 	rec := runSync(t.Context(), w, newTestReq(echoStep("lost")))
 
 	assert.Equal(t, domainRuntime.ExecutionOutcomeSuccess, rec.Outcome)
+}
+
+func TestResume_AnAppOpenedByHand_LeavesTheOutputOfTheLastRunAlone(
+	t *testing.T,
+) {
+	w, err := New(nil, testExtractMaxBytes, WithSandboxHome(t.TempDir()))
+	require.NoError(t, err)
+	ran := newTestReq(echoStep("before"))
+	runSync(t.Context(), w, ran)
+	own, err := os.Executable()
+	require.NoError(t, err)
+	runtime, err := wizrt.New()
+	require.NoError(t, err)
+	programs, err := runtime.OpenedFrom(t.Context(), []string{own})
+	require.NoError(t, err)
+	opened := RunRequest{Namespace: ran.Namespace, Method: ran.Method, PID: programs[own].PID, StartedAt: programs[own].StartedAt}
+	ctx, leave := context.WithCancel(t.Context())
+
+	followed := w.Resume(ctx, opened)
+	printed, err := w.ReadOutput(t.Context(), OutputQuery{Namespace: ran.Namespace, Method: ran.Method})
+	leave()
+	<-followed.Done()
+
+	require.NoError(t, err)
+	assert.Equal(t, "before", strings.TrimSpace(printed.Text))
+	assert.False(t, printed.Running)
 }

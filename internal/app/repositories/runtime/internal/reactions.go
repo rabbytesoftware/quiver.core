@@ -53,6 +53,10 @@ func onBegun(
 	if w == nil {
 		return
 	}
+	if rt.Execution.WasOpenedByHand() {
+		recoverRunning(ctx, rt, hooks, w, axRuntime, tryAddDrain)
+		return
+	}
 
 	request := requestOf(rt)
 	request.Secrets = secretsOf(ctx, rt, hooks)

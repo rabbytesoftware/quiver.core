@@ -148,3 +148,29 @@ func TestShelf_AppEntry_DarwinBundleNamedWithASpace(t *testing.T) {
 		})
 	}
 }
+
+func TestShelf_OwnApp_TheBundleOfAnotherVersion_IsNotOurs(
+	t *testing.T,
+) {
+	f := newFixture(t, "darwin")
+	ctx := context.Background()
+	expose := domain.Expose{Desktop: []domain.ExposeEntry{{Name: "Tool", Path: "Tool.app"}}}
+	place := func(ns domain.Namespace) string {
+		wd := f.Workdir(t, ns)
+		mocks.WriteBundle(t, filepath.Join(wd, "Tool.app"), "v1")
+		mocks.WriteFile(t, filepath.Join(wd, "Tool.app", "Contents", "MacOS", "Tool"), "x", 0o755)
+		_, err := f.shelf.Apply(ctx, ns, wd, expose, domain.ArrowMedia{})
+		require.NoError(t, err)
+		return wd
+	}
+	replaced := place(mocks.NsA)
+	replacing := place(mocks.NsA.BareNamespace().WithRef("another"))
+
+	app, err := f.shelf.OwnApp(ctx, replacing)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(f.Apps[0], "Tool.app", "Contents", "MacOS", "Tool"), app)
+	_, err = f.shelf.OwnApp(ctx, replaced)
+	assert.ErrorIs(t, err, ErrNoApp)
+	_, err = f.shelf.OwnApp(ctx, t.TempDir())
+	assert.ErrorIs(t, err, ErrNotAWorkdir)
+}

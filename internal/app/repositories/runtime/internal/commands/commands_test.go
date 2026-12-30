@@ -1684,3 +1684,16 @@ func TestMarkOutdated_WithoutNeeds_DropsWhatIsPending(
 	assert.Equal(t, domain.ArrowStateOutdated, dropped.State)
 	assert.Nil(t, dropped.PendingDepSync)
 }
+
+func TestMarkOutdated_WithoutNeeds_KeepsAnAppOpenedByHand(
+	t *testing.T,
+) {
+	const ns = domain.Namespace("github.com/user/pkg@v1")
+	opened := domainRuntime.ArrowRuntime{
+		Ref: ns, State: domain.ArrowStateRunning,
+		Execution: &domainRuntime.Execution{Method: domain.MethodExecute, PID: 7},
+	}
+	require.True(t, opened.Execution.WasOpenedByHand())
+
+	assert.Equal(t, opened, commands.MarkOutdated{Namespace: ns}.EmitEvent(&opened))
+}

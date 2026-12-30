@@ -534,7 +534,7 @@ Injected via DI. Use vault to: store resolved manifests, retrieve cached manifes
 
 ### 15.8 Running steps — `engine/wizard`
 
-Injected via DI. Call `Start` from inside the `runtime` repository's reaction goroutine ONLY — never from usecases or handlers; the one usecase that holds the wizard is `PathUsecase`, and only for `PathStatus`/`SetupPath`. `Resume` is called once per running arrow by the recovery at start and takes a saved program back. Both return an `Execution` with a channel of WizardEvents. Drain the channel: step progress → AdvanceStep command, PID → RecordPID command, a failed stop whose program goes on → EndExecution with `StillRuns`, a living program that can't be followed → RecordDetached, outcome → EndExecution command. Read `internal/engine/wizard/` for current types.
+Injected via DI. Call `Start` from inside the `runtime` repository's reaction goroutine ONLY — never from usecases or handlers; the one usecase that holds the wizard is `PathUsecase`, and only for `PathStatus`/`SetupPath`. `Resume` takes a program back: once per running arrow at start, and for an app a person opened without Quiver, which `WatchApps`/`LookForApps` find (`wizard/internal/appwatch`). Such a run counts as an arrow at rest for everything but `_execute` and a stop (`ArrowRuntime.StateAtRest`). Both return an `Execution` with a channel of WizardEvents. Drain the channel: step progress → AdvanceStep command, PID → RecordPID command, a failed stop whose program goes on → EndExecution with `StillRuns`, a living program that can't be followed → RecordDetached, outcome → EndExecution command. Read `internal/engine/wizard/` for current types.
 
 **Do NOT:** call wizard lifecycle methods from usecases, check process state via `os.FindProcess`.
 

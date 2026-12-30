@@ -14,6 +14,7 @@ import (
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/process/internal/program/internal/group"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/process/internal/program/internal/opened"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/runtime/internal/process/internal/program/internal/start"
 )
 
@@ -40,6 +41,11 @@ type Program interface {
 	AwaitEnd(
 		ctx context.Context,
 	) domainRuntime.ExecutionOutcome
+}
+
+type Identity struct {
+	PID       int
+	StartedAt string
 }
 
 type trackedProgram struct {
@@ -82,6 +88,35 @@ func StartedAt(
 		return "", fmt.Errorf("start time of pid %d: %w", pid, err)
 	}
 	return starts[leader], nil
+}
+
+func OpenedFrom(
+	ctx context.Context,
+	executables []string,
+) (map[string]Identity, error) {
+	pids, err := opened.OldestOf(ctx, executables)
+	if err != nil {
+		return nil, err
+	}
+	starts, err := start.Of(ctx, slices.Collect(maps.Values(pids)))
+	if err != nil {
+		return nil, fmt.Errorf("start times: %w", err)
+	}
+
+	programs := make(map[string]Identity, len(pids))
+	for executable, pid := range pids {
+		if starts[pid] == "" {
+			continue
+		}
+		programs[executable] = Identity{PID: int(pid), StartedAt: starts[pid]}
+	}
+	return programs, nil
+}
+
+func AddressOf(
+	pid int,
+) int {
+	return group.AddressOf(pid)
 }
 
 func systemPID(

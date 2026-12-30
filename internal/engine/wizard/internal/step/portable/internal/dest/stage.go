@@ -20,10 +20,12 @@ func stageOwned(
 ) (unpack.Result, error) {
 	staging := sibling(to, stagingSuffix)
 	aside := sibling(to, workfs.AsideSuffix)
-	for _, leftover := range []string{staging, aside} {
-		if err := os.RemoveAll(leftover); err != nil {
-			return unpack.Result{}, fmt.Errorf("portable: remove leftover %s: %w", leftover, err)
-		}
+	if err := os.RemoveAll(staging); err != nil {
+		return unpack.Result{}, fmt.Errorf("portable: remove leftover %s: %w", staging, err)
+	}
+	workfs.SweepAsides(filepath.Dir(to), os.ReadDir, os.RemoveAll)
+	if err := workfs.Vacate(aside, os.RemoveAll, os.Rename); err != nil {
+		return unpack.Result{}, fmt.Errorf("portable: leftover: %w", err)
 	}
 
 	result, err := build(filepath.Join(staging, unit.Dir))

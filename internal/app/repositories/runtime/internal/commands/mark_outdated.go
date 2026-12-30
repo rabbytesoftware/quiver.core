@@ -26,21 +26,26 @@ func (c MarkOutdated) ShouldSnapshot() bool { return true }
 // way, so the dependency-sync signal this command exists to carry is never
 // lost regardless of which "outdated" reason got there first.
 func (c MarkOutdated) Validate(current *domainRuntime.ArrowRuntime) error {
-	if current != nil &&
-		current.State != domain.ArrowStateReady &&
-		current.State != domain.ArrowStateOutdated {
+	state := current.StateAtRest()
+	if current != nil && state != domain.ArrowStateReady && state != domain.ArrowStateOutdated {
 		return fmt.Errorf("mark outdated: %w", asynxModels.ErrValidation)
 	}
 	return nil
 }
 
 func (c MarkOutdated) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
+	if current != nil && len(c.AddedDeps)+len(c.RemovedDeps) == 0 {
+		kept := *current
+		kept.PendingDepSync = nil
+		return kept
+	}
 	rt := domainRuntime.ArrowRuntime{
 		Ref:   c.Namespace,
 		State: domain.ArrowStateOutdated,
-	}
-	if len(c.AddedDeps)+len(c.RemovedDeps) > 0 {
-		rt.PendingDepSync = &domainRuntime.DepSyncInfo{AddedDeps: c.AddedDeps, RemovedDeps: c.RemovedDeps}
+		PendingDepSync: &domainRuntime.DepSyncInfo{
+			AddedDeps:   c.AddedDeps,
+			RemovedDeps: c.RemovedDeps,
+		},
 	}
 	if current != nil {
 		rt.LastReturn = current.LastReturn

@@ -146,10 +146,11 @@ func (u *updater) executeUpdate(
 		return false, fmt.Errorf("update: previous update of %s not settled: %w", ns, apperrors.ErrStateViolation)
 	}
 
-	state, err := u.runtime.GetState(ctx, ns)
+	row, err := u.runtime.GetRuntime(ctx, ns)
 	if err != nil {
 		return false, fmt.Errorf("execute: get state: %w", err)
 	}
+	state := row.StateAtRest()
 	if state != domain.ArrowStateReady &&
 		state != domain.ArrowStateOutdated &&
 		state != domain.ArrowStateRunning {
