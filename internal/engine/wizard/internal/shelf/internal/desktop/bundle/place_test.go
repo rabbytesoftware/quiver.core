@@ -154,33 +154,25 @@ func TestPlacer_PlaceApp_AlreadyMovedIsIdempotent(t *testing.T) {
 	assert.Equal(t, map[string]string{src: first.Location}, req.Moved)
 }
 
-func TestPlacer_PlaceApp_AlreadyMovedIsClaimedByTheNewWorkdir(t *testing.T) {
+func TestPlacer_PlaceApp_AlreadyMovedIsNotWrittenTo(
+	t *testing.T,
+) {
 	f := newFixture(t)
-	req1, wd1 := f.Request(t, mocks.NsA)
-	req2, wd2 := f.Request(t, mocks.NsA2)
-	mocks.WriteBundle(t, filepath.Join(wd1, "Tool.app"), "v1")
-	first, err := f.exposer.Place(context.Background(), req1, domain.ExposeEntry{}, models.Candidate{Name: "Tool", Target: filepath.Join(wd1, "Tool.app")})
+	req, wd := f.Request(t, mocks.NsA)
+	mocks.WriteBundle(t, filepath.Join(wd, "Tool.app"), "v1")
+	first, err := f.exposer.Place(context.Background(), req, domain.ExposeEntry{}, models.Candidate{Name: "Tool", Target: filepath.Join(wd, "Tool.app")})
 	require.NoError(t, err)
+	renamed := f.Workdir(t, mocks.NsA2)
+	require.NoError(t, os.Remove(renamed))
+	require.NoError(t, os.Rename(wd, renamed))
+	req.Workdir = renamed
+	f.Tagger.WriteErr = errors.New("operation not permitted")
 
-	second, err := f.exposer.Place(context.Background(), req2, domain.ExposeEntry{}, models.Candidate{Name: "Tool", Target: filepath.Join(wd2, "Tool.app")})
+	second, err := f.exposer.Place(context.Background(), req, domain.ExposeEntry{}, models.Candidate{Name: "Tool", Target: filepath.Join(renamed, "Tool.app")})
 
 	require.NoError(t, err)
 	assert.Equal(t, first, second)
-	assert.Equal(t, ownership.Holder{Exists: true, Namespace: mocks.BareA, Target: wd2}, f.exposer.bundles.Owner(second.Location))
-}
-
-func TestPlacer_PlaceApp_AlreadyMovedRetagError(t *testing.T) {
-	f := newFixture(t)
-	req, wd := f.Request(t, mocks.NsA)
-	src := filepath.Join(wd, "Tool.app")
-	mocks.WriteBundle(t, src, "v1")
-	_, err := f.exposer.Place(context.Background(), req, domain.ExposeEntry{}, models.Candidate{Name: "Tool", Target: src})
-	require.NoError(t, err)
-	f.Tagger.WriteErr = errors.New("boom")
-
-	_, err = f.exposer.Place(context.Background(), req, domain.ExposeEntry{}, models.Candidate{Name: "Tool", Target: src})
-
-	require.ErrorIs(t, err, f.Tagger.WriteErr)
+	assert.Equal(t, ownership.Holder{Exists: true, Namespace: mocks.BareA, Target: wd}, f.exposer.bundles.Owner(second.Location))
 }
 
 func TestPlacer_PlaceApp_FallsBackToNextWritableDir(t *testing.T) {

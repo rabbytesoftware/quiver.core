@@ -125,7 +125,9 @@ func TestBundles_Claimed(
 	}
 	own := tag("Tool.app", mocks.BareA, workdir)
 	helper := tag("Tool Helper.app", mocks.BareA, workdir)
-	tag("Tool of another version.app", mocks.BareA, t.TempDir())
+	another := t.TempDir()
+	mocks.WriteFile(t, filepath.Join(another, "file"), "x", 0o600)
+	tag("Tool of another version.app", mocks.BareA, another)
 	tag("Foreign.app", mocks.BareB, workdir)
 	tag("no bundle", mocks.BareA, workdir)
 	mocks.WriteBundle(t, filepath.Join(apps, "Untagged.app"), "x")

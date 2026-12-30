@@ -61,7 +61,11 @@ func (b *bundles) Owner(
 	if err != nil {
 		return Holder{}
 	}
-	return bundleTagHolder(tag, path)
+	h := bundleTagHolder(tag, path)
+	if files, err := os.ReadDir(h.Target); err == nil && len(files) == 0 {
+		h.Target = ""
+	}
+	return h
 }
 
 func (b *bundles) Holder(
