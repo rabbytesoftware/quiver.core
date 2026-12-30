@@ -26,9 +26,8 @@ func (c MarkOutdated) ShouldSnapshot() bool { return true }
 // way, so the dependency-sync signal this command exists to carry is never
 // lost regardless of which "outdated" reason got there first.
 func (c MarkOutdated) Validate(current *domainRuntime.ArrowRuntime) error {
-	if current != nil &&
-		current.State != domain.ArrowStateReady &&
-		current.State != domain.ArrowStateOutdated {
+	state := current.StateAtRest()
+	if current != nil && state != domain.ArrowStateReady && state != domain.ArrowStateOutdated {
 		return fmt.Errorf("mark outdated: %w", asynxModels.ErrValidation)
 	}
 	return nil

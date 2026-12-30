@@ -11,10 +11,6 @@ import (
 	domainStep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
 )
 
-// BeginExecution starts a custom or built-in execute method from an installed,
-// idle arrow — Ready, or the version-drift flavour of Outdated that means the
-// same thing with a badge on it (see isVersionDriftOutdated).
-// For install/uninstall/stop/update use the dedicated Begin* commands.
 type BeginExecution struct {
 	Namespace   domain.Namespace
 	ExecutionID string
@@ -23,6 +19,8 @@ type BeginExecution struct {
 	Steps       []domainStep.Step
 	Variables   map[string]string
 	WorkDir     string
+	PID         int
+	StartedAt   string
 }
 
 func (c BeginExecution) AggregateID() string {
@@ -40,6 +38,9 @@ func (c BeginExecution) ShouldSnapshot() bool {
 func (c BeginExecution) Validate(current *domainRuntime.ArrowRuntime) error {
 	if current == nil || current.Ref == "" {
 		return fmt.Errorf("begin execution: %w", asynxModels.ErrValidation)
+	}
+	if c.Method != domain.MethodExecute && current.Execution.WasOpenedByHand() {
+		current = &domainRuntime.ArrowRuntime{Ref: current.Ref, State: current.StateAtRest()}
 	}
 	if current.Execution != nil {
 		return fmt.Errorf("begin execution: %w", asynxModels.ErrValidation)
@@ -80,6 +81,8 @@ func (c BeginExecution) EmitEvent(current *domainRuntime.ArrowRuntime) domainRun
 			Steps:     initialSteps(c.Steps),
 			Variables: c.Variables,
 			WorkDir:   c.WorkDir,
+			PID:       c.PID,
+			StartedAt: c.StartedAt,
 		},
 		LastReturn: preserveLastReturn(current),
 	}

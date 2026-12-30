@@ -136,11 +136,11 @@ func (d *deps) Uninstall(
 		return fmt.Errorf("uninstall: %w", err)
 	}
 
-	state, err := d.runtime.GetState(ctx, ns)
+	row, err := d.runtime.GetRuntime(ctx, ns)
 	if err != nil {
 		return fmt.Errorf("uninstall: get state: %w", err)
 	}
-	if state != domain.ArrowStateReady && state != domain.ArrowStateOutdated {
+	if state := row.StateAtRest(); state != domain.ArrowStateReady && state != domain.ArrowStateOutdated {
 		return d.uninstallHeld(ctx, ns, vars)
 	}
 	if err := d.uninstallExtensions(ctx, ns); err != nil {
@@ -282,11 +282,11 @@ func (d *deps) StopIfRunning(
 	ctx context.Context,
 	ns domain.Namespace,
 ) error {
-	state, err := d.runtime.GetState(ctx, ns)
+	row, err := d.runtime.GetRuntime(ctx, ns)
 	if err != nil {
 		return fmt.Errorf("get state: %w", err)
 	}
-	if state != domain.ArrowStateRunning {
+	if row.StateAtRest() != domain.ArrowStateRunning {
 		return nil
 	}
 

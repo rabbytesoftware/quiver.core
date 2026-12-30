@@ -49,11 +49,16 @@ type Shelf interface {
 		ctx context.Context,
 		workdir string,
 	) (string, error)
+	OwnApp(
+		ctx context.Context,
+		workdir string,
+	) (string, error)
 }
 
 type shelf struct {
 	host     host.Host
 	platform platform.Platform
+	bundles  ownership.Bundles
 }
 
 type config struct {
@@ -93,7 +98,7 @@ func newShelf(
 	h host.Host,
 	seams platform.Seams,
 ) *shelf {
-	return &shelf{host: h, platform: platform.ForOS(goos, h, seams)}
+	return &shelf{host: h, platform: platform.ForOS(goos, h, seams), bundles: ownership.NewBundles(seams.Tagger)}
 }
 
 func (s *shelf) Apply(

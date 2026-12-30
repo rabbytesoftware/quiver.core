@@ -997,6 +997,7 @@ The `LifecyclePairsRule` enforces:
 | `stop` requires `execute` | `lifecycle.stop` | `missing_pair` |
 
 `execute` without `stop` **is allowed** — it covers tools that run once and exit on their own.
+When such an arrow is stopped while its program runs, Quiver asks the program to quit (`graceful`).
 `stop` without `execute` is always invalid because there is nothing to stop.
 
 **Install-only is allowed when nothing needs undoing.** An `install:` with no matching

@@ -77,6 +77,8 @@ To stop a running `_execute`, the app layer cancels the per-execution context (o
 | `Shutdown(ctx) error` | Cancels every active execution's root context, waits (bounded by `ctx`) for goroutines to drain, returns `nil` on success or `ctx.Err()` on timeout |
 | `Resume(ctx, req) Execution` | Takes back the program saved in `req.PID` and `req.StartedAt` and follows it; the `Execution` ends with `unknown` when the program ends, and at once when it is gone. A program saved without a start time, or whose steps open an interface, is reported as `detached` and not followed. Works also during `Shutdown`, which neither cancels nor waits for it |
 | `EndProgram(ctx, ns, pid, startedAt) error` | Ends a program without the steps of a stop, for a row whose run nobody follows any more (recovery). The program is killed with what it started ([runtime.md](runtime.md)) and waited for, 30 seconds in all. One that is gone is no error. One without a start time isn't signalled, and the error says so |
+| `WatchApps(ctx, library)` | Looks for open apps at once and then every five seconds until `Shutdown` ([below](#an-app-opened-without-quiver)) |
+| `LookForApps(ctx)` | Looks once, and returns when everything found is recorded |
 | `PathStatus(ctx) (PathStatus, error)` | Reports whether `~/.quiver/bin` is on `PATH` and which shell files configure it; backs `GET /v0/system/path` |
 | `PlaceEntries(ctx, arrow, workDir)` | Places the arrow's `expose` entries again, the way the end of an install does, for a folder that was renamed: a switch calls it through `Runtime.TakeOver`. An app that was moved to Applications before is found there and kept. An entry that can't be placed is logged |
 | `SetupPath(ctx) (PathStatus, error)` | Appends `~/.quiver/bin` to the user's `PATH` (shell rc files, or the user `Path` on Windows, then broadcasts `WM_SETTINGCHANGE` so Explorer and new terminals see it); runs only on explicit user action (`POST /v0/system/path`), never on its own |
@@ -380,6 +382,14 @@ A request with `Beside` runs only while the arrow's own run does (`internal/supe
 After the steps of `_stop` the wizard waits until the program has ended (on macOS and Linux its whole process group), up to the `timeout` of the last signal step that has one, else 30 seconds. If the program goes on, the last step fails with a message that names the pid. Nothing is ended by force that the manifest didn't ask for.
 
 A stop that fails or is cancelled while the program goes on emits `still_running` and follows the program until it ends, so its end is reported by the execution the row now holds. A program that was saved without a start time is never signalled and the steps of the stop don't run: it emits `still_running` and `detached`. When `Shutdown` cancels that, the execution ends with `cancelled` and the row stays `running` for the next start. The run being stopped has its own execution, whose progress the row no longer takes; neither waits for the other.
+
+### An app opened without Quiver
+
+`internal/appwatch` finds the apps of installed arrows that run although Core didn't start them. It asks its `Library` (the runtime repository) for the work folder of each installed arrow, compares the programs that run with the apps in them, and tells the library which arrow's app is open, with its pid and start time. What it means for the row is the library's matter. From then on the program is taken with `Resume` and stopped like one that Core started.
+
+- **What is compared.** The executable of the arrow's desktop entry, as `${ARROW_APP}` has it (`shelf.OwnApp`): in the bundle in Applications on macOS, the target of the entry elsewhere. Both paths must lead to the same file, so a program with the same name elsewhere never counts. Of several copies the oldest is the app.
+- **What is never found.** An arrow without a desktop entry; a launcher or script, whose program is another file; an app that two installed arrows name; on macOS a bundle that belongs to another version of the arrow; a program whose path can't be read, such as another user's; an app that was opened from a folder which has since been renamed or set aside. On Linux and macOS an app is still found when only its file was replaced.
+- **One list for all arrows.** Linux and Windows read the path of every process. macOS lists the user's processes with one `sysctl` and asks for the path only where the name fits.
 
 ### Process registry — none
 

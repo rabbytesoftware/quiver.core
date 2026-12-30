@@ -26,14 +26,14 @@ func (c BeginUpdate) Validate(current *domainRuntime.ArrowRuntime) error {
 	if current == nil || current.Ref == "" {
 		return fmt.Errorf("begin update: %w", asynxModels.ErrValidation)
 	}
-	if current.State != domain.ArrowStateOutdated && current.State != domain.ArrowStateReady {
+	if state := current.StateAtRest(); state != domain.ArrowStateOutdated && state != domain.ArrowStateReady {
 		return fmt.Errorf("begin update: %w", asynxModels.ErrValidation)
 	}
 	return nil
 }
 
 func (c BeginUpdate) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	return domainRuntime.ArrowRuntime{
+	next := domainRuntime.ArrowRuntime{
 		Ref:   c.Namespace,
 		State: domain.ArrowStateUpdating,
 		Execution: &domainRuntime.Execution{
@@ -46,4 +46,8 @@ func (c BeginUpdate) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntim
 		LastReturn:     preserveLastReturn(current),
 		PendingDepSync: nil,
 	}
+	if current.Execution.WasOpenedByHand() {
+		next.Execution.Beside = current.Execution
+	}
+	return next
 }

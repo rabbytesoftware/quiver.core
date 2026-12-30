@@ -96,9 +96,6 @@ func (d *deps) ensureAddedDeps(
 	return identities, nil
 }
 
-// retireRemovedDep uninstalls, or stops, a dependency a row no longer
-// declares once nothing else needs it. The declaration is mapped onto the
-// row the catalog holds it under, since it may spell a commit in another case.
 func (d *deps) retireRemovedDep(
 	ctx context.Context,
 	declared domain.Namespace,
@@ -115,11 +112,11 @@ func (d *deps) retireRemovedDep(
 	if depsErr != nil || hasDeps {
 		return
 	}
-	depState, stateErr := d.runtime.GetState(ctx, depNs)
+	row, stateErr := d.runtime.GetRuntime(ctx, depNs)
 	if stateErr != nil {
 		return
 	}
-	switch depState {
+	switch row.StateAtRest() {
 	case domain.ArrowStateReady, domain.ArrowStateOutdated:
 		_ = d.runtime.BeginUninstall(ctx, depNs, nil)
 	case domain.ArrowStateRunning, domain.ArrowStateStopping:

@@ -10,6 +10,7 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	domainstep "github.com/rabbytesoftware/quiver.core/internal/domain/runtime/step"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/appwatch"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/output"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/probe"
@@ -43,6 +44,8 @@ type (
 	RunRequest  = models.RunRequest
 	OutputQuery = models.OutputQuery
 	PathStatus  = shelf.PathStatus
+	Library     = appwatch.Library
+	Program     = wizrt.Identity
 )
 
 const (
@@ -70,6 +73,7 @@ var (
 )
 
 type Wizard interface {
+	appwatch.Looks
 	Downloads() fns.LineControl
 
 	// Start executes req.Steps in a background goroutine and returns immediately.
@@ -148,6 +152,7 @@ type Wizard interface {
 }
 
 type wizard struct {
+	appwatch.AppWatch
 	sequence     sequence.Sequence
 	supervision  supervision.Supervision
 	shelf        shelf.Shelf
@@ -203,6 +208,7 @@ func New(
 	downloads := fns.NewLine()
 	w := &wizard{
 		supervision: supervision.New(rt),
+		AppWatch:    appwatch.New(sh.OwnApp, rt.OpenedFrom),
 		shelf:       sh,
 		sequence:    sequence.New(rt, sh, exposer, downloads, depExec, extractMaxBytes),
 		exposer:     exposer,
@@ -358,6 +364,10 @@ func (w *wizard) Shutdown(
 		}()
 	})
 
+	if err := w.StopWatching(ctx); err != nil {
+		return err
+	}
+
 	select {
 	case <-w.done:
 		return nil
@@ -371,7 +381,9 @@ func (w *wizard) Resume(
 	req RunRequest,
 ) Execution {
 	exec := w.supervision.Resume(ctx, req, opensSurface)
-	w.output.TakeUp(context.WithoutCancel(ctx), req, exec.Done())
+	if len(req.Steps) > 0 {
+		w.output.TakeUp(context.WithoutCancel(ctx), req, exec.Done())
+	}
 	return exec
 }
 

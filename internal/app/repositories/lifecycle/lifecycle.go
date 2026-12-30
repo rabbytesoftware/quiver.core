@@ -109,6 +109,9 @@ type Runtime interface {
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
 	)) error
+	LookForApps(
+		ctx context.Context,
+	)
 }
 
 // Graph is what the lifecycle needs from the dependency graph.
@@ -178,6 +181,7 @@ func (l *lifecycle) Execute(
 	vars map[string]string,
 ) error {
 	if method == domain.MethodExecute {
+		l.runtime.LookForApps(ctx)
 		return l.services.Run(ctx, ns, vars)
 	}
 	return l.updater.Execute(ctx, ns, method, vars)
@@ -188,6 +192,7 @@ func (l *lifecycle) Update(
 	ns domain.Namespace,
 	vars map[string]string,
 ) (bool, error) {
+	l.runtime.LookForApps(ctx)
 	return l.updater.Update(ctx, ns, vars)
 }
 
@@ -197,6 +202,7 @@ func (l *lifecycle) Switch(
 	selector string,
 	vars map[string]string,
 ) (row domain.Namespace, updating bool, err error) {
+	l.runtime.LookForApps(ctx)
 	return l.switcher.Switch(ctx, ns, selector, vars)
 }
 

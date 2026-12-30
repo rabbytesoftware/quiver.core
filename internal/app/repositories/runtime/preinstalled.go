@@ -12,6 +12,7 @@ import (
 	runtimecmds "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/commands"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
+	wizardPkg "github.com/rabbytesoftware/quiver.core/internal/engine/wizard"
 )
 
 func MarkPreinstalled(
@@ -93,5 +94,9 @@ func (s *runtimeRepository) TakeOver(
 		return fmt.Errorf("take over %s: %w", row.Namespace, err)
 	}
 	s.wizard.PlaceEntries(ctx, row, folder)
+	old, err := s.GetRuntime(ctx, from)
+	if err == nil && old != nil && old.Execution.WasOpenedByHand() {
+		s.library.RecordOpened(ctx, row.Namespace, folder, wizardPkg.Program{PID: old.Execution.PID, StartedAt: old.Execution.StartedAt})
+	}
 	return nil
 }

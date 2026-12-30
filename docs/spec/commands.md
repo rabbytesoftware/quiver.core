@@ -110,7 +110,7 @@ Lifecycle methods are constants in the `domain` package: `MethodInstall`, `Metho
 |---|---|---|---|
 | `BeginInstall` | `runtime.begun.<ns>` | yes | `current == nil` OR `Execution == nil` AND state is `absent`/`removed` |
 | `BeginUninstall` | `runtime.begun.<ns>` | yes | state is `ready`, `Execution == nil` |
-| `BeginExecution` | `runtime.begun.<ns>` | yes | `Execution == nil`; state matches `AvailableIn` (default `ready` when empty) |
+| `BeginExecution` | `runtime.begun.<ns>` | yes | `Execution == nil`; state matches `AvailableIn` (default `ready` when empty). For a custom method an app opened without Quiver counts as `ready` |
 | `BeginBeside` | `runtime.begun_beside.<ns>` | yes | state is `running` with an `Execution` that has no run beside it and is of another method; `AvailableIn` contains `running`; no step has an interface |
 | `BeginStop` | `runtime.begun.<ns>` | yes | state is `running` or `detached`; not already stopping |
 | `BeginUpdate` | `runtime.begun.<ns>` | yes | state is `outdated` or `ready` |

@@ -7,6 +7,12 @@ import (
 	psprocess "github.com/shirou/gopsutil/v3/process"
 )
 
+func addressOf(
+	pid int,
+) int {
+	return pid
+}
+
 func membersOf(
 	_ context.Context,
 	leader int32,

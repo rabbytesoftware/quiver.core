@@ -201,9 +201,11 @@ func (s *SwitchingSuite) waitSettled(
 	ns string,
 	ref string,
 ) dto.ArrowDetailDTO {
-	return kit.WaitForDetail(s.T(), tc, ns, "installed at "+ref, wait, func(d dto.ArrowDetailDTO, status int) bool {
+	detail := kit.WaitForDetail(s.T(), tc, ns, "installed at "+ref, wait, func(d dto.ArrowDetailDTO, status int) bool {
 		return status == http.StatusOK && d.State == string(domain.ArrowStateReady) && d.ResolvedRef == ref
 	})
+	kit.WaitForSettled(s.T(), tc, ns, wait)
+	return detail
 }
 
 func (s *SwitchingSuite) waitOutdated(

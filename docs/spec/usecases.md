@@ -100,9 +100,9 @@ Commands (one file each in `internal/commands/`):
 | Command | Event | Emits state | Validate guard |
 |---------|-------|-------------|----------------|
 | `BeginInstall` | `runtime.begun.<ns>` | `installing` | Only from `absent`/`removed` (or no aggregate) when `Execution == nil`. |
-| `BeginExecution` | `runtime.begun.<ns>` | `running` | Honours `AvailableIn` from manifest; defaults to requiring `ready`. Rejects if execution already active. |
+| `BeginExecution` | `runtime.begun.<ns>` | `running` | Honours `AvailableIn` from manifest; defaults to requiring `ready`. Rejects if execution already active, except for a custom method while an app runs that was opened without Quiver. With a pid it records such an app. |
 | `BeginBeside` | `runtime.begun_beside.<ns>` | unchanged | Sent by `BeginExecution` for a running arrow, when the method is available in `running` and none runs beside it yet. |
-| `BeginStop` | `runtime.begun.<ns>` | `stopping` | Allowed from `running` or `detached`. Retried up to 5× on `ErrPipelineFailed` (drain goroutine OCC contention). |
+| `BeginStop` | `runtime.begun.<ns>` | `stopping` | Allowed from `running` or `detached`. An arrow without `stop` steps gets one from Core that asks its program to quit. Retried up to 5× on `ErrPipelineFailed` (drain goroutine OCC contention). |
 | `BeginUninstall` | `runtime.begun.<ns>` | `uninstalling` | Only from `ready` with no active execution. |
 | `BeginUpdate` | `runtime.begun.<ns>` | `updating` | Allowed from `ready` or `outdated`; clears `PendingDepSync`. |
 | `MarkOutdated` | `runtime.outdated.<ns>` | `outdated` | Only from `ready`; sets `PendingDepSync` for the deferred sync flow. |
@@ -154,6 +154,12 @@ Invoked from `Start(ctx)` (called by the container's `Start` hook). Walks every 
 | `stopping` | saved | `RecoverInterrupted{ns}` (back to `running`), then as `running`. |
 | `stopping` without a program, `draining` | n/a | `RecoverInterrupted{ns}` (reset to `ready`). |
 | `absent`, `ready`, `detached`, `removed`, `outdated` | n/a | No-op (already stable). |
+
+#### Apps opened without Quiver
+
+The wizard looks for them ([wizard.md](wizard.md#an-app-opened-without-quiver)): at the end of `Start`, every five seconds, and in `LookForApps`, which the lifecycle calls before `_execute`, so that no second copy is started, and before an update and a switch: they can put the folder of an open app aside or rename it, and one that no look has seen before is lost then. `internal/library` gives it the work folders of the installed arrows that have a desktop entry and whose `execute` opens no interface, and records what it finds with `BeginExecution`: an `_execute` without steps, with the program's pid and start time and the variables of the last return. Its `Validate` refuses every row that isn't at rest. `runtime.begun` then leads to `Resume` instead of `Start`. Nothing is assembled, so no port is allocated, and no service is started, since only `services.Run` does that.
+
+Such a run is shown, and a stop ends it, but **it blocks nothing that an arrow at rest allows**. An app that asks Core for its own update is always one that a person opened: ending it would end the one who asks, and refusing it would mean that it can never update. So `ArrowRuntime.StateAtRest` reads `ready` for it, and the update, the switch, the uninstall, the removal, the cascades and the methods that need an arrow at rest go by that. They begin in one step from the running row: nothing is signalled, no return is recorded for the run they replace, and there is no moment in between in which the app could be found again. An app that is open during an update or a switch goes along: it stands in `Execution.Beside` while the update runs, and when that ends, by success or failure, the row is `running` with it again. A switch records it under the new name (`TakeOver`), because Windows still names the program by the path from before the folder was renamed. Only changed dependencies (`MarkOutdated`) and other methods drop the run; the next look finds the app then, on Windows not after a switch. The extensions of an arrow go by the same rule in a switch and an uninstall of their parent, although none can be opened by hand: an extension has no `expose`. A row that was renamed or removed isn't written again by a look that began before. A method that is available in `running` runs beside the app as usual.
 
 #### Shutdown
 

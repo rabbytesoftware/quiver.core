@@ -14,6 +14,7 @@ import (
 	runtimeinternal "github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/assembler"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/launch"
+	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/library"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/progress"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/runtime/internal/readfault"
 	"github.com/rabbytesoftware/quiver.core/internal/core/fns"
@@ -62,6 +63,9 @@ type Runtime interface {
 	) (bool, error)
 
 	Start(
+		ctx context.Context,
+	)
+	LookForApps(
 		ctx context.Context,
 	)
 	Shutdown(
@@ -198,6 +202,7 @@ type runtimeRepository struct {
 	listRuntimeAggregates ListRuntimeAggregatesFn
 	hooks                 runtimeinternal.CatalogHooks
 	netbridge             netbridge.Netbridge
+	library               wizardPkg.Library
 	drainWg               sync.WaitGroup // tracks only one-shot-method drains; see waitDrains
 	drainMu               sync.Mutex
 	drainClosed           bool
@@ -236,6 +241,7 @@ func New(
 		netbridge:             nb,
 		hasDependents:         hasDependents,
 		listArrows:            listArrows,
+		library:               library.New(axRuntime, listArrows, v, os),
 		listRuntimeAggregates: listRuntimeAggregates,
 		reconcileBadge:        ReconcileVersionBadge(getArrow, axRuntime),
 	}
@@ -277,6 +283,13 @@ func (s *runtimeRepository) RuntimeExists(
 
 func (s *runtimeRepository) Start(ctx context.Context) {
 	runtimeinternal.RecoverTransients(ctx, s.listArrows, s.listRuntimeAggregates, s.axRuntime, s.wizard, s.hooks, s.tryAddDrain)
+	s.wizard.WatchApps(ctx, s.library)
+}
+
+func (s *runtimeRepository) LookForApps(
+	ctx context.Context,
+) {
+	s.wizard.LookForApps(ctx)
 }
 
 func (s *runtimeRepository) tryAddDrain(
@@ -399,7 +412,7 @@ func (s *runtimeRepository) ListenEnded(
 func hasEndedBeside(
 	rt domainRuntime.ArrowRuntime,
 ) bool {
-	return rt.State == domain.ArrowStateRunning && rt.LastReturn != nil && rt.LastReturn.Method != domain.MethodStop
+	return rt.State == domain.ArrowStateRunning && rt.LastReturn != nil && rt.LastReturn.Method != domain.MethodStop && rt.LastReturn.Method != domain.MethodUpdate
 }
 
 func (s *runtimeRepository) ReconcileVersionBadge(

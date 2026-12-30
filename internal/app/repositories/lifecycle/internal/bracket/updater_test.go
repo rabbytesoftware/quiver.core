@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -333,13 +334,8 @@ func TestRuntimeExecute_Update_Failures(t *testing.T) {
 		{
 			name: "state after staging cannot be read",
 			arrange: func(f *bracketFixture) {
-				calls := 0
 				f.runtime.GetStateFn = func(context.Context, domain.Namespace) (domain.ArrowState, error) {
-					calls++
-					if calls > 2 {
-						return "", boom
-					}
-					return domain.ArrowStateReady, nil
+					return "", boom
 				}
 			},
 			wantLog: []string{"check available", "refresh to c2"},
@@ -349,7 +345,10 @@ func TestRuntimeExecute_Update_Failures(t *testing.T) {
 			arrange: func(f *bracketFixture) {
 				f.setState(domain.ArrowStateOutdated)
 				f.runtime.GetRuntimeFn = func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
-					return nil, boom
+					if slices.Contains(f.log.all(), "refresh to c2") {
+						return nil, boom
+					}
+					return &domainRuntime.ArrowRuntime{State: domain.ArrowStateOutdated}, nil
 				}
 			},
 			wantLog: []string{"check available", "refresh to c2"},
@@ -435,7 +434,10 @@ func TestRuntimeExecute_Update_FailureAfterStaging_RestoresTheInstalledManifest(
 			arrange: func(f *bracketFixture, _ context.CancelFunc) {
 				f.setState(domain.ArrowStateOutdated)
 				f.runtime.GetRuntimeFn = func(context.Context, domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
-					return nil, boom
+					if slices.Contains(f.log.all(), "refresh to c2") {
+						return nil, boom
+					}
+					return &domainRuntime.ArrowRuntime{State: domain.ArrowStateOutdated}, nil
 				}
 			},
 			wantErr:     boom,

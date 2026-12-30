@@ -1,5 +1,7 @@
 package runtime
 
+import "github.com/rabbytesoftware/quiver.core/internal/domain"
+
 type ExecutionOutcome string
 
 const (
@@ -20,6 +22,10 @@ type Execution struct {
 	Surface   *Surface          `json:"surface,omitempty"`
 	Stopping  *Execution        `json:"stopping,omitempty"`
 	Beside    *Execution        `json:"beside,omitempty"`
+}
+
+func (e *Execution) WasOpenedByHand() bool {
+	return e != nil && e.Method == domain.MethodExecute && e.PID > 0 && len(e.Steps) == 0 && e.Beside == nil
 }
 
 // Return is how a run ended. ExecutionID is the ID of the Execution it

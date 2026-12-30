@@ -319,3 +319,54 @@ func TestSwitcher_Switch_CoreEndsBeforeAStep_AskingAgainFinishes(
 		})
 	}
 }
+
+func openedByHand(
+	row domainRuntime.ArrowRuntime,
+) domainRuntime.ArrowRuntime {
+	row.State, row.Execution = domain.ArrowStateRunning, &domainRuntime.Execution{Method: domain.MethodExecute, PID: 7}
+	return row
+}
+
+func TestSwitcher_Switch_AnAppOpenedByHand_IsLetGo(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name    string
+		arrange func(w *world)
+	}{
+		{name: "it was seen before", arrange: func(w *world) { w.runtimes[stable] = openedByHand(w.runtimes[stable]) }},
+		{name: "it is seen under its old name while the row is renamed", arrange: func(w *world) {
+			w.onSave = func() { w.runtimes[stable] = openedByHand(w.runtimes[stable]) }
+		}},
+		{name: "it is seen under the new name of a switch that broke off", arrange: func(w *world) {
+			w.rows[nightly], w.runtimes[nightly] = installedRow(), openedByHand(ranOnce(nightly, ""))
+			delete(w.files, stable)
+			w.files[nightly] = "mine"
+		}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(domain.ArrowStateReady)
+			tc.arrange(w)
+
+			w.begins(t)
+
+			assert.NotContains(t, w.runtimes, stable)
+			assert.NotContains(t, w.rows, stable)
+			assert.Equal(t, "mine", w.files[nightly])
+		})
+	}
+}
+
+func TestSwitcher_Switch_AParentAndItsExtensionOpenedByHand_AreAtRest(
+	t *testing.T,
+) {
+	w := newWorld(domain.ArrowStateReady)
+	w.placed[theme] = stable
+	w.runtimes[stable] = openedByHand(w.runtimes[stable])
+	w.runtimes[theme] = openedByHand(ranOnce(theme, ""))
+
+	w.begins(t)
+
+	assert.Equal(t, map[domain.Namespace]domain.Namespace{theme: nightly}, w.placed)
+}

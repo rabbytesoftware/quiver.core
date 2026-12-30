@@ -83,9 +83,11 @@ func (s *ExtensionsSuite) waitRan(
 	method string,
 	outcome string,
 ) dto.ArrowDetailDTO {
-	return kit.WaitForDetail(s.T(), client, ns, method+" "+outcome, readyIn, func(d dto.ArrowDetailDTO, _ int) bool {
+	detail := kit.WaitForDetail(s.T(), client, ns, method+" "+outcome, readyIn, func(d dto.ArrowDetailDTO, _ int) bool {
 		return d.LastReturn != nil && d.LastReturn.Method == method && d.LastReturn.Outcome == outcome
 	})
+	kit.WaitForSettled(s.T(), client, ns, readyIn)
+	return detail
 }
 
 func (s *ExtensionsSuite) inside(
@@ -212,6 +214,7 @@ func (s *ExtensionsSuite) TestSwitchExtension_StaysInItsParent() {
 	kit.WaitForDetail(s.T(), client, beta, "the new version", readyIn, func(d dto.ArrowDetailDTO, _ int) bool {
 		return d.ResolvedRef == "v2.0.0-beta.1" && d.State == string(domain.ArrowStateReady) && d.Parent == parent
 	})
+	kit.WaitForSettled(s.T(), client, beta, readyIn)
 	s.Equal("painted v1.0.0\n", s.printed(env, beta))
 	s.Empty(s.outputsOf(env, stable))
 	s.paint(env, client, beta)

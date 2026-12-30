@@ -42,6 +42,7 @@ func (c RestartExecution) EmitEvent(current *domainRuntime.ArrowRuntime) domainR
 			Steps:     initialSteps(c.Steps),
 			Variables: current.Execution.Variables,
 			WorkDir:   current.Execution.WorkDir,
+			Beside:    current.Execution.Beside,
 		},
 		LastReturn:     current.LastReturn,
 		PendingDepSync: current.PendingDepSync,

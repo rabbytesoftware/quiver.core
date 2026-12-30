@@ -194,6 +194,14 @@ On Linux gopsutil adds the time of the boot to the start, and that is computed f
 
 On Unix a look lists the members of the process group with their start times. The group is ours while at least one member is one that was seen before, at first only the saved leader. So a shell that ends before the program it started doesn't lose the program, and a group that merely has the same number is a stranger. When nothing proves that it is ours, it isn't: it is not signalled and does not count as alive. After a restart of Quiver a group whose leader has already gone can't be proven.
 
+### Which programs run from a file
+
+`Runtime.OpenedFrom(ctx, executables)` answers which of these files a program runs from, with the pid and start time `Take` needs. It is how the wizard finds an app that was opened without Quiver ([wizard.md](wizard.md#an-app-opened-without-quiver)).
+
+What such a program prints isn't Quiver's to read. `Resume` takes up the output of the run before only for a run that has steps, so an open app never makes old output look live.
+
+A program that Quiver starts leads a process group of its own. One that something else started may be a member of a group it doesn't lead, such as that of a script or a desktop session. Then only the pid is signalled and looked at, never the group (`group.AddressOf`).
+
 ### Unix mapping (`unix.go`)
 
 | `SignalKind` | `syscall.Signal` |

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/char2cs/asynx"
@@ -85,14 +86,26 @@ func refusedBy(
 }
 
 func refusesExecution(
+	method string,
+) assembler.RefuseFn {
+	return func(
+		current *domainRuntime.ArrowRuntime,
+		availableIn []domain.ArrowState,
+		steps []domainStep.Step,
+	) error {
+		if runsBeside(current, availableIn) {
+			return runtimecmds.BeginBeside{AvailableIn: availableIn, Steps: steps}.Validate(current)
+		}
+		return runtimecmds.BeginExecution{Method: method, AvailableIn: availableIn}.Validate(current)
+	}
+}
+
+func runsBeside(
 	current *domainRuntime.ArrowRuntime,
 	availableIn []domain.ArrowState,
-	steps []domainStep.Step,
-) error {
-	if stateOf(current) == domain.ArrowStateRunning {
-		return runtimecmds.BeginBeside{AvailableIn: availableIn, Steps: steps}.Validate(current)
-	}
-	return runtimecmds.BeginExecution{AvailableIn: availableIn}.Validate(current)
+) bool {
+	isMethodOfARunningArrow := slices.Contains(availableIn, domain.ArrowStateRunning)
+	return current.StateAtRest() == domain.ArrowStateRunning || stateOf(current) == domain.ArrowStateRunning && isMethodOfARunningArrow
 }
 
 func stateOf(
@@ -129,7 +142,7 @@ func (l *launch) BeginExecution(
 	method string,
 	vars map[string]string,
 ) error {
-	resolved, err := l.assembler.Assemble(ctx, ns, method, vars, assembler.WithRefusal(refusesExecution))
+	resolved, err := l.assembler.Assemble(ctx, ns, method, vars, assembler.WithRefusal(refusesExecution(method)))
 	if err != nil {
 		return l.answerSendError(ctx, ns, "begin execution", methodOp(method), err)
 	}
@@ -151,7 +164,7 @@ func (l *launch) sendBegin(
 	begin runtimecmds.BeginExecution,
 ) error {
 	rt, _ := l.runtimeOf(ctx, begin.Namespace)
-	if stateOf(rt) == domain.ArrowStateRunning {
+	if runsBeside(rt, begin.AvailableIn) {
 		_, err := l.axRuntime.Send(ctx, runtimecmds.BeginBeside(begin))
 		return err
 	}

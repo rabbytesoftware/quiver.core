@@ -168,7 +168,8 @@ func (m *MockArrow) Advance(
 }
 
 type MockRuntime struct {
-	TakeOverFn func(
+	LookForAppsFn func(ctx context.Context)
+	TakeOverFn    func(
 		ctx context.Context,
 		from domain.Namespace,
 		row *domain.Arrow,
@@ -283,6 +284,14 @@ func (m *MockRuntime) OnRuntimeEnded(
 	return nil
 }
 
+func (m *MockRuntime) LookForApps(
+	ctx context.Context,
+) {
+	if m.LookForAppsFn != nil {
+		m.LookForAppsFn(ctx)
+	}
+}
+
 func (m *MockRuntime) GetState(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -300,7 +309,11 @@ func (m *MockRuntime) GetRuntime(
 	if m.GetRuntimeFn != nil {
 		return m.GetRuntimeFn(ctx, ns)
 	}
-	return nil, nil
+	state, err := m.GetState(ctx, ns)
+	if err != nil || state == domain.ArrowStateAbsent || state == "" {
+		return nil, err
+	}
+	return &domainRuntime.ArrowRuntime{Ref: ns, State: state}, nil
 }
 
 func (m *MockRuntime) ListenEnded(

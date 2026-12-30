@@ -17,10 +17,12 @@ package kit
 
 import (
 	"fmt"
+	"net/http"
 	"testing"
 	"time"
 
 	dto "github.com/rabbytesoftware/quiver.core/internal/api/v0/dto"
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 )
 
 // pollTick is the retry cadence of the REST-backed waiters in this file. It is a
@@ -123,4 +125,29 @@ func WaitForLastReturn(
 			return detail.LastReturn != nil && len(detail.LastReturn.Steps) >= minSteps
 		},
 	)
+}
+
+func WaitForSettled(
+	t *testing.T,
+	tc *TypedClient,
+	ns string,
+	timeout time.Duration,
+) {
+	t.Helper()
+	ticker := time.NewTicker(pollTick)
+	defer ticker.Stop()
+	expired := time.After(timeout)
+
+	for {
+		row, status := tc.GetRuntime(ns)
+		isActive := row.State == string(domain.ArrowStateUpdating) || row.State == string(domain.ArrowStateStopping)
+		if status == http.StatusOK && !row.Settling && !isActive {
+			return
+		}
+		select {
+		case <-ticker.C:
+		case <-expired:
+			t.Fatalf("WaitForSettled(%s): timeout after %s (last: status=%d state=%q)", ns, timeout, status, row.State)
+		}
+	}
 }
