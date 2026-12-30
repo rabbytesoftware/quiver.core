@@ -150,3 +150,30 @@ func TestHandler_Execute_RemovesThisWorkdirsEntries(t *testing.T) {
 
 	assert.Equal(t, []string{"/ns/github.com/acme/tool@v1", "/ns/github.com/acme/tool@v1"}, sh.removed)
 }
+
+func TestHandler_Place_AppliesWhatTheArrowExposesHere(
+	t *testing.T,
+) {
+	exposes := domain.Expose{CLI: []domain.ExposeEntry{{Name: "tool", Path: "tool"}}}
+	testCases := map[string]struct {
+		target   domain.Target
+		applyErr error
+		want     domain.Expose
+	}{
+		"an entry":                  {target: domain.Target{Expose: exposes}, want: exposes},
+		"one that can't be placed":  {target: domain.Target{Expose: exposes}, applyErr: errors.New("refused"), want: exposes},
+		"nothing exposed, no apply": {},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(
+			t *testing.T,
+		) {
+			sh := &stubShelf{applyErr: tc.applyErr}
+			arrow := &domain.Arrow{Namespace: "github.com/acme/tool@v1", Targets: map[domain.OS]domain.Target{domain.CurrentOS(): tc.target}}
+
+			NewHandler(sh).Place(context.Background(), arrow, "/ns/tool")
+
+			assert.Equal(t, tc.want, sh.expose)
+		})
+	}
+}

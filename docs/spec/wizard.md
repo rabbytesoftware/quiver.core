@@ -12,16 +12,18 @@ The package layout under `internal/engine/wizard/`:
 |------|------|
 | `wizard.go` | Public `Wizard` interface, `New` + `WithSandboxHome`, `Start`, `Resume`, `Probe`, `Shutdown`, `ReadOutput`, `MoveOutput`, `DropOutput`, `PlaceEntries`, `PathStatus`, `SetupPath`, and the `Plan` function |
 | `internal/models/` | `RunRequest`, `Event`, `EventKind`, `Execution`, `ExecutionImpl` |
+| `internal/probe/` | A probe: refuses one that could only say yes, and runs its steps as a question |
 | `internal/supervision/` | What the wizard does about a program that was started earlier: `Resume`, and for a `_stop` taking its program, waiting for it and reporting when it goes on |
 | `internal/output/` | The file each method prints into: begins it with a run, keeps it in its limit, reads it, removes it ([runtime.md](runtime.md#what-a-program-prints)). `internal/trim` cuts it, `internal/part` reads a part, `internal/redact` takes the secrets out, `internal/note` keeps what is known of the newest run |
 | `internal/step/` | `Handler[S]` generic interface, `Request` carrier |
+| `internal/step/sequence/` | Runs the steps of a run one after the other: hands each to the handler of its type, applies the `expose` steps in one pass and gives a `run` step that names `${ARROW_APP}` the exposed app |
 | `internal/step/run/` | `RunStep` handler — spawns OS processes |
 | `internal/step/download/` | `FetchStep` handler — HTTP download via `internal/core/fns` |
 | `internal/step/signal/` | `SignalStep` handler — signals the program a stop is for |
 | `internal/step/dependencies/` | `DependenciesStep` handler — calls an injected `Executor` |
 | `internal/step/extract/` | `ExtractStep` handler — unpacks an archive into a directory |
 | `internal/step/portable/` | `PortableStep` handler — materializes an AppImage, `.dmg`, archive or bare executable as a Quiver-owned app; its `internal/install` places the files, writes `${WORKDIR}/.quiver-apps.json` and anchors paths to the workdir |
-| `internal/step/expose/` | `Plan` (the synthetic `expose`/`unexpose` steps of a run) and the `ExposeStep`/`UnexposeStep` bridge to `internal/shelf`: applies a run's expose steps in one shelf pass and reports each entry's outcome; removes the entries owned by the run's workdir |
+| `internal/step/expose/` | `Plan` (the synthetic `expose`/`unexpose` steps of a run), `Place` (the entries again, for a folder that was renamed) and the `ExposeStep`/`UnexposeStep` bridge to `internal/shelf`: applies a run's expose steps in one shelf pass and reports each entry's outcome; removes the entries owned by the run's workdir |
 | `internal/shelf/` | Places and removes an arrow's `expose` entries on the host (CLI commands, desktop entries) and reports/sets up `PATH`. `shelf.go` only orchestrates; `internal/platform.ForOS` composes, once, the OS's strategies from `internal/{cli,desktop/bundle,desktop/xdg,desktop/lnk,pathenv}` over `internal/{host,discover,ownership,fsguard,userpath,models}` (host layout, `auto` resolution, entry ownership, path guards, the Windows user `Path`, shared types); `mocks/` holds the test doubles |
 | `internal/unpack/` | Archive, AppImage and DMG extraction behind a safety `Guard` (path-escape, symlink, size and entry-count limits); shared by `extract` and `portable`. Its `internal/{archive,appimage,dmg,guard,models}` hold the formats and the guard, `mocks/` the fixture builders |
 | `internal/workfs/` | Path containment (`Inside`), relocation, the rename-aside `Swap`, and putting a file in use aside (`Vacate`, `SweepAsides`), shared by `fetch`, `portable`, `unpack` and the shelf |
@@ -38,7 +40,7 @@ The Wizard holds no per-namespace state. Concretely, the `wizard` struct contain
 
 | Field | Purpose |
 |-------|---------|
-| `dispatch` | Read-only `StepType → DispatchFn` table populated in `New` |
+| `sequence` | Runs the steps. Its table from a step type to its handler is filled in `sequence.New` and only read after that |
 | `runtime` | The shared process sub-engine |
 | `shutdownCtx` / `cancel` | A single root context cancelled by `Shutdown` to abort every active run |
 | `wg` | Tracks active `Start` goroutines so `Shutdown` can wait for them |
@@ -71,6 +73,7 @@ To stop a running `_execute`, the app layer cancels the per-execution context (o
 | Method | Behavior |
 |--------|----------|
 | `Start(ctx, req) Execution` | Launches a goroutine to execute `req.Steps` sequentially; returns the `Execution` handle immediately |
+| `Probe(ctx, req) error` | Runs `req.Steps` on the calling goroutine and answers nil only when every one succeeded: no events, no program is followed. A request waits for it, so it ends after 30 seconds whatever its steps say. Without a workdir it runs in a scratch directory of its own, never in the one of the daemon. `Shutdown` cancels it and waits for it, and refuses a later one with `ErrShuttingDown`. What the answer means is in [arrow.md §8.6](manifests/v0/arrow.md) |
 | `Shutdown(ctx) error` | Cancels every active execution's root context, waits (bounded by `ctx`) for goroutines to drain, returns `nil` on success or `ctx.Err()` on timeout |
 | `Resume(ctx, req) Execution` | Takes back the program saved in `req.PID` and `req.StartedAt` and follows it; the `Execution` ends with `unknown` when the program ends, and at once when it is gone. A program saved without a start time, or whose steps open an interface, is reported as `detached` and not followed. Works also during `Shutdown`, which neither cancels nor waits for it |
 | `EndProgram(ctx, ns, pid, startedAt) error` | Ends a program without the steps of a stop, for a row whose run nobody follows any more (recovery). The program is killed with what it started ([runtime.md](runtime.md)) and waited for, 30 seconds in all. One that is gone is no error. One without a start time isn't signalled, and the error says so |
@@ -154,7 +157,7 @@ A `fetch` step whose download does not match its declared `sha256` fails with `d
 
 ## Step Types
 
-The dispatch table is fixed at construction time. Eight step types map to eight handlers, and `expose` steps are run by the wizard loop itself (see [Exposure](#exposure)); an unknown step type returns `ErrUnknownStepType` and is reported as `step.failed` (treated as a normal step failure, honoring the step's `ExitOnFailure`).
+The dispatch table is fixed at construction time. Eight step types map to eight handlers, and `expose` steps are run by the loop in `internal/step/sequence` itself (see [Exposure](#exposure)); an unknown step type returns `ErrUnknownStepType` and is reported as `step.failed` (treated as a normal step failure, honoring the step's `ExitOnFailure`).
 
 | Step type | Handler | Description |
 |-----------|---------|-------------|
@@ -207,7 +210,7 @@ Every handler receives a `step.Request` derived from the `RunRequest` plus per-e
 
 ```mermaid
 flowchart LR
-  A["Start(ctx, req)"] --> B["runSteps loop"]
+  A["Start(ctx, req)"] --> B["sequence.Run loop"]
   B --> C{ctx cancelled?}
   C -->|yes| Z[ExecutionOutcomeCancelled]
   C -->|no| D[emit step.started]
@@ -331,7 +334,7 @@ sequenceDiagram
   Note over Wiz,Exec: no step.failed emitted when ctx already cancelled
 ```
 
-The `runSteps` loop checks `ctx.Err()` both before each iteration (skipping unstarted steps) and after each handler returns (suppressing a stale `step.failed` event in favor of the cancel outcome). The final `runSteps` return also re-checks `ctx.Err()` to convert a "success" path into `Cancelled` if the cancel landed mid-final-step.
+The loop of `sequence.Run` checks `ctx.Err()` both before each iteration (skipping unstarted steps) and after each handler returns (suppressing a stale `step.failed` event in favor of the cancel outcome). Its last return also re-checks `ctx.Err()` to convert a "success" path into `Cancelled` if the cancel landed mid-final-step.
 
 ### Graceful stop of a running arrow
 
