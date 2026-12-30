@@ -696,11 +696,25 @@ func TestRestoreAbandoned_DropsWhatIsPendingOnceTheManifestIsBack(
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			a, rt, log := commitFixture(true, nil)
-			a.GetFn = func(context.Context, domain.Namespace) (*domain.Arrow, error) { return tc.row, nil }
-			a.RefreshToTargetFn = func(context.Context, domain.Namespace, domain.Available) (*domain.Arrow, error) {
+			a.GetFn = func(
+				context.Context,
+				domain.Namespace,
+			) (*domain.Arrow, error) {
+				return tc.row, nil
+			}
+			a.RefreshToTargetFn = func(
+				context.Context,
+				domain.Namespace,
+				domain.Available,
+			) (*domain.Arrow, error) {
 				return tc.row, tc.refreshErr
 			}
-			rt.MarkOutdatedFn = func(_ context.Context, _ domain.Namespace, added, removed []domain.Namespace) error {
+			rt.MarkOutdatedFn = func(
+				_ context.Context,
+				_ domain.Namespace,
+				added []domain.Namespace,
+				removed []domain.Namespace,
+			) error {
 				log.add("drop")
 				assert.Empty(t, append(added, removed...))
 				return tc.dropErr

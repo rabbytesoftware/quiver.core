@@ -97,7 +97,10 @@ func (s *SwitchingSuite) runs(
 	method string,
 ) {
 	s.Require().Equal(http.StatusAccepted, tc.Execute(ns, method, nil))
-	detail := kit.WaitForDetail(s.T(), tc, ns, method+" ended", wait, func(d dto.ArrowDetailDTO, _ int) bool {
+	detail := kit.WaitForDetail(s.T(), tc, ns, method+" ended", wait, func(
+		d dto.ArrowDetailDTO,
+		_ int,
+	) bool {
 		return d.ActiveRun == nil && d.LastReturn != nil && d.LastReturn.Method == method
 	})
 	s.Equal("success", detail.LastReturn.Outcome)
@@ -272,7 +275,10 @@ func (s *SwitchingSuite) TestUpdate_ItsStepsFail_TheOldNeedStays() {
 
 	s.Require().Equal(http.StatusAccepted, tc.Execute(consumer, domain.MethodUpdate, nil))
 
-	kit.WaitForDetail(s.T(), tc, consumer, "the failed update is over", wait, func(d dto.ArrowDetailDTO, _ int) bool {
+	kit.WaitForDetail(s.T(), tc, consumer, "the failed update is over", wait, func(
+		d dto.ArrowDetailDTO,
+		_ int,
+	) bool {
 		return d.State == string(domain.ArrowStateOutdated) && d.LastReturn != nil && d.LastReturn.Method == domain.MethodUpdate
 	})
 	s.assertState(tc, neededAt("stable"), domain.ArrowStateReady)
@@ -293,4 +299,36 @@ func (s *SwitchingSuite) TestSwitch_ToAReleaseWhoseNeedCannotBeInstalled_TheOldO
 	s.Equal("invalid_namespace", code)
 	s.Equal([]string{neededAt("v9.9.9")}, namespaces)
 	s.runs(tc, kit.NSFor(consumerKey, "beta"), domain.MethodExecute)
+}
+
+func (s *SwitchingSuite) TestUpdate_TheOldNeedRuns_IsStoppedAndRetired() {
+	consumer := s.publish(needing(readingItsTool, "stable"))
+	env := s.NewEnv()
+	tc := env.TypedClient(s.T())
+	s.installs(env, tc, consumer)
+	s.Require().Equal(http.StatusAccepted, tc.Execute(neededAt("stable"), domain.MethodExecute, nil))
+	env.WaitForState(s.T(), neededAt("stable"), domain.ArrowStateRunning, wait)
+	s.nextRelease(consumerKey, needing(readingItsTool, "beta"))
+
+	s.Require().Equal(http.StatusAccepted, tc.Execute(consumer, domain.MethodUpdate, nil))
+
+	s.waitSettled(tc, consumer, "v1.1.0")
+	env.WaitForState(s.T(), neededAt("stable"), domain.ArrowStateAbsent, wait)
+}
+
+func (s *SwitchingSuite) TestUpdate_TheOtherVersionHasNeedsOfItsOwn_TheyComeFirst() {
+	consumer := s.publish(needing(readingItsTool, "stable"))
+	needed := kit.BuildTaggedRepo(s.T(), "v1.0.0", []byte(neededManifest))
+	kit.AddTaggedCommitToRepo(s.T(), needed, "v2.0.0-beta.1", []byte(strings.Replace(neededManifest, "    exports:", "    tools: ["+tool+"]\n    exports:", 1)))
+	s.Repos.Set(neededKey, needed)
+	env := s.NewEnv()
+	tc := env.TypedClient(s.T())
+	s.installs(env, tc, consumer)
+	s.nextRelease(consumerKey, needing(readingItsTool, "beta"))
+
+	s.Require().Equal(http.StatusAccepted, tc.Execute(consumer, domain.MethodUpdate, nil))
+
+	s.waitSettled(tc, consumer, "v1.1.0")
+	s.assertState(tc, tool, domain.ArrowStateReady)
+	s.assertState(tc, neededAt("beta"), domain.ArrowStateReady)
 }

@@ -1204,7 +1204,10 @@ func TestRuntimeSyncDeps_RemovedDep_HasDependents_Skips(t *testing.T) {
 		},
 	}
 	g := &mocks.MockGraph{
-		DependentsNamingFn: func(_ context.Context, row domain.Namespace) ([]domain.Namespace, error) {
+		DependentsNamingFn: func(
+			_ context.Context,
+			row domain.Namespace,
+		) ([]domain.Namespace, error) {
 			return []domain.Namespace{row}, nil
 		},
 	}
@@ -1258,10 +1261,14 @@ func TestRuntimeSyncDeps_RemovedDep_GetStateError_Skips(t *testing.T) {
 	}
 }
 
-func TestRuntimeSyncDeps_RemovedDep_Running_Stops(t *testing.T) {
+func TestRuntimeSyncDeps_RemovedDep_Running_StopsThenUninstalls(
+	t *testing.T,
+) {
 	ns := domain.Namespace("test/arrow@v1")
 	depNs := domain.Namespace("test/dep@v1")
-	stopCalled := false
+	state := domain.ArrowStateRunning
+	var did []string
+	ended := make(chan domainRuntime.ArrowRuntime, 1)
 	rt := &mocks.MockRuntime{
 		GetRuntimeFn: func(_ context.Context, _ domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
 			return &domainRuntime.ArrowRuntime{
@@ -1273,10 +1280,26 @@ func TestRuntimeSyncDeps_RemovedDep_Running_Stops(t *testing.T) {
 			}, nil
 		},
 		GetStateFn: func(_ context.Context, _ domain.Namespace) (domain.ArrowState, error) {
-			return domain.ArrowStateRunning, nil
+			return state, nil
 		},
 		BeginStopFn: func(_ context.Context, _ domain.Namespace) error {
-			stopCalled = true
+			did = append(did, "stop")
+			state = domain.ArrowStateReady
+			ended <- domainRuntime.ArrowRuntime{Ref: depNs, State: state}
+			return nil
+		},
+		ListenEndedFn: func(
+			context.Context,
+			domain.Namespace,
+		) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+			return ended, func() {}, nil
+		},
+		BeginUninstallFn: func(
+			_ context.Context,
+			ns domain.Namespace,
+			_ map[string]string,
+		) error {
+			did = append(did, "uninstall "+ns.String())
 			return nil
 		},
 	}
@@ -1294,9 +1317,7 @@ func TestRuntimeSyncDeps_RemovedDep_Running_Stops(t *testing.T) {
 	if err := uc.syncDeps(context.Background(), ns); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !stopCalled {
-		t.Fatal("expected Stop called for running removed dep")
-	}
+	assert.Equal(t, []string{"stop", "uninstall " + depNs.String()}, did)
 }
 
 func TestMaybeAutoUninstallStopped_GetDependentsError_NoOp(t *testing.T) {

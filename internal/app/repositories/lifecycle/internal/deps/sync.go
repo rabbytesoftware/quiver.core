@@ -53,7 +53,6 @@ func (d *deps) syncDeps(
 		return nil
 	}
 
-	removed := d.cataloguedRows(ctx, syncInfo.RemovedDeps)
 	identities, err := d.ensureAddedDeps(ctx, ns, syncInfo.AddedDeps)
 	if err != nil {
 		return err
@@ -64,12 +63,16 @@ func (d *deps) syncDeps(
 	}
 
 	for _, depNs := range syncInfo.AddedDeps {
-		if err := d.installOneDep(ctx, identities[depNs]); err != nil {
+		err := d.installDeps(ctx, identities[depNs])
+		if err == nil {
+			err = d.installOneDep(ctx, identities[depNs])
+		}
+		if err != nil {
 			return fmt.Errorf("sync deps: %w", apperrors.NewAffectedArrows(err, []domain.Namespace{identities[depNs]}))
 		}
 	}
 
-	d.removed.Store(ns, removed)
+	d.removed.Store(ns, syncInfo.RemovedDeps)
 	return nil
 }
 
@@ -98,57 +101,40 @@ func (d *deps) updateEndedOf(
 ) {
 	stored, _ := d.removed.LoadAndDelete(rt.Ref)
 	removed, _ := stored.([]domain.Namespace)
-	d.updateEnded(ctx, rt, func(ctx context.Context) {
-		for _, row := range removed {
-			d.retireRemovedDep(ctx, row)
+	d.updateEnded(ctx, rt, func(ctx context.Context) { d.retireAll(ctx, removed) })
+}
+
+func (d *deps) retireAll(
+	ctx context.Context,
+	removed []domain.Namespace,
+) {
+	for _, declared := range removed {
+		if err := d.retireRemovedDep(ctx, declared); err != nil {
+			slog.WarnContext(ctx, "update: retire what is no longer needed", "need", declared, "err", err)
 		}
-	})
+	}
 }
 
 func (d *deps) retireRemovedDep(
 	ctx context.Context,
-	depNs domain.Namespace,
-) {
-	arrow, getErr := d.arrow.Get(ctx, depNs)
-	if getErr != nil || arrow == nil || arrow.UserInstalled {
-		return
+	declared domain.Namespace,
+) error {
+	row, err := d.arrow.ResolveCatalogued(ctx, declared)
+	if err != nil {
+		return fmt.Errorf("find its row: %w", err)
 	}
-	isNeeded, err := d.isNeeded(ctx, depNs)
-	if err != nil || isNeeded {
-		return
+	arrow, err := d.arrow.Get(ctx, row)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", row, err)
 	}
-	depState, stateErr := d.runtime.GetState(ctx, depNs)
-	if stateErr != nil {
-		return
+	isNeeded, err := d.isNeeded(ctx, row)
+	if err != nil || isNeeded || arrow.UserInstalled {
+		return err
 	}
-	switch depState {
-	case domain.ArrowStateReady, domain.ArrowStateOutdated:
-		_ = d.runtime.BeginUninstall(ctx, depNs, nil)
-	case domain.ArrowStateRunning, domain.ArrowStateStopping:
-		_ = d.runtime.BeginStop(ctx, depNs)
-	case domain.ArrowStateAbsent,
-		domain.ArrowStateInstalling,
-		domain.ArrowStateUpdating,
-		domain.ArrowStateDraining,
-		domain.ArrowStateDetached,
-		domain.ArrowStateUninstalling,
-		domain.ArrowStateRemoved:
+	if err := d.StopIfRunning(ctx, row); err != nil {
+		return err
 	}
-}
-
-func (d *deps) cataloguedRows(
-	ctx context.Context,
-	needs []domain.Namespace,
-) (rows []domain.Namespace) {
-	for _, need := range needs {
-		row, err := d.arrow.ResolveCatalogued(ctx, need)
-		if err != nil {
-			slog.WarnContext(ctx, "sync deps: find the row of a removed need", "need", need, "err", err)
-			continue
-		}
-		rows = append(rows, row)
-	}
-	return rows
+	return d.runtime.BeginUninstall(ctx, row, nil)
 }
 
 func (d *deps) isNeeded(
@@ -156,16 +142,13 @@ func (d *deps) isNeeded(
 	row domain.Namespace,
 ) (bool, error) {
 	naming, err := d.graph.DependentsNaming(ctx, row)
-	if err != nil {
-		return false, err
-	}
-	takingAny, err := d.graph.DependentsNaming(ctx, row.BareNamespace())
-	return len(naming)+len(takingAny) > 0, err
+	takingAny, bareErr := d.graph.DependentsNaming(ctx, row.BareNamespace())
+	return len(naming)+len(takingAny) > 0, errors.Join(err, bareErr)
 }
 
 func changedNeeds(
 	diff models.DepDiff,
-) (added []domain.Namespace, removed []domain.Namespace) {
+) (added, removed []domain.Namespace) {
 	added, removed = edgesToNs(diff.Added), edgesToNs(diff.Removed)
 	for _, need := range diff.Constrained {
 		added = append(added, need.Namespace.WithRef(need.NewConstraint))

@@ -254,10 +254,23 @@ func TestEnsureDependency_WithoutAVersion_TakesTheInstalledRow(
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &mocks.MockArrow{
-				ResolveCataloguedFn: func(context.Context, domain.Namespace) (domain.Namespace, error) { return beta, tc.foundErr },
-				AddDependencyFn:     func(context.Context, domain.Namespace) (domain.Namespace, error) { return added, nil },
+				ResolveCataloguedFn: func(
+					context.Context,
+					domain.Namespace,
+				) (domain.Namespace, error) {
+					return beta, tc.foundErr
+				},
+				AddDependencyFn: func(
+					context.Context,
+					domain.Namespace,
+				) (domain.Namespace, error) {
+					return added, nil
+				},
 			}
-			rt := &mocks.MockRuntime{GetStateFn: func(context.Context, domain.Namespace) (domain.ArrowState, error) {
+			rt := &mocks.MockRuntime{GetStateFn: func(
+				context.Context,
+				domain.Namespace,
+			) (domain.ArrowState, error) {
 				return tc.state, tc.stateErr
 			}}
 

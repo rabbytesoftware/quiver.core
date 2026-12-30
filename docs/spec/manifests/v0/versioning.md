@@ -239,8 +239,8 @@ A dependency edge carries the selector the dependent **declared** (`DependencyEd
 falling back to the edge namespace's own ref), never the ref it resolves to today. The row a
 declared dependency installs is `bare@<declared selector>`; a bare declaration is catalogued
 through the same refless resolution as a top-level add (§6) the first time it is installed.
-See `graph.dependencyIdentity` and `arrow.AddDependency`. When a row of that repository is
-installed already, a bare declaration takes that one and nothing is added.
+See `graph.dependencyIdentity` and `arrow.AddDependency`. When the row a
+bare name means (§6) is installed already, a bare declaration takes that one and nothing is added.
 
 ---
 
@@ -671,7 +671,9 @@ sequenceDiagram
    both: the new one is installed as at a first install, also when a version that is there
    would do. An error about one names it in `detail.namespaces`. What the target no longer
    needs is retired only after the commit (step 7), and not while another need names that row
-   or none in particular, so a failed update leaves the installed release what it needs. A target that gains a dependency
+   or none in particular, so a failed update leaves the installed release what it needs. It is
+   stopped first if it runs. What is to be retired is known only until Core ends: after a
+   restart in between, the old one stays installed. A target that gains a dependency
    on the row itself, or whose dependencies form a cycle the graph sees, is refused as an
    invalid manifest (422) before anything is installed.
 6. **Begin.** The target is remembered in memory for this row and `BeginUpdate` runs the

@@ -313,7 +313,10 @@ func (s *SwitchingSuite) TestSwitch_RightAfterASwitch_WaitsForWhatSettles() {
 		row, status := tc.Switch(hop[0], domain.Namespace(hop[1]).Ref(), nil)
 		s.Require().Equal(http.StatusAccepted, status)
 		s.Equal(hop[1], row)
-		kit.WaitForDetail(s.T(), tc, row, "the update's steps ended", wait, func(d dto.ArrowDetailDTO, _ int) bool {
+		kit.WaitForDetail(s.T(), tc, row, "the update's steps ended", wait, func(
+			d dto.ArrowDetailDTO,
+			_ int,
+		) bool {
 			return d.ActiveRun == nil && d.LastReturn != nil && d.LastReturn.Method == domain.MethodUpdate
 		})
 	}
