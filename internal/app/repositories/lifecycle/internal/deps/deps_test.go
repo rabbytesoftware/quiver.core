@@ -1204,8 +1204,8 @@ func TestRuntimeSyncDeps_RemovedDep_HasDependents_Skips(t *testing.T) {
 		},
 	}
 	g := &mocks.MockGraph{
-		HasDependentsFn: func(_ context.Context, _, _ domain.Namespace) (bool, error) {
-			return true, nil
+		DependentsNamingFn: func(_ context.Context, row domain.Namespace) ([]domain.Namespace, error) {
+			return []domain.Namespace{row}, nil
 		},
 	}
 	uc := newUC(a, rt, g)

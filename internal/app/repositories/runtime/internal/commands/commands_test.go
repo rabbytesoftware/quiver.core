@@ -1671,3 +1671,16 @@ func TestCommands_EmitEvent_PreservePendingDepSync(t *testing.T) {
 		})
 	}
 }
+
+func TestMarkOutdated_WithoutNeeds_DropsWhatIsPending(
+	t *testing.T,
+) {
+	const ns = domain.Namespace("github.com/user/pkg@v1")
+	pending := commands.MarkOutdated{Namespace: ns, AddedDeps: []domain.Namespace{"github.com/user/dep@v1"}}.EmitEvent(nil)
+	require.NotNil(t, pending.PendingDepSync)
+
+	dropped := commands.MarkOutdated{Namespace: ns}.EmitEvent(&pending)
+
+	assert.Equal(t, domain.ArrowStateOutdated, dropped.State)
+	assert.Nil(t, dropped.PendingDepSync)
+}

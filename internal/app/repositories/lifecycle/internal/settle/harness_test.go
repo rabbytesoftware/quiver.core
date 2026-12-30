@@ -71,5 +71,5 @@ func (h *harness) onRuntimeEnded(ctx context.Context, rt domainRuntime.ArrowRunt
 }
 
 func (h *harness) onUpdateEnded(ctx context.Context, rt domainRuntime.ArrowRuntime) {
-	h.settler.OnUpdateEnded(ctx, rt)
+	h.settler.OnUpdateEnded(ctx, rt, func(context.Context) {})
 }

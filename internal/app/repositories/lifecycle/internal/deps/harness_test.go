@@ -17,13 +17,21 @@ type harness struct {
 	arrow        Arrow
 	deps         *deps
 	updatesEnded []domainRuntime.ArrowRuntime
+	isRefused    bool
 }
 
 func newUC(a *mocks.MockArrow, rt *mocks.MockRuntime, g *mocks.MockGraph) *harness {
 	h := &harness{arrow: a}
 	targets := bracket.NewTargets()
-	h.deps = New(a, rt, g, targets, parent.New(a, g, rt.GetState, targets.Open), func(_ context.Context, rt domainRuntime.ArrowRuntime) {
+	h.deps = New(a, rt, g, targets, parent.New(a, g, rt.GetState, targets.Open), func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+		committed func(ctx context.Context),
+	) {
 		h.updatesEnded = append(h.updatesEnded, rt)
+		if !h.isRefused {
+			committed(ctx)
+		}
 	}).(*deps)
 	return h
 }
@@ -53,7 +61,11 @@ func (h *harness) installOneDep(ctx context.Context, ns domain.Namespace) error 
 }
 
 func (h *harness) syncDeps(ctx context.Context, ns domain.Namespace) error {
-	return h.deps.syncDeps(ctx, ns)
+	if err := h.deps.syncDeps(ctx, ns); err != nil {
+		return err
+	}
+	h.deps.OnRuntimeEnded(ctx, domainRuntime.ArrowRuntime{Ref: ns, LastReturn: &domainRuntime.Return{Method: domain.MethodUpdate}})
+	return nil
 }
 
 func (h *harness) maybeAutoUninstallStopped(ctx context.Context, ns domain.Namespace) {

@@ -33,6 +33,7 @@ type Settler interface {
 	OnUpdateEnded(
 		ctx context.Context,
 		rt domainRuntime.ArrowRuntime,
+		committed func(ctx context.Context),
 	)
 	// RestoreAbandoned puts the installed release's manifest back on a row
 	// whose bracket staged a target and then failed before any run began.
@@ -122,20 +123,19 @@ func (s *settler) RestoreAbandoned(
 	restoreCtx, cancel := s.commits.Bound(context.WithoutCancel(ctx), restoreTimeout)
 	defer cancel()
 	defer s.releaseSettled(restoreCtx, ns)
-	s.restoreInstalled(restoreCtx, ns)
+	if !s.restoreInstalled(restoreCtx, ns) {
+		return
+	}
+	if err := s.runtime.MarkOutdated(restoreCtx, ns, nil, nil); err != nil {
+		slog.WarnContext(ctx, "update: drop the needs of a release that was not taken", "ns", ns, "err", err)
+	}
 }
 
-// OnUpdateEnded closes the update bracket: it always releases the row's
-// remembered target, so the next update is admitted, and settles the row:
-// it commits the target once the update steps succeeded, and otherwise puts
-// the installed release's manifest back on the row.
-//
-// The settling runs detached because this handler is delivered on the
-// runtime aggregate's own ordered event queue, and clearing the badge waits
-// for that same queue: done inline, it would wait for itself. Detached is not
-// untracked: the row reads settling until it is done, and a shutdown drains
-// it before closing the stores.
-func (s *settler) OnUpdateEnded(ctx context.Context, rt domainRuntime.ArrowRuntime) {
+func (s *settler) OnUpdateEnded(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+	committed func(ctx context.Context),
+) {
 	admitted := s.commits.Begin(rt.Ref)
 	target, recorded := s.targets.Take(rt.Ref)
 	if !admitted {
@@ -147,7 +147,7 @@ func (s *settler) OnUpdateEnded(ctx context.Context, rt domainRuntime.ArrowRunti
 		settleCtx, cancel := s.commits.Bound(context.WithoutCancel(ctx), s.commitTimeout)
 		defer cancel()
 		defer s.releaseSettled(settleCtx, rt.Ref)
-		s.settleUpdate(settleCtx, rt, target, recorded)
+		s.settleUpdate(settleCtx, rt, target, recorded, committed)
 	})
 }
 
@@ -177,15 +177,12 @@ func (s *settler) releaseSettled(
 	}
 }
 
-// settleUpdate commits a succeeded update, or restores the installed
-// release's manifest when nothing is stamped: a failed update, or one whose
-// target moved, leaves the row reporting what it had installed, so the next
-// install or execution runs that release's own steps for its own ${REF}.
 func (s *settler) settleUpdate(
 	ctx context.Context,
 	rt domainRuntime.ArrowRuntime,
 	target domain.Available,
 	recorded bool,
+	committed func(ctx context.Context),
 ) {
 	succeeded := rt.LastReturn != nil && rt.LastReturn.Outcome == domainRuntime.ExecutionOutcomeSuccess
 	if !recorded {
@@ -195,6 +192,7 @@ func (s *settler) settleUpdate(
 		return
 	}
 	if succeeded && s.commitUpdate(ctx, rt.Ref, target) {
+		committed(ctx)
 		return
 	}
 	restoreCtx, cancel, ok := s.afterSettle(ctx)
@@ -269,24 +267,22 @@ func (s *settler) reconcileBadge(
 	}
 }
 
-// restoreInstalled stages the manifest of the release the row has installed
-// again, replacing the target manifest the bracket staged. A row that
-// recorded no commit (one written before commits were recorded) has nothing
-// to fetch it at and keeps the staged manifest until its next update.
 func (s *settler) restoreInstalled(
 	ctx context.Context,
 	ns domain.Namespace,
-) {
+) (isRestored bool) {
 	row, err := s.arrow.Get(ctx, ns)
 	if err != nil {
 		slog.WarnContext(ctx, "update: read row to restore its installed manifest", "ns", ns, "err", err)
-		return
+		return false
 	}
 	if row == nil || row.Resolved.Commit == "" {
-		return
+		return false
 	}
 	installed := domain.Available{Ref: row.Resolved.Ref, Commit: row.Resolved.Commit}
 	if _, err := s.arrow.RefreshToTarget(ctx, ns, installed); err != nil {
 		slog.WarnContext(ctx, "update: restore the installed manifest", "ns", ns, "err", err)
+		return false
 	}
+	return true
 }

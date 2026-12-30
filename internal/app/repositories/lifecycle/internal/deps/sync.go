@@ -4,24 +4,24 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
 )
 
-// SyncTargetDeps syncs whatever is pending, so a retried update that finds
-// its manifest already staged syncs what the first attempt left pending
-// rather than a diff that is now empty.
 func (d *deps) SyncTargetDeps(
 	ctx context.Context,
 	ns domain.Namespace,
 	current *domain.Arrow,
 	target *domain.Arrow,
 ) error {
-	diff := d.graph.DiffDeps(current, target)
-	if len(diff.Added) > 0 || len(diff.Removed) > 0 {
-		if err := d.runtime.MarkOutdated(ctx, ns, edgesToNs(diff.Added), edgesToNs(diff.Removed)); err != nil {
+	added, removed := changedNeeds(d.graph.DiffDeps(current, target))
+	if len(added) > 0 || len(removed) > 0 {
+		if err := d.runtime.MarkOutdated(ctx, ns, added, removed); err != nil {
 			return fmt.Errorf("mark outdated: %w", err)
 		}
 	}
@@ -53,6 +53,7 @@ func (d *deps) syncDeps(
 		return nil
 	}
 
+	removed := d.cataloguedRows(ctx, syncInfo.RemovedDeps)
 	identities, err := d.ensureAddedDeps(ctx, ns, syncInfo.AddedDeps)
 	if err != nil {
 		return err
@@ -64,19 +65,14 @@ func (d *deps) syncDeps(
 
 	for _, depNs := range syncInfo.AddedDeps {
 		if err := d.installOneDep(ctx, identities[depNs]); err != nil {
-			return err
+			return fmt.Errorf("sync deps: %w", apperrors.NewAffectedArrows(err, []domain.Namespace{identities[depNs]}))
 		}
 	}
 
-	for _, declared := range syncInfo.RemovedDeps {
-		d.retireRemovedDep(ctx, declared)
-	}
-
+	d.removed.Store(ns, removed)
 	return nil
 }
 
-// ensureAddedDeps catalogues the dependencies a row gained and returns the
-// identity each declaration installs. A row that gained itself is refused.
 func (d *deps) ensureAddedDeps(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -86,7 +82,7 @@ func (d *deps) ensureAddedDeps(
 	for _, depNs := range added {
 		identity, err := d.ensureDependency(ctx, depNs)
 		if err != nil {
-			return nil, fmt.Errorf("sync deps: %w", err)
+			return nil, fmt.Errorf("sync deps: %w", apperrors.NewAffectedArrows(err, []domain.Namespace{depNs}))
 		}
 		if identity == ns {
 			return nil, fmt.Errorf("sync deps: %s depends on itself: %w", ns, apperrors.ErrInvalidManifest)
@@ -96,23 +92,29 @@ func (d *deps) ensureAddedDeps(
 	return identities, nil
 }
 
-// retireRemovedDep uninstalls, or stops, a dependency a row no longer
-// declares once nothing else needs it. The declaration is mapped onto the
-// row the catalog holds it under, since it may spell a commit in another case.
+func (d *deps) updateEndedOf(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) {
+	stored, _ := d.removed.LoadAndDelete(rt.Ref)
+	removed, _ := stored.([]domain.Namespace)
+	d.updateEnded(ctx, rt, func(ctx context.Context) {
+		for _, row := range removed {
+			d.retireRemovedDep(ctx, row)
+		}
+	})
+}
+
 func (d *deps) retireRemovedDep(
 	ctx context.Context,
-	declared domain.Namespace,
+	depNs domain.Namespace,
 ) {
-	depNs, err := d.arrow.ResolveCatalogued(ctx, declared)
-	if err != nil {
-		return
-	}
 	arrow, getErr := d.arrow.Get(ctx, depNs)
 	if getErr != nil || arrow == nil || arrow.UserInstalled {
 		return
 	}
-	hasDeps, depsErr := d.graph.HasDependents(ctx, depNs, "")
-	if depsErr != nil || hasDeps {
+	isNeeded, err := d.isNeeded(ctx, depNs)
+	if err != nil || isNeeded {
 		return
 	}
 	depState, stateErr := d.runtime.GetState(ctx, depNs)
@@ -132,6 +134,44 @@ func (d *deps) retireRemovedDep(
 		domain.ArrowStateUninstalling,
 		domain.ArrowStateRemoved:
 	}
+}
+
+func (d *deps) cataloguedRows(
+	ctx context.Context,
+	needs []domain.Namespace,
+) (rows []domain.Namespace) {
+	for _, need := range needs {
+		row, err := d.arrow.ResolveCatalogued(ctx, need)
+		if err != nil {
+			slog.WarnContext(ctx, "sync deps: find the row of a removed need", "need", need, "err", err)
+			continue
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func (d *deps) isNeeded(
+	ctx context.Context,
+	row domain.Namespace,
+) (bool, error) {
+	naming, err := d.graph.DependentsNaming(ctx, row)
+	if err != nil {
+		return false, err
+	}
+	takingAny, err := d.graph.DependentsNaming(ctx, row.BareNamespace())
+	return len(naming)+len(takingAny) > 0, err
+}
+
+func changedNeeds(
+	diff models.DepDiff,
+) (added []domain.Namespace, removed []domain.Namespace) {
+	added, removed = edgesToNs(diff.Added), edgesToNs(diff.Removed)
+	for _, need := range diff.Constrained {
+		added = append(added, need.Namespace.WithRef(need.NewConstraint))
+		removed = append(removed, need.Namespace.WithRef(need.OldConstraint))
+	}
+	return added, removed
 }
 
 func edgesToNs(edges []domain.DependencyEdge) []domain.Namespace {

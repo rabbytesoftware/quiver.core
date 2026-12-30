@@ -4,7 +4,6 @@ package switching_test
 
 import (
 	"encoding/json"
-	"io"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -170,20 +169,10 @@ func (s *SwitchingSuite) TestSwitch_ANeedThatWouldBreak_IsRefusedByName() {
 	s.installs(env, tc, consumer)
 
 	resp := env.Client(s.T()).Switch(neededAt("stable"), "beta", nil)
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	s.Require().NoError(err)
-	var refused struct {
-		Code   string `json:"code"`
-		Detail struct {
-			Namespaces []string `json:"namespaces"`
-		} `json:"detail"`
-	}
-	s.Require().NoError(json.Unmarshal(body, &refused))
-
 	s.Equal(http.StatusUnprocessableEntity, resp.StatusCode)
-	s.Equal("dependents_exist", refused.Code)
-	s.Equal([]string{consumer}, refused.Detail.Namespaces)
+	code, namespaces := s.refusal(resp)
+	s.Equal("dependents_exist", code)
+	s.Equal([]string{consumer}, namespaces)
 	s.assertRows(tc, consumer, neededAt("stable"))
 }
 
@@ -201,4 +190,107 @@ func (s *SwitchingSuite) TestSwitch_OfCore_ANeedWithoutAVersion_NeedsTheRowOfThe
 	s.assertRows(tc, consumer, core.WithRef("stable").String())
 	s.Contains(s.related(tc, core.WithRef("stable").String(), "dependents"), consumer)
 	s.Contains(s.related(tc, consumer, "dependencies"), `"`+core.String()+`"`)
+}
+
+func (s *SwitchingSuite) nextRelease(
+	key string,
+	content []byte,
+) {
+	storer, isThere := s.Repos.Get(key)
+	s.Require().True(isThere)
+	kit.AddTaggedCommitToRepo(s.T(), storer, "v1.1.0", content)
+}
+
+func (s *SwitchingSuite) assertState(
+	tc *kit.TypedClient,
+	ns string,
+	want domain.ArrowState,
+) {
+	detail, status := tc.GetDetail(ns)
+	s.Equal(http.StatusOK, status)
+	s.Equal(string(want), detail.State)
+}
+
+func (s *SwitchingSuite) refusal(
+	resp *http.Response,
+) (code string, namespaces []string) {
+	defer resp.Body.Close()
+	var refused struct {
+		Code   string `json:"code"`
+		Detail struct {
+			Namespaces []string `json:"namespaces"`
+		} `json:"detail"`
+	}
+	s.Require().NoError(json.NewDecoder(resp.Body).Decode(&refused))
+	return refused.Code, refused.Detail.Namespaces
+}
+
+func (s *SwitchingSuite) TestUpdate_NeedsAnotherVersion_BringsItAndRetiresTheOldOne() {
+	consumer := s.publish(needing(readingItsTool, "stable"))
+	env := s.NewEnv()
+	tc := env.TypedClient(s.T())
+	s.installs(env, tc, consumer)
+	s.nextRelease(consumerKey, needing(readingItsTool, "beta"))
+
+	s.Require().Equal(http.StatusAccepted, tc.Execute(consumer, domain.MethodUpdate, nil))
+
+	s.waitSettled(tc, consumer, "v1.1.0")
+	s.assertFile(filepath.Join(s.folder(env, consumer), "seen"), "v2.0.0-beta.1\n")
+	s.Contains(s.related(tc, consumer, "dependencies"), neededAt("beta"))
+	env.WaitForState(s.T(), neededAt("stable"), domain.ArrowStateAbsent, wait)
+	s.assertState(tc, neededAt("beta"), domain.ArrowStateReady)
+}
+
+func (s *SwitchingSuite) TestUpdate_TheOtherVersionCannotBeInstalled_TheOldOneWorksOn() {
+	consumer := s.publish(needing(readingItsTool, "stable"))
+	broken := kit.BuildTaggedRepo(s.T(), "v1.0.0", []byte(neededManifest))
+	kit.AddTaggedCommitToRepo(s.T(), broken, "v2.0.0-beta.1", []byte(strings.Replace(neededManifest, "echo ${REF} > mark", "false", 1)))
+	s.Repos.Set(neededKey, broken)
+	env := s.NewEnv()
+	tc := env.TypedClient(s.T())
+	s.installs(env, tc, consumer)
+	for selector, want := range map[string]string{"beta": "internal", "v9.9.9": "invalid_namespace"} {
+		s.nextRelease(consumerKey, needing(readingItsTool, selector))
+
+		code, namespaces := s.refusal(env.Client(s.T()).Execute(consumer, domain.MethodUpdate, nil))
+
+		s.Equal(want, code)
+		s.Equal([]string{neededAt(selector)}, namespaces)
+		s.runs(tc, consumer, domain.MethodExecute)
+		s.assertFile(filepath.Join(s.folder(env, consumer), "seen"), "v1.0.0\n")
+		s.Contains(s.related(tc, consumer, "dependencies"), neededAt("stable"))
+	}
+}
+
+func (s *SwitchingSuite) TestUpdate_ItsStepsFail_TheOldNeedStays() {
+	consumer := s.publish(needing(readingItsTool, "stable"))
+	env := s.NewEnv()
+	tc := env.TypedClient(s.T())
+	s.installs(env, tc, consumer)
+	failing := strings.Replace(string(needing(readingItsTool, "beta")), `update: [{type: run, command: "cp`, `update: [{type: run, command: "false || missing`, 1)
+	s.nextRelease(consumerKey, []byte(failing))
+
+	s.Require().Equal(http.StatusAccepted, tc.Execute(consumer, domain.MethodUpdate, nil))
+
+	kit.WaitForDetail(s.T(), tc, consumer, "the failed update is over", wait, func(d dto.ArrowDetailDTO, _ int) bool {
+		return d.State == string(domain.ArrowStateOutdated) && d.LastReturn != nil && d.LastReturn.Method == domain.MethodUpdate
+	})
+	s.assertState(tc, neededAt("stable"), domain.ArrowStateReady)
+	s.runs(tc, consumer, domain.MethodExecute)
+	s.assertFile(filepath.Join(s.folder(env, consumer), "seen"), "v1.0.0\n")
+}
+
+func (s *SwitchingSuite) TestSwitch_ToAReleaseWhoseNeedCannotBeInstalled_TheOldOneWorksOn() {
+	consumer := s.publish(needing(readingItsTool, "stable"))
+	storer, _ := s.Repos.Get(consumerKey)
+	kit.AddTaggedCommitToRepo(s.T(), storer, "v2.0.0-beta.1", needing(readingItsTool, "v9.9.9"))
+	env := s.NewEnv()
+	tc := env.TypedClient(s.T())
+	s.installs(env, tc, consumer)
+
+	code, namespaces := s.refusal(env.Client(s.T()).Switch(consumer, "beta", nil))
+
+	s.Equal("invalid_namespace", code)
+	s.Equal([]string{neededAt("v9.9.9")}, namespaces)
+	s.runs(tc, kit.NSFor(consumerKey, "beta"), domain.MethodExecute)
 }

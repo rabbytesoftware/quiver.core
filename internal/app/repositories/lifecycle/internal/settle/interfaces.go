@@ -30,6 +30,12 @@ type Arrow interface {
 }
 
 type Runtime interface {
+	MarkOutdated(
+		ctx context.Context,
+		ns domain.Namespace,
+		addedDeps []domain.Namespace,
+		removedDeps []domain.Namespace,
+	) error
 	ReconcileVersionBadge(
 		ctx context.Context,
 		ns domain.Namespace,

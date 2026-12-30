@@ -667,7 +667,11 @@ sequenceDiagram
    (`arrow.manifest_refreshed.<ns>`). `Resolved` and `Available` are left alone, so the
    row still says what is installed while the target's own `update:` steps are assembled.
 5. **Dependencies.** Dependencies the target gained or lost are marked on the runtime
-   (`MarkOutdated`) and synced before the update begins. A target that gains a dependency
+   (`MarkOutdated`) and synced before the update begins. One it needs at another selector is
+   both: the new one is installed as at a first install, also when a version that is there
+   would do. An error about one names it in `detail.namespaces`. What the target no longer
+   needs is retired only after the commit (step 7), and not while another need names that row
+   or none in particular, so a failed update leaves the installed release what it needs. A target that gains a dependency
    on the row itself, or whose dependencies form a cycle the graph sees, is refused as an
    invalid manifest (422) before anything is installed.
 6. **Begin.** The target is remembered in memory for this row and `BeginUpdate` runs the
@@ -696,7 +700,9 @@ sequenceDiagram
    step 7. A bracket that fails after step 4 but before its update began (a dependency the
    target gained fails to sync, `BeginUpdate` is refused, Core goes) restores the
    installed manifest the same way before it answers, inside the bracket and under a
-   context of its own: no run began, so nothing would end to restore it. A client that
+   context of its own: no run began, so nothing would end to restore it. With the manifest
+   back, the edges are those of the installed release again, and what was still to be synced
+   is dropped, so the arrow runs on. A client that
    leaves ends nothing. When Core goes while `BeginUpdate` is being accepted, the runtime is
    asked first: if the run
    began (the runtime reads `updating`, or its end already took the target), nothing is

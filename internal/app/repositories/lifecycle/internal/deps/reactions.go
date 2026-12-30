@@ -26,7 +26,7 @@ func (d *deps) OnRuntimeEnded(
 	case domain.MethodUninstall:
 		d.onUninstallEnded(ctx, rt)
 	case domain.MethodUpdate:
-		d.updateEnded(ctx, rt)
+		d.updateEndedOf(ctx, rt)
 	}
 }
 
