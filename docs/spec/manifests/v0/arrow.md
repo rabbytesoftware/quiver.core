@@ -1160,8 +1160,10 @@ also replaces a file that is being executed: a process running the old file keep
 image (writing into a running executable fails on Linux with "text file busy" — quiver.core's
 second self-update in one daemon lifetime downloads over the binary it is running). Where
 the OS refuses to replace a file in use (a running executable on Windows), the old file is
-renamed aside first. Files moved aside are removed by a later fetch of the same `to` once they
-are more than a day old and nothing uses them. A `to` naming a directory is refused.
+renamed aside first, to `.<name>.quiver-old-<random>` in the same folder. The next
+`fetch`, `extract` or `portable` that puts a file into that folder removes it, if nothing uses it
+any more. A `to` naming a directory is
+refused.
 
 A download that is cut off, by an error, the `timeout`, a cancel or the end of Core, leaves its half
 where it is, with a `.mark` beside it that says of which address and which version it is (a strong
@@ -1198,6 +1200,13 @@ escape `to` — an absolute path, a `../` traversal, or a symlink target leaving
 uncompressed size exceeds the daemon's `arrows.extract_max_bytes` config (default 8 GiB), or
 once the archive holds more than 1,000,000 entries.
 Executable bits are preserved from tar modes and zip external attributes.
+
+A file that is there already is removed first. Where the OS refuses that for a file in use (a
+running executable on Windows), it is put aside like `fetch` does it, so an update goes through
+while a program of the arrow still runs. A file that can't be renamed either (held open without
+delete sharing) fails the step, with what came before it in the archive already replaced; the
+step replaces the rest when it runs again after the file is free. `portable` does the same
+wherever it installs into a folder it doesn't own.
 
 `extract` refuses an AppImage or a `.dmg` outright, with an error pointing at `portable`
 (`ErrPortableFormat`): those are app packages, not archives to unpack blindly, and materializing
@@ -1252,7 +1261,9 @@ directory next to it, `<parent of to>/.<base of to>.quiver-tmp`, then writes a
 that name is removed first, never followed). Only then is `to` swapped: the previous `to` is
 renamed to `<parent of to>/.<base of to>.quiver-old`, the staging directory is renamed to `to`,
 and the old copy is deleted. If the second rename fails, the old copy is renamed back. Leftover
-staging and old copies from an interrupted run are removed at the start of the next one. A later
+staging and old copies are removed at the start of the next run; an old copy that is still in
+use is only renamed to a free name (`…quiver-old-<random>`) and removed by a later run. Windows
+refuses to rename `to` while it is a program's current directory or a file in it is held open: the step then fails, names the folder, and leaves the previous `to` whole. A later
 run with the same `from` finds its marker and replaces `to` this way, whatever the format, so
 nothing of the previous release survives, and a failed install leaves the previous `to` in
 place. Any other `to` is never removed: the step installs into it as described above, merging

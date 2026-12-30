@@ -287,6 +287,27 @@ func TestPlacer_RemoveApps(t *testing.T) {
 	assert.DirExists(t, notBundle)
 }
 
+func TestPlacer_RemoveApps_TakesWhatAnUpdateLeftBehind(
+	t *testing.T,
+) {
+	f := newFixture(t)
+	own := filepath.Join(f.Apps[0], "Tool.app")
+	foreign := filepath.Join(f.Apps[0], "Foreign.app")
+	for _, bundle := range []string{own, foreign} {
+		mocks.WriteBundle(t, bundle, "v2")
+		mocks.WriteBundle(t, bundle+workfs.AsideSuffix, "v1")
+	}
+	require.NoError(t, f.Tagger.Write(own, ownership.BundleTag(mocks.BareA, "/wd", own)))
+	require.NoError(t, f.Tagger.Write(foreign, ownership.BundleTag(mocks.BareB, "/wd", foreign)))
+
+	require.NoError(t, f.exposer.Remove(context.Background(), models.Layout{Apps: f.Apps}, models.NamespaceClaim(mocks.BareA), nil))
+
+	assert.NoDirExists(t, own)
+	assert.NoDirExists(t, own+workfs.AsideSuffix)
+	assert.DirExists(t, foreign)
+	assert.DirExists(t, foreign+workfs.AsideSuffix)
+}
+
 func TestPlacer_CopiedBundle_IsNeverOwned(t *testing.T) {
 	f := newFixture(t)
 	req, wd := f.Request(t, mocks.NsA)
