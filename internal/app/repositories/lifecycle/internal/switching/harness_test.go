@@ -62,6 +62,7 @@ type world struct {
 	placed   map[domain.Namespace]domain.Namespace
 	calls    []string
 	asked    map[string]string
+	settle   func()
 	commits  commits.Commits
 	targets  bracket.Targets
 	switcher switching.Switcher
@@ -83,6 +84,7 @@ func newWorld(
 		placed:  map[domain.Namespace]domain.Namespace{},
 		commits: commits.New(),
 		targets: bracket.NewTargets(),
+		settle:  func() {},
 	}
 	w.restart()
 	return w
@@ -279,7 +281,7 @@ func (w *runtimes) Forget(
 	return nil
 }
 
-func (w *dependents) GetDependents(
+func (w *dependents) DependentsNaming(
 	context.Context,
 	domain.Namespace,
 ) ([]domain.Namespace, error) {
@@ -337,4 +339,12 @@ func (w *updates) UpdateTo(
 	}
 	w.runtimes[ns] = domainRuntime.ArrowRuntime{Ref: ns, State: domain.ArrowStateUpdating}
 	return nil
+}
+
+func (w *updates) AwaitSettled(
+	_ context.Context,
+	ns domain.Namespace,
+) (isSettled bool) {
+	w.settle()
+	return !w.targets.Pending(ns) && !w.commits.InFlight(ns)
 }

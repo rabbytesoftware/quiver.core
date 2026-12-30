@@ -1015,7 +1015,7 @@ func TestUpdater_AwaitSettled(t *testing.T) {
 			}
 			defer cancel()
 
-			assert.Equal(t, tc.want, uc.updater.(*updater).awaitSettled(ctx, rollingRow))
+			assert.Equal(t, tc.want, uc.updater.AwaitSettled(ctx, rollingRow))
 		})
 	}
 }

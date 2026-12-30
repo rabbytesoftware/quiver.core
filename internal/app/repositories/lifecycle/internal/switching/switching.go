@@ -102,7 +102,7 @@ func (s *switcher) Switch(
 	if err != nil {
 		return ns, false, fmt.Errorf("switch: %w", err)
 	}
-	if s.targets.Pending(from) || s.commits.InFlight(from) || !s.commits.Begin(from) {
+	if !s.updater.AwaitSettled(ctx, from) || !s.commits.Begin(from) {
 		return from, false, fmt.Errorf("switch: %s is settling: %w", from, apperrors.ErrStateViolation)
 	}
 	defer s.commits.Done(from)
@@ -183,7 +183,7 @@ func (s *switcher) admitLeaving(
 	if from == to {
 		return nil
 	}
-	dependents, err := s.graph.GetDependents(ctx, from)
+	dependents, err := s.graph.DependentsNaming(ctx, from)
 	if err != nil {
 		return fmt.Errorf("name dependents: %w", err)
 	}

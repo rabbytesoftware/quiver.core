@@ -227,3 +227,57 @@ func TestRuntimeInstall_AbsentRowWithAvailable_InstallsTheTarget(t *testing.T) {
 		})
 	}
 }
+
+func TestEnsureDependency_WithoutAVersion_TakesTheInstalledRow(
+	t *testing.T,
+) {
+	const (
+		bare  = domain.Namespace("github.com/user/dep")
+		beta  = domain.Namespace("github.com/user/dep@beta")
+		added = domain.Namespace("github.com/user/dep@stable")
+	)
+	boom := errors.New("boom")
+	testCases := []struct {
+		name     string
+		foundErr error
+		state    domain.ArrowState
+		stateErr error
+		want     domain.Namespace
+		wantErr  error
+	}{
+		{name: "installed", state: domain.ArrowStateReady, want: beta},
+		{name: "only in the library", state: domain.ArrowStateAbsent, want: added},
+		{name: "not there", foundErr: apperrors.ErrNotFound, want: added},
+		{name: "the library can't be read", foundErr: boom, wantErr: boom},
+		{name: "the state can't be read", stateErr: boom, wantErr: boom},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &mocks.MockArrow{
+				ResolveCataloguedFn: func(
+					context.Context,
+					domain.Namespace,
+				) (domain.Namespace, error) {
+					return beta, tc.foundErr
+				},
+				AddDependencyFn: func(
+					context.Context,
+					domain.Namespace,
+				) (domain.Namespace, error) {
+					return added, nil
+				},
+			}
+			rt := &mocks.MockRuntime{GetStateFn: func(
+				context.Context,
+				domain.Namespace,
+			) (domain.ArrowState, error) {
+				return tc.state, tc.stateErr
+			}}
+
+			row, err := newUC(a, rt, &mocks.MockGraph{}).deps.ensureDependency(t.Context(), bare)
+
+			require.ErrorIs(t, err, tc.wantErr)
+			assert.Equal(t, tc.want, row)
+		})
+	}
+}

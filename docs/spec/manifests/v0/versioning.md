@@ -75,8 +75,11 @@ and the switch goes on. A row without an install time (a program that was found 
 can't be told apart, and the switch is refused until one of the two is removed.
 
 **What refuses it.** Only an arrow at rest switches (`ready`, `outdated`, or not installed), and not
-while an update of it settles. An arrow others depend on is refused as its removal is; its
-own extensions don't count for that, but each of them must be at rest too, because their steps use
+while an update or another switch of it settles: a switch waits for that as an update does (§8.2)
+and is refused only when it takes longer. An arrow is refused with `dependents_exist` when another one in
+the library, installed or not, needs exactly the selector it leaves (`graph.DependentsNaming`). A
+need without a version finds the arrow under its new name, and a need that names another selector
+isn't about this row, so neither refuses. Its own extensions don't count for that, but each of them must be at rest too, because their steps use
 the folder that is renamed. So is a new version that is installed. One that is only in the library is used, unless its folder and the old
 one both have files. The new version must have a target for this computer. A folder that can't be
 renamed, on Windows because a program uses it as its current directory, is refused. A program that
@@ -236,7 +239,8 @@ A dependency edge carries the selector the dependent **declared** (`DependencyEd
 falling back to the edge namespace's own ref), never the ref it resolves to today. The row a
 declared dependency installs is `bare@<declared selector>`; a bare declaration is catalogued
 through the same refless resolution as a top-level add (§6) the first time it is installed.
-See `graph.dependencyIdentity` and `arrow.AddDependency`.
+See `graph.dependencyIdentity` and `arrow.AddDependency`. When the row a
+bare name means (§6) is installed already, a bare declaration takes that one and nothing is added.
 
 ---
 
@@ -624,7 +628,7 @@ sequenceDiagram
     participant R as runtime repo
 
     User->>U: POST /runtime/{ns}/update
-    U->>U: open per-row bracket; refuse if a previous one is unsettled
+    U->>U: open per-row bracket; wait for a previous one to settle, else refuse
     U->>A: CheckAvailable(ns)
     A->>M: FreshSnapshot + Drift
     A-->>U: Available (nil -> nothing to do, HTTP 200 no-op)
@@ -648,8 +652,9 @@ sequenceDiagram
 1. **Serialize.** Brackets of one row are serialized up to `BeginUpdate`, and with the
    installs and catalog advances of that row (§8.1); a bracket whose
    predecessor began but has not settled yet — its steps still running, or ended with its
-   commit or restore not landed (the row reads `settling`) — is refused with a state
-   violation (422), so the update steps never run twice toward one target.
+   commit or restore not landed (the row reads `settling`) — waits up to a second for it
+   (`Updater.AwaitSettled`) and is then refused with a state violation (422), so the update
+   steps never run twice toward one target.
 2. **Re-resolve.** The last check may be an hour old, so the target is resolved again
    against a fresh snapshot and recorded as `Available`. Nothing ahead: nothing to do, and
    the request is answered **200** as an idempotent no-op (no runtime event follows)
@@ -662,7 +667,13 @@ sequenceDiagram
    (`arrow.manifest_refreshed.<ns>`). `Resolved` and `Available` are left alone, so the
    row still says what is installed while the target's own `update:` steps are assembled.
 5. **Dependencies.** Dependencies the target gained or lost are marked on the runtime
-   (`MarkOutdated`) and synced before the update begins. A target that gains a dependency
+   (`MarkOutdated`) and synced before the update begins. One it needs at another selector is
+   both: the new one is installed as at a first install, also when a version that is there
+   would do. An error about one names it in `detail.namespaces`. What the target no longer
+   needs is retired only after the commit (step 7), and not while another need names that row
+   or none in particular, so a failed update leaves the installed release what it needs. It is
+   stopped first if it runs. What is to be retired is known only until Core ends: after a
+   restart in between, the old one stays installed. A target that gains a dependency
    on the row itself, or whose dependencies form a cycle the graph sees, is refused as an
    invalid manifest (422) before anything is installed.
 6. **Begin.** The target is remembered in memory for this row and `BeginUpdate` runs the
@@ -691,7 +702,9 @@ sequenceDiagram
    step 7. A bracket that fails after step 4 but before its update began (a dependency the
    target gained fails to sync, `BeginUpdate` is refused, Core goes) restores the
    installed manifest the same way before it answers, inside the bracket and under a
-   context of its own: no run began, so nothing would end to restore it. A client that
+   context of its own: no run began, so nothing would end to restore it. With the manifest
+   back, the edges are those of the installed release again, and what was still to be synced
+   is dropped, so the arrow runs on. A client that
    leaves ends nothing. When Core goes while `BeginUpdate` is being accepted, the runtime is
    asked first: if the run
    began (the runtime reads `updating`, or its end already took the target), nothing is

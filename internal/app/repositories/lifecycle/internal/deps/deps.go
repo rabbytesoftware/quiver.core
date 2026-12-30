@@ -3,6 +3,7 @@ package deps
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
 	"github.com/rabbytesoftware/quiver.core/internal/app/repositories/lifecycle/internal/parent"
@@ -54,7 +55,12 @@ type deps struct {
 	graph       Graph
 	brackets    Brackets
 	parents     parent.Parents
-	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime)
+	updateEnded func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+		committed func(ctx context.Context),
+	)
+	removed sync.Map
 }
 
 func New(
@@ -63,7 +69,11 @@ func New(
 	graph Graph,
 	brackets Brackets,
 	parents parent.Parents,
-	updateEnded func(ctx context.Context, rt domainRuntime.ArrowRuntime),
+	updateEnded func(
+		ctx context.Context,
+		rt domainRuntime.ArrowRuntime,
+		committed func(ctx context.Context),
+	),
 ) Deps {
 	return &deps{
 		arrow:       arrow,

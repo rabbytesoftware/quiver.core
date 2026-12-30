@@ -39,7 +39,7 @@ func TestOpenedByHand_IsNeverStoppedForAnotherVerb(
 	}{
 		{name: "an update", ask: func(t *testing.T, uc *harness) { require.NoError(t, uc.deps.StopIfRunning(t.Context(), needed)) }},
 		{name: "a dependency nobody needs now", ask: func(t *testing.T, uc *harness) { uc.onRuntimeEnded(t.Context(), ended) }, wantUninstalled: true},
-		{name: "a dependency an update drops", ask: func(t *testing.T, uc *harness) { uc.deps.retireRemovedDep(t.Context(), needed) }, wantUninstalled: true},
+		{name: "a dependency an update drops", ask: func(t *testing.T, uc *harness) { require.NoError(t, uc.deps.retireRemovedDep(t.Context(), needed)) }, wantUninstalled: true},
 	}
 
 	for _, tc := range testCases {

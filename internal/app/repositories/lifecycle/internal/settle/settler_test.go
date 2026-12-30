@@ -3,6 +3,7 @@ package settle
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -657,4 +658,84 @@ func TestRuntimeExecute_Update_RestoreAfterFailure_ReconcilesTheBadge(t *testing
 
 	assert.Equal(t, 1, reconciled, "the held check's badge is re-derived")
 	assert.False(t, uc.HoldBadge(rollingRow), "nothing stays held once the restore settled")
+}
+
+func TestOnUpdateEnded_OnlyACommitIsTold(
+	t *testing.T,
+) {
+	for _, unmoved := range []bool{true, false} {
+		t.Run(fmt.Sprint(unmoved), func(t *testing.T) {
+			a, rt, _ := commitFixture(unmoved, nil)
+			uc := newUC(a, rt, &mocks.MockGraph{})
+			uc.targets.Put(rollingRow, rollingTarget())
+			isTold := false
+
+			uc.settler.OnUpdateEnded(t.Context(), updateEnded(rollingRow, domainRuntime.ExecutionOutcomeSuccess), func(context.Context) { isTold = true })
+
+			assert.Equal(t, unmoved, isTold)
+		})
+	}
+}
+
+func TestRestoreAbandoned_DropsWhatIsPendingOnceTheManifestIsBack(
+	t *testing.T,
+) {
+	boom := errors.New("boom")
+	testCases := []struct {
+		name       string
+		row        *domain.Arrow
+		refreshErr error
+		readErr    error
+		isSynced   bool
+		dropErr    error
+		want       []string
+	}{
+		{name: "nothing is pending, so an app opened by hand is left alone", row: &domain.Arrow{Resolved: domain.Resolved{Commit: "c1"}}, isSynced: true, want: []string{"reconcile badge"}},
+		{name: "what is pending can't be read", row: &domain.Arrow{Resolved: domain.Resolved{Commit: "c1"}}, readErr: boom, want: []string{"reconcile badge"}},
+		{name: "restored", row: &domain.Arrow{Resolved: domain.Resolved{Commit: "c1"}}, want: []string{"drop", "reconcile badge"}},
+		{name: "it can't be dropped", row: &domain.Arrow{Resolved: domain.Resolved{Commit: "c1"}}, dropErr: boom, want: []string{"drop", "reconcile badge"}},
+		{name: "no commit to restore", row: &domain.Arrow{}, want: []string{"reconcile badge"}},
+		{name: "it can't be restored", row: &domain.Arrow{Resolved: domain.Resolved{Commit: "c1"}}, refreshErr: boom, want: []string{"reconcile badge"}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			a, rt, log := commitFixture(true, nil)
+			a.GetFn = func(
+				context.Context,
+				domain.Namespace,
+			) (*domain.Arrow, error) {
+				return tc.row, nil
+			}
+			a.RefreshToTargetFn = func(
+				context.Context,
+				domain.Namespace,
+				domain.Available,
+			) (*domain.Arrow, error) {
+				return tc.row, tc.refreshErr
+			}
+			rt.GetRuntimeFn = func(
+				context.Context,
+				domain.Namespace,
+			) (*domainRuntime.ArrowRuntime, error) {
+				if tc.isSynced {
+					return &domainRuntime.ArrowRuntime{}, nil
+				}
+				return &domainRuntime.ArrowRuntime{PendingDepSync: &domainRuntime.DepSyncInfo{}}, tc.readErr
+			}
+			rt.MarkOutdatedFn = func(
+				_ context.Context,
+				_ domain.Namespace,
+				added []domain.Namespace,
+				removed []domain.Namespace,
+			) error {
+				log.add("drop")
+				assert.Empty(t, append(added, removed...))
+				return tc.dropErr
+			}
+
+			newUC(a, rt, &mocks.MockGraph{}).settler.RestoreAbandoned(t.Context(), rollingRow)
+
+			assert.Equal(t, tc.want, log.all())
+		})
+	}
 }

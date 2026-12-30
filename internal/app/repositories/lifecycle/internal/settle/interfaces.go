@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 )
 
 type Arrow interface {
@@ -30,6 +31,16 @@ type Arrow interface {
 }
 
 type Runtime interface {
+	GetRuntime(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (*domainRuntime.ArrowRuntime, error)
+	MarkOutdated(
+		ctx context.Context,
+		ns domain.Namespace,
+		addedDeps []domain.Namespace,
+		removedDeps []domain.Namespace,
+	) error
 	ReconcileVersionBadge(
 		ctx context.Context,
 		ns domain.Namespace,

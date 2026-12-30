@@ -36,6 +36,10 @@ type Updater interface {
 		target domain.Available,
 		vars map[string]string,
 	) error
+	AwaitSettled(
+		ctx context.Context,
+		ns domain.Namespace,
+	) (isSettled bool)
 	// Reset forgets the runtime aggregate, clearing a runtime stuck in a
 	// transient state, and the target an update of it remembered. The
 	// catalog entry is left intact so the arrow can be re-installed.
@@ -138,7 +142,7 @@ func (u *updater) executeUpdate(
 		return false, fmt.Errorf("update: %w", err)
 	}
 	defer closeBracket()
-	if !u.awaitSettled(ctx, ns) {
+	if !u.AwaitSettled(ctx, ns) {
 		return false, fmt.Errorf("update: previous update of %s not settled: %w", ns, apperrors.ErrStateViolation)
 	}
 
@@ -248,10 +252,10 @@ const (
 	settlePoll  = 10 * time.Millisecond
 )
 
-func (u *updater) awaitSettled(
+func (u *updater) AwaitSettled(
 	ctx context.Context,
 	ns domain.Namespace,
-) bool {
+) (isSettled bool) {
 	if !u.settler.Settling(ns) {
 		return true
 	}

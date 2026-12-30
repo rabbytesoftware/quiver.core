@@ -931,6 +931,10 @@ func (m *MockRuntime) Forget(ctx context.Context, ns domain.Namespace) error {
 }
 
 type MockGraph struct {
+	DependentsNamingFn func(
+		ctx context.Context,
+		row domain.Namespace,
+	) ([]domain.Namespace, error)
 	ExtensionsOfFn     func(ctx context.Context, parent domain.Namespace) ([]domain.Namespace, error)
 	PlaceExtensionFn   func(ctx context.Context, extension, parent domain.Namespace) error
 	ReleaseExtensionFn func(ctx context.Context, extension domain.Namespace) error
@@ -1619,4 +1623,14 @@ func (m *MockRuntime) TakeOver(
 		return m.TakeOverFn(ctx, from, row, lastRun)
 	}
 	return nil
+}
+
+func (m *MockGraph) DependentsNaming(
+	ctx context.Context,
+	row domain.Namespace,
+) ([]domain.Namespace, error) {
+	if m.DependentsNamingFn != nil {
+		return m.DependentsNamingFn(ctx, row)
+	}
+	return nil, nil
 }

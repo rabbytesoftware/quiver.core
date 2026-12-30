@@ -172,7 +172,7 @@ Resets an arrow caught in a transient state at startup back to a stable state. M
 
 ### `MarkOutdated` (`runtime.outdated`)
 
-Records that a graph re-evaluation discovered dependency drift while the arrow was idle. The command carries the lists of added and removed dependency namespaces. Validation accepts either a fresh aggregate (no runtime yet) or `State == ready`; any other state means there is already work in progress and the marker would race. The emitted aggregate sets `State = outdated` and stores the drift in `PendingDepSync`. `BeginUpdate` later clears it.
+Records that a graph re-evaluation discovered dependency drift while the arrow was idle. The command carries the lists of added and removed dependency namespaces. Validation accepts either a fresh aggregate (no runtime yet) or `State == ready`; any other state means there is already work in progress and the marker would race. The emitted aggregate sets `State = outdated` and stores the drift in `PendingDepSync`. `BeginUpdate` later clears it, and so does this command with both lists empty, once the installed manifest is back after an update that could not begin.
 
 ---
 

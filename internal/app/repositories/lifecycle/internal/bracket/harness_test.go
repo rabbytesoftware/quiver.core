@@ -57,5 +57,5 @@ func (h *harness) Settling(ns domain.Namespace) bool {
 }
 
 func (h *harness) onUpdateEnded(ctx context.Context, rt domainRuntime.ArrowRuntime) {
-	h.settler.OnUpdateEnded(ctx, rt)
+	h.settler.OnUpdateEnded(ctx, rt, func(context.Context) {})
 }

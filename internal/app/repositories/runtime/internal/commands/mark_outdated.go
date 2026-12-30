@@ -37,10 +37,9 @@ func (c MarkOutdated) EmitEvent(current *domainRuntime.ArrowRuntime) domainRunti
 	rt := domainRuntime.ArrowRuntime{
 		Ref:   c.Namespace,
 		State: domain.ArrowStateOutdated,
-		PendingDepSync: &domainRuntime.DepSyncInfo{
-			AddedDeps:   c.AddedDeps,
-			RemovedDeps: c.RemovedDeps,
-		},
+	}
+	if len(c.AddedDeps)+len(c.RemovedDeps) > 0 {
+		rt.PendingDepSync = &domainRuntime.DepSyncInfo{AddedDeps: c.AddedDeps, RemovedDeps: c.RemovedDeps}
 	}
 	if current != nil {
 		rt.LastReturn = current.LastReturn

@@ -4,24 +4,24 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	apperrors "github.com/rabbytesoftware/quiver.core/internal/app/errors"
+	"github.com/rabbytesoftware/quiver.core/internal/app/models"
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	domainRuntime "github.com/rabbytesoftware/quiver.core/internal/domain/runtime"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/deptree"
 )
 
-// SyncTargetDeps syncs whatever is pending, so a retried update that finds
-// its manifest already staged syncs what the first attempt left pending
-// rather than a diff that is now empty.
 func (d *deps) SyncTargetDeps(
 	ctx context.Context,
 	ns domain.Namespace,
 	current *domain.Arrow,
 	target *domain.Arrow,
 ) error {
-	diff := d.graph.DiffDeps(current, target)
-	if len(diff.Added) > 0 || len(diff.Removed) > 0 {
-		if err := d.runtime.MarkOutdated(ctx, ns, edgesToNs(diff.Added), edgesToNs(diff.Removed)); err != nil {
+	added, removed := changedNeeds(d.graph.DiffDeps(current, target))
+	if len(added) > 0 || len(removed) > 0 {
+		if err := d.runtime.MarkOutdated(ctx, ns, added, removed); err != nil {
 			return fmt.Errorf("mark outdated: %w", err)
 		}
 	}
@@ -63,20 +63,19 @@ func (d *deps) syncDeps(
 	}
 
 	for _, depNs := range syncInfo.AddedDeps {
-		if err := d.installOneDep(ctx, identities[depNs]); err != nil {
-			return err
+		err := d.installDeps(ctx, identities[depNs])
+		if err == nil {
+			err = d.installOneDep(ctx, identities[depNs])
+		}
+		if err != nil {
+			return fmt.Errorf("sync deps: %w", apperrors.NewAffectedArrows(err, []domain.Namespace{identities[depNs]}))
 		}
 	}
 
-	for _, declared := range syncInfo.RemovedDeps {
-		d.retireRemovedDep(ctx, declared)
-	}
-
+	d.removed.Store(ns, syncInfo.RemovedDeps)
 	return nil
 }
 
-// ensureAddedDeps catalogues the dependencies a row gained and returns the
-// identity each declaration installs. A row that gained itself is refused.
 func (d *deps) ensureAddedDeps(
 	ctx context.Context,
 	ns domain.Namespace,
@@ -86,7 +85,7 @@ func (d *deps) ensureAddedDeps(
 	for _, depNs := range added {
 		identity, err := d.ensureDependency(ctx, depNs)
 		if err != nil {
-			return nil, fmt.Errorf("sync deps: %w", err)
+			return nil, fmt.Errorf("sync deps: %w", apperrors.NewAffectedArrows(err, []domain.Namespace{depNs}))
 		}
 		if identity == ns {
 			return nil, fmt.Errorf("sync deps: %s depends on itself: %w", ns, apperrors.ErrInvalidManifest)
@@ -96,39 +95,66 @@ func (d *deps) ensureAddedDeps(
 	return identities, nil
 }
 
+func (d *deps) updateEndedOf(
+	ctx context.Context,
+	rt domainRuntime.ArrowRuntime,
+) {
+	stored, _ := d.removed.LoadAndDelete(rt.Ref)
+	removed, _ := stored.([]domain.Namespace)
+	d.updateEnded(ctx, rt, func(ctx context.Context) { d.retireAll(ctx, removed) })
+}
+
+func (d *deps) retireAll(
+	ctx context.Context,
+	removed []domain.Namespace,
+) {
+	for _, declared := range removed {
+		if err := d.retireRemovedDep(ctx, declared); err != nil {
+			slog.WarnContext(ctx, "update: retire what is no longer needed", "need", declared, "err", err)
+		}
+	}
+}
+
 func (d *deps) retireRemovedDep(
 	ctx context.Context,
 	declared domain.Namespace,
-) {
-	depNs, err := d.arrow.ResolveCatalogued(ctx, declared)
+) error {
+	row, err := d.arrow.ResolveCatalogued(ctx, declared)
 	if err != nil {
-		return
+		return fmt.Errorf("find its row: %w", err)
 	}
-	arrow, getErr := d.arrow.Get(ctx, depNs)
-	if getErr != nil || arrow == nil || arrow.UserInstalled {
-		return
+	arrow, err := d.arrow.Get(ctx, row)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", row, err)
 	}
-	hasDeps, depsErr := d.graph.HasDependents(ctx, depNs, "")
-	if depsErr != nil || hasDeps {
-		return
+	isNeeded, err := d.isNeeded(ctx, row)
+	if err != nil || isNeeded || arrow.UserInstalled {
+		return err
 	}
-	row, stateErr := d.runtime.GetRuntime(ctx, depNs)
-	if stateErr != nil {
-		return
+	if err := d.StopIfRunning(ctx, row); err != nil {
+		return err
 	}
-	switch row.StateAtRest() {
-	case domain.ArrowStateReady, domain.ArrowStateOutdated:
-		_ = d.runtime.BeginUninstall(ctx, depNs, nil)
-	case domain.ArrowStateRunning, domain.ArrowStateStopping:
-		_ = d.runtime.BeginStop(ctx, depNs)
-	case domain.ArrowStateAbsent,
-		domain.ArrowStateInstalling,
-		domain.ArrowStateUpdating,
-		domain.ArrowStateDraining,
-		domain.ArrowStateDetached,
-		domain.ArrowStateUninstalling,
-		domain.ArrowStateRemoved:
+	return d.runtime.BeginUninstall(ctx, row, nil)
+}
+
+func (d *deps) isNeeded(
+	ctx context.Context,
+	row domain.Namespace,
+) (bool, error) {
+	naming, err := d.graph.DependentsNaming(ctx, row)
+	takingAny, bareErr := d.graph.DependentsNaming(ctx, row.BareNamespace())
+	return len(naming)+len(takingAny) > 0, errors.Join(err, bareErr)
+}
+
+func changedNeeds(
+	diff models.DepDiff,
+) (added, removed []domain.Namespace) {
+	added, removed = edgesToNs(diff.Added), edgesToNs(diff.Removed)
+	for _, need := range diff.Constrained {
+		added = append(added, need.Namespace.WithRef(need.NewConstraint))
+		removed = append(removed, need.Namespace.WithRef(need.OldConstraint))
 	}
+	return added, removed
 }
 
 func edgesToNs(edges []domain.DependencyEdge) []domain.Namespace {

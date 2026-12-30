@@ -305,6 +305,26 @@ func (s *SwitchingSuite) TestSwitch_WhatTheLastRunPrintedGoesAlong() {
 	s.Empty(files)
 }
 
+func (s *SwitchingSuite) TestSwitch_RightAfterASwitch_WaitsForWhatSettles() {
+	stable, beta := s.released(withUpdate(updating))
+	env := s.NewEnv()
+	tc := env.TypedClient(s.T())
+	s.install(env, tc, stable, nil)
+
+	for _, hop := range [][2]string{{stable, beta}, {beta, stable}, {stable, beta}} {
+		row, status := tc.Switch(hop[0], domain.Namespace(hop[1]).Ref(), nil)
+		s.Require().Equal(http.StatusAccepted, status)
+		s.Equal(hop[1], row)
+		kit.WaitForDetail(s.T(), tc, row, "the update's steps ended", wait, func(
+			d dto.ArrowDetailDTO,
+			_ int,
+		) bool {
+			return d.ActiveRun == nil && d.LastReturn != nil && d.LastReturn.Method == domain.MethodUpdate
+		})
+	}
+	s.waitSettled(tc, beta, "v2.0.0-beta.1")
+}
+
 func (s *SwitchingSuite) TestSwitch_ADownloadThatFails_LeavesTheOldVersionWorking() {
 	stable, beta := s.released(withUpdate(unreachable))
 	env := s.NewEnv()

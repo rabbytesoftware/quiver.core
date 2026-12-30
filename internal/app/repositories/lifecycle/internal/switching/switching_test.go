@@ -370,3 +370,36 @@ func TestSwitcher_Switch_AParentAndItsExtensionOpenedByHand_AreAtRest(
 
 	assert.Equal(t, map[domain.Namespace]domain.Namespace{theme: nightly}, w.placed)
 }
+
+func TestSwitcher_Switch_WhatSettlesLandsWhileItWaits_Begins(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name   string
+		begin  func(w *world)
+		settle func(w *world)
+	}{
+		{
+			name:   "an update that ended",
+			begin:  func(w *world) { w.targets.Put(stable, domain.Available{}) },
+			settle: func(w *world) { w.targets.Take(stable) },
+		},
+		{
+			name:   "a commit in flight",
+			begin:  func(w *world) { w.commits.Begin(stable) },
+			settle: func(w *world) { w.commits.Done(stable) },
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(domain.ArrowStateReady)
+			tc.begin(w)
+			w.settle = func() { tc.settle(w) }
+
+			w.begins(t)
+
+			assert.NotContains(t, w.rows, stable)
+			assert.False(t, w.commits.InFlight(stable))
+		})
+	}
+}

@@ -88,7 +88,10 @@ func TestSyncTargetDeps_LandsTheDiffThenSyncsWhatIsPending(t *testing.T) {
 
 func TestRuntimeSyncDeps_AddedDepIsItsOwnRow_IsRefused(t *testing.T) {
 	rt := &mocks.MockRuntime{
-		GetRuntimeFn: func(_ context.Context, ns domain.Namespace) (*domainRuntime.ArrowRuntime, error) {
+		GetRuntimeFn: func(
+			_ context.Context,
+			ns domain.Namespace,
+		) (*domainRuntime.ArrowRuntime, error) {
 			return &domainRuntime.ArrowRuntime{
 				Ref:            ns,
 				State:          domain.ArrowStateOutdated,
@@ -103,4 +106,173 @@ func TestRuntimeSyncDeps_AddedDepIsItsOwnRow_IsRefused(t *testing.T) {
 	err := newUC(a, rt, &mocks.MockGraph{}).syncDeps(context.Background(), rollingRow)
 
 	require.ErrorIs(t, err, apperrors.ErrInvalidManifest)
+}
+
+const (
+	oldNeed = domain.Namespace("github.com/user/tool@stable")
+	newNeed = domain.Namespace("github.com/user/tool@beta")
+	anyTool = domain.Namespace("github.com/user/tool")
+)
+
+type synced struct {
+	pending   *domainRuntime.DepSyncInfo
+	naming    map[domain.Namespace][]domain.Namespace
+	fails     map[string]error
+	outcome   domainRuntime.ExecutionOutcome
+	installs  []domain.Namespace
+	uninstall []domain.Namespace
+}
+
+func (s *synced) harness(
+	diff models.DepDiff,
+) *harness {
+	a := &mocks.MockArrow{
+		ResolveCataloguedFn: func(
+			_ context.Context,
+			ns domain.Namespace,
+		) (domain.Namespace, error) {
+			return ns, s.fails["resolve"]
+		},
+		GetFn: func(
+			_ context.Context,
+			ns domain.Namespace,
+		) (*domain.Arrow, error) {
+			return &domain.Arrow{Namespace: ns}, nil
+		},
+		AddDependencyFn: func(
+			_ context.Context,
+			ns domain.Namespace,
+		) (domain.Namespace, error) {
+			return ns, s.fails["add"]
+		},
+	}
+	rt := &mocks.MockRuntime{
+		MarkOutdatedFn: func(
+			_ context.Context,
+			_ domain.Namespace,
+			added []domain.Namespace,
+			removed []domain.Namespace,
+		) error {
+			s.pending = &domainRuntime.DepSyncInfo{AddedDeps: added, RemovedDeps: removed}
+			return nil
+		},
+		GetStateFn: func(
+			_ context.Context,
+			ns domain.Namespace,
+		) (domain.ArrowState, error) {
+			if ns == newNeed {
+				return domain.ArrowStateAbsent, nil
+			}
+			return domain.ArrowStateOutdated, nil
+		},
+		GetRuntimeFn: func(
+			_ context.Context,
+			ns domain.Namespace,
+		) (*domainRuntime.ArrowRuntime, error) {
+			return &domainRuntime.ArrowRuntime{Ref: ns, State: domain.ArrowStateOutdated, PendingDepSync: s.pending}, nil
+		},
+		ListenEndedFn: func(context.Context, domain.Namespace) (<-chan domainRuntime.ArrowRuntime, func(), error) {
+			ended := make(chan domainRuntime.ArrowRuntime, 1)
+			ended <- domainRuntime.ArrowRuntime{LastReturn: &domainRuntime.Return{Outcome: s.outcome}}
+			return ended, func() {}, nil
+		},
+		BeginInstallFn: func(
+			_ context.Context,
+			ns domain.Namespace,
+			_ map[string]string,
+		) error {
+			s.installs = append(s.installs, ns)
+			return nil
+		},
+		BeginUninstallFn: func(
+			_ context.Context,
+			ns domain.Namespace,
+			_ map[string]string,
+		) error {
+			s.uninstall = append(s.uninstall, ns)
+			return nil
+		},
+	}
+	g := &mocks.MockGraph{
+		DiffDepsFn: func(
+			_ *domain.Arrow,
+			_ *domain.Arrow,
+		) models.DepDiff {
+			return diff
+		},
+		DependentsNamingFn: func(
+			_ context.Context,
+			row domain.Namespace,
+		) ([]domain.Namespace, error) {
+			return s.naming[row], s.fails["naming "+row.Ref()]
+		},
+	}
+	return newUC(a, rt, g)
+}
+
+func otherVersion() models.DepDiff {
+	return models.DepDiff{Constrained: []models.ConstrainedDep{{Namespace: anyTool, OldConstraint: "stable", NewConstraint: "beta"}}}
+}
+
+func TestSyncTargetDeps_AnotherVersion_IsInstalledAndTheOldOneRetiredAfterTheCommit(
+	t *testing.T,
+) {
+	boom := errors.New("boom")
+	needing := []domain.Namespace{"github.com/user/other@v1"}
+	testCases := []struct {
+		name      string
+		naming    map[domain.Namespace][]domain.Namespace
+		fails     map[string]error
+		isRefused bool
+		want      []domain.Namespace
+	}{
+		{name: "nobody else needs it", naming: map[domain.Namespace][]domain.Namespace{newNeed: {rollingRow}}, want: []domain.Namespace{oldNeed}},
+		{name: "the update isn't committed", isRefused: true},
+		{name: "another arrow names it", naming: map[domain.Namespace][]domain.Namespace{oldNeed: needing}},
+		{name: "another arrow takes any version", naming: map[domain.Namespace][]domain.Namespace{anyTool: needing}},
+		{name: "who names it can't be read", fails: map[string]error{"naming stable": boom}},
+		{name: "who takes any can't be read", fails: map[string]error{"naming ": boom}},
+		{name: "it isn't in the library", fails: map[string]error{"resolve": apperrors.ErrNotFound}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &synced{naming: tc.naming, fails: tc.fails, outcome: domainRuntime.ExecutionOutcomeSuccess}
+			uc := s.harness(otherVersion())
+			uc.isRefused = tc.isRefused
+
+			require.NoError(t, uc.deps.SyncTargetDeps(t.Context(), rollingRow, &domain.Arrow{}, &domain.Arrow{}))
+
+			assert.Equal(t, []domain.Namespace{newNeed}, s.installs)
+			assert.Empty(t, s.uninstall)
+			uc.onRuntimeEnded(t.Context(), domainRuntime.ArrowRuntime{Ref: rollingRow, LastReturn: &domainRuntime.Return{Method: domain.MethodUpdate}})
+			assert.Equal(t, tc.want, s.uninstall)
+		})
+	}
+}
+
+func TestSyncTargetDeps_TheNewVersionCannotBeInstalled_IsNamed(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name     string
+		fails    map[string]error
+		wantCode string
+	}{
+		{name: "it can't be fetched", fails: map[string]error{"add": apperrors.ErrFetchFailed}, wantCode: apperrors.CodeFetchFailed},
+		{name: "its install fails", wantCode: apperrors.CodeInternal},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &synced{fails: tc.fails, outcome: domainRuntime.ExecutionOutcomeFailed}
+			uc := s.harness(otherVersion())
+
+			err := uc.deps.SyncTargetDeps(t.Context(), rollingRow, &domain.Arrow{}, &domain.Arrow{})
+
+			code, _, detail := apperrors.Describe(err)
+			assert.Equal(t, tc.wantCode, code)
+			assert.Equal(t, map[string]any{"namespaces": []string{newNeed.String()}}, detail)
+			uc.onRuntimeEnded(t.Context(), domainRuntime.ArrowRuntime{Ref: rollingRow, LastReturn: &domainRuntime.Return{Method: domain.MethodUpdate}})
+			assert.Empty(t, s.uninstall)
+		})
+	}
 }

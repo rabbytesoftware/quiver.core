@@ -105,7 +105,7 @@ Commands (one file each in `internal/commands/`):
 | `BeginStop` | `runtime.begun.<ns>` | `stopping` | Allowed from `running` or `detached`. An arrow without `stop` steps gets one from Core that asks its program to quit. Retried up to 5× on `ErrPipelineFailed` (drain goroutine OCC contention). |
 | `BeginUninstall` | `runtime.begun.<ns>` | `uninstalling` | Only from `ready` with no active execution. |
 | `BeginUpdate` | `runtime.begun.<ns>` | `updating` | Allowed from `ready` or `outdated`; clears `PendingDepSync`. |
-| `MarkOutdated` | `runtime.outdated.<ns>` | `outdated` | Only from `ready`; sets `PendingDepSync` for the deferred sync flow. |
+| `MarkOutdated` | `runtime.outdated.<ns>` | `outdated` | Only from `ready`; sets `PendingDepSync` for the deferred sync flow, or clears it when nothing was added or removed. |
 | `AdvanceStep` | `runtime.step_advanced.<ns>` | unchanged | Sent by the drain goroutine for each wizard step event. |
 | `RecordPID` | `runtime.pid_recorded.<ns>` | unchanged | Sent on `EventKindPID` from the wizard. |
 | `EndExecution` | `runtime.ended.<ns>` | per-method state machine (`stateAfterEnd`) | Sent after the wizard execution finishes. |
@@ -186,7 +186,7 @@ A projection on `collection.followed` mirrors the aggregate into a Bolt store (`
 
 ### 2.4 Graph repository
 
-Public methods: `Resolve`, `Unplan`, `HasDependents`, `Orphans`, `GetDependents`, `SyncDependencies`, `RemoveDependencies`, `DiffDeps`, `PlaceExtension`, `ReleaseExtension`, `ParentOf`, `ExtensionsOf`.
+Public methods: `Resolve`, `Unplan`, `HasDependents`, `Orphans`, `GetDependents`, `DependentsNaming`, `SyncDependencies`, `RemoveDependencies`, `DiffDeps`, `PlaceExtension`, `ReleaseExtension`, `ParentOf`, `ExtensionsOf`.
 
 **Extensions in the graph.** An extension that is installed has an edge of the kind `extends` in the same table, from its row to the row of the arrow it is in, with that row's selector in `to_version`. It is a fact and not a declaration: `lifecycle/internal/parent` writes it before the install begins and deletes it when the extension is absent again, and `SyncDependencies` leaves it alone. A dependency counts for every version of its target, an `extends` edge only for the row it names. `Resolve` and `DiffDeps` don't see it, so an install never brings a parent and no clean-up takes one, while `HasDependents` and `GetDependents` do, so a parent isn't removed under its extensions.
 
@@ -205,7 +205,7 @@ Owns a `dep_edges` table keyed by (from\_namespace, from\_version, to\_namespace
 
 The result is a `Plan = []PlanEntry{Namespace, Type}` in topological order with the root excluded.
 
-`HasDependents` performs a single SQL query against `dep_edges`, optionally excluding one namespace. `Orphans` re-runs `Resolve` and filters to entries with no other dependents. `DiffDeps` compares two manifests' edge sets and returns added / removed / constraint-changed lists.
+`HasDependents` performs a single SQL query against `dep_edges`, optionally excluding one namespace. `Orphans` re-runs `Resolve` and filters to entries with no other dependents. `DependentsNaming` gives the arrows whose need names exactly that row, or, asked without a version, those that name none; an extension counts for its row. `DiffDeps` compares two manifests' edge sets and returns added / removed / constraint-changed lists.
 
 ### 2.5 Recommendation repository
 
