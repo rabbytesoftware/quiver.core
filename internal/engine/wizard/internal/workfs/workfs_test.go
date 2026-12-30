@@ -1,6 +1,7 @@
 package workfs
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -114,4 +115,87 @@ func writeVersion(
 	t.Helper()
 	require.NoError(t, os.MkdirAll(dir, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "version"), []byte(version), 0o600))
+}
+
+var errInUse = errors.New("in use")
+
+func refuseAlways(
+	_ string,
+) error {
+	return errInUse
+}
+
+func TestVacate(
+	t *testing.T,
+) {
+	testCases := []struct {
+		name      string
+		make      func(t *testing.T, path string)
+		remove    func(path string) error
+		rename    func(from, to string) error
+		wantErr   error
+		wantAside bool
+		wantStays bool
+	}{
+		{name: "a file is removed", make: writeFile, remove: os.Remove, rename: os.Rename},
+		{name: "nothing is there", make: func(*testing.T, string) {}, remove: os.Remove, rename: os.Rename},
+		{name: "a file in use is put aside", make: writeFile, remove: refuseAlways, rename: os.Rename, wantAside: true},
+		{
+			name: "a file that can't be put aside stays", make: writeFile, remove: refuseAlways,
+			rename:  func(_, _ string) error { return errInUse },
+			wantErr: errInUse, wantStays: true,
+		},
+		{
+			name: "a folder with something in it stays", make: func(t *testing.T, path string) { writeVersion(t, path, "v1") },
+			remove: os.Remove, rename: os.Rename, wantErr: os.ErrExist, wantStays: true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "tool")
+			tc.make(t, path)
+
+			err := Vacate(path, tc.remove, tc.rename)
+
+			require.ErrorIs(t, err, tc.wantErr)
+			_, statErr := os.Lstat(path)
+			assert.Equal(t, tc.wantStays, statErr == nil)
+			asides, globErr := filepath.Glob(filepath.Join(dir, ".tool"+AsideSuffix+"*"))
+			require.NoError(t, globErr)
+			assert.Equal(t, tc.wantAside, len(asides) == 1)
+		})
+	}
+}
+
+func writeFile(
+	t *testing.T,
+	path string,
+) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+}
+
+func TestSweepAsides_RemovesOnlyWhatWasPutAsideUnderAFreeName(
+	t *testing.T,
+) {
+	dir := t.TempDir()
+	kept := []string{"tool", ".tool" + AsideSuffix, "tool" + asideMarker + "X"}
+	for _, name := range kept {
+		writeFile(t, filepath.Join(dir, name))
+	}
+	writeFile(t, AsideOf(filepath.Join(dir, "tool")))
+	writeVersion(t, AsideOf(filepath.Join(dir, "other")), "v1")
+
+	SweepAsides(dir, os.ReadDir, os.RemoveAll)
+	SweepAsides(filepath.Join(dir, "missing"), os.ReadDir, os.RemoveAll)
+
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	left := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		left = append(left, entry.Name())
+	}
+	assert.ElementsMatch(t, kept, left)
 }
