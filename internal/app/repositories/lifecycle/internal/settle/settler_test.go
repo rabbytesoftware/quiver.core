@@ -685,9 +685,13 @@ func TestRestoreAbandoned_DropsWhatIsPendingOnceTheManifestIsBack(
 		name       string
 		row        *domain.Arrow
 		refreshErr error
+		readErr    error
+		isSynced   bool
 		dropErr    error
 		want       []string
 	}{
+		{name: "nothing is pending, so an app opened by hand is left alone", row: &domain.Arrow{Resolved: domain.Resolved{Commit: "c1"}}, isSynced: true, want: []string{"reconcile badge"}},
+		{name: "what is pending can't be read", row: &domain.Arrow{Resolved: domain.Resolved{Commit: "c1"}}, readErr: boom, want: []string{"reconcile badge"}},
 		{name: "restored", row: &domain.Arrow{Resolved: domain.Resolved{Commit: "c1"}}, want: []string{"drop", "reconcile badge"}},
 		{name: "it can't be dropped", row: &domain.Arrow{Resolved: domain.Resolved{Commit: "c1"}}, dropErr: boom, want: []string{"drop", "reconcile badge"}},
 		{name: "no commit to restore", row: &domain.Arrow{}, want: []string{"reconcile badge"}},
@@ -708,6 +712,15 @@ func TestRestoreAbandoned_DropsWhatIsPendingOnceTheManifestIsBack(
 				domain.Available,
 			) (*domain.Arrow, error) {
 				return tc.row, tc.refreshErr
+			}
+			rt.GetRuntimeFn = func(
+				context.Context,
+				domain.Namespace,
+			) (*domainRuntime.ArrowRuntime, error) {
+				if tc.isSynced {
+					return &domainRuntime.ArrowRuntime{}, nil
+				}
+				return &domainRuntime.ArrowRuntime{PendingDepSync: &domainRuntime.DepSyncInfo{}}, tc.readErr
 			}
 			rt.MarkOutdatedFn = func(
 				_ context.Context,

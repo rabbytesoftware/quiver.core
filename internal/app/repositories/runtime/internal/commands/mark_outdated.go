@@ -34,18 +34,12 @@ func (c MarkOutdated) Validate(current *domainRuntime.ArrowRuntime) error {
 }
 
 func (c MarkOutdated) EmitEvent(current *domainRuntime.ArrowRuntime) domainRuntime.ArrowRuntime {
-	if current != nil && len(c.AddedDeps)+len(c.RemovedDeps) == 0 {
-		kept := *current
-		kept.PendingDepSync = nil
-		return kept
-	}
 	rt := domainRuntime.ArrowRuntime{
 		Ref:   c.Namespace,
 		State: domain.ArrowStateOutdated,
-		PendingDepSync: &domainRuntime.DepSyncInfo{
-			AddedDeps:   c.AddedDeps,
-			RemovedDeps: c.RemovedDeps,
-		},
+	}
+	if len(c.AddedDeps)+len(c.RemovedDeps) > 0 {
+		rt.PendingDepSync = &domainRuntime.DepSyncInfo{AddedDeps: c.AddedDeps, RemovedDeps: c.RemovedDeps}
 	}
 	if current != nil {
 		rt.LastReturn = current.LastReturn

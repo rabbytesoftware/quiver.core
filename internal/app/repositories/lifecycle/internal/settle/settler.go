@@ -126,7 +126,11 @@ func (s *settler) RestoreAbandoned(
 	if !s.restoreInstalled(restoreCtx, ns) {
 		return
 	}
-	if err := s.runtime.MarkOutdated(restoreCtx, ns, nil, nil); err != nil {
+	rt, err := s.runtime.GetRuntime(restoreCtx, ns)
+	if err == nil && rt != nil && rt.PendingDepSync != nil {
+		err = s.runtime.MarkOutdated(restoreCtx, ns, nil, nil)
+	}
+	if err != nil {
 		slog.WarnContext(ctx, "update: drop the needs of a release that was not taken", "ns", ns, "err", err)
 	}
 }
