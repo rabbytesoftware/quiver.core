@@ -860,6 +860,32 @@ func fillWorkDir(
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "app"), make([]byte, bytes), 0o600))
 }
 
+func TestUsage_CountsWhatTheArrowMovedOut(
+	t *testing.T,
+) {
+	const ns = domain.Namespace("github.com/user/repo@stable")
+	app, asked := t.TempDir(), ""
+	require.NoError(t, os.WriteFile(filepath.Join(app, "program"), make([]byte, 5000), 0o600))
+	v, err := New(t.TempDir(), t.TempDir(), time.Hour, func(
+		_ context.Context,
+		workDir string,
+	) ([]string, error) {
+		asked = workDir
+		return []string{app}, nil
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = v.Close() })
+	fillWorkDir(t, v, ns, 100)
+	folder, err := v.WorkDir(context.Background(), ns)
+	require.NoError(t, err)
+
+	got, err := v.Usage(context.Background(), ns)
+
+	require.NoError(t, err)
+	assert.Equal(t, diskusage.Usage{Bytes: 5100, Files: 2, MeasuredAt: got.MeasuredAt}, got)
+	assert.Equal(t, folder, asked)
+}
+
 func TestUsage_IsDatedWhenTheCountBegan(
 	t *testing.T,
 ) {

@@ -36,14 +36,14 @@ type store struct {
 	closed         bool
 	mu             sync.RWMutex
 	locks          map[string]*sync.Mutex
-	movedOut       []MovedOut
+	movedOut       []footprint.MovedOut
 }
 
 func New(
 	vaultPath string,
 	namespacesPath string,
 	ttl time.Duration,
-	movedOut ...MovedOut,
+	movedOut ...footprint.MovedOut,
 ) (Vault, error) {
 	if vaultPath == "" {
 		vaultPath = metadata.GetVaultPath()
@@ -79,7 +79,7 @@ func newStore(
 	ttl time.Duration,
 	sweepInterval time.Duration,
 	clock func() time.Time,
-	movedOut ...MovedOut,
+	movedOut ...footprint.MovedOut,
 ) (Vault, error) {
 	if err := os.MkdirAll(vaultPath, 0o700); err != nil {
 		return nil, fmt.Errorf("vault: create dir: %w", err)
@@ -237,24 +237,12 @@ func (s *store) Usage(
 	if err != nil {
 		return diskusage.Usage{}, err
 	}
-	usage := diskusage.Usage{MeasuredAt: s.clock().UTC()}
-	folders := []string{dir}
-	for _, movedOut := range s.movedOut {
-		moved, err := movedOut(ctx, dir)
-		if err != nil {
-			return diskusage.Usage{}, fmt.Errorf("usage %s: %w", ns, err)
-		}
-		folders = append(folders, moved...)
+	begun := s.clock().UTC()
+	bytes, files, err := footprint.Total(ctx, dir, s.movedOut)
+	if err != nil {
+		return diskusage.Usage{}, fmt.Errorf("usage %s: %w", ns, err)
 	}
-	for _, folder := range folders {
-		bytes, files, err := footprint.Count(ctx, folder)
-		if err != nil {
-			return diskusage.Usage{}, fmt.Errorf("usage %s: %w", ns, err)
-		}
-		usage.Bytes += bytes
-		usage.Files += files
-	}
-	return usage, nil
+	return diskusage.Usage{Bytes: bytes, Files: files, MeasuredAt: begun}, nil
 }
 
 func (s *store) GetArrow(
