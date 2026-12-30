@@ -89,7 +89,7 @@ Four methods watch the versions of installed rows:
 
 `CheckAvailable` answers nil when the row is current. `MarkUserInstalled` does nothing when the row already is user-installed; it is what keeps the orphan clean-up of a parent's uninstall away from an arrow somebody asked for. `OnArrowUpdated` hands over the whole arrow, so the dependency graph can be synced without reading it again.
 
-`MeasureUsage` finds the row, refuses one nothing is installed from and answers with `vault.Usage`; it stores nothing. The stored number is counted by the same method when an install, an update or an adoption is recorded, and saved in that record. So an install ends after its count, and an update settles after it (see [commands.md](commands.md)).
+`MeasureUsage` finds the row, refuses one nothing is installed from and answers with `vault.Usage`, which counts the arrow's folder and the apps moved from it; it stores nothing. The stored number is counted by the same method when an install, an update or an adoption is recorded, and saved in that record. So an install ends after its count, and an update settles after it (see [commands.md](commands.md)).
 
 ### 2.2 Runtime repository
 
@@ -243,7 +243,7 @@ Read/write surface over the catalog. Composes `arrow` + `graph` + `runtime` repo
 | `List(ctx, userInstalled)` | `arrow.List` → `runtime.GetState` per version | Hydrates each version's `State` from the runtime aggregate. Each entry also says which platforms its targets cover, sorted, and the stars its row holds. | — |
 | `Get(ctx, ns)` | `arrow.Get` | Bare metadata fetch of the row `ns` names: exactly that identity when it carries a ref (another row of the same repository is never substituted), the preferred row when it has none. | `ErrNotFound`. |
 | `GetDetail(ctx, ns)` | `arrow.GetDetail` → `runtime.GetRuntime` | Merges runtime state, active execution, last return into the detail view, and the row an extension is installed in. Both are asked with the namespace of the row that was found: a bare one in the request has no runtime of its own and would read as absent. | `ErrNotFound`. |
-| `MeasureUsage(ctx, ns)` | `arrow.MeasureUsage` | Counts the arrow's folder now. Stores nothing. | `ErrNotFound`, `ErrStateViolation` when nothing is installed. |
+| `MeasureUsage(ctx, ns)` | `arrow.MeasureUsage` | Counts the arrow's folder and the apps moved from it now. Stores nothing. | `ErrNotFound`, `ErrStateViolation` when nothing is installed. |
 | `GetManifest(ctx, ns)` | `arrow.ResolveManifest` | Returns the manifest as its author wrote it; a refless namespace resolves to the catalogued row, or the way an add would when uncatalogued. | `ErrNotFound`, `ErrFetchFailed`. |
 | `HasDependents(ctx, ns, excludeNs)` | `graph.HasDependents` | Direct passthrough. | — |
 | `Seed(ctx, ns, data)` | `arrow.Adopt` | Adopts the posted manifest as a pin of `ns`'s own ref (`Resolved{Ref: ns.Ref()}`, no commit). Seeding the same identity again replaces its manifest. | `ErrInvalidNamespace`, `ErrInvalidManifest`. |

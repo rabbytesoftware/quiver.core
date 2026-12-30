@@ -21,13 +21,14 @@ Package: `internal/engine/vault`
 |------|----------------|
 | `vault.go` | `Vault` interface + `quiverFilename` constant |
 | `store.go` | `store` struct, constructors `New` / `NewWithClock`, all interface dispatch, per-namespace locking, workdir handling |
+| `moved_out.go` | `MovedOut`, the function that names the folders an arrow has outside its workdir |
 | `pathsafe.go` | Identity-safe percent-encoding of identity-derived filenames and directories (§4.1) |
 | `manifest.go` | Arrow manifest read/write/delete, collection JSON envelope read/write/delete, list versions, list cached collections, atomic write helper, namespace path acquisition |
 | `vault_entry.go` | `ManifestFile`, `CollectionVaultEntry`, `VaultMetadata` |
 | `sweep.go` | TTL sweep over arrow meta files and collection JSON files |
 | `errors.go` | `ErrNotCached`, `ErrStale`, `ErrInvalidNamespace` |
 
-The engine container (`internal/engine/container.go`) constructs Vault via `vault.New(vaultPath, namespacesPath, 0)` and calls `Container.Start(ctx)` which spawns the sweep goroutine.
+The engine container (`internal/engine/container.go`) constructs Vault via `vault.New(vaultPath, namespacesPath, 0, wizard.MovedApps)` and calls `Container.Start(ctx)` which spawns the sweep goroutine. It opens the vault after everything else that can fail, since the vault owns a database handle that every later failure would have to close. The directories are resolved before any store opens, for the same reason.
 
 ---
 
@@ -45,7 +46,7 @@ The engine container (`internal/engine/container.go`) constructs Vault via `vaul
 | `DeleteCollection(ctx, ns) error` | Idempotent delete of `collection.json`. |
 | `ListCachedCollections(ctx) ([]Namespace, error)` | Walk `namespacesPath` and list every namespace that contains a `collection.json`. |
 | `WorkDir(ctx, ns) (string, error)` | Return the namespace workdir path, creating it on first call. Single source of truth — callers must not compute paths themselves. |
-| `Usage(ctx, ns) (diskusage.Usage, error)` | The bytes and files in `ns`'s own workdir right now, with the time the count began. Never creates the workdir: one that doesn't exist takes no space. A link counts as itself, a workdir that is itself a link is measured where it points, and what disappears or can't be read while counting is skipped. A workdir that can't be read itself, or that is a link to nothing, is an error and never 0. The walk is the submodule `vault/internal/footprint`, and it ends with `ctx`. |
+| `Usage(ctx, ns) (diskusage.Usage, error)` | The bytes and files in `ns`'s own workdir right now, and in the folders the `MovedOut` functions given to `New` name for that workdir, with the time the count began. The engine container gives it `wizard.MovedApps`, so the vault knows nothing about apps; when such a function fails there is no number. Never creates the workdir: one that doesn't exist takes no space. A link counts as itself, a workdir that is itself a link is measured where it points, and what disappears or can't be read while counting is skipped. A workdir that can't be read itself, or that is a link to nothing, is an error and never 0. The walk is the submodule `vault/internal/footprint`, and it ends with `ctx`. |
 | `DeleteWorkDir(ctx, ns) error` | Remove the workdir tree. The cache (manifest + meta) is preserved. Prunes empty parent directories up to (but not including) `namespacesPath`, clearing macOS Finder metadata as needed. |
 | `MoveWorkDir(ctx, from, to) error` | Give `from`'s workdir to `to`, in one rename. A `from` without files has nothing to move, which is success. An empty workdir of `to` (every add makes one) is replaced; one with files is `ErrWorkDirCollision` and both stay as they are. Finds and names both directories as `WorkDir` does, and prunes empty parents as `DeleteWorkDir` does. |
 | `FindStars(ctx, ns) (*int, error)` | The stars the newest indexed find of `ns`'s repository carries, whatever ref or path `ns` names. Nil when no search learned them: the index keeps 0 for "never learned", so 0 is never an answer. |

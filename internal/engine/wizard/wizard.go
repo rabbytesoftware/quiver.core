@@ -142,6 +142,10 @@ type Wizard interface {
 		arrow *domain.Arrow,
 		workDir string,
 	)
+	MovedApps(
+		ctx context.Context,
+		workDir string,
+	) ([]string, error)
 
 	PathStatus(
 		ctx context.Context,
@@ -424,4 +428,11 @@ func (w *wizard) PlaceEntries(
 	workDir string,
 ) {
 	w.exposer.Place(ctx, arrow, workDir)
+}
+
+func (w *wizard) MovedApps(
+	ctx context.Context,
+	workDir string,
+) ([]string, error) {
+	return w.shelf.MovedApps(ctx, workDir)
 }

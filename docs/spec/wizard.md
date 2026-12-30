@@ -10,7 +10,7 @@ The package layout under `internal/engine/wizard/`:
 
 | Path | Role |
 |------|------|
-| `wizard.go` | Public `Wizard` interface, `New` + `WithSandboxHome`, `Start`, `Resume`, `Probe`, `Shutdown`, `ReadOutput`, `MoveOutput`, `DropOutput`, `PlaceEntries`, `PathStatus`, `SetupPath`, and the `Plan` function |
+| `wizard.go` | Public `Wizard` interface, `New` + `WithSandboxHome`, `Start`, `Resume`, `Probe`, `Shutdown`, `ReadOutput`, `MoveOutput`, `DropOutput`, `PlaceEntries`, `MovedApps`, `PathStatus`, `SetupPath`, and the `Plan` function |
 | `internal/models/` | `RunRequest`, `Event`, `EventKind`, `Execution`, `ExecutionImpl` |
 | `internal/probe/` | A probe: refuses one that could only say yes, and runs its steps as a question |
 | `internal/supervision/` | What the wizard does about a program that was started earlier: `Resume`, and for a `_stop` taking its program, waiting for it and reporting when it goes on |
@@ -81,6 +81,7 @@ To stop a running `_execute`, the app layer cancels the per-execution context (o
 | `LookForApps(ctx)` | Looks once, and returns when everything found is recorded |
 | `PathStatus(ctx) (PathStatus, error)` | Reports whether `~/.quiver/bin` is on `PATH` and which shell files configure it; backs `GET /v0/system/path` |
 | `PlaceEntries(ctx, arrow, workDir)` | Places the arrow's `expose` entries again, the way the end of an install does, for a folder that was renamed: a switch calls it through `Runtime.TakeOver`. An app that was moved to Applications before is found there and kept. An entry that can't be placed is logged |
+| `MovedApps(ctx, workDir) ([]string, error)` | The app bundles in the Applications folders that an uninstall of this workdir would remove, found by the tag they carry. A link there is none, and neither is one that another arrow or another live version took over. None on Linux and Windows, where no app is moved. The engine container gives it to the vault, which counts them with the workdir |
 | `SetupPath(ctx) (PathStatus, error)` | Appends `~/.quiver/bin` to the user's `PATH` (shell rc files, or the user `Path` on Windows, then broadcasts `WM_SETTINGCHANGE` so Explorer and new terminals see it); runs only on explicit user action (`POST /v0/system/path`), never on its own |
 
 `Shutdown` is idempotent (`sync.Once`). After `Shutdown` is invoked, any further `Start` call returns an `Execution` that is immediately finished with `ExecutionOutcomeCancelled`.
@@ -189,7 +190,7 @@ Placing an arrow's `expose` entries on the host is a side effect of running its 
 
 Per OS, an entry is placed as follows. **macOS:** a CLI entry is a symlink in `~/.quiver/bin` (an unsigned Mach-O outside a bundle is ad-hoc signed on Apple silicon); a desktop entry moves the `.app` bundle into `/Applications`, else `~/Applications`, and tags it. **Linux:** a CLI entry is a symlink in `~/.quiver/bin`; a desktop entry is a `.desktop` file in `~/.local/share/applications`. **Windows:** a CLI entry appends the folder holding its `.exe` to the user `Path` (`HKCU\Environment\Path`, keeping its `REG_EXPAND_SZ` type and every existing entry, never prepending) and broadcasts `WM_SETTINGCHANGE`, the way winget does — the command is the executable's own name, whatever the entry's `name`, and two entries in one folder share one `Path` entry; `unexpose` drops only the claimed `Path` entries inside the namespaces dir. A desktop entry is a `.lnk` in the `Quiver` Start Menu folder, written and read in pure Go ([MS-SHLLINK]); an entry name Windows cannot hold (a reserved device name such as `CON`, or a trailing dot or space) is refused.
 
-The results travel only as the run's step progress; nothing outside the wizard knows the shelf exists. `PathStatus`/`SetupPath`, and `PlaceEntries` for a switch, are the other doors into it.
+The results travel only as the run's step progress; nothing outside the wizard knows the shelf exists. `PathStatus`/`SetupPath`, `PlaceEntries` for a switch and `MovedApps` for the disk usage are the other doors into it.
 
 ### Step Request
 

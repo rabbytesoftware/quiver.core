@@ -110,14 +110,12 @@ func closePhase(cl io.Closer) func(ctx context.Context) error {
 	return func(context.Context) error { return cl.Close() }
 }
 
-// New constructs all engines and returns a ready-to-use Container.
 func New(ctx context.Context, opts ...Option) (*Container, error) {
 	cfg := engineOpts{}
 	for _, o := range opts {
 		o(&cfg)
 	}
 
-	// Resolved before any store opens, so a failure here owes nothing a close.
 	dirs, err := resolveDirs(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("engine container: %w", err)
@@ -165,20 +163,6 @@ func New(ctx context.Context, opts ...Option) (*Container, error) {
 		fetchTimeout = 30 * time.Second
 	}
 
-	// manifoldCacheTTL ties the manifold's own resolution cache
-	// (Snapshot/ListChannels) to the exact same config value the
-	// arrow store's drift-check throttle already reads
-	// (internal/app/repositories/arrow/internal/store/store.go's
-	// resolveVersionCheckTTL/defaultVersionCheckTTL) — not an independently
-	// chosen constant that could silently drift out of step with it. Two
-	// TTLs answering "how often may we ask upstream again" for what is, in
-	// effect, the same question must move together: a cache whose staleness
-	// window outlived that throttle would let a cache hit silently swallow
-	// a recheck the throttle just said was due. The parse-with-fallback is
-	// duplicated from store.go's own rather than shared through a helper —
-	// this codebase already inlines this exact pattern once per call site
-	// (see fetchTimeout just above) — but the fallback value (1h) must stay
-	// identical to store.go's defaultVersionCheckTTL if either ever changes.
 	manifoldCacheTTL := time.Hour
 	if d, err := time.ParseDuration(config.GetArrows().VersionCheckTTL); err == nil && d > 0 {
 		manifoldCacheTTL = d
@@ -197,10 +181,7 @@ func New(ctx context.Context, opts ...Option) (*Container, error) {
 		return nil, fmt.Errorf("engine container: providers: %w", err)
 	}
 
-	// The vault opens last of everything fallible: it owns a database handle, and
-	// building it before a step that can still fail would mean every one of those
-	// failure paths owes it a close.
-	v, err := vault.New(vaultPath, namespacesPath, 0)
+	v, err := vault.New(vaultPath, namespacesPath, 0, wiz.MovedApps)
 	if err != nil {
 		abandonNetbridge(ctx, nb, es, ss)
 		return nil, fmt.Errorf("engine container: vault: %w", err)

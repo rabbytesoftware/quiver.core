@@ -61,6 +61,28 @@ func (s *shelf) OwnApp(
 	return executable, nil
 }
 
+func (s *shelf) MovedApps(
+	_ context.Context,
+	workdir string,
+) (moved []string, err error) {
+	l, err := s.host.Layout()
+	if err != nil {
+		return nil, fmt.Errorf("moved apps of %s: %w", workdir, err)
+	}
+	bare := ownership.WorkdirOwner(l.Namespaces, workdir)
+	if bare == "" {
+		return nil, nil
+	}
+	for _, dir := range l.Apps {
+		claimed, err := s.bundles.Claimed(dir, models.WorkdirClaim(bare, workdir))
+		if err != nil {
+			return nil, fmt.Errorf("moved apps of %s: %w", workdir, err)
+		}
+		moved = append(moved, claimed...)
+	}
+	return moved, nil
+}
+
 func (s *shelf) recordApp(
 	workdir string,
 	out Applied,

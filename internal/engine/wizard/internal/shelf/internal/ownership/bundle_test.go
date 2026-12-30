@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rabbytesoftware/quiver.core/internal/domain"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf/internal/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/wizard/internal/shelf/mocks"
 )
@@ -104,4 +105,40 @@ func TestBundles_Enclosing(t *testing.T) {
 
 	tagger.ReadErr = errors.New("boom")
 	assert.Equal(t, Holder{}, b.Enclosing(filepath.Join(tagged, "Contents", "tool")))
+}
+
+func TestBundles_Claimed(
+	t *testing.T,
+) {
+	b := NewBundles(&mocks.Tagger{})
+	apps := t.TempDir()
+	workdir := t.TempDir()
+	tag := func(
+		name string,
+		bare domain.Namespace,
+		owner string,
+	) string {
+		path := filepath.Join(apps, name)
+		mocks.WriteBundle(t, path, "x")
+		require.NoError(t, b.Tag(path, bare, owner, path))
+		return path
+	}
+	own := tag("Tool.app", mocks.BareA, workdir)
+	helper := tag("Tool Helper.app", mocks.BareA, workdir)
+	tag("Tool of another version.app", mocks.BareA, t.TempDir())
+	tag("Foreign.app", mocks.BareB, workdir)
+	tag("no bundle", mocks.BareA, workdir)
+	mocks.WriteBundle(t, filepath.Join(apps, "Untagged.app"), "x")
+	mocks.WriteFile(t, filepath.Join(apps, "file.app"), "x", 0o600)
+	claim := models.WorkdirClaim(mocks.BareA, workdir)
+
+	claimed, err := b.Claimed(apps, claim)
+	require.NoError(t, err)
+	none, missing := b.Claimed(filepath.Join(apps, "missing"), claim)
+	_, unlistable := b.Claimed(mocks.Unlistable(t), claim)
+
+	assert.ElementsMatch(t, []string{own, helper}, claimed)
+	assert.NoError(t, missing)
+	assert.Empty(t, none)
+	assert.Error(t, unlistable)
 }

@@ -53,6 +53,10 @@ type Shelf interface {
 		ctx context.Context,
 		workdir string,
 	) (string, error)
+	MovedApps(
+		ctx context.Context,
+		workdir string,
+	) ([]string, error)
 }
 
 type shelf struct {
