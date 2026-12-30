@@ -502,7 +502,7 @@ func TestResolveManifest_ConfirmedAbsent_SkipsManifoldEntirely(t *testing.T) {
 
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, apperrors.ErrNotFound))
-	assert.Zero(t, m.ResolveArrowCalls, "manifold.ResolveArrow must not be called on a confirmed-absent cache hit")
+	assert.Zero(t, m.ResolveArrowCalls(), "manifold.ResolveArrow must not be called on a confirmed-absent cache hit")
 }
 
 // TestResolveManifest_RealVault_ConfirmedAbsent_EndToEnd exercises the fix
@@ -521,12 +521,12 @@ func TestResolveManifest_RealVault_ConfirmedAbsent_EndToEnd(t *testing.T) {
 	_, err = resolveViaManifest(t, v, m, ns)
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, apperrors.ErrNotFound))
-	firstCallCount := m.ResolveArrowCalls
+	firstCallCount := m.ResolveArrowCalls()
 
 	_, err = resolveViaManifest(t, v, m, ns)
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, apperrors.ErrNotFound))
-	assert.Equal(t, firstCallCount, m.ResolveArrowCalls,
+	assert.Equal(t, firstCallCount, m.ResolveArrowCalls(),
 		"second resolution must be answered from the negative cache, not a second manifold call")
 }
 
@@ -549,7 +549,7 @@ func TestResolveManifest_RealVault_ConfirmedAbsent_ExpiresAndRetries(t *testing.
 
 	_, err = resolveViaManifest(t, v, m, ns)
 	require.Error(t, err)
-	require.Equal(t, 1, m.ResolveArrowCalls)
+	require.Equal(t, 1, m.ResolveArrowCalls())
 
 	vAfterTTL, err := vault.NewWithClock(
 		filepath.Join(dir, "vault"), filepath.Join(dir, "ns"), time.Hour,
@@ -560,7 +560,7 @@ func TestResolveManifest_RealVault_ConfirmedAbsent_ExpiresAndRetries(t *testing.
 
 	_, err = resolveViaManifest(t, vAfterTTL, m, ns)
 	require.Error(t, err)
-	assert.Equal(t, 2, m.ResolveArrowCalls,
+	assert.Equal(t, 2, m.ResolveArrowCalls(),
 		"a confirmed-absent marker past its TTL must be retried live, not trusted forever")
 }
 

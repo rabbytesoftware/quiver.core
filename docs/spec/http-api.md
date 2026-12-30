@@ -380,9 +380,10 @@ Pure WebSocket endpoints — `dispatch` is not used because there is no REST equ
 `method` names the method as in the POST above (`execute` when it isn't given), `since` the offset to read from.
 
 ```json
-{ "method": "execute", "text": "Listening on 8080\n", "next": 18, "reset": false, "running": true }
+{ "method": "execute", "execution_id": "3f0c9a52-7d1e-4b86-9c1f-5a2be08d6e47", "text": "Listening on 8080\n", "next": 18, "reset": false, "running": true }
 ```
 
+- `execution_id` says whose text this is: the id of the run, the one `last_return.execution_id` has once that run is over. It stays with the text over a restart of Core and a switch, and is left out for a text from before there was this field. A run that a stop ended has no return of its own: `last_return` is the stop's then, with the id of the stop. After a stop that failed, the program goes on under the id of that stop, so its return has that one, and its text keeps the id it began with.
 - `text` is what the newest run of the method printed from `since` on, normal and error output together, at most 256 KB at a time. Without `since` it is the newest 256 KB. While the run goes on or more follows, only whole lines are given; a line that alone fills the 256 KB is the exception.
 - `next` is what to send as `since` to go on. It stays right over a restart of Core, and it isn't a length: the first run of a method begins at 0, a later one where the one before ended.
 - `reset` is true when what `since` meant is gone, because the output was cut to its limit or another run began. The oldest text that is there is given then, and what was read before doesn't belong to it.
@@ -390,7 +391,7 @@ Pure WebSocket endpoints — `dispatch` is not used because there is no REST equ
 
 An app that was opened without Quiver prints to nobody, so it has no output, although the arrow is `running` and `active_run` has a `pid` (and no steps). The answer is then that of the last run Quiver started, with `running: false`, or `output_not_found` when there was none. While its arrow is updated, such an app is in `beside_run`.
 
-Any other run has its output from the moment on at which `active_run` shows a `pid`. Between the 202 of the POST and that, the output of the run before is still there, or none. An `_install` or `_update` that is repeated after a checksum mismatch is two runs here.
+Any other run has its output from the moment on at which `active_run` shows a `pid`. Between the 202 of the POST and that, the output of the run before is still there, or none. `execution_id` tells them apart, also when an install ends before its program began. An `_install` or `_update` that is repeated after a checksum mismatch begins its text anew here, under one id for both.
 
 **Secrets.** The values of the variables the manifest declares `sensitive` become `[redacted]`, each line of a longer one by itself, wherever `since` points. A secret that begins before `since` isn't shown from there on. Values of fewer than 4 characters stay, and so does what a program prints in another form (encoded, or broken over two lines), what a dependency exports, what an extension reads from the folder of the arrow it extends, and a value this run doesn't know: one that was given to an earlier run and isn't carried on, or to a method that began beside this run later, and is printed from a file of the app's own, for example.
 

@@ -179,14 +179,6 @@ func TestWizard_PathStatus_StaysInTheSandbox(t *testing.T) {
 	}
 }
 
-func TestLeadingExposeSteps(t *testing.T) {
-	expose := domainstep.NewExposeStep("cli", "tool", "tool")
-	run := domainstep.NewRunStep("r", "true", false, "", true)
-
-	assert.Empty(t, leadingExposeSteps([]domainstep.Step{run, expose}))
-	assert.Equal(t, []domainstep.ExposeStep{expose, expose}, leadingExposeSteps([]domainstep.Step{expose, expose, run, expose}))
-}
-
 func TestPlan_ExposesTheTargetOfTheGivenOS(t *testing.T) {
 	arrow := &domain.Arrow{
 		ArrowMeta: domain.ArrowMeta{Media: domain.ArrowMedia{Icon: "icon.png"}},

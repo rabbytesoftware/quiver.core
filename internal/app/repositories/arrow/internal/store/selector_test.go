@@ -752,7 +752,7 @@ func TestCheckDrift_ReadsTheRemoteLive(t *testing.T) {
 
 	require.True(t, ok)
 	assert.Equal(t, &domain.Available{Ref: "nightly", Commit: "cnew"}, available)
-	assert.Zero(t, m.SnapshotCalls)
+	assert.Zero(t, m.SnapshotCalls())
 }
 
 // A refless preview files what it had to fetch, so the next one reuses it and
@@ -794,8 +794,8 @@ func TestResolveInstall_ReflessReadsRefsLive(t *testing.T) {
 			_, _, err := r.ResolveInstall(context.Background(), tc.ns)
 
 			require.NoError(t, err)
-			assert.Equal(t, tc.wantFresh, m.FreshSnapshotCalls)
-			assert.Equal(t, tc.wantCache, m.SnapshotCalls)
+			assert.Equal(t, tc.wantFresh, m.FreshSnapshotCalls())
+			assert.Equal(t, tc.wantCache, m.SnapshotCalls())
 		})
 	}
 }

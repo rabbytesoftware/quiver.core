@@ -98,8 +98,8 @@ func TestResolveAdoption_Selectors(t *testing.T) {
 			assert.Equal(t, []byte("raw"), got.Manifest)
 			assert.Equal(t, "ARROW.md", got.Filename)
 			assert.Equal(t, []commitFetch{{ns: tc.wantIdentity, ref: tc.wantResolved.Ref, commit: tc.wantResolved.Commit}}, fetched)
-			assert.Equal(t, 1, m.FreshSnapshotCalls)
-			assert.Zero(t, m.SnapshotCalls)
+			assert.Equal(t, 1, m.FreshSnapshotCalls())
+			assert.Zero(t, m.SnapshotCalls())
 			assert.Empty(t, v.ArrowOps)
 		})
 	}
@@ -239,7 +239,7 @@ func TestResolveAdoption_Errors(t *testing.T) {
 			_, err := r.ResolveAdoption(context.Background(), tc.ns, tc.ref)
 			require.ErrorIs(t, err, tc.wantErr)
 			if tc.wantNoNetwork {
-				assert.Zero(t, tc.m.FreshSnapshotCalls)
+				assert.Zero(t, tc.m.FreshSnapshotCalls())
 			}
 		})
 	}

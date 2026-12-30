@@ -107,7 +107,8 @@ func (s *OutputSuite) TestOutput_IsReadAndFollowedWithoutItsSecret() {
 	held.WaitBegun(s.T())
 	env.WaitForActivePID(s.T(), printing, wait)
 	_, during := s.read(client, printing, "")
-	s.Equal(output.DTO{Method: "execute", Text: "key [redacted]\n", Next: 13, Running: true}, during)
+	s.NotEmpty(during.ExecutionID)
+	s.Equal(output.DTO{Method: "execute", ExecutionID: during.ExecutionID, Text: "key [redacted]\n", Next: 13, Running: true}, during)
 
 	conn, err := client.FollowOutput(printing, "?since=13")
 	s.Require().NoError(err)
@@ -125,9 +126,11 @@ func (s *OutputSuite) TestOutput_IsReadAndFollowedWithoutItsSecret() {
 	}
 	s.Equal([]output.EventDTO{{Event: "output", Text: "done\n", Next: 18}, {Event: "ended"}}, events)
 
-	env.WaitForState(s.T(), printing, domain.ArrowStateReady, wait)
+	ended := kit.WaitForDetail(s.T(), tc, printing, "the run has ended", wait, func(d dto.ArrowDetailDTO, _ int) bool {
+		return d.LastReturn != nil && d.LastReturn.Method == domain.MethodExecute
+	})
 	_, after := s.read(client, printing, "?since=6")
-	s.Equal(output.DTO{Method: "execute", Text: "\ndone\n", Next: 18}, after, "the rest of a secret isn't given either")
+	s.Equal(output.DTO{Method: "execute", ExecutionID: ended.LastReturn.ExecutionID, Text: "\ndone\n", Next: 18}, after, "the rest of a secret isn't given either")
 }
 
 func (s *OutputSuite) TestOutput_OfAProgramThatGoesOnUntilItIsStopped() {
@@ -154,7 +157,7 @@ func (s *OutputSuite) TestOutput_OfAProgramThatGoesOnUntilItIsStopped() {
 	s.Equal(output.EventDTO{Event: output.EventEnded}, ended)
 	env.WaitForState(s.T(), lasting, domain.ArrowStateReady, wait)
 	_, stopped := s.read(client, lasting, "")
-	s.Equal(output.DTO{Method: "execute", Text: printed.Text, Next: printed.Next}, stopped, "the secret is known after the stop too")
+	s.Equal(output.DTO{Method: "execute", ExecutionID: stopped.ExecutionID, Text: printed.Text, Next: printed.Next}, stopped, "the secret is known after the stop too")
 }
 
 func (s *OutputSuite) TestOutput_OfAMethodBesideTheArrowDoesNotMixWithItsOwn() {
@@ -167,7 +170,7 @@ func (s *OutputSuite) TestOutput_OfAMethodBesideTheArrowDoesNotMixWithItsOwn() {
 	env.WaitForActivePID(s.T(), both, wait)
 
 	s.Require().Equal(http.StatusAccepted, tc.Execute(both, "reload", map[string]string{"KEY": "another9"}))
-	kit.WaitForDetail(s.T(), tc, both, "the method beside it has ended", wait, func(d dto.ArrowDetailDTO, _ int) bool {
+	besideIt := kit.WaitForDetail(s.T(), tc, both, "the method beside it has ended", wait, func(d dto.ArrowDetailDTO, _ int) bool {
 		return d.LastReturn != nil && d.LastReturn.Method == "reload"
 	})
 
@@ -177,6 +180,8 @@ func (s *OutputSuite) TestOutput_OfAMethodBesideTheArrowDoesNotMixWithItsOwn() {
 	s.True(own.Running)
 	s.Equal("beside [redacted]", strings.TrimSpace(reloaded.Text))
 	s.False(reloaded.Running)
+	s.Equal(besideIt.LastReturn.ExecutionID, reloaded.ExecutionID)
+	s.NotEqual(own.ExecutionID, reloaded.ExecutionID)
 	client.Stop(both).Body.Close()
 	env.WaitForState(s.T(), both, domain.ArrowStateReady, wait)
 }

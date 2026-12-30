@@ -280,7 +280,7 @@ func (s *SwitchingSuite) TestSwitch_WhatTheLastRunPrintedGoesAlong() {
 	tc, client := env.TypedClient(s.T()), env.Client(s.T())
 	s.install(env, tc, stable, nil)
 	s.Require().Equal(http.StatusAccepted, tc.Execute(stable, "execute", nil))
-	kit.WaitForDetail(s.T(), tc, stable, "it was executed", wait, func(d dto.ArrowDetailDTO, _ int) bool {
+	executed := kit.WaitForDetail(s.T(), tc, stable, "it was executed", wait, func(d dto.ArrowDetailDTO, _ int) bool {
 		return d.State == string(domain.ArrowStateReady) && d.LastReturn != nil && d.LastReturn.Method == domain.MethodExecute
 	})
 
@@ -294,7 +294,7 @@ func (s *SwitchingSuite) TestSwitch_WhatTheLastRunPrintedGoesAlong() {
 		Data output.DTO `json:"data"`
 	}
 	s.Require().NoError(json.NewDecoder(resp.Body).Decode(&answer))
-	s.Equal(output.DTO{Method: "execute", Text: "executed\n", Next: 9}, answer.Data)
+	s.Equal(output.DTO{Method: "execute", ExecutionID: executed.LastReturn.ExecutionID, Text: "executed\n", Next: 9}, answer.Data)
 	old := client.ReadOutput(stable, "")
 	defer old.Body.Close()
 	s.Equal(http.StatusNotFound, old.StatusCode)

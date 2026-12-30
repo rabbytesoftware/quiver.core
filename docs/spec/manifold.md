@@ -325,7 +325,8 @@ keep the repository's name.
 
 `generator.name` is `fletcher/2` since this rule. What `fletcher/1` drafted is `IsEarlierDraft`: the
 arrow store doesn't reuse such a copy of the vault for a row, and the version check drafts a row's
-manifest again at the release it has (`Advancer.RenewDraft`, the way of `RefreshToTarget`). A row with
+manifest again at the release it has (`Advancer.RenewDraft`, the way of `RefreshToTarget`), and a
+refresh of the home page drafts again what no row holds, within its budget (`usecases.md`). A row with
 a release ahead is left alone, since the update brings the name.
 
 **Which ref a build lives under.** `Recover` reports the ref it actually drafted from, and

@@ -17,13 +17,6 @@ type BrowseSource struct {
 	Limit        int
 }
 
-// BrowseRequest asks for the best repositories of one or more sources, merged
-// into a single list. Budget caps how many candidates the pass may resolve that
-// the vault does not already hold: those are the only ones that cost a metered
-// host request, and is a hard cap. Zero resolves none. Want is the number of
-// results the caller is after: once the vault's hits plus the newly verified
-// ones reach it no further candidate is dispatched, though resolves already in
-// flight finish. Zero resolves up to Budget regardless.
 type BrowseRequest struct {
 	Sources []BrowseSource
 	Budget  int

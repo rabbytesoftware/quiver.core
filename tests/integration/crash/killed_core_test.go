@@ -247,6 +247,7 @@ func TestKilledCore_AProgramThatPrintsRunsOn(
 	t.Cleanup(func() { _ = syscall.Kill(-pid, syscall.SIGKILL) })
 
 	core.waitPrinted(t, "begun\n")
+	begun := printedBy(t, core)
 	core.kill(t)
 	_, err := letGo.WriteString("go\n")
 	require.NoError(t, err)
@@ -257,13 +258,23 @@ func TestKilledCore_AProgramThatPrintsRunsOn(
 	assert.Equal(t, "alive\n", string(word))
 
 	core.boot(t)
+	after := printedBy(t, core)
+	require.NotEmpty(t, begun.ExecutionID)
+	assert.Equal(t, output.DTO{Method: "execute", ExecutionID: begun.ExecutionID, Text: "begun\none\ntwo\nthree\n", Next: 20, Running: true}, after)
+}
+
+func printedBy(
+	t *testing.T,
+	core *killableCore,
+) output.DTO {
+	t.Helper()
 	resp := kit.NewClient(t, "http://localhost", filepath.Join(core.home, "quiver.sock")).ReadOutput(killedNS, "")
 	defer resp.Body.Close()
 	var answer struct {
 		Data output.DTO `json:"data"`
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&answer))
-	assert.Equal(t, output.DTO{Method: "execute", Text: "begun\none\ntwo\nthree\n", Next: 20, Running: true}, answer.Data)
+	return answer.Data
 }
 
 func TestKilledCore_DuringAnInstall_TheNextOneEndsItsProgram(
