@@ -26,6 +26,10 @@ var (
 	ErrOutputNotFound       = errors.New("method has no output")
 	ErrFolderInUse          = errors.New("the folder of this arrow can't be moved; close every program that uses it and try again")
 
+	ErrExtensionNotAccepted   = errors.New("the extended arrow doesn't accept this extension")
+	ErrExtensionRemovalFailed = errors.New("an extension could not be removed")
+	ErrExtensionParentMissing = errors.New("the arrow this one extends isn't installed or is being changed right now")
+
 	ErrStateUnreadable = errors.New("the state of this arrow can't be read; remove the arrow and add it again")
 )
 

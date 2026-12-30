@@ -17,7 +17,7 @@ func emitting(
 ) *stubPipeline {
 	return &stubPipeline{fn: func(
 		_ context.Context,
-		_ string,
+		_ discovery.Query,
 		emit func(discovery.Result),
 	) (discovery.Outcome, error) {
 		for _, ns := range namespaces {
@@ -33,7 +33,7 @@ func blocking(
 ) *stubPipeline {
 	return &stubPipeline{fn: func(
 		ctx context.Context,
-		_ string,
+		_ discovery.Query,
 		_ func(discovery.Result),
 	) (discovery.Outcome, error) {
 		close(entered)
@@ -46,7 +46,7 @@ func blocking(
 func TestDiscovery_Replay_ReturnsEmittedItemsInOrderWithSeq(t *testing.T) {
 	uc := NewDiscoveryUsecase(emitting("github.com/u/a", "github.com/u/b"))
 
-	job, err := uc.Start(context.Background(), "chrom")
+	job, err := uc.Start(context.Background(), discovery.Query{Text: "chrom"})
 	require.NoError(t, err)
 	waitCompleted(t, uc, job.ID)
 
@@ -67,7 +67,7 @@ func TestDiscovery_Replay_UnknownJobIsEmpty(t *testing.T) {
 func TestDiscovery_Done_ClosesWhenPassFinishes(t *testing.T) {
 	uc := NewDiscoveryUsecase(emitting("github.com/u/a"))
 
-	job, err := uc.Start(context.Background(), "chrom")
+	job, err := uc.Start(context.Background(), discovery.Query{Text: "chrom"})
 	require.NoError(t, err)
 
 	select {
@@ -93,7 +93,7 @@ func TestDiscovery_Detach_CancelsAfterGraceWhenLastSubscriberLeaves(t *testing.T
 	cancelled := make(chan struct{})
 	uc := NewDiscoveryUsecase(blocking(entered, cancelled), WithDiscoverySubscriberGrace(10*time.Millisecond))
 
-	job, err := uc.Start(context.Background(), "chrom")
+	job, err := uc.Start(context.Background(), discovery.Query{Text: "chrom"})
 	require.NoError(t, err)
 	<-entered
 
@@ -119,7 +119,7 @@ func TestDiscovery_Attach_WithinGraceKeepsThePassRunning(t *testing.T) {
 	cancelled := make(chan struct{})
 	uc := NewDiscoveryUsecase(blocking(entered, cancelled), WithDiscoverySubscriberGrace(80*time.Millisecond))
 
-	job, err := uc.Start(context.Background(), "chrom")
+	job, err := uc.Start(context.Background(), discovery.Query{Text: "chrom"})
 	require.NoError(t, err)
 	<-entered
 
@@ -143,7 +143,7 @@ func TestDiscovery_AttachDetach_UnknownJobAndUnderflowAreNoOps(t *testing.T) {
 	uc.Attach("missing")
 	uc.Detach("missing")
 
-	job, err := uc.Start(context.Background(), "chrom")
+	job, err := uc.Start(context.Background(), discovery.Query{Text: "chrom"})
 	require.NoError(t, err)
 	waitCompleted(t, uc, job.ID)
 	uc.Detach(job.ID)
@@ -154,7 +154,7 @@ func TestDiscovery_AttachDetach_UnknownJobAndUnderflowAreNoOps(t *testing.T) {
 func TestDiscovery_Detach_FinishedPassArmsNoTimer(t *testing.T) {
 	uc := NewDiscoveryUsecase(&stubPipeline{}, WithDiscoverySubscriberGrace(time.Millisecond))
 
-	job, err := uc.Start(context.Background(), "chrom")
+	job, err := uc.Start(context.Background(), discovery.Query{Text: "chrom"})
 	require.NoError(t, err)
 	waitCompleted(t, uc, job.ID)
 

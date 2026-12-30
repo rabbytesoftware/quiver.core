@@ -41,3 +41,15 @@ func TestAffectedArrowsError(
 		})
 	}
 }
+
+func TestAffectedArrowsError_With(
+	t *testing.T,
+) {
+	plain := apperrors.NewAffectedArrows(apperrors.ErrDependentsExist, []domain.Namespace{"a/b/c@v1"})
+
+	more := plain.With("message", "x").With("removed", 1)
+
+	assert.Equal(t, map[string]any{"namespaces": []string{"a/b/c@v1"}, "message": "x", "removed": 1}, more.Detail())
+	assert.Equal(t, map[string]any{"namespaces": []string{"a/b/c@v1"}}, plain.Detail())
+	assert.ErrorIs(t, more, apperrors.ErrDependentsExist)
+}

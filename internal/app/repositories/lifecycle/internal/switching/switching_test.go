@@ -103,6 +103,11 @@ func TestSwitcher_Switch_Refused_ChangesNothing(
 		{name: "the row can't be read", arrange: failing("get stable", errBroken), want: errBroken},
 		{name: "the state can't be read", arrange: failing("state stable", errBroken), want: errBroken},
 		{name: "the dependents can't be read", arrange: failing("dependents", errBroken), want: errBroken},
+		{name: "the extensions can't be read", arrange: failing("extensions", errBroken), want: errBroken},
+		{name: "the state of an extension can't be read", arrange: func(w *world) { w.placed[theme], w.fails["state v1"] = stable, errBroken }, want: errBroken},
+		{name: "an extension and others need it", arrange: func(w *world) {
+			w.placed[theme], w.needing = stable, []domain.Namespace{"github.com/user/other@stable"}
+		}, want: apperrors.ErrDependentsExist},
 		{name: "the new name can't be read", arrange: failing("get nightly", errBroken), want: errBroken},
 		{name: "the new state can't be read", arrange: func(w *world) { w.rows[nightly], w.fails["state nightly"] = inLibrary, errBroken }, want: errBroken},
 		{name: "the new row can't be written", arrange: failing("save nightly", errBroken), want: errBroken},
@@ -126,6 +131,82 @@ func TestSwitcher_Switch_Refused_ChangesNothing(
 			assert.Equal(t, files, w.files)
 			assert.NotContains(t, w.calls, "forget stable")
 			assert.False(t, w.commits.InFlight(stable))
+		})
+	}
+}
+
+const theme = domain.Namespace("github.com/user/theme@v1")
+
+func TestSwitcher_Switch_WithExtensions_TheyAreInTheNewName(
+	t *testing.T,
+) {
+	for _, state := range []domain.ArrowState{domain.ArrowStateReady, domain.ArrowStateOutdated, domain.ArrowStateAbsent} {
+		t.Run(string(state), func(t *testing.T) {
+			w := newWorld(domain.ArrowStateReady)
+			w.placed[theme], w.runtimes[theme] = stable, ranOnce(theme, state)
+
+			w.begins(t)
+
+			assert.Equal(t, map[domain.Namespace]domain.Namespace{theme: nightly}, w.placed)
+			assert.Equal(t, []string{
+				"move to nightly", "save nightly", "take over nightly", "place v1 in nightly",
+				"forget stable", "remove stable", "update nightly to nightly",
+			}, w.calls)
+		})
+	}
+}
+
+func TestSwitcher_Switch_AnExtension_StaysInItsParent(
+	t *testing.T,
+) {
+	const parent = domain.Namespace("github.com/user/parent@v3")
+	w := newWorld(domain.ArrowStateReady)
+	w.placed[stable] = parent
+
+	w.begins(t)
+
+	assert.Equal(t, parent, w.placed[nightly])
+	assert.Contains(t, w.calls, "place nightly in v3")
+}
+
+func TestSwitcher_Switch_AnExtensionIsBusy_ChangesNothingAndNamesIt(
+	t *testing.T,
+) {
+	for _, state := range []domain.ArrowState{
+		domain.ArrowStateRunning, domain.ArrowStateDetached, domain.ArrowStateInstalling, domain.ArrowStateUpdating, domain.ArrowStateUninstalling,
+	} {
+		t.Run(string(state), func(t *testing.T) {
+			w := newWorld(domain.ArrowStateReady)
+			w.placed[theme], w.runtimes[theme] = stable, ranOnce(theme, state)
+
+			_, _, err := w.ask(t.Context(), "nightly", nil)
+
+			require.ErrorIs(t, err, apperrors.ErrStateViolation)
+			_, _, detail := apperrors.Describe(err)
+			assert.Equal(t, map[string]any{"namespaces": []string{theme.String()}}, detail)
+			assert.Empty(t, w.calls)
+		})
+	}
+}
+
+func TestSwitcher_Switch_AnExtensionCannotBeMoved_AskingAgainFinishes(
+	t *testing.T,
+) {
+	const parent = domain.Namespace("github.com/user/parent@v3")
+	for _, broken := range []string{"parent", "place v1 in nightly", "place nightly in v3"} {
+		t.Run(broken, func(t *testing.T) {
+			w := newWorld(domain.ArrowStateReady)
+			w.placed[theme], w.placed[stable] = stable, parent
+			w.fails[broken] = errBroken
+			_, _, err := w.ask(t.Context(), "nightly", nil)
+			require.ErrorIs(t, err, errBroken)
+			assert.NotContains(t, w.calls, "forget stable")
+			clear(w.fails)
+
+			w.begins(t)
+
+			assert.Equal(t, nightly, w.placed[theme])
+			assert.Equal(t, parent, w.placed[nightly])
 		})
 	}
 }

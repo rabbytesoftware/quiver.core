@@ -1,5 +1,12 @@
 [
   {
+    "accepts": [
+      {
+        "key": "extension",
+        "label": "Extension",
+        "plural": "Extensions"
+      }
+    ],
     "namespace": "github.com/char2cs/crowbar",
     "name": "Crowbar",
     "description": "Many coding agents, one window",
@@ -27,6 +34,9 @@
     "stars": 1240
   },
   {
+    "extends": "github.com/char2cs/crowbar",
+    "extension_type": "extension",
+    "parent": "github.com/char2cs/crowbar@stable",
     "namespace": "github.com/acme/crowbar-jira",
     "name": "Jira",
     "description": "Jira issues beside every chat",

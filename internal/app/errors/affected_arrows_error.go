@@ -2,6 +2,7 @@ package errors
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
@@ -10,6 +11,7 @@ import (
 type AffectedArrowsError struct {
 	reason     error
 	namespaces []string
+	more       map[string]any
 }
 
 func NewAffectedArrows(
@@ -32,5 +34,19 @@ func (e *AffectedArrowsError) Unwrap() error {
 }
 
 func (e *AffectedArrowsError) Detail() map[string]any {
-	return map[string]any{"namespaces": e.namespaces}
+	detail := map[string]any{"namespaces": e.namespaces}
+	maps.Copy(detail, e.more)
+	return detail
+}
+
+func (e *AffectedArrowsError) With(
+	key string,
+	value any,
+) *AffectedArrowsError {
+	more := maps.Clone(e.more)
+	if more == nil {
+		more = make(map[string]any)
+	}
+	more[key] = value
+	return &AffectedArrowsError{reason: e.reason, namespaces: e.namespaces, more: more}
 }

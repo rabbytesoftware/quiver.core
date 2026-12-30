@@ -142,6 +142,7 @@ func catalogResult(
 		Origin:         hit.Metadata.Origin(),
 		Confidence:     hit.Metadata.Confidence(),
 		HostConfidence: hit.Metadata.HostConfidence(domain.CurrentOS()),
+		Extending:      hit.Metadata.Extending,
 	}
 }
 

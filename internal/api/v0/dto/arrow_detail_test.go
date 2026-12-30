@@ -299,3 +299,16 @@ func TestArrowDetailDTOFrom_Usage(
 	}, measured["usage"])
 	assert.NotContains(t, never, "usage")
 }
+
+func TestArrowDetailDTO_Extension_MatchesContract(
+	t *testing.T,
+) {
+	contractexample.ContractExample(t, "testdata/contract/arrow_detail_extension.json", dto.ArrowDetailDTOFrom(&models.ArrowDetailDTO{
+		Extending: domain.Extending{Extends: &domain.Extends{Arrow: "github.com/char2cs/crowbar", Type: "extension"}},
+		Parent:    "github.com/char2cs/crowbar@stable",
+		Namespace: "github.com/acme/crowbar-jira@stable", Name: "Jira", Description: "Jira issues beside every chat", License: "MIT",
+		State: domain.ArrowStateReady, Tags: []string{"quiver-ext-crowbar"}, UserInstalled: true,
+		InstalledAt: time.Date(2026, 12, 21, 9, 30, 0, 0, time.UTC), SelectorKind: domain.SelectorChannel,
+		Resolved: domain.Resolved{Ref: "v0.3.0", Commit: "91ce55d"}, Origin: "declared",
+	}))
+}

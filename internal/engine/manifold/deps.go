@@ -7,6 +7,8 @@ import (
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/models"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/patience"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver/resolvers"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/ruleset/extensionfit"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold/versioning"
 )
 
@@ -22,6 +24,8 @@ type (
 	ArrowReader = models.ArrowReader
 
 	Patient = patience.Patient
+
+	RuleErrors = ruleset.RuleErrors
 )
 
 // StableChannel is the channel a tag belongs to when it carries no channel
@@ -124,4 +128,13 @@ func NotARelease(
 	arrow *domain.Arrow,
 ) error {
 	return fletcher.NotARelease(arrow)
+}
+
+func ExtensionFit(
+	versions []domain.Arrow,
+	parent domain.Namespace,
+	extension domain.Arrow,
+	platform domain.OS,
+) RuleErrors {
+	return extensionfit.ExtensionFit(versions, parent, extension, platform)
 }

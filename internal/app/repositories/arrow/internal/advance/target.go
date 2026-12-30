@@ -78,15 +78,12 @@ func (a *advancer) RefreshToTarget(
 		return nil, fmt.Errorf("refresh to target %s: target has no commit: %w", ns, apperrors.ErrInvalidNamespace)
 	}
 
-	exists, err := a.axArrow.Exists(ctx, ns.String())
+	current, err := a.axArrow.Get(ctx, ns.String())
 	if err != nil {
-		return nil, fmt.Errorf("refresh to target %s: %w", ns, err)
-	}
-	if !exists {
-		return nil, fmt.Errorf("refresh to target %s: %w", ns, apperrors.ErrNotFound)
+		return nil, fmt.Errorf("refresh to target %s: %w", ns, apperrors.FromRead(err))
 	}
 
-	return a.stage(ctx, ns, target, arrowcmds.RefreshManifest{Namespace: ns})
+	return a.stage(ctx, current, target, arrowcmds.RefreshManifest{Namespace: ns})
 }
 
 func (a *advancer) RenewDraft(
@@ -101,19 +98,27 @@ func (a *advancer) RenewDraft(
 		return nil
 	}
 	installed := domain.Available{Ref: row.Resolved.Ref, Commit: row.Resolved.Commit}
-	_, err = a.stage(ctx, ns, installed, arrowcmds.RefreshManifest{Namespace: ns, Installed: &row.Resolved})
+	_, err = a.stage(ctx, row, installed, arrowcmds.RefreshManifest{Namespace: ns, Installed: &row.Resolved})
 	return err
 }
 
 func (a *advancer) stage(
 	ctx context.Context,
-	ns domain.Namespace,
+	current domain.Arrow,
 	target domain.Available,
 	command arrowcmds.RefreshManifest,
 ) (*domain.Arrow, error) {
+	ns := command.Namespace
 	m, raw, filename, err := a.manifestAt(ctx, ns, target, false)
 	if err != nil {
 		return nil, fmt.Errorf("refresh to target %s: %w", ns, apperrors.FromResolve(err))
+	}
+	isInstalled := target == domain.Available{Ref: current.Resolved.Ref, Commit: current.Resolved.Commit}
+	if !isInstalled {
+		err = a.requireAccepted(ctx, ns, &current, m, target.Ref)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("refresh to target %s: %w", ns, err)
 	}
 	if err := a.replaceCachedManifest(ctx, ns, cacheableAt(m, raw, filename, target)); err != nil {
 		return nil, fmt.Errorf("refresh to target %s: %w", ns, err)
@@ -123,6 +128,7 @@ func (a *advancer) stage(
 	command.Variables = m.Variables
 	command.Netbridge = m.Netbridge
 	command.Targets = m.Targets
+	command.Extending = m.Extending
 	command.Readme = m.Readme
 	if err := a.sendRetryingConflicts(ctx, command); err != nil {
 		return nil, mapSendErr("refresh to target", ns, err)
