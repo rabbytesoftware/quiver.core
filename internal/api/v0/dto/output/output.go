@@ -10,11 +10,12 @@ const (
 )
 
 type DTO struct {
-	Method  string `json:"method" yaml:"method"`
-	Text    string `json:"text" yaml:"text"`
-	Next    int64  `json:"next" yaml:"next"`
-	Reset   bool   `json:"reset" yaml:"reset"`
-	Running bool   `json:"running" yaml:"running"`
+	Method      string `json:"method" yaml:"method"`
+	ExecutionID string `json:"execution_id,omitempty" yaml:"execution_id,omitempty"`
+	Text        string `json:"text" yaml:"text"`
+	Next        int64  `json:"next" yaml:"next"`
+	Reset       bool   `json:"reset" yaml:"reset"`
+	Running     bool   `json:"running" yaml:"running"`
 }
 
 type EventDTO struct {
@@ -28,7 +29,7 @@ func DTOFrom(
 	method string,
 	o domainRuntime.Output,
 ) DTO {
-	return DTO{Method: method, Text: o.Text, Next: o.Next, Reset: o.Reset, Running: o.Running}
+	return DTO{Method: method, ExecutionID: o.ExecutionID, Text: o.Text, Next: o.Next, Reset: o.Reset, Running: o.Running}
 }
 
 func EventDTOFrom(

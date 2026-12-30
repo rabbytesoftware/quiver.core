@@ -249,7 +249,7 @@ func TestCheckDrift_ASweepListsRefsOnly(t *testing.T) {
 	}
 
 	assert.Equal(t, rows, offered)
-	assert.Equal(t, rows, m.FreshSnapshotCalls)
+	assert.Equal(t, rows, m.FreshSnapshotCalls())
 	assert.Zero(t, fetches)
 }
 

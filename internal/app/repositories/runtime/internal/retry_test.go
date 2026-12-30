@@ -95,6 +95,7 @@ func (f *retryFixture) supervise(
 	method string,
 ) {
 	req := wizard.RunRequest{
+		ID:        testExecutionID,
 		Namespace: f.ns,
 		Method:    method,
 		Steps:     domainStep.StepList{testStep()},
@@ -125,6 +126,7 @@ func TestSuperviseExecution_InstallChecksumMismatch_RefreshesAndRetriesOnce(t *t
 	assert.EqualValues(t, 1, f.starts.Load())
 	assert.EqualValues(t, 1, f.installs.Load())
 	require.Len(t, f.retryRuns, 1)
+	assert.Equal(t, testExecutionID, f.retryRuns[0].ID)
 	assert.Equal(t, freshSteps(), f.retryRuns[0].Steps)
 	assert.Equal(t, "/tmp/w", f.retryRuns[0].WorkDir)
 	assert.Equal(t, map[string]string{"K": "v"}, f.retryRuns[0].Variables)

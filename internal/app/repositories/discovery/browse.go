@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/rabbytesoftware/quiver.core/internal/domain"
+	"github.com/rabbytesoftware/quiver.core/internal/engine/manifold"
 	manifoldresolver "github.com/rabbytesoftware/quiver.core/internal/engine/manifold/resolver"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/provider"
 	"github.com/rabbytesoftware/quiver.core/internal/engine/vault"
@@ -33,6 +34,7 @@ func (d *discovery) Browse(
 		stream.send(d.cachedResult(ctx, hit))
 	}
 	counted := d.resolvePending(ctx, plan, req.Want, stream)
+	d.verify(ctx, plan.earlierDrafts(req.Budget-counted.verified-counted.skipped), stream)
 
 	return Outcome{
 		Found:     len(unique),
@@ -137,23 +139,26 @@ func (p *browsePlan) admit(
 	p.order = append(p.order, bare)
 }
 
-// classify reports what the vault already knows about a candidate's repository.
-// A parsed manifest under any ref means the repository was resolved within the
-// TTL and costs nothing now; a confirmed-absent marker on the branch the search
-// named means a recent attempt found nothing to install. The vault is asked for
-// every ref, not just the branch: a repository drafted from a release tag is
-// filed under that tag.
+func (p *browsePlan) earlierDrafts(
+	budget int,
+) []provider.Candidate {
+	var earlier []provider.Candidate
+	for _, hit := range p.cached {
+		if len(earlier) < budget && manifold.IsEarlierDraft(*hit.arrow) {
+			earlier = append(earlier, hit.candidate)
+		}
+	}
+	return earlier
+}
+
 func (d *discovery) classify(
 	ctx context.Context,
 	candidate provider.Candidate,
 ) classified {
 	bare := candidate.Namespace.BareNamespace()
 
-	refs, _ := d.vault.ListVersions(ctx, bare)
-	for _, ref := range refs {
-		if arrow := d.freshArrow(ctx, bare.WithRef(ref)); arrow != nil {
-			return classified{candidate: candidate, arrow: arrow}
-		}
+	if arrow := d.freshArrow(ctx, bare); arrow != nil {
+		return classified{candidate: candidate, arrow: arrow}
 	}
 
 	_, err := d.vault.GetArrow(ctx, bare.WithRef(candidate.DefaultBranch))
@@ -161,6 +166,24 @@ func (d *discovery) classify(
 }
 
 func (d *discovery) freshArrow(
+	ctx context.Context,
+	bare domain.Namespace,
+) *domain.Arrow {
+	var earlier *domain.Arrow
+	refs, _ := d.vault.ListVersions(ctx, bare)
+	for _, ref := range refs {
+		arrow := d.freshArrowAt(ctx, bare.WithRef(ref))
+		if arrow != nil && !manifold.IsEarlierDraft(*arrow) {
+			return arrow
+		}
+		if earlier == nil {
+			earlier = arrow
+		}
+	}
+	return earlier
+}
+
+func (d *discovery) freshArrowAt(
 	ctx context.Context,
 	ns domain.Namespace,
 ) *domain.Arrow {

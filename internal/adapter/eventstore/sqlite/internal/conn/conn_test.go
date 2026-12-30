@@ -46,3 +46,14 @@ func TestClose_WithoutAPool_IsHarmless(t *testing.T) {
 
 	assert.NotPanics(t, func() { Close(db) })
 }
+
+func TestOpen_NamesTheCancellationOfARead(
+	t *testing.T,
+) {
+	db, err := Open(filepath.Join(t.TempDir(), "a.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { Close(db) })
+
+	assert.NotNil(t, db.Callback().Query().Get("quiver:cancellation"))
+	assert.NotNil(t, db.Callback().Row().Get("quiver:cancellation"))
+}
