@@ -38,15 +38,25 @@ func spelled(
 	files []string,
 ) string {
 	for _, file := range files {
-		for end, next := range file {
-			isName := isSeparator(next) && keyOf(file[:end]) == keyOf(repo)
-			addsCapital := repo == strings.ToLower(repo) && file[:end] != strings.ToLower(file[:end])
-			if isName && addsCapital {
-				return file[:end]
-			}
+		if spelling := spellingIn(file, repo); spelling != "" {
+			return spelling
 		}
 	}
 	return repo
+}
+
+func spellingIn(
+	file string,
+	repo string,
+) string {
+	for end, next := range file {
+		isName := isSeparator(next) && keyOf(file[:end]) == keyOf(repo)
+		addsCapital := repo == strings.ToLower(repo) && file[:end] != strings.ToLower(file[:end])
+		if isName && addsCapital {
+			return file[:end]
+		}
+	}
+	return ""
 }
 
 func isSeparator(
